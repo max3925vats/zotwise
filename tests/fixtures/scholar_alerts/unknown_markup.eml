@@ -1,0 +1,15 @@
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@google.com header.d=google.com
+From: Google Scholar Alerts <scholaralerts-noreply@google.com>
+To: alerts@example.org
+Subject: Dana Ivers - new articles
+Date: Sat, 02 Oct 2021 08:00:00 +0000
+Message-ID: <unknown_markup@example.org>
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<!doctype html><html><head><meta charset=3D"utf-8"></head><body><div style=3D=
+"font-family:arial"><table class=3D"scholar_new_layout"><tr><td><a href=3D"ht=
+tps://example.org/x">A title in a layout we do not know</a></td></tr></table>=
+</div></body></html>

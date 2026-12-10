@@ -1,0 +1,97 @@
+# Built with Zensical (the successor to Material for MkDocs), which reads
+# this mkdocs.yml as is. See https://zensical.org/docs/compatibility/mkdocs/
+
+site_name: zotwise
+site_description: >-
+  A Zotero library turned into checked, cited Obsidian notes and concept pages by Claude Code,
+  with questions answered from the library and new papers found each week.
+site_url: https://max3925vats.github.io/zotwise/
+repo_url: https://github.com/max3925vats/zotwise
+repo_name: max3925vats/zotwise
+edit_uri: edit/main/docs/
+copyright: >-
+  zotwise is licensed under MIT. Built with Claude Code.
+  <a href="https://github.com/max3925vats">github.com/max3925vats</a>
+
+docs_dir: docs
+
+theme:
+  name: material
+  features:
+    - navigation.instant
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  # Icons such as :octicons-arrow-right-24: on the landing page's cards.
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  # Mermaid diagrams are fenced code blocks marked mermaid; the theme draws them in the browser.
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+
+nav:
+  - Home: index.md
+  - What's different: highlights.md
+  - How it works:
+      - Overview: how-it-works/index.md
+      - Ingest and extraction: how-it-works/ingest.md
+      - Integrity checks: how-it-works/checks.md
+      - Notes and concept pages: how-it-works/notes-and-concepts.md
+      - Equations: how-it-works/equations.md
+      - References and related papers: how-it-works/references.md
+      - Ask: how-it-works/ask.md
+      - Discovery: how-it-works/discovery.md
+      - Automation: how-it-works/automation.md
+  - Findings: findings.md
+  - Skills: skills.md
+  - Getting started: getting-started.md
+  - Set up with an agent: agents/setup.md
+  - Using it with Zotero and Obsidian: zotero-obsidian.md
+  - The zotwise app: app.md
+  - Control from chat and the terminal: control.md
+  - Configuration: configuration.md
+  - Commands: commands.md
+  - Architecture: architecture.md
+  - Known limitations: limitations.md
+  - Acknowledgements: acknowledgements.md
+  - Changelog: changelog.md
+
+validation:
+  links:
+    not_found: warn
+    anchors: warn

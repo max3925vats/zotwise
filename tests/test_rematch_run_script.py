@@ -1,0 +1,119 @@
+"""scripts/rematch_run.sh with fakes only: a fake `zotwise` on PATH (`discovery alerts rematch` exits with the codes
+it is given, one per call) and the weekly run's fake `sleep`. Config and data are under tmp_path."""
+
+import os
+import subprocess
+from typing import Any, Dict, List
+
+import pytest
+
+from zotwise.config import REPO_ROOT
+
+from test_weekly_run import FAKES, REAL_POPEN
+
+SCRIPT = REPO_ROOT / "scripts" / "rematch_run.sh"
+FAKE_ZOTWISE = r"""#!/usr/bin/env bash
+# Fake zotwise: `discovery alerts rematch [...]` only. Each call takes the first line of $FAKE_DIR/codes as its exit.
+set -euo pipefail
+echo "$*" >> "$FAKE_DIR/calls"
+[[ "$1 $2 $3" == "discovery alerts rematch" ]] || { echo "fake zotwise: unexpected $*" >&2; exit 9; }
+if [[ "${4:-}" == "--status" ]]; then echo "rematch: 300 of 95,347 listings (0.3%)"; exit 0; fi
+code=$(head -n 1 "$FAKE_DIR/codes"); sed -i.bak '1d' "$FAKE_DIR/codes"
+echo "discovery alerts rematch: a pass (exit $code)"
+# A code with a "b" (1b) is a pass stopped by the OpenAlex budget, 600 seconds before its reset.
+if [[ "$code" == *b ]]; then
+  echo "Stopped: OpenAlex daily budget below 10%; list and search calls wait for the reset (600): x; run again"
+  code=${code%b}
+fi
+exit "$code"
+"""
+
+
+@pytest.fixture()
+def fake(tmp_path):
+    bin_dir, fake_dir, data = (tmp_path / x for x in ("bin", "fake", "data"))
+    for d in (bin_dir, fake_dir, data):
+        d.mkdir(parents=True)
+    for name, body in {**FAKES, "zotwise": FAKE_ZOTWISE}.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    config = tmp_path / "config.toml"
+    config.write_text(f'vault_root = "{tmp_path / "vault"}"\ndata_dir = "{data}"\n')
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake_dir),
+           "AUTO_RUN_CONFIG": str(config), "REMATCH_RUN_CAFFEINATED": "1", "HOME": str(tmp_path)}
+    return {"dir": fake_dir, "data": data, "env": env}
+
+
+def _run(fake, *args: str, codes: List[Any] = ()) -> Dict[str, Any]:
+    (fake["dir"] / "codes").write_text("".join(f"{c}\n" for c in codes))
+    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT, text=True)
+    out, _ = proc.communicate(timeout=120)
+
+    def read(name: str) -> List[str]:
+        path = fake["dir"] / name
+        return path.read_text().splitlines() if path.exists() else []
+    return {"code": proc.returncode, "out": out, "calls": read("calls"), "sleeps": read("sleeps")}
+
+
+def test_check_runs_nothing(fake):
+    r = _run(fake, "--check")
+    assert r["code"] == 0 and r["calls"] == ["discovery alerts rematch --status"]
+    assert "would run:" in r["out"] and "for at most 7 days" in r["out"]
+    assert not (fake["data"] / "logs").exists()
+
+
+def test_a_stopped_pass_is_run_again_after_a_wait_until_complete(fake):
+    r = _run(fake, "--wait-minutes", "5", codes=[1, 1, 0])
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery alerts rematch"] * 3
+    assert len(r["sleeps"]) == 2 and "done: the pass is complete after 3 run(s)" in r["out"]
+    logs = list((fake["data"] / "logs").glob("rematch-*.log"))
+    assert len(logs) == 1 and "a pass (exit 1)" in logs[0].read_text()
+
+
+def test_a_failure_stops_and_bad_arguments_are_refused(fake):
+    r = _run(fake, codes=[3])
+    assert r["code"] == 1 and "stop: zotwise exited 3" in r["out"]
+    assert _run(fake, "--days", "0")["code"] == 2
+    assert _run(fake, "--bogus")["code"] == 2
+
+
+def test_macos_bash_3_2_runs_it_with_no_arguments(fake):
+    """macOS's /bin/bash is 3.2, where "${a[@]}" of an empty array under `set -u` is an unbound-variable error."""
+    if not os.path.exists("/bin/bash"):
+        pytest.skip("no /bin/bash")
+    env = {k: v for k, v in fake["env"].items() if k != "REMATCH_RUN_CAFFEINATED"}
+    # The fake caffeinate runs its command, so the re-exec under it (with no arguments) is exercised too.
+    (fake["dir"].parent / "bin" / "caffeinate").write_text('#!/bin/bash\n[[ "$1" == "-i" ]] && shift\nexec "$@"\n')
+    (fake["dir"].parent / "bin" / "caffeinate").chmod(0o755)
+    (fake["dir"] / "codes").write_text("0\n")
+    proc = REAL_POPEN(["/bin/bash", str(SCRIPT)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    out, _ = proc.communicate(timeout=120)
+    assert proc.returncode == 0, out
+    assert "unbound variable" not in out and "done: the pass is complete after 1 run(s)" in out
+    for args in (["--check"], ["-q", "--check"], ["-v", "--wait-minutes", "0", "--days", "1"]):
+        (fake["dir"] / "codes").write_text("0\n")
+        proc = REAL_POPEN(["/bin/bash", str(SCRIPT), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True)
+        out, _ = proc.communicate(timeout=120)
+        assert proc.returncode == 0 and "unbound variable" not in out, (args, out)
+
+
+def test_macos_bash_3_2_runs_the_whole_body_with_no_arguments(fake):
+    """The same, already under caffeinate (no re-exec), so every line after it runs under /bin/bash 3.2 as well."""
+    if not os.path.exists("/bin/bash"):
+        pytest.skip("no /bin/bash")
+    (fake["dir"] / "codes").write_text("0\n")
+    proc = REAL_POPEN(["/bin/bash", str(SCRIPT)], env=fake["env"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                      text=True)
+    out, _ = proc.communicate(timeout=120)
+    assert proc.returncode == 0 and "unbound variable" not in out, out
+    assert "done: the pass is complete after 1 run(s)" in out
+
+
+def test_a_pass_stopped_by_the_openalex_budget_waits_for_its_reset_and_five_minutes(fake):
+    r = _run(fake, codes=["1b", 1, 0])
+    assert r["code"] == 0, r["out"]
+    assert r["sleeps"] == ["900", "3600"]
+    assert "next one after its reset, in 15 min" in r["out"]

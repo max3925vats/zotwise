@@ -1,0 +1,221 @@
+"""Refusals in `discovery triage`: halving on the main model, the fallback
+list on either route, Claude Code's own switch counted as a refusal, and refusals never stopping a run."""
+
+import argparse
+import io
+import json
+import re
+import sqlite3
+
+import pytest
+
+from zotwise.config import ConfigError, load_config
+from zotwise.discovery.store import store_path
+from zotwise.discovery.triage.command import triage_command
+from zotwise.discovery.triage.inputs import CANDIDATES_FILE
+
+from test_config import _write as write_config
+from ingest_fakes import data_dir_of
+from triage_fakes import _real_ids, FakeClient, FakeTriage, Outcome, add_candidates, give_options, make_config, skill, \
+    write_hubs
+
+# The defaults: Opus 5, then Sonnet 5.5 for papers it refuses.
+MAIN, SONNET = "claude-opus-5", "claude-sonnet-5-5"
+# A second fallback model, only for the test of an explicit list longer than the default one.
+HAIKU = "claude-haiku-5-5"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    cfg = make_config(tmp_path, triage_model=MAIN, triage_refusal_models=((SONNET, "medium"),))
+    write_hubs(cfg)
+    give_options(monkeypatch)
+    return cfg, skill(tmp_path)
+
+
+def _triage(cfg, skill_dir, extractor, client=None, route=None, batch=25, run_id="run1"):
+    out = io.StringIO()
+    args = argparse.Namespace(run_id=run_id, route=route, batch=batch, limit=None)
+    code = triage_command(cfg, [], args, out, extractor, (lambda: client) if client else None, skill_dir)
+    return code, out.getvalue()
+
+
+def _models(cfg):
+    conn = sqlite3.connect(store_path(cfg.data_dir))
+    try:
+        return dict(conn.execute("SELECT cand_id, model FROM triage").fetchall())
+    finally:
+        conn.close()
+
+
+class Refuses(FakeTriage):
+    """A session on model M is refused when its batch holds any candidate in `refuse[M]`; else every verdict.
+    `sessions` records (model, cand_ids) per call."""
+
+    def __init__(self, refuse, refused_mode="refused"):
+        super().__init__()
+        self.refuse, self.refused_mode = refuse, refused_mode
+        self.sessions = []
+
+    def __call__(self, argv, cwd, log_path):
+        model = argv[argv.index("--model") + 1]
+        folder = cwd / re.search(r'^/paper-triage "([^"]+)"', argv[2]).group(1)
+        sent = [json.loads(x) for x in (folder / CANDIDATES_FILE).read_text().splitlines()]
+        real = _real_ids(data_dir_of(cwd), [r["title"] for r in sent])     # the session is sent aliases
+        ids = [real[r["title"]] for r in sent]
+        self.sessions.append((model, ids))
+        self.model, self.modes = model, None
+        self.mode = self.refused_mode if set(ids) & set(self.refuse.get(model, ())) else "ok"
+        return super().__call__(argv, cwd, log_path)
+
+    def on(self, model):
+        return [ids for m, ids in self.sessions if m == model]
+
+
+def test_config_refusal_models(tmp_path):
+    base = 'vault_root = "v"\ndata_dir = "d"\n'
+    cfg = load_config(write_config(tmp_path, base))
+    assert cfg.triage_model == MAIN and cfg.triage_effort == "medium"
+    assert cfg.triage_refusal_models == ((SONNET, "medium"),)
+    assert load_config(write_config(tmp_path, base + "triage_refusal_models = []\n")).triage_refusal_models == ()
+    with pytest.raises(ConfigError, match="triage_refusal_models: 'claude-opus-5' is not MODEL:EFFORT"):
+        load_config(write_config(tmp_path, base + 'triage_refusal_models = ["claude-opus-5"]\n'))
+
+
+def test_a_refused_batch_of_8_is_halved_down_to_the_one_refused_paper(env):
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 8)
+    bad = ids[5]
+    fake = Refuses({MAIN: {bad}, SONNET: set()}, refused_mode="hard_refused")
+    code, text = _triage(cfg, skill_dir, fake)
+    assert code == 0, text
+    assert fake.on(MAIN) == [ids, ids[:4], ids[4:], ids[4:6], [ids[4]], [bad], ids[6:]]
+    assert fake.on(SONNET) == [[bad]]
+    models = _models(cfg)
+    assert models == {**{c: MAIN for c in ids if c != bad}, bad: SONNET}
+    assert ("Refusals: refused batches 4, splits 3, refused Batch API requests 0; sent to fallback models: "
+            "claude-sonnet-5-5:medium 1; still refused 0") in text
+    assert "Stopped" not in text
+
+
+def test_an_explicit_three_model_list_sends_a_refused_fallback_session_whole_to_the_next(env):
+    # The default list holds one model; an explicit longer one is walked in order, a refused fallback session
+    # going on whole, never split.
+    cfg, skill_dir = env
+    cfg = type(cfg)(**{**cfg.__dict__, "triage_refusal_models": ((SONNET, "medium"), (HAIKU, "medium"))})
+    ids = add_candidates(cfg, 2)
+    fake = Refuses({MAIN: set(ids), SONNET: {ids[0]}})
+    code, text = _triage(cfg, skill_dir, fake)
+    assert code == 0, text
+    assert fake.on(MAIN) == [ids, [ids[0]], [ids[1]]]
+    assert fake.on(SONNET) == [ids] and fake.on(HAIKU) == [ids]
+    assert _models(cfg) == {ids[0]: HAIKU, ids[1]: HAIKU}
+    assert "claude-sonnet-5-5:medium 2, claude-haiku-5-5:medium 2; still refused 0" in text
+
+
+def test_refused_by_every_model_is_listed_as_could_not_triage(env):
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 2)
+    fake = Refuses({MAIN: {ids[1]}, SONNET: {ids[1]}})
+    code, text = _triage(cfg, skill_dir, fake)
+    assert code == 0, text
+    assert _models(cfg) == {ids[0]: MAIN}
+    assert "still refused 1" in text
+    assert "Could not triage, under this prompt in all (1, failed twice or refused by every model)" in text
+    assert "https://doi.org/10.9/p1): refused by every model" in text
+    again = Refuses({})
+    _triage(cfg, skill_dir, again, run_id="run2")
+    assert again.sessions == []                                     # not due again under this prompt
+
+
+def test_an_empty_list_turns_the_fallback_off(env):
+    cfg, skill_dir = env
+    cfg = type(cfg)(**{**cfg.__dict__, "triage_refusal_models": ()})
+    ids = add_candidates(cfg, 1)
+    fake = Refuses({MAIN: {ids[0]}})
+    code, text = _triage(cfg, skill_dir, fake)
+    assert code == 0 and fake.on(MAIN) == [ids] and len(fake.sessions) == 1
+    assert "sent to fallback models: none; still refused 1" in text and "refused by every model" in text
+
+
+class ModelClient(FakeClient):
+    """The Batch API, refusing a request when its candidate is in `refuse[model]`."""
+
+    def __init__(self, refuse):
+        super().__init__(polls_before_end=0)
+        self.refuse = refuse
+        plain = self.messages.batches.results
+
+        def results(batch_id):
+            model = dict(self.created)[batch_id][0]["params"]["model"]
+            self.outcomes = {c: Outcome(stop_reason="refusal") for c in self.refuse.get(model, ())}
+            return plain(batch_id)
+        self.messages.batches.results = results
+
+    def models(self):
+        return [(reqs[0]["params"]["model"], sorted(int(r["custom_id"][1:]) for r in reqs)) for _, reqs in self.created]
+
+
+def test_a_batch_api_refusal_walks_the_list_one_request_per_model(env):
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 3)
+    client = ModelClient({MAIN: {ids[0], ids[2]}, SONNET: {ids[2]}})
+    code, text = _triage(cfg, skill_dir, FakeTriage(), client=client, route="batch_api")
+    assert code == 0, text
+    assert client.models() == [(MAIN, ids), (SONNET, [ids[0], ids[2]])]
+    assert _models(cfg) == {ids[0]: SONNET, ids[1]: MAIN}
+    assert ("refused Batch API requests 2; sent to fallback models: claude-sonnet-5-5:medium 2; "
+            "still refused 1") in text
+
+
+def test_a_session_claude_code_would_switch_counts_as_refused_and_goes_through_the_split(env):
+    # Claude Code's own switch stays off in triage: even when the transcript shows its fallback model writing
+    # every verdict (fallback_ok), the session is refused, halved on the main model, then sent down the list.
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 3)
+    fake = Refuses({MAIN: {ids[1]}}, refused_mode="fallback_ok")
+    code, text = _triage(cfg, skill_dir, fake)
+    assert code == 0, text
+    assert fake.on(MAIN) == [ids, [ids[0]], ids[1:], [ids[1]], [ids[2]]]
+    assert fake.on(SONNET) == [[ids[1]]]
+    assert _models(cfg) == {ids[0]: MAIN, ids[1]: SONNET, ids[2]: MAIN}
+    assert ("Refusals: refused batches 3, splits 2, refused Batch API requests 0; sent to fallback models: "
+            "claude-sonnet-5-5:medium 1; still refused 0") in text
+    assert "moved to its fallback model" not in text
+
+
+def test_refusals_never_trip_the_failure_stop(env):
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 5)
+    fake = Refuses({MAIN: set(ids)})
+    code, text = _triage(cfg, skill_dir, fake, batch=1)
+    assert code == 0 and "Stopped" not in text
+    assert fake.on(MAIN) == [[c] for c in ids] and fake.on(SONNET) == [[c] for c in ids]    # sessions of --batch
+    assert set(_models(cfg).values()) == {SONNET} and len(_models(cfg)) == 5
+
+
+class Serial(Refuses):
+    """Refuses keeps per-call state on itself, so calls from worker threads take turns."""
+
+    def __init__(self, *args, **kwargs):
+        import threading
+        super().__init__(*args, **kwargs)
+        self._turn = threading.Lock()
+
+    def __call__(self, argv, cwd, log_path):
+        with self._turn:
+            return super().__call__(argv, cwd, log_path)
+
+
+def test_three_workers_halve_refused_batches_and_store_what_one_does(env):
+    # Batches and their halves go through the worker pool; every candidate ends on the same model.
+    from zotwise import sessions
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 12)
+    bad = ids[5]
+    sessions.configure(sessions.Settings(workers=3))
+    fake = Serial({MAIN: {bad}, SONNET: set()}, refused_mode="hard_refused")
+    code, text = _triage(cfg, skill_dir, fake, batch=4)
+    assert code == 0, text
+    assert _models(cfg) == {**{c: MAIN for c in ids if c != bad}, bad: SONNET}
+    assert sorted(sum(fake.on(MAIN)[:3], [])) == sorted(ids) and fake.on(SONNET) == [[bad]]

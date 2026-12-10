@@ -1,0 +1,245 @@
+"""`zotwise doctor`: each check with fakes for commands, Zotero and the clock of processes."""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+
+import pytest
+
+from zotwise.config import REPO_ROOT, account_tag, load_config
+from zotwise.doctor import checks as c
+from zotwise.doctor.command import doctor_main, run_checks
+from zotwise.doctor.pins import PINNED_HASHES
+from zotwise.experiment.plan import skill_hash
+
+ADDRESS = "alerts@example.com"
+
+
+def probes(tmp_path, keychain=True, claude=True, zotero=True, alive=True, macos=True):
+    def run(cmd):
+        if list(cmd[:3]) == ["claude", "auth", "status"]:
+            return (0, '{"loggedIn": true, "authMethod": "claude.ai"}') if claude else (1, "")
+        if cmd[:1] == ["claude"]:
+            return (0, "9.9.9 (Claude Code)") if claude else (1, "broken")
+        if cmd[:1] == ["security"]:
+            return (0 if keychain else 44), ""
+        raise AssertionError(f"unexpected command {cmd}")
+    return c.Probes(run=run, http_ok=lambda url: zotero, which=lambda name: "/bin/claude" if claude else None,
+                    alive=lambda pid: alive, home=tmp_path / "home", is_macos=macos)
+
+
+def write_config(tmp_path, extra=""):
+    vault, data = tmp_path / "vault", tmp_path / "data"
+    vault.mkdir(exist_ok=True)
+    data.mkdir(exist_ok=True)
+    path = tmp_path / "config.toml"
+    path.write_text(f'vault_root = "{vault}"\ndata_dir = "{data}"\n'
+                    f'zotero_api = "http://localhost:23119/api/users/0"\n{extra}')
+    return path
+
+
+def skill_root(tmp_path):
+    root = tmp_path / "repo"
+    shutil.copytree(REPO_ROOT / "skill", root / "skill", ignore=shutil.ignore_patterns("__pycache__"))
+    return root
+
+
+def by_name(found, name):
+    return [x for x in found if x.name == name]
+
+
+def test_the_pins_table_matches_every_pinned_skill_folder():
+    """A new pinned copy must come with its line in the table, or doctor would call it unknown."""
+    for folder in sorted((REPO_ROOT / "skill").iterdir()):
+        if folder.is_dir():
+            words = (folder / "PINNED").read_text().split()
+            if words[:3] == ["public", "variant", "of"]:
+                # A public export rewrites SKILL.md; its PINNED carries that text's own hash instead.
+                assert c._pinned(folder).status == c.OK, folder.name
+                continue
+            assert PINNED_HASHES.get(words[0]) == skill_hash(folder), folder.name
+
+
+def test_a_ready_install_passes(tmp_path):
+    out = io.StringIO()
+    code = doctor_main([], out, probes(tmp_path), write_config(tmp_path, f'scholar_imap_user = "{ADDRESS}"\n'),
+                       skill_root(tmp_path))
+    text = out.getvalue()
+    assert code == 0, text
+    assert "fail" not in text.replace(", 0 fail", "")
+    assert text.splitlines()[-1].startswith("doctor: ") and text.splitlines()[-1].endswith(" 0 fail")
+    # Accounts are named by tag, never by address.
+    assert ADDRESS not in text and account_tag(ADDRESS) in text
+
+
+def test_a_missing_or_unfinished_config_fails(tmp_path):
+    found, cfg = c.config(tmp_path / "config.toml")
+    assert cfg is None and found[0].status == c.FAIL and "not found" in found[0].detail
+    path = tmp_path / "config.toml"
+    path.write_text('vault_root = "/path/to/your Obsidian vault"\ndata_dir = "d"\n'
+                    '# crossref_mailto = "<your email address>"\n')
+    found, cfg = c.config(path)
+    assert cfg is None and found[0].status == c.FAIL and found[0].detail == "placeholders left on line 1"
+    path.write_text('vault_root = "v"\ndata_dir = "d"\nno_such_key = 1\n')
+    found, cfg = c.config(path)
+    assert cfg is None and "no_such_key" in found[0].detail
+    code = doctor_main([], io.StringIO(), probes(tmp_path), path, skill_root(tmp_path))
+    assert code == 1
+
+
+def test_the_example_config_fails_until_filled_in(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text((REPO_ROOT / "config.example.toml").read_text())
+    found, cfg = c.config(path)
+    assert cfg is None and "placeholders left" in found[0].detail
+
+
+def test_folders_must_exist_and_take_a_file(tmp_path):
+    assert c.writable("data_dir", tmp_path / "missing").status == c.FAIL
+    assert c.writable("data_dir", tmp_path).status == c.OK
+    assert list(tmp_path.iterdir()) == []   # the probe file is gone again
+    locked = tmp_path / "ro"
+    locked.mkdir()
+    locked.chmod(0o500)
+    try:
+        if os.access(locked, os.W_OK):
+            pytest.skip("running as a user who can write anywhere")
+        assert c.writable("vault_root", locked).status == c.FAIL
+    finally:
+        locked.chmod(0o700)
+
+
+def test_claude_missing_or_broken_fails(tmp_path):
+    assert c.claude_cli(probes(tmp_path, claude=False)).status == c.FAIL
+    good = c.claude_cli(probes(tmp_path))
+    assert good.status == c.OK and good.detail == "9.9.9 (Claude Code)"
+
+
+def test_an_edited_pinned_skill_fails_and_an_unknown_version_warns(tmp_path):
+    root = skill_root(tmp_path)
+    (root / "skill" / "consolidate" / "SKILL.md").write_text("edited\n")
+    (root / "skill" / "paper-triage" / "PINNED").write_text("paper-triage-v9.9.9 " + "0" * 40 + "\n")
+    found = {x.name: x for x in c.skills(None, root)}
+    assert found["skill consolidate"].status == c.FAIL
+    assert found["skill paper-triage"].status == c.WARN
+    assert found["skill summarize-concepts"].status == c.OK
+
+
+def test_a_public_variant_is_checked_by_its_skill_md_hash(tmp_path):
+    root = skill_root(tmp_path)
+    folder = root / "skill" / "consolidate"
+    text = b"public text\n"
+    (folder / "SKILL.md").write_bytes(text)
+    (folder / "PINNED").write_text(f"public variant of consolidate-v0.2.1 ({'a' * 40}) sha256 "
+                                   f"{hashlib.sha256(text).hexdigest()}\n")
+    assert c._pinned(folder).status == c.OK
+    (folder / "SKILL.md").write_bytes(b"changed\n")
+    assert c._pinned(folder).status == c.FAIL
+
+
+def test_markdown_skill_folders_are_checked_only_when_used(tmp_path):
+    root = skill_root(tmp_path)
+    cfg = load_config(write_config(tmp_path))
+    assert not [x for x in c.skills(cfg, root) if x.name.startswith("extract_")]
+    md = tmp_path / "md"
+    md.mkdir()
+    (md / "SKILL.md").write_text("a lab draft\n")
+    cfg = load_config(write_config(tmp_path, f'extract_input = "mixed"\nextract_md_skill_dir = "{md}"\n'
+                                             f'extract_mixed_skill_dir = "{tmp_path / "none"}"\n'))
+    found = {x.name: x for x in c.skills(cfg, root)}
+    assert found["extract_md_skill_dir"].status == c.WARN
+    assert found["extract_mixed_skill_dir"].status == c.FAIL
+
+
+def test_zotero_is_skipped_offline_and_fails_when_closed(tmp_path):
+    cfg = load_config(write_config(tmp_path))
+    assert c.zotero(cfg, probes(tmp_path, zotero=False), offline=True).detail == "skipped (--offline)"
+    assert c.zotero(cfg, probes(tmp_path, zotero=False), offline=False).status == c.FAIL
+    assert c.zotero(cfg, probes(tmp_path), offline=False).status == c.OK
+
+
+def test_a_lock_left_by_a_dead_process_warns_with_the_way_out(tmp_path):
+    cfg = load_config(write_config(tmp_path))
+    (cfg.data_dir / "library.lock").write_text("pid 999999 ingest since 2026-01-01\n")
+    assert c.stale_locks(cfg.data_dir, probes(tmp_path, alive=True))[0].status == c.OK
+    found = c.stale_locks(cfg.data_dir, probes(tmp_path, alive=False))
+    assert found[0].status == c.WARN and "library.lock" in found[0].detail and "zotwise" in found[0].detail
+
+
+def test_logs_over_the_limit_or_unslimmed_warn(tmp_path):
+    cfg = load_config(write_config(tmp_path, "logs_warn_gb = 0.000001\n"))
+    runs = cfg.data_dir / "logs" / "runs"
+    runs.mkdir(parents=True)
+    (runs / "x.log").write_bytes(b"x" * 4096)
+    found = c.logs(cfg)
+    assert [x.status for x in found] == [c.WARN] and "logs_warn_gb" in found[0].detail
+    assert [x.status for x in c.logs(load_config(write_config(tmp_path)))] == [c.OK]
+
+
+def test_optional_pieces_warn_naming_what_they_enable(tmp_path):
+    cfg = load_config(write_config(tmp_path, f'scholar_imap_user = "{ADDRESS}"\n'))
+    found = c.optional(cfg, probes(tmp_path, keychain=False))
+    assert all(x.status == c.WARN for x in found)
+    text = "\n".join(x.line() for x in found)
+    assert "Batch API route" in text and account_tag(ADDRESS) in text and ADDRESS not in text
+    assert "weekly_run.sh --install" in text and "discovery_run.sh --install" in text
+    agents = tmp_path / "home" / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    for _, label, _, _ in c.LAUNCH_AGENTS:
+        (agents / f"{label}.plist").write_text("<plist/>")
+    assert all(x.status == c.OK for x in c.optional(cfg, probes(tmp_path)))
+    no_alerts = c.optional(load_config(write_config(tmp_path)), probes(tmp_path))
+    assert by_name(no_alerts, "scholar alerts")[0].status == c.WARN
+    assert [x.status for x in c.optional(cfg, probes(tmp_path, macos=False))] == [c.WARN]
+
+
+def test_checks_needing_a_config_are_skipped_without_one(tmp_path):
+    found = run_checks(True, probes(tmp_path), tmp_path / "config.toml", skill_root(tmp_path))
+    names = {x.name for x in found}
+    assert "config" in names and "claude" in names and "zotero" not in names and "logs" not in names
+
+
+def test_quiet_keeps_the_summary_line(tmp_path):
+    out = io.StringIO()
+    doctor_main(["--offline"], out, probes(tmp_path), write_config(tmp_path), skill_root(tmp_path))
+    assert out.getvalue().splitlines()[-1].startswith("doctor: ")
+
+
+def test_json_gives_every_check_and_the_summary(tmp_path):
+    out = io.StringIO()
+    code = doctor_main(["--json"], out, probes(tmp_path), write_config(tmp_path, f'scholar_imap_user = "{ADDRESS}"\n'),
+                       skill_root(tmp_path))
+    found = json.loads(out.getvalue())
+    assert code == 0 and found["schema"] == 1
+    assert {"status", "name", "detail", "fix"} == set(found["checks"][0])
+    assert found["summary"]["ready"] is True and found["summary"]["fail"] == 0
+    assert found["summary"]["text"].startswith("doctor: ")
+    assert ADDRESS not in out.getvalue()
+
+
+def test_an_agent_installed_at_another_time_than_the_config_warns(tmp_path):
+    import plistlib
+
+    cfg = load_config(write_config(tmp_path, '\n[discovery_run]\nweekday = "Saturday"\n'))
+    agents = tmp_path / "home" / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    for _, label, _, _ in c.LAUNCH_AGENTS:
+        # Installed at the old fixed times: Tuesday 18:30 and Sunday 06:00.
+        day, hour, minute = (2, 18, 30) if "weekly" in label else (0, 6, 0)
+        (agents / f"{label}.plist").write_bytes(plistlib.dumps(
+            {"Label": label, "StartCalendarInterval": {"Weekday": day, "Hour": hour, "Minute": minute}}))
+    found = c.launchd(cfg, tmp_path / "home")
+    assert [x.status for x in found] == [c.OK, c.WARN]
+    assert found[1].detail == ("the discovery run installed for Sunday 06:00, config says Saturday 06:00: "
+                               "`scripts/discovery_run.sh --install`")
+    assert found[1].fix == "scripts/discovery_run.sh --install"
+
+
+def test_two_starts_under_12_hours_apart_warn(tmp_path):
+    cfg = load_config(write_config(tmp_path, '\n[discovery_run]\nweekday = "Wednesday"\ntime = "02:00"\n'))
+    close = [x for x in c.launchd(cfg, tmp_path / "home") if "starts" in x.detail]
+    assert len(close) == 1 and close[0].status == c.WARN
+    assert "Wednesday 02:00" in close[0].detail and "Tuesday 18:30" in close[0].detail
+    assert "Sunday 06:00" in close[0].detail

@@ -1,0 +1,1117 @@
+{
+ "schema": 1,
+ "config": "/home/example/zotwise/config.toml",
+ "exists": true,
+ "error": null,
+ "keys": [
+  {
+   "key": "vault_root",
+   "set": true,
+   "value": "/path/to/your Obsidian vault",
+   "template_value": "/path/to/your Obsidian vault",
+   "comment": "Copy to config.toml and set paths for this machine. A value in the form \"/path/to/...\" or \"<...>\" is a placeholder: `zotwise doctor` fails until each one left uncommented is replaced. The Obsidian vault the paper notes and concept hubs are written into (an absolute path).",
+   "placeholder": true,
+   "verdict": "placeholder",
+   "settable": true
+  },
+  {
+   "key": "data_dir",
+   "set": true,
+   "value": "data",
+   "template_value": "data",
+   "comment": "relative to the repo root, or absolute",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "zotero_api",
+   "set": true,
+   "value": "http://localhost:23119/api/users/0",
+   "template_value": "http://localhost:23119/api/users/0",
+   "comment": "Zotero local API (read-only) and data folder; storage/ is read and hashed, never written.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "zotero_data_dir",
+   "set": true,
+   "value": "~/Zotero",
+   "template_value": "~/Zotero",
+   "comment": "",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "model",
+   "set": true,
+   "value": "claude-opus-5-5",
+   "template_value": "claude-opus-5-5",
+   "comment": "Ingest. The pinned extraction model: a full model ID, never an alias.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "effort",
+   "set": true,
+   "value": "high",
+   "template_value": "high",
+   "comment": "The pinned effort, passed to every extraction session as --effort, so a change in Claude Code's default never changes production silently. One of low, medium, high, xhigh, max. `zotwise ingest --effort` overrides it for one run.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "priority_collections",
+   "set": true,
+   "value": [],
+   "template_value": [],
+   "comment": "Zotero collection names, highest priority first; sub-collections count for their parent.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "ingest_limit",
+   "set": false,
+   "value": null,
+   "template_value": 5,
+   "comment": "Papers per ingest run when --limit is not given.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "item_types",
+   "set": false,
+   "value": null,
+   "template_value": [
+    "journalArticle",
+    "conferencePaper",
+    "preprint",
+    "report",
+    "magazineArticle",
+    "bookSection"
+   ],
+   "comment": "Eligible Zotero item types. An item of any other type is eligible when it carries extract_tag.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "extract_tag",
+   "set": false,
+   "value": null,
+   "template_value": "extract",
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "scope_collections",
+   "set": false,
+   "value": [],
+   "template_value": [],
+   "comment": "Restrict every run, the nightly one included, to these collections and their sub-collections (names, or paths such as \"Topic/Subtopic\"). Empty means the whole library. --collection replaces it for one run; --items ignores it. It limits only new extraction: notes, hubs, references and the database still cover every paper already extracted.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "consolidate_model",
+   "set": false,
+   "value": null,
+   "template_value": "claude-opus-5-5",
+   "comment": "Pass 2 merges: the consolidate session's model (a full model ID) and effort.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "consolidate_effort",
+   "set": false,
+   "value": null,
+   "template_value": "high",
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "summary_min_papers",
+   "set": false,
+   "value": null,
+   "template_value": 3,
+   "comment": "Concept summaries and explainers on hubs. A concept with at least summary_min_papers papers (after merges) gets a library summary and a short background explainer; with at least explainer_long_min_papers, a long explainer.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "explainer_long_min_papers",
+   "set": false,
+   "value": null,
+   "template_value": 5,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "summary_refresh_min_added",
+   "set": false,
+   "value": null,
+   "template_value": 2,
+   "comment": "A stored summary is rewritten once this many papers have joined the concept since it was written; papers leaving never trigger a rewrite.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "summary_model",
+   "set": false,
+   "value": null,
+   "template_value": "claude-opus-5-5",
+   "comment": "The summaries session's model (a full model ID) and effort.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "summary_effort",
+   "set": false,
+   "value": null,
+   "template_value": "high",
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "equations_model",
+   "set": false,
+   "value": null,
+   "template_value": "claude-opus-5-5",
+   "comment": "Equations fill pass: the session that transcribes null equations from page images.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "equations_effort",
+   "set": false,
+   "value": null,
+   "template_value": "high",
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "ask_eval_file",
+   "set": true,
+   "value": "",
+   "template_value": "",
+   "comment": "Ask: `zotwise ask eval`, the evaluation of the ask-library skill, on the subscription only. the questions file (the lab's evals/ask_eval_v1.yaml); or --questions-file",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "ask_skill_dir",
+   "set": true,
+   "value": "",
+   "template_value": "",
+   "comment": "the folder holding the skill's SKILL.md (the lab's copy); or --skill-dir",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "ask_model",
+   "set": false,
+   "value": null,
+   "template_value": "",
+   "comment": "empty: `model` above; or --model",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "ask_effort",
+   "set": false,
+   "value": null,
+   "template_value": "",
+   "comment": "empty: `effort` above; or --effort",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "docling_page_marker",
+   "set": false,
+   "value": null,
+   "template_value": "",
+   "comment": "Experiments: the page marker of docling Markdown attachments, a regex whose one group is the page number (for example '<!-- page (\\d+) -->'). Empty: the Markdown has no page markers.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "extract_input",
+   "set": false,
+   "value": null,
+   "template_value": "pdf",
+   "comment": "---- Runs: route, input and parallelism --------------------------------------------------------------------------- Every setting of how the model steps run is here, so a future user changes route, input and parallelism in one place. The defaults are the subscription route, the \"pdf\" input and one session at a time: with these, runs go one paper at a time on the subscription, the original behaviour. More workers finish a run sooner but use the subscription's usage window as many times faster, with no gain in the weekly total. Every model step has a route, all \"subscription\" by default; a step moves to \"batch_api\" (one Message Batches request per item, paid from API credits with the key in the Keychain, service zotwise-anthropic-api, within api_usd_cap_per_run) only after a trial arm (`zotwise experiment ... --route batch_api`) shows the same quality as its session arm. Each key also has a per-run option (--route, --workers).  Extraction input: what an ingest session is given. \"pdf\" (default, recommended), \"md\" (the item's docling Markdown only) or \"mixed\" (the Markdown plus a PDF of only its figure and table pages, chosen in code). Markdown input is supported but not recommended with zotero-docling output: a trial found it captured fewer parameters, results and equations than the PDF and copied converter symbol errors. The Markdown must be a Zotero attachment of the item whose YAML frontmatter carries `zotero_key: \"<item key>\"`; an item without one, or a \"mixed\" item whose figure and table pages are over 60% of it or whose text layer is unreadable, is extracted as \"pdf\". The Markdown skills are not pinned in this repo: set the folder of the one the mode needs (a folder holding its SKILL.md), relative to this file or absolute. docling_page_marker (above, with the experiments) is the page marker both read. \"pdf\", \"md\" or \"mixed\"",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "extract_md_skill_dir",
+   "set": false,
+   "value": null,
+   "template_value": "",
+   "comment": "the \"md\" skill's folder",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "extract_mixed_skill_dir",
+   "set": false,
+   "value": null,
+   "template_value": "",
+   "comment": "the \"mixed\" skill's folder",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "extract_route",
+   "set": false,
+   "value": null,
+   "template_value": "subscription",
+   "comment": "Optional, off by default: to try Markdown input, replace the three lines above with, for example, extract_input = \"mixed\" extract_md_skill_dir = \"<lab folder>/.claude/skills/md-paper-extract\" extract_mixed_skill_dir = \"<lab folder>/.claude/skills/paper-extract-mixed\" Routes: \"subscription\" (claude -p sessions, the default) or \"batch_api\". Each works with every extract_input. Every model step has a Batch API route except consolidate (one request would be about 974,000 tokens) and ask eval (a tool conversation of many rounds); both run on the subscription only. ingest",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "summary_route",
+   "set": false,
+   "value": null,
+   "template_value": "subscription",
+   "comment": "zotwise summaries: one request per concept on batch_api",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "equations_route",
+   "set": false,
+   "value": null,
+   "template_value": "subscription",
+   "comment": "zotwise equations fill: one request per paper on batch_api",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "triage_mode",
+   "set": false,
+   "value": null,
+   "template_value": "subscription",
+   "comment": "discovery triage",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "extract_fallback",
+   "set": false,
+   "value": null,
+   "template_value": "none",
+   "comment": "Optional, off by default: to move a step to the Batch API (after a trial arm), change its line above, e.g. extract_route = \"batch_api\" Fallbacks: where what a usage limit leaves of a subscription run goes, \"none\" or \"batch_api\". ingest: the rest of the queue and the limited papers, in one batch",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "summary_fallback",
+   "set": false,
+   "value": null,
+   "template_value": "none",
+   "comment": "summaries: the concepts not yet stored, one request each",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "equations_fallback",
+   "set": false,
+   "value": null,
+   "template_value": "none",
+   "comment": "equations fill: the equations not yet stored, one request per paper",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "triage_fallback",
+   "set": false,
+   "value": null,
+   "template_value": "batch_api",
+   "comment": "triage: the remaining candidates (a login or a refusal never goes)",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "session_workers",
+   "set": false,
+   "value": null,
+   "template_value": 1,
+   "comment": "Optional, off by default: to send what a usage limit leaves to the Batch API, change a line above, e.g. extract_fallback = \"batch_api\" Parallelism and limits. subscription sessions at once (ingest, summaries, equations, triage,",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "session_timeout_minutes",
+   "set": false,
+   "value": null,
+   "template_value": 45,
+   "comment": "a session still running after this is stopped and its item fails",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "api_batch_max_wait_hours",
+   "set": false,
+   "value": null,
+   "template_value": 6,
+   "comment": "how long a Batch API run polls (every 5 minutes); a batch still open",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "check_workers",
+   "set": false,
+   "value": null,
+   "template_value": 0,
+   "comment": "then is collected by the next run processes for `zotwise check` and `check calibrate`: 0 is the core",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "extract_refusal_models",
+   "set": false,
+   "value": null,
+   "template_value": [],
+   "comment": "count minus 1, 1 is one process Refusal fallback: models tried in order, as \"MODEL:EFFORT\", for items a step's own model refuses on the safety check. Off by default: with an empty list nothing is ever sent to another model, as before. zotwise starts a new session (or Batch API request) that names the listed model, so each result records the model that wrote it; Claude Code's own switch stays off. Ingest falls back once a paper is held on its model (the third refusal); summaries and equations fill at the first refusal, one concept or one paper per session; consolidate runs once more on each listed model. Items already held or marked refused on the step's model go straight to the first listed model they are not held or marked on. A list may not name the step's own model (for consolidate: not at the same effort). `--no-fallback` turns it off for one run. Discovery triage has its own list (triage_refusal_models, below). To switch ingest on, for example: extract_refusal_models = [\"claude-opus-5:high\"] ingest",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "summary_refusal_models",
+   "set": false,
+   "value": null,
+   "template_value": [],
+   "comment": "zotwise summaries",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "equations_refusal_models",
+   "set": false,
+   "value": null,
+   "template_value": [],
+   "comment": "zotwise equations fill",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "consolidate_refusal_models",
+   "set": false,
+   "value": null,
+   "template_value": [],
+   "comment": "zotwise consolidate",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "crossref_mailto",
+   "set": true,
+   "value": "",
+   "template_value": "",
+   "comment": "References. Your email, sent to Crossref only (mailto= and User-Agent) for its polite pool; nothing else is sent. Leave empty to run without it (Crossref's slower public pool).",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "openalex_api_key",
+   "set": true,
+   "value": "empty",
+   "template_value": null,
+   "comment": "OpenAlex API key (free, from openalex.org account settings). A secret: sent only to OpenAlex as an Authorization header, never in a URL, never printed or logged. Without it OpenAlex calls run at 2 per second, one at a time, on a small daily budget.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": false
+  },
+  {
+   "key": "s2_api_key",
+   "set": true,
+   "value": "empty",
+   "template_value": null,
+   "comment": "Semantic Scholar API key, for the weekly s2_recs feed (recommendations seeded with recent saves and calibration ticks) and the findpapers feeds s2_similar and keyword, whose Engine gets this key and no other. A secret: sent only to api.semanticscholar.org as the x-api-key header, never in a URL, never printed or logged. Optional: without it the feeds still run on the shared unauthenticated pool, which can throttle (slower), and the s2_recs report line says to add one. Request one at semanticscholar.org/product/api.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": false
+  },
+  {
+   "key": "discovery_feeds",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "Discovery. The feeds a run uses (default: every discovery feed; feeds not built yet are skipped), and how many days each run's window reaches back before the last ok run's start (the first run reaches back 14 days).",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_overlap_days",
+   "set": false,
+   "value": null,
+   "template_value": 7,
+   "comment": "\"s2_similar\", \"keyword\", \"s2_recs\"]",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "preprint_recheck_days",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "Preprints: every run looks up a published version of the preprints it first sees; the discovery run looks again for those last looked up more than preprint_recheck_days ago, oldest first, at most preprint_recheck_per_run a run (0 turns the recheck off), and stops rechecking a preprint posted more than preprint_recheck_years ago.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "preprint_recheck_per_run",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "preprint_recheck_years",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "scholar_imap_user",
+   "set": true,
+   "value": "",
+   "template_value": null,
+   "comment": "Google Scholar Alerts. The alerts Gmail account, read weekly over read-only IMAP; empty turns the scholar_alert feed off. Further accounts read only by the one-time backlog (may not repeat scholar_imap_user). Not secrets, but never printed: output names each by an 8-digit tag. Each account's Google app password goes in the macOS Keychain, never here: security add-generic-password -U -s zotwise-scholar-imap -a <alerts address> -w",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": false
+  },
+  {
+   "key": "scholar_imap_backlog_users",
+   "set": true,
+   "value": "",
+   "template_value": null,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": false
+  },
+  {
+   "key": "alert_title_min_ratio",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "An account on iCloud Mail (backlog only) needs its host and, since iCloud has no All Mail, the folder its alerts land in; both are tables, so they go at the end of this file beside [weekly_run]: [scholar_imap_hosts]            # address = host; imap.gmail.com (default) or imap.mail.me.com \"<iCloud address>\" = \"imap.mail.me.com\" [scholar_imap_mailboxes]        # address = [mailbox names]; INBOX (with a warning) when absent \"<iCloud address>\" = [\"Scholar Alerts\"] iCloud's app-specific password (account.apple.com, Sign-In and Security) goes in the same Keychain service. Alert title matching through Crossref, overrides only: the token set ratio cut-off, and the coverage guard (shorter title's tokens over the longer's; 0 is off, and with it on a title under 5 tokens needs both surname and year). Unset, they are the title rule's own: ratio 0.92 and coverage 0.75.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "alert_title_min_coverage",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "alert_page_hosts",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "Publisher hosts whose article pages the alert resolver may read for a DOI (one plain request a second per host; ScienceDirect, ACS, Wiley, ResearchGate and MDPI are never asked). Default: the hosts that answered a plain request when tried.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_cuts",
+   "set": true,
+   "value": [
+    "types",
+    "retired",
+    "centered",
+    "language"
+   ],
+   "template_value": null,
+   "comment": "\"ieeexplore.ieee.org\", \"jstage.jst.go.jp\", \"cambridge.org\"] The staged cuts that are on, each turned on alone after `zotwise discovery cuts` has shown what it would remove: \"types\" (journal articles, reviews, letters and preprints only), \"retired\" (candidates seen only from sources no longer followed), \"primary_topic\" (the topic feed by main topic only), \"centered\" (similarities on centered vectors), \"language\" (non-English candidates), \"notices\" (corrections, retraction notices, covers, contents lists and other records that are not papers), \"retracted\" (papers a source marks retracted or withdrawn). Default: none.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "discovery_learned",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "The learned score: each real discovery run fits one once there are 100 positive and 100 negative labels by weight, and uses it after two qualifying fits in a row. \"off\" keeps the cold score in use whatever the fits say (fits are still made and reported). Default: \"auto\". or \"off\"",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_learned_model",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "Which learned model the switch rule and scoring use: \"logistic\" (default) or \"boosted\"; the other is always fitted beside it and logged only. Boosted is worth considering at around 1,000+ labels, when the logged numbers show it ahead. or \"boosted\"",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "topic_exclude",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "OpenAlex topic IDs the topic feed never follows, whatever the density rule says; `discovery topics` lists them as excluded, and candidates seen only through them are retired. Default: Data Visualization and Analytics, and Statistical Methods and Applications (broad topics that brought in about 125 papers a week above the bar, almost all off the library's interests). An empty list excludes nothing.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_dir",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "Vault folder for discovery notes and the triage trial note; same rules as paper_dir, and apart from answers_dir and runs_dir.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "triage_model",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "Triage. Its route keys, triage_mode and triage_fallback, are in the \"Runs\" block above. Model and effort for triage, either route; the defaults are the best of `zotwise discovery triage-trial`.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "triage_effort",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "triage_refusal_models",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "Models tried in order, as \"MODEL:EFFORT\", for papers the main model refuses on the safety check, on the same route: a refused batch is halved and retried on triage_model down to single papers, then those refused alone go together to the first model here, then to the next. An empty list turns the fallback off: refused papers are listed as could not triage.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "api_usd_cap_per_run",
+   "set": true,
+   "value": 25,
+   "template_value": null,
+   "comment": "The most one run may spend on the Batch API, in US dollars: the run counts tokens first and refuses to submit above this (triage and the trial alike).",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "anthropic_key_expires",
+   "set": true,
+   "value": "",
+   "template_value": null,
+   "comment": "The day the Anthropic API key expires, as the console shows it. From 7 days before, `discovery status`, `discovery triage` and the run report print a warning; after it, the Batch API route refuses to start. Empty (the default): no warning. Update it with each new key. the expiry date of your Anthropic API key",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "openalex_refetch_days",
+   "set": false,
+   "value": null,
+   "template_value": 180,
+   "comment": "Days before an OpenAlex reference list is fetched again.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "crossref_retry_days",
+   "set": false,
+   "value": null,
+   "template_value": 90,
+   "comment": "Days before an unmatched key citation string is looked up on Crossref again.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "unmatched_signal_share",
+   "set": false,
+   "value": null,
+   "template_value": 0.4,
+   "comment": "Flag a paper whose key citations are this share or more unmatched, with at least this many key citations.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "unmatched_signal_min",
+   "set": false,
+   "value": null,
+   "template_value": 5,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "hf_token",
+   "set": true,
+   "value": "empty",
+   "template_value": null,
+   "comment": "Hugging Face. A secret: used only to authenticate the one-time embedding model download, sent only to Hugging Face, never printed or logged. Optional.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": false
+  },
+  {
+   "key": "embedding_model",
+   "set": true,
+   "value": "allenai/specter2_base",
+   "template_value": "allenai/specter2_base",
+   "comment": "Related works. Embedding model as a Hugging Face id, and its pinned commit hash. SPECTER2, picked by comparing the candidates side by side (`zotwise related compare`); while empty, embeddings are skipped and no note gains a Related block.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "embedding_revision",
+   "set": true,
+   "value": "3447645e1def9117997203454fa4495937bfbd83",
+   "template_value": "3447645e1def9117997203454fa4495937bfbd83",
+   "comment": "",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "related_min_similarity",
+   "set": true,
+   "value": 0.92,
+   "template_value": 0.92,
+   "comment": "Selection thresholds, set from the same comparison. Empty means unset. Minimum cosine similarity for a content neighbour (top 10 by similarity).",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "related_min_shared_refs",
+   "set": true,
+   "value": 5,
+   "template_value": 5,
+   "comment": "Minimum shared OpenAlex references for a coupling neighbour.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "related_min_coupling",
+   "set": true,
+   "value": 0.1,
+   "template_value": 0.1,
+   "comment": "Minimum coupling score (shared / sqrt(len_a * len_b)) for a coupling neighbour.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "related_max",
+   "set": false,
+   "value": null,
+   "template_value": 5,
+   "comment": "Most related works listed per note, and how many papers by similarity the content signal considers.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "related_top_content",
+   "set": false,
+   "value": null,
+   "template_value": 10,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "check_quote_threshold",
+   "set": false,
+   "value": null,
+   "template_value": 80,
+   "comment": "Integrity checks. The four values below are the defaults set from the second calibration run, and the suspect rule's two from the third; a line left out or empty takes the default. Quote score (0 to 100) at or above which a quote counts as found on its page.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "check_title_threshold",
+   "set": false,
+   "value": null,
+   "template_value": 85,
+   "comment": "Title score (0 to 100) on PDF pages 1 and 2 at or above which the PDF counts as the right paper (titles of 4 words or more; shorter titles pass as title_too_short).",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "check_unreadable_min_chars",
+   "set": false,
+   "value": null,
+   "template_value": 200,
+   "comment": "A page is unreadable to code when its normalised text is shorter than this many characters, or when the share of bad characters in it (U+FFFD, private-use, undecoded glyph names) is above the share below.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "check_unreadable_max_bad_share",
+   "set": false,
+   "value": null,
+   "template_value": 0.05,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "check_suspect_rows",
+   "set": false,
+   "value": null,
+   "template_value": 5,
+   "comment": "A paper is a suspect when it is wrong_pdf, duplicate_content, or when at least check_suspect_rows of its quotes are not_found and they make up at least check_suspect_share of its checked quotes. Number mismatches do not count.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "check_suspect_share",
+   "set": false,
+   "value": null,
+   "template_value": 0.33,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "check_known_bad",
+   "set": true,
+   "value": [
+    "TESTKEY1",
+    "TESTKEY2",
+    "TESTKEY3",
+    "TESTKEY4",
+    "TESTKEY5",
+    "TESTKEY6"
+   ],
+   "template_value": null,
+   "comment": "Item keys whose attached PDF is known to be the wrong paper; `zotwise check calibrate` reports their titles on those files as a set of its own. Empty (the default): no such set.",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "paper_dir",
+   "set": false,
+   "value": null,
+   "template_value": "Literature/Extractions",
+   "comment": "Vault folders, relative to vault_root. Never absolute, never with \"..\"; no folder may equal or sit inside another. The briefing folder belongs to the briefing skills and is never written, whatever it is set to (its filename list is read for See also links). Changing a setting moves nothing: move the folder in Obsidian first, then set the new path; a run whose folder is missing while notes or hubs sit elsewhere stops without writing.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "hub_dir",
+   "set": false,
+   "value": null,
+   "template_value": "Literature/Connections/Concepts",
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "briefing_concepts_dir",
+   "set": false,
+   "value": null,
+   "template_value": "Concepts",
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "hub_sparse_dir",
+   "set": false,
+   "value": null,
+   "template_value": "Literature/Connections/Concepts/Sparse",
+   "comment": "Hubs of concepts below summary_min_papers papers, so the main hub folder holds the concepts worth browsing. Inside hub_dir or beside it, never hub_dir itself or its _orphaned folder. Hubs move between the two folders when their concept crosses the threshold; `zotwise hubs --dry-run` shows the count first.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "answers_dir",
+   "set": false,
+   "value": null,
+   "template_value": "Literature/Answers",
+   "comment": "The only folder `zotwise mcp` writes, one new note per saved answer, never overwritten. Same rules as the folders above, and apart from all three.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "runs_dir",
+   "set": false,
+   "value": null,
+   "template_value": "Literature/Runs",
+   "comment": "The folder of the weekly run notes (`Weekly run YYYY-MM-DD.md`), machine-written, replaced when the same day runs twice. Same rules as the folders above, and apart from answers_dir.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "keep_full_transcripts",
+   "set": false,
+   "value": null,
+   "template_value": false,
+   "comment": "Logs. false (the default): each session transcript drops the PDF pages and files its tools returned once its run has read them, keeping everything zotwise reads back; true keeps them whole. Ask eval transcripts are always kept whole.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "logs_warn_gb",
+   "set": false,
+   "value": null,
+   "template_value": 2,
+   "comment": "`zotwise doctor` warns when the logs under data/logs hold more than this many gigabytes.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "weekly_run.weekday",
+   "set": false,
+   "value": null,
+   "template_value": "Tuesday",
+   "comment": "just after the weekly usage window resets, at about 18:00 Eastern",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "weekly_run.time",
+   "set": false,
+   "value": null,
+   "template_value": "18:30",
+   "comment": "24-hour, local time",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "weekly_run.max_papers",
+   "set": false,
+   "value": null,
+   "template_value": 40,
+   "comment": "papers ingested per week at most (auto_run.sh --total); the rest are next week's",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_run.weekday",
+   "set": false,
+   "value": null,
+   "template_value": "",
+   "comment": "Monday to Sunday; \"\" follows the weekly run",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_run.time",
+   "set": false,
+   "value": null,
+   "template_value": "",
+   "comment": "24-hour, local time; \"\" is 06:00",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "usage.five_hour_max",
+   "set": false,
+   "value": null,
+   "template_value": 90,
+   "comment": "wait for (scripts) or stop at (by hand) the 5-hour window at or over this percent",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "usage.weekly_max",
+   "set": false,
+   "value": null,
+   "template_value": 60,
+   "comment": "stop at this percent, leaving the rest of the week for interactive use",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "usage.max_wait_hours",
+   "set": false,
+   "value": null,
+   "template_value": 6,
+   "comment": "scripts only: stop instead of waiting longer than this for a 5-hour reset",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "usage.triage.weekly_max",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "control.max_papers",
+   "set": false,
+   "value": null,
+   "template_value": 40,
+   "comment": "ingest and reruns, and the auto run's --total for them",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "control.max_concepts",
+   "set": false,
+   "value": null,
+   "template_value": 40,
+   "comment": "summaries",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "control.max_equations",
+   "set": false,
+   "value": null,
+   "template_value": 80,
+   "comment": "equations fill",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "control.max_candidates",
+   "set": false,
+   "value": null,
+   "template_value": 200,
+   "comment": "discovery, backlog and backfill triage",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "scholar_imap_hosts",
+   "set": true,
+   "value": "",
+   "template_value": null,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  },
+  {
+   "key": "scholar_imap_mailboxes",
+   "set": true,
+   "value": "",
+   "template_value": null,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "ok",
+   "settable": true
+  }
+ ]
+}

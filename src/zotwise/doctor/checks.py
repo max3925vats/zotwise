@@ -1,0 +1,318 @@
+"""The checks `zotwise doctor` runs, each returning one line: ok, warn or fail.
+
+Every check only reads, except the writable-folder checks, which create one temporary file and remove it at
+once. Nothing here reaches the network beyond Zotero's local API on localhost, and nothing starts a model
+session: `claude --version` is the only call to claude. Outside processes and the local API go through Probes,
+so tests replace them with fakes.
+"""
+
+import hashlib
+import json
+import importlib
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, List, Optional, Sequence, Tuple
+
+from ..config import CONFIG_PATH, REPO_ROOT, Config, ConfigError, account_tag, load_config
+from ..discovery_schedule import too_close
+from ..experiment.plan import skill_hash
+from ..launch_agents import AGENTS as LAUNCH_AGENTS, agent_path, configured_when, installed_when
+from ..legacy_names import OLD_AGENT_LABELS, keychain_services, resave_line
+from ..lock import LEGACY_LOCK, LOCK_FILES
+from ..logs.inventory import any_unslimmed, size_text, total_size
+from .pins import PINNED_HASHES
+
+OK, WARN, FAIL = "ok", "warn", "fail"
+
+# The template's placeholders: "/path/to/..." or "<...>" in a value of a line that is not commented out.
+PLACEHOLDER = re.compile(r'=\s*\[?\s*"(/path/to/[^"]*|<[^">]*>[^"]*)"')
+_PID = re.compile(r"^pid (\d+) ")
+ANTHROPIC_SERVICE = "zotwise-anthropic-api"
+IMAP_SERVICE = "zotwise-scholar-imap"
+# The commands that store each Keychain item; -w with no value makes `security` ask for it, so the secret never
+# lands in the shell's history. The alerts address is the person's to type.
+ANTHROPIC_STORE = f"security add-generic-password -U -s {ANTHROPIC_SERVICE} -a zotwise -w"
+IMAP_STORE = f"security add-generic-password -U -s {IMAP_SERVICE} -a <alerts address> -w"
+REQUIRED_MODULES = (("rapidfuzz", "RapidFuzz"), ("pypdf", "pypdf"), ("fontTools", "fontTools"))
+
+
+@dataclass(frozen=True)
+class Check:
+    """One result line."""
+
+    status: str
+    name: str
+    detail: str
+    fix: str = ""       # the command that fixes a warn or fail, for the app's fix panel; "" when none is one line
+
+    def line(self) -> str:
+        return f"{self.status:<4}  {self.name}: {self.detail}"
+
+
+def _run(cmd: Sequence[str]) -> Tuple[int, str]:
+    try:
+        done = subprocess.run(list(cmd), capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 127, type(exc).__name__
+    return done.returncode, (done.stdout or done.stderr).strip()
+
+
+def _http_ok(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return 200 <= response.status < 300
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+@dataclass(frozen=True)
+class Probes:
+    """What the checks ask the outside world: commands, Zotero's local API, paths."""
+
+    run: Callable[[Sequence[str]], Tuple[int, str]] = _run
+    http_ok: Callable[[str], bool] = _http_ok
+    which: Callable[[str], Optional[str]] = shutil.which
+    alive: Callable[[int], bool] = field(default=lambda pid: _alive(pid))
+    home: Path = field(default_factory=Path.home)
+    is_macos: bool = sys.platform == "darwin"
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def python_and_package() -> List[Check]:
+    version = platform.python_version()
+    ok = sys.version_info[:2] == (3, 11)
+    out = [Check(OK if ok else FAIL, "python", version + ("" if ok else " (zotwise needs 3.11)"))]
+    try:
+        importlib.import_module("zotwise.cli")
+        out.append(Check(OK, "package", "zotwise imports"))
+    except ImportError as exc:
+        out.append(Check(FAIL, "package", f"zotwise does not import: {exc}"))
+    return out
+
+
+def modules() -> List[Check]:
+    out = []
+    for module, label in REQUIRED_MODULES:
+        try:
+            importlib.import_module(module)
+            out.append(Check(OK, label, "imports"))
+        except ImportError:
+            out.append(Check(FAIL, label, "missing (run uv sync)"))
+    return out
+
+
+def config(path: Path = CONFIG_PATH) -> Tuple[List[Check], Optional[Config]]:
+    """Present, parses, every required key set, no placeholder left uncommented."""
+    if not path.is_file():
+        return [Check(FAIL, "config", f"{path} not found (copy config.example.toml to it and fill it in)",
+                      "zotwise config init")], None
+    left = [n for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+            if not line.lstrip().startswith("#") and PLACEHOLDER.search(line)]
+    if left:
+        lines = ", ".join(str(n) for n in left)
+        return [Check(FAIL, "config", f"placeholders left on line{'s' if len(left) > 1 else ''} {lines}")], None
+    try:
+        cfg = load_config(path)
+    except ConfigError as exc:
+        return [Check(FAIL, "config", str(exc))], None
+    return [Check(OK, "config", f"{path.name} parses, required keys set")], cfg
+
+
+def writable(name: str, folder: Path) -> Check:
+    """The folder exists and takes a new file (created and removed at once)."""
+    if not folder.is_dir():
+        return Check(FAIL, name, f"{folder} does not exist")
+    try:
+        with tempfile.NamedTemporaryFile(dir=folder, prefix=".zotwise-doctor-"):
+            pass
+    except OSError as exc:
+        return Check(FAIL, name, f"{folder} is not writable ({type(exc).__name__})")
+    return Check(OK, name, f"{folder} exists and is writable")
+
+
+def claude_cli(p: Probes) -> Check:
+    if p.which("claude") is None:
+        return Check(FAIL, "claude", "the claude command is not on the PATH (install Claude Code)")
+    code, text = p.run(["claude", "--version"])
+    if code != 0:
+        return Check(FAIL, "claude", f"claude --version failed: {text[:120]}")
+    return Check(OK, "claude", text.splitlines()[0] if text else "answers")
+
+
+def claude_login(p: Probes) -> Check:
+    """Signed in to the account the subscription sessions run on. Only the two flags are read: the status JSON
+    also names the account, which is never printed."""
+    if p.which("claude") is None:
+        return Check(FAIL, "claude login", "no claude command to ask", "")
+    code, text = p.run(["claude", "auth", "status", "--json"])
+    try:
+        found = json.loads(text) if code == 0 else {}
+    except ValueError:
+        found = {}
+    if isinstance(found, dict) and found.get("loggedIn") is True:
+        return Check(OK, "claude login", f"signed in ({found.get('authMethod') or 'unknown method'})")
+    return Check(FAIL, "claude login", "not signed in: model sessions cannot start", "claude auth login")
+
+
+def _pinned(folder: Path) -> Check:
+    """A pinned or exported skill folder against the hash its PINNED file implies."""
+    name = f"skill {folder.name}"
+    try:
+        words = (folder / "PINNED").read_text(encoding="utf-8").split()
+    except OSError:
+        return Check(FAIL, name, "no PINNED file")
+    if words[:3] == ["public", "variant", "of"] and "sha256" in words:
+        # An exported public variant: its SKILL.md was rewritten, so the hash is of that file alone.
+        want = words[words.index("sha256") + 1]
+        got = hashlib.sha256((folder / "SKILL.md").read_bytes()).hexdigest()
+        return Check(OK, name, f"public variant of {words[3]}") if got == want else \
+            Check(FAIL, name, f"SKILL.md differs from its public variant of {words[3]}")
+    tag = words[0] if words else ""
+    known = PINNED_HASHES.get(tag)
+    if known is None:
+        return Check(WARN, name, f"{tag or 'an empty PINNED'} is not a version this zotwise knows")
+    if skill_hash(folder) != known:
+        return Check(FAIL, name, f"the folder differs from {tag} (edited after pinning?)")
+    return Check(OK, name, tag + (" (experimental)" if "experimental" in words else ""))
+
+
+def skills(cfg: Optional[Config], root: Path = REPO_ROOT) -> List[Check]:
+    out = [_pinned(d) for d in sorted((root / "skill").iterdir()) if d.is_dir()] if (root / "skill").is_dir() \
+        else [Check(FAIL, "skills", f"{root / 'skill'} not found")]
+    if cfg is None or cfg.extract_input == "pdf":
+        return out
+    for key, folder in (("extract_md_skill_dir", cfg.extract_md_skill_dir),
+                        ("extract_mixed_skill_dir", cfg.extract_mixed_skill_dir)):
+        if folder is None or not (Path(folder) / "SKILL.md").is_file():
+            out.append(Check(FAIL, key, f"extract_input is {cfg.extract_input} but {key} holds no SKILL.md"))
+            continue
+        digest = skill_hash(Path(folder))
+        known = [t for t, h in PINNED_HASHES.items() if h == digest]
+        out.append(Check(OK, key, known[0]) if known else
+                   Check(WARN, key, f"{folder} is not a released version of its skill"))
+    return out
+
+
+def zotero(cfg: Config, p: Probes, offline: bool) -> Check:
+    if offline:
+        return Check(OK, "zotero", "skipped (--offline)")
+    if not cfg.zotero_api:
+        return Check(FAIL, "zotero", "zotero_api is not set in config.toml")
+    url = cfg.zotero_api.rstrip("/") + "/items?limit=1"
+    if not url.startswith(("http://localhost", "http://127.0.0.1")):
+        return Check(WARN, "zotero", "zotero_api is not on localhost; not checked")
+    if p.http_ok(url):
+        return Check(OK, "zotero", "the local API answers")
+    return Check(FAIL, "zotero", "the local API does not answer (open Zotero; enable its local API in Settings)",
+                 "open -a Zotero")
+
+
+def stale_locks(data_dir: Path, p: Probes) -> List[Check]:
+    out = []
+    for name in (*LOCK_FILES.values(), LEGACY_LOCK):
+        path = data_dir / name
+        try:
+            text = path.read_text(errors="replace")
+        except FileNotFoundError:
+            continue
+        match = _PID.match(text)
+        if match and not p.alive(int(match.group(1))):
+            out.append(Check(WARN, "locks", f"{name} is left by a process that is gone; the next command that "
+                                            f"takes it removes it (for example `zotwise db build`)"))
+    return out or [Check(OK, "locks", "none left by a dead process")]
+
+
+def logs(cfg: Config) -> List[Check]:
+    out = []
+    size = total_size(cfg.data_dir)
+    if size > cfg.logs_warn_gb * (1 << 30):
+        out.append(Check(WARN, "logs", f"{size_text(size)}, over logs_warn_gb ({cfg.logs_warn_gb:g} GB): "
+                                       f"`zotwise logs status` shows what slimming would save"))
+    if not cfg.keep_full_transcripts and any_unslimmed(cfg.data_dir):
+        out.append(Check(WARN, "logs", "some transcripts are not slimmed: `zotwise logs slim --apply`"))
+    return out or [Check(OK, "logs", f"{size_text(size)}, transcripts slimmed")]
+
+
+def optional(cfg: Config, p: Probes) -> List[Check]:
+    """Pieces a new install may leave out; each warn names what it would enable."""
+    if not p.is_macos:
+        return [Check(WARN, "keychain", "not macOS: the Batch API route, Scholar alerts and launchd agents are "
+                                        "unavailable")]
+    out = []
+    found = _keychain_service(p, ANTHROPIC_SERVICE)
+    if found == ANTHROPIC_SERVICE:
+        out.append(Check(OK, "anthropic key", "in the Keychain"))
+    elif found:
+        out.append(Check(WARN, "anthropic key", resave_line(ANTHROPIC_SERVICE, ANTHROPIC_STORE), ANTHROPIC_STORE))
+    else:
+        out.append(Check(WARN, "anthropic key", f"not in the Keychain (service {ANTHROPIC_SERVICE}): enables the "
+                                                f"Batch API route and the discovery triage backup",
+                         ANTHROPIC_STORE))
+    accounts = [a for a in (cfg.scholar_imap_user, *cfg.scholar_imap_backlog_users) if a]
+    if not accounts:
+        out.append(Check(WARN, "scholar alerts", "no account set: enables the scholar_alert discovery feed"))
+    for account in accounts:
+        # The address is never printed: output names each account by its tag.
+        found = _keychain_service(p, IMAP_SERVICE, account)
+        tag = account_tag(account)
+        if found == IMAP_SERVICE:
+            out.append(Check(OK, "scholar alerts", f"account {tag}: app password in the Keychain"))
+        elif found:
+            out.append(Check(WARN, "scholar alerts", f"account {tag}: app password "
+                                                     f"{resave_line(IMAP_SERVICE, IMAP_STORE, '<alerts address>')}", IMAP_STORE))
+        else:
+            out.append(Check(WARN, "scholar alerts", f"account {tag}: no app password in the Keychain "
+                                                     f"(service {IMAP_SERVICE})", IMAP_STORE))
+    return out + launchd(cfg, p.home)
+
+
+def _keychain_service(p: Probes, service: str, account: str = "") -> str:
+    """The first service, new name before old, that holds the item; "" when none does."""
+    for name in keychain_services(service):
+        code, _ = p.run(["security", "find-generic-password", "-s", name, *(["-a", account] if account else [])])
+        if code == 0:
+            return name
+    return ""
+
+
+def launchd(cfg: Config, home: Path) -> List[Check]:
+    """Each agent installed, at the time the config gives it (launchd keeps the time it was installed with until it
+    is installed again), and the two starts not too close together."""
+    out = []
+    for key, label, what, install in LAUNCH_AGENTS:
+        plist = agent_path(home, label)
+        if not plist.is_file():
+            out.append(Check(WARN, "launchd", f"{what} not installed: `{install}` schedules it", install))
+            continue
+        want, got = configured_when(cfg, key), installed_when(plist)
+        if got is not None and got != want:
+            out.append(Check(WARN, "launchd", f"{what} installed for {got}, config says {want}: `{install}`", install))
+        else:
+            out.append(Check(OK, "launchd", f"{what} installed, {want}"))
+    for new, old in OLD_AGENT_LABELS.items():
+        install = next(i for _, label, _, i in LAUNCH_AGENTS if label == new)
+        if agent_path(home, old).is_file():
+            out.append(Check(WARN, "launchd", f"the old agent {old} is still installed: `{install}` replaces it",
+                             install))
+    close = too_close(cfg.weekly_run, cfg.discovery_run)
+    if close:
+        out.append(Check(WARN, "launchd", close))
+    return out

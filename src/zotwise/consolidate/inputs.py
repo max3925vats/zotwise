@@ -1,0 +1,202 @@
+"""The consolidate session's inputs, built by code into the run's folder.
+
+vocabulary.tsv, dossier.md, decisions.yaml, rejected.yaml, review.tsv and parts.tsv (the parts the session
+writes its proposals in, skill 0.2.0), from concepts.yaml and
+concepts_review.tsv as the last render left them, the corpus JSONs, the Zotero snapshot and the merges
+files. Reads only; writes only into the folder it is given.
+"""
+
+import json
+import logging
+import shutil
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+from ..config import Config
+from ..render.concepts import ConceptIndex, normalize
+from ..eligibility import corpus_paths
+from ..render.errors import RenderError
+from ..render.hubs import collect_rows
+from ..render.passes import INDEX_NAME, REVIEW_NAME, _load_yaml, load_notenames
+from ..render.zotero_meta import load_snapshot, paper_view
+from .store import names_in, read_entries, rejected_path
+
+logger = logging.getLogger(__name__)
+
+VOCABULARY, DOSSIER, DECISIONS, REJECTED, REVIEW, PARTS = (
+    "vocabulary.tsv", "dossier.md", "decisions.yaml", "rejected.yaml", "review.tsv", "parts.tsv")
+INPUT_FILES = (VOCABULARY, DOSSIER, DECISIONS, REJECTED, REVIEW, PARTS)
+VOCABULARY_HEADER = "canonical\taliases\tkinds\tpapers\tnew"
+PARTS_HEADER = "part\tfile\tsource\tfirst_line\tlast_line"
+# Part sizes: at most 100 review pairs or 1,000 vocabulary lines per part (about 10 parts at 8,211 entries).
+REVIEW_PER_PART = 100
+VOCABULARY_PER_PART = 1000
+
+
+class InputError(Exception):
+    """The inputs cannot be built: no render yet, or an index older than the JSONs."""
+
+
+@dataclass(frozen=True)
+class InputSize:
+    name: str
+    lines: int
+    chars: int
+
+    @property
+    def tokens(self) -> int:
+        """Approximate: about four characters per token for English text and names."""
+        return round(self.chars / 4)
+
+
+def _cell(text: Any) -> str:
+    """One TSV cell: tabs and line breaks would break the row."""
+    return " ".join(str(text).split())
+
+
+def label(surnames: Sequence[str], year: Any) -> str:
+    """`Surname et al. Year`; one author is `Surname Year`, two are `A and B Year`."""
+    when = year if year is not None else "n.d."
+    if not surnames:
+        return f"Anonymous {when}"
+    if len(surnames) == 1:
+        return f"{surnames[0]} {when}"
+    if len(surnames) == 2:
+        return f"{surnames[0]} and {surnames[1]} {when}"
+    return f"{surnames[0]} et al. {when}"
+
+
+def _labels(paths: Sequence[Path], snapshot: Dict[str, Any]) -> Dict[str, tuple]:
+    """Item key -> (label, title). Two papers with one label get their item key added, so evidence
+    labels stay unambiguous."""
+    found: Dict[str, tuple] = {}
+    for path in paths:
+        view = paper_view(path.stem, json.loads(path.read_bytes()), snapshot)
+        found[path.stem] = (label(view.surnames, view.bib.get("year")), view.bib.get("title") or "")
+    counts: Dict[str, int] = {}
+    for name, _ in found.values():
+        counts[name] = counts.get(name, 0) + 1
+    return {k: ((f"{n} [{k}]" if counts[n] > 1 else n), t) for k, (n, t) in found.items()}
+
+
+def _appeared(path: Path) -> datetime:
+    """When the paper's newest JSON was written: the moment its concepts entered the vocabulary."""
+    return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+
+
+def new_entries(entries: Sequence[Dict[str, Any]], rows: Dict[str, List[Any]], written: Dict[str, datetime],
+                decided: Set[str], since: Optional[datetime]) -> Set[str]:
+    """Canonical names flagged `new`: no decision mentions any of the entry's names, and its first paper
+    arrived after the last consolidate run (every undecided entry before the first run)."""
+    flagged = set()
+    for e in entries:
+        names = {normalize(n) for n in [e["canonical"], *(e.get("aliases") or [])]}
+        if names & decided:
+            continue
+        papers = [r.stem for r in rows.get(e["canonical"], [])]
+        first = min((written[p] for p in papers if p in written), default=None)
+        if since is None or (first is not None and first > since):
+            flagged.add(e["canonical"])
+    return flagged
+
+
+def _vocabulary(entries: Sequence[Dict[str, Any]], new: Set[str]) -> str:
+    lines = [VOCABULARY_HEADER]
+    for e in entries:
+        lines.append("\t".join([_cell(e["canonical"]), _cell("; ".join(e.get("aliases") or [])),
+                                _cell(", ".join(e.get("kinds") or [])), str(e.get("papers") or 0),
+                                "new" if e["canonical"] in new else ""]))
+    return "\n".join(lines) + "\n"
+
+
+def _dossier(entries: Sequence[Dict[str, Any]], rows: Dict[str, List[Any]], labels: Dict[str, tuple]) -> str:
+    out = ["# Dossier", "", "One section per concept: its names, then each paper carrying it as "
+           "label | title | tagged as | used as.", ""]
+    for e in entries:
+        out.append(f"## {e['canonical']}")
+        out.append("Names: " + "; ".join([e["canonical"], *(e.get("aliases") or [])]))
+        for r in sorted(rows.get(e["canonical"], []), key=lambda r: labels[r.stem][0]):
+            name, title = labels[r.stem]
+            out.append(f"- {name} | {_cell(title)} | {', '.join(r.buckets)} | {_cell('; '.join(r.used_as))}")
+        out.append("")
+    return "\n".join(out)
+
+
+def part_file(number: int) -> str:
+    return f"part-{number:02d}.yaml"
+
+
+def _spans(first: int, last: int, size: int) -> List[Tuple[int, int]]:
+    """(first, last) line numbers, inclusive, covering first..last in runs of at most `size`."""
+    return [(a, min(a + size - 1, last)) for a in range(first, last + 1, size)]
+
+
+def parts_table(review_lines: int, vocabulary_lines: int) -> str:
+    """parts.tsv: review pairs first, then the vocabulary. Line numbers are the source file's own, 1-based,
+    so the header line (line 1 of both files) is never in a part. Line counts include that header."""
+    spans = [("review", a, b) for a, b in _spans(2, review_lines, REVIEW_PER_PART)]
+    spans += [("vocabulary", a, b) for a, b in _spans(2, vocabulary_lines, VOCABULARY_PER_PART)]
+    rows = [PARTS_HEADER] + [f"{n}\t{part_file(n)}\t{src}\t{a}\t{b}" for n, (src, a, b) in enumerate(spans, 1)]
+    return "\n".join(rows) + "\n"
+
+
+def read_parts_table(path: Path) -> List[str]:
+    """The part file names parts.tsv lists, in order; empty when the file is missing or holds no parts."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [line.split("\t")[1] for line in lines[1:] if line.count("\t") >= 1]
+
+
+def _line_count(path: Path) -> int:
+    return len(path.read_text(encoding="utf-8").splitlines())
+
+
+def build_inputs(cfg: Config, folder: Path, since: Optional[datetime]) -> List[InputSize]:
+    """Write the six inputs into `folder`; returns their sizes, in INPUT_FILES order.
+
+    Raises:
+        InputError: No concepts.yaml yet, or JSONs the index does not cover (run `zotwise all` first).
+    """
+    index_path = cfg.index_dir / INDEX_NAME
+    if not index_path.exists():
+        raise InputError(f"{index_path} missing: run `zotwise all` first")
+    entries = _load_yaml(index_path) or []
+    try:
+        snapshot = load_snapshot(cfg.zotero_out_dir / "inventory.json")
+        # The papers in the corpus only: pass A gives held-out papers no index entries.
+        paths = corpus_paths(cfg, snapshot)
+        index = ConceptIndex(entries, cfg.layout)
+        rows = collect_rows(paths, index, load_notenames(cfg.index_dir), snapshot)
+    except RenderError as exc:
+        raise InputError(f"{exc}; run `zotwise all` first") from None
+    decided = {normalize(n) for e in read_entries(cfg.merges_path) for n in names_in(e)}
+    written = {p.stem: _appeared(p) for p in paths}
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / VOCABULARY).write_text(_vocabulary(entries, new_entries(entries, rows, written, decided, since)),
+                                     encoding="utf-8")
+    (folder / DOSSIER).write_text(_dossier(entries, rows, _labels(paths, snapshot)), encoding="utf-8")
+    for source, name in ((cfg.merges_path, DECISIONS), (rejected_path(cfg), REJECTED)):
+        if source.exists():
+            shutil.copyfile(source, folder / name)
+        else:
+            (folder / name).write_text("[]\n", encoding="utf-8")
+    review = cfg.index_dir / REVIEW_NAME
+    if review.exists():
+        shutil.copyfile(review, folder / REVIEW)
+    else:
+        (folder / REVIEW).write_text("", encoding="utf-8")
+    (folder / PARTS).write_text(parts_table(_line_count(folder / REVIEW), _line_count(folder / VOCABULARY)),
+                                encoding="utf-8")
+    return sizes(folder)
+
+
+def sizes(folder: Path) -> List[InputSize]:
+    out = []
+    for name in INPUT_FILES:
+        text = (folder / name).read_text(encoding="utf-8")
+        out.append(InputSize(name, len(text.splitlines()), len(text)))
+    return out

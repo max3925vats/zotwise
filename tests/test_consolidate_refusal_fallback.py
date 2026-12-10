@@ -1,0 +1,145 @@
+"""Consolidate's opt-in refusal fallback, with fake sessions only. A refused run is followed in
+the same invocation by one run on the first listed model, then the next; the parts applied before the refusal are
+inputs; the weekly gate advances once; usage is read before a fallback session starts. No test runs claude."""
+
+import dataclasses
+import io
+import json
+from pathlib import Path
+from typing import Dict, List
+
+import pytest
+
+from zotwise.consolidate import inputs as inputs_mod
+from zotwise.consolidate.inputs import PARTS, build_inputs, read_parts_table
+from zotwise.consolidate.run import last_run, run_consolidate
+from zotwise.ingest import extract as extract_mod
+
+from consolidate_fakes import FakeConsolidate, library
+from test_consolidate_parts_run import ABSORB, BROADER
+
+MAIN = "claude-opus-5-5"
+OPUS5 = "claude-opus-5"
+SONNET = "claude-sonnet-5-5"
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a test tried to run a subprocess: {args[:1]}")
+    monkeypatch.setattr(extract_mod.subprocess, "Popen", refuse)
+
+
+@pytest.fixture()
+def env(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(inputs_mod, "VOCABULARY_PER_PART", 3)
+    cfg, z, skill = library(tmp_path)
+    build_inputs(cfg, tmp_path / "probe", None)
+    return cfg, skill, read_parts_table(tmp_path / "probe" / PARTS)
+
+
+class ByModel:
+    """One fake session per call, served as the model asked: `modes[model]` its mode (default ok), `parts[model]` the
+    part files it writes."""
+
+    def __init__(self, modes: Dict[str, str], parts: Dict[str, list]):
+        self.modes, self.parts = modes, parts
+        self.calls: List[tuple] = []
+        self.seen: List[Dict[str, str]] = []
+
+    def __call__(self, argv, cwd, log_path):
+        model, effort = argv[argv.index("--model") + 1], argv[argv.index("--effort") + 1]
+        fake = FakeConsolidate(mode=self.modes.get(model, "ok"), model=model, parts=self.parts.get(model, []))
+        self.calls.append((model, effort))
+        code = fake(argv, cwd, log_path)
+        self.seen += fake.seen
+        return code
+
+
+def _with(cfg, *models):
+    return dataclasses.replace(cfg, consolidate_refusal_models=tuple(models))
+
+
+def _run(cfg, skill, fake, usage=lambda: None, **kw):
+    out = io.StringIO()
+    code = run_consolidate(cfg, extractor=fake, out=out, skill_dir=skill, verbose=True, usage=usage, **kw)
+    return code, out.getvalue()
+
+
+def _lines(cfg):
+    return [x for x in (json.loads(y) for y in (cfg.data_dir / "run_log.jsonl").read_text().splitlines())
+            if x["type"] == "consolidate"]
+
+
+def test_empty_list_is_todays_behaviour(env):
+    cfg, skill, names = env
+    fake = ByModel({MAIN: "refused"}, {MAIN: [(names[0], ABSORB)]})
+    code, text = _run(cfg, skill, fake)
+    assert code == 1 and fake.calls == [(MAIN, "high")]
+    assert "refusal fallback" not in text and "Refusal fallback:" not in text
+    assert last_run(cfg) is not None and len(_lines(cfg)) == 1 and "refusal_fallback" not in _lines(cfg)[0]
+
+
+def test_a_refused_run_is_followed_by_one_run_on_the_fallback_model(env):
+    cfg, skill, names = env
+    fake = ByModel({MAIN: "refused"}, {MAIN: [(names[0], ABSORB)], OPUS5: [(names[0], BROADER)]})
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, fake)
+    assert code == 0, text
+    assert fake.calls == [(MAIN, "high"), (OPUS5, "high")]
+    main, fb = _lines(cfg)
+    assert main["outcome"] == "refused" and fb["outcome"] == "ok" and fb["model"] == OPUS5
+    assert fb["run_id"] == f"{main['run_id']}-fallback1" and fb["fallback_of"] == main["run_id"]
+    assert fb["refusal_fallback"] == [{"model": "claude-opus-5:high", "sent": 1, "ok": 1, "refused": 0}]
+    # The part applied before the refusal is an input of the fallback run, as of any later run.
+    assert "salt expulsion" not in fake.seen[0]["decisions.yaml"]
+    assert "salt expulsion" in fake.seen[1]["decisions.yaml"]
+    assert "Refusal fallback: sent 1 to claude-opus-5:high, 1 ok, 0 still refused" in text
+
+
+def test_refused_on_every_model_runs_each_once_and_the_gate_advances_once(env):
+    cfg, skill, names = env
+    fake = ByModel({MAIN: "refused", OPUS5: "refused", SONNET: "refused"}, {})
+    code, text = _run(_with(cfg, (OPUS5, "high"), (SONNET, "medium")), skill, fake)
+    assert code == 1 and fake.calls == [(MAIN, "high"), (OPUS5, "high"), (SONNET, "medium")]
+    assert [x["outcome"] for x in _lines(cfg)] == ["refused"] * 3
+    # One gate, from the invocation's start: not later than the first fallback run's start.
+    gate = last_run(cfg)
+    assert gate is not None and gate.replace(microsecond=0).isoformat() <= \
+        _lines(cfg)[1]["started"].replace("Z", "+00:00")
+
+
+def test_the_usage_caps_keep_the_fallback_from_starting(env):
+    cfg, skill, names = env
+    fake = ByModel({MAIN: "refused"}, {})
+    readings = iter([None, "usage threshold: weekly 81%"])     # the main session starts, the fallback does not
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, fake, usage=lambda: next(readings))
+    assert code == 1 and fake.calls == [(MAIN, "high")]
+    assert "Refusal fallback: no run on claude-opus-5:high: usage threshold: weekly 81%" in text
+    assert last_run(cfg) is not None                     # advanced for the refusal, as today
+
+
+def test_the_usage_caps_keep_the_main_session_from_starting(env):
+    # The main session checks [usage.consolidate] too; the weekly gate is left for the next run.
+    cfg, skill, names = env
+    fake = ByModel({MAIN: "ok"}, {})
+    code, text = _run(cfg, skill, fake, usage=lambda: "usage threshold: weekly 81%")
+    assert code == 2 and fake.calls == []
+    assert "Stopped: usage threshold: weekly 81%" in text
+    assert last_run(cfg) is None
+
+
+def test_a_usage_limit_in_the_fallback_run_stops_as_today(env):
+    cfg, skill, names = env
+    fake = ByModel({MAIN: "refused", OPUS5: "limit"}, {})
+    code, text = _run(_with(cfg, (OPUS5, "high"), (SONNET, "medium")), skill, fake)
+    assert code == 2 and fake.calls == [(MAIN, "high"), (OPUS5, "high")]
+
+
+def test_no_fallback_and_an_ok_run_start_nothing(env):
+    cfg, skill, names = env
+    fake = ByModel({MAIN: "refused"}, {})
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, fake, no_fallback=True)
+    assert fake.calls == [(MAIN, "high")] and "refusal fallback" not in text
+    fake = ByModel({}, {MAIN: [(names[0], ABSORB)]})
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, fake)
+    assert code == 0 and fake.calls == [(MAIN, "high")] and "refusal fallback: claude-opus-5:high" in text

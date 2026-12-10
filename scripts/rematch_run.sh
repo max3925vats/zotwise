@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# The alert rematch pass, unattended: `zotwise discovery alerts rematch` again and again until every listing is
+# resolved into the rematch cache, or until the given number of days has passed. Run by hand in Terminal (no
+# launchd agent): it keeps the Mac awake (caffeinate) and logs to <data_dir>/logs/rematch-<stamp>.log.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/rematch_run.sh [--check] [--days N] [--wait-minutes M] [-q | -v]
+
+Runs `zotwise discovery alerts rematch` (Crossref, OpenAlex, DataCite, Europe PMC, arXiv, bioRxiv and allowed
+article pages; no model calls) until the pass is complete. A pass that stops (the OpenAlex daily budget, a
+Crossref block, repeated outages, a scheduled run waiting for the discovery lock) is run again after a wait; one
+stopped by the OpenAlex daily budget waits until 5 minutes after the budget's reset instead. It
+writes only the rematch cache; when the pass completes, zotwise writes data/discovery/rematch_report.md and
+data/discovery/alert_resolve_review.xlsx. Apply afterwards with `zotwise discovery alerts rematch --apply`.
+
+  --check            print how far the pass is and what would run; run nothing
+  --days N           give up after N days [7]
+  --wait-minutes M   wait between a stopped pass and the next [60]
+  -q, --quiet        the result lines only (done:, stop:); passed on to zotwise
+  -v, --verbose      passed on to zotwise
+  -h, --help         this help
+
+Examples:
+  scripts/rematch_run.sh --check
+  scripts/rematch_run.sh
+
+Exit: 0 the pass is complete; 1 stopped (days ran out, or zotwise failed); 2 bad arguments.
+EOF
+}
+
+ORIG_ARGS=("$@")
+# shellcheck source=scripts/output_flags.sh
+source "$(dirname "${BASH_SOURCE[0]}")/output_flags.sh"
+CHECK=0
+DAYS=7
+WAIT_MINUTES=60
+refuse() { echo "rematch_run.sh: $*" >&2; echo "Run scripts/rematch_run.sh --help for usage." >&2; exit 2; }
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --check) CHECK=1; shift ;;
+    --days) [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || refuse "--days needs a whole number of days"; DAYS="$2"; shift 2 ;;
+    --wait-minutes) [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]] || refuse "--wait-minutes needs a whole number"
+      WAIT_MINUTES="$2"; shift 2 ;;
+    -q|--quiet|-v|--verbose) take_output_flag "$1"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) refuse "unknown option $1$(did_you_mean "$1" --check --days --wait-minutes --quiet --verbose --help)" ;;
+  esac
+done
+check_output_flags
+[[ $QUIET -eq 0 || $CHECK -eq 0 ]] || rerun_showing_last_line "${BASH_SOURCE[0]}" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+
+# macOS: keep the Mac from idle sleep for the whole pass, the waits included.
+if [[ $CHECK -eq 0 && -z "${REMATCH_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
+  export REMATCH_RUN_CAFFEINATED=1
+  exec caffeinate -i "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+fi
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HELPER=(uv run --project "$REPO" python "$REPO/scripts/discovery_report.py")
+# A zotwise on PATH (an activated venv, or a test's fake) is used as is; otherwise the project's.
+if command -v zotwise >/dev/null; then ZOTWISE=(zotwise); else ZOTWISE=(uv run --project "$REPO" zotwise); fi
+
+read_into() {
+  local prefix="$1" key value; shift
+  while IFS='=' read -r key value; do printf -v "$prefix$key" '%s' "$value"; done < <("$@")
+}
+S_data_dir=""
+read_into S_ "${HELPER[@]}" settings
+[[ -n "$S_data_dir" ]] || { echo "rematch_run.sh: cannot read the settings from config.toml" >&2; exit 1; }
+LOG_DIR="$S_data_dir/logs"
+STAMP="$(date -u '+%Y%m%dT%H%M%SZ')"
+LOG="$LOG_DIR/rematch-$STAMP.log"
+
+say() {
+  local line
+  line="$(date '+%Y-%m-%d %H:%M:%S') $*"
+  if [[ $CHECK -eq 0 ]]; then echo "$line" >> "$LOG"; fi
+  if to_terminal "$line"; then echo "$line"; fi
+}
+
+if [[ $CHECK -eq 1 ]]; then
+  "${ZOTWISE[@]}" discovery alerts rematch --status
+  echo "would run: ${ZOTWISE[*]} discovery alerts rematch${OUT_FLAG[*]:+ ${OUT_FLAG[*]}} until complete, waiting $WAIT_MINUTES min" \
+       "after a stopped pass, for at most $DAYS days; log $LOG_DIR/rematch-<stamp>.log"
+  exit 0
+fi
+
+mkdir -p "$LOG_DIR"
+END=$(( $(date +%s) + DAYS * 86400 ))
+PASS=0
+say "start: alert rematch, at most $DAYS days; log $LOG"
+while :; do
+  PASS=$(( PASS + 1 ))
+  say "pass $PASS"
+  BEFORE=$(wc -l < "$LOG")
+  set +e
+  "${ZOTWISE[@]}" discovery alerts rematch ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} >> "$LOG" 2>&1
+  CODE=$?
+  set -e
+  # The pass's last lines (its result and progress) on the terminal too, unless --quiet.
+  [[ $QUIET -eq 1 ]] || tail -n 2 "$LOG" | sed 's/^/  /' 
+  if [[ $CODE -eq 0 ]]; then
+    say "done: the pass is complete after $PASS run(s); send data/discovery/rematch_report.md and alert_resolve_review.xlsx"
+    exit 0
+  fi
+  if [[ $CODE -ne 1 ]]; then
+    say "stop: zotwise exited $CODE; see $LOG"
+    exit 1
+  fi
+  # A pass that its own lines say the OpenAlex daily budget stopped waits for the reset (the seconds its stop
+  # line gives, else the next 00:00 UTC) and 5 minutes more: run sooner, it would stop again at once.
+  WAIT=$(( WAIT_MINUTES * 60 ))
+  BUDGET_LINE="$(tail -n "+$(( BEFORE + 1 ))" "$LOG" | grep 'Stopped: OpenAlex daily budget' | tail -n 1 || true)"
+  if [[ -n "$BUDGET_LINE" ]]; then
+    RESET="$(sed -n 's/.*wait for the reset (\([0-9][0-9]*\)).*/\1/p' <<< "$BUDGET_LINE")"
+    if [[ -z "$RESET" ]]; then NOW=$(date -u +%s); RESET=$(( (NOW / 86400 + 1) * 86400 - NOW )); fi
+    WAIT=$(( RESET + 300 ))
+  fi
+  if (( $(date +%s) + WAIT > END )); then
+    say "stop: $DAYS days are up and the pass is not complete; run the script again to carry on"
+    exit 1
+  fi
+  if [[ -n "$BUDGET_LINE" ]]; then
+    say "stopped pass on the OpenAlex daily budget; next one after its reset, in $(( WAIT / 60 )) min"
+  else
+    say "stopped pass; next one in $WAIT_MINUTES min"
+  fi
+  sleep "$WAIT"
+done

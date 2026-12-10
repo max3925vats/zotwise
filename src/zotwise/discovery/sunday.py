@@ -1,0 +1,139 @@
+"""The steps of a real `discovery run` around the feeds and triage, and
+`discovery labels sync`.
+
+A real run, under the library and discovery locks (command.py):
+1. refresh the Zotero inventory, as ingest does (Zotero's local API; nothing is written to Zotero);
+2. labels sync (labels.py), then update past notes (pastnotes.py);
+3. the feeds, store, enrichment and scoring (run.py), recorded as kind `run`;
+4. triage (triage/);
+5. the Sunday note (note.py);
+6. the note, the labels and the past-note counts go into the run's `runs` row, which scripts/discovery_report.py
+   reads for the notification.
+"""
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Sequence, TextIO
+
+from ..config import Config
+from ..console import alert, say
+from ..lock import BOTH, LockHeld, locks
+from ..zotero.api import PAGE_SIZE, Fetch, ZoteroUnreachable, http_fetch
+from ..zotero.command import _write_json
+from ..zotero.inventory import build_inventory, previous_attachments
+from .labels import LabelStats, added_by_key, sync_labels
+from .note import write_note
+from .pastnotes import MoveStats, update_past_notes
+from .store import open_store, store_path
+from .backlog.calibrate import tick_labels
+
+EXIT_ZOTERO = 2
+
+
+class InventoryError(Exception):
+    """Zotero's local API did not answer, or refused a stable read: nothing was written."""
+
+
+def refresh_inventory(cfg: Config, fetch: Optional[Fetch] = None) -> List[Dict[str, Any]]:
+    """Reads the library through Zotero's local API and writes inventory.json, as ingest does; returns the items.
+
+    Raises:
+        InventoryError: no zotero_api or zotero_data_dir in config, Zotero not answering, or the library moving.
+    """
+    if not cfg.zotero_api or not cfg.zotero_data_dir:
+        raise InventoryError("config.toml needs zotero_api and zotero_data_dir to read the library")
+    path = cfg.zotero_out_dir / "inventory.json"
+    try:
+        inventory = build_inventory(fetch or http_fetch, cfg.zotero_api, cfg.zotero_data_dir, PAGE_SIZE,
+                                    previous_attachments(path))
+    except ZoteroUnreachable as exc:      # InventoryUnstable is one too
+        raise InventoryError(f"Zotero library read failed, nothing written: {exc}") from exc
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(path, inventory)
+    return list(inventory["items"])
+
+
+@dataclass
+class Before:
+    """What the steps before the feeds did."""
+    labels: LabelStats
+    moves: MoveStats
+
+
+def before_feeds(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: datetime,
+                 out: Optional[TextIO]) -> Before:
+    """Labels sync, then past notes."""
+    labels = sync_labels(conn, items, now)
+    for line in labels.lines():
+        say(line, out)
+    by_doi, _ = added_by_key(items)
+    moves = update_past_notes(conn, cfg.vault_root, by_doi, now.astimezone().date())
+    for line in moves.lines():
+        say(line, out)
+    return Before(labels, moves)
+
+
+def record_counts(conn: sqlite3.Connection, run_id: str, extra: Dict[str, Any]) -> None:
+    """Merges `extra` into the run's `runs.counts`."""
+    row = conn.execute("SELECT counts FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    if row is None:
+        return
+    counts = json.loads(row[0]) if row[0] else {}
+    counts.update(extra)
+    conn.execute("UPDATE runs SET counts = ? WHERE run_id = ?", (json.dumps(counts), run_id))
+    conn.commit()
+
+
+def _triaged(conn: sqlite3.Connection, run_id: str) -> int:
+    return int(conn.execute("SELECT COUNT(DISTINCT cand_id) FROM triage WHERE run_id = ?", (run_id,)).fetchone()[0])
+
+
+def after_triage(cfg: Config, conn: sqlite3.Connection, run_id: str, now: datetime, before: Before,
+                 code: int, triage_code: int, triage_stopped: str, out: Optional[TextIO], skipped: str = "") -> int:
+    """Writes the note and records the run's results in its `runs` row; returns the run's exit code. `skipped`:
+    the line saying triage was skipped at a usage cap, in the note's footer and the notification."""
+    row = conn.execute("SELECT counts FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    counts = json.loads(row[0]) if row and row[0] else {}
+    counts["triage"] = {"code": triage_code, "stopped": triage_stopped, **({"skipped": skipped} if skipped else {})}
+    note = write_note(cfg, conn, run_id, now.astimezone().date(), counts, _triaged(conn, run_id))
+    c = note.counts
+    say(f"Note: {note.rel}: close {c['close']}, adjacent {c['adjacent']}, preprints {c['preprint']}, "
+        f"could not triage {c['could_not_triage']}", out)
+    counts.update({
+        "note": {"file": note.rel, "name": note.name, **c},
+        "labels": {"by_kind": before.labels.by_kind, "new_positive": len(before.labels.new_positive),
+                   "new_negative": before.labels.new_negative},
+        "past_notes": {"moved": before.moves.moved, "notes_changed": before.moves.notes_changed,
+                       "missing": [list(m) for m in before.moves.missing]}})
+    conn.execute("UPDATE runs SET counts = ? WHERE run_id = ?", (json.dumps(counts), run_id))
+    conn.commit()
+    return triage_code or code
+
+
+def labels_command(cfg: Config, run_id: str, out: Optional[TextIO], fetch: Optional[Fetch] = None) -> int:
+    """`discovery labels sync`: refresh the inventory and write the labels, under the lock (stops at once on a
+    held lock, as the other commands run by hand)."""
+    try:
+        with locks(cfg.data_dir, BOTH, f"discovery labels sync {run_id}", lambda m: say(m, out)):
+            try:
+                items = refresh_inventory(cfg, fetch)
+            except InventoryError as exc:
+                alert(str(exc), out)
+                return EXIT_ZOTERO
+            conn = open_store(store_path(cfg.data_dir))
+            try:
+                say(f"discovery labels sync: {len(items)} library items", out)
+                now = datetime.now().astimezone()
+                for line in sync_labels(conn, items, now).lines():
+                    say(line, out)
+                # The newest backlog calibration note's ticks.
+                for line in tick_labels(conn, cfg, now).lines():
+                    say(line, out)
+            finally:
+                conn.close()
+            return 0
+    except LockHeld as exc:
+        alert(str(exc), out)
+        return 1

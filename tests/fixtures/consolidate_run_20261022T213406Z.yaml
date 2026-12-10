@@ -1,0 +1,104 @@
+# Twelve entries of consolidate run 20261022T213406Z's proposals.yaml (data/logs/consolidate/), as the session
+# wrote them. An earlier version of the code flipped the survivor of entries 1 to 4 and then dropped every one
+# of these.
+- absorb_into: C180 fullerene
+  absorb:
+  - C180 buckyball
+  reason: buckyball and fullerene name the same C180 model solute
+  evidence:
+  - Quintavell et al. 2009
+  - Drossmere et al. 2014
+  confidence: high
+- absorb_into: SP Sepharose Fast Flow
+  absorb:
+  - SP Sepharose FF
+  reason: FF abbreviates Fast Flow; both are the strong cation-exchange comparison resin
+  evidence:
+  - Pellingrove et al. 2015
+  - Fennimore et al. 2015 [TEST0053]
+  - Thistlewood et al. 2010
+  - Marrowby et al. 2012 [TEST0038]
+  confidence: high
+- absorb_into: antigen-binding fragment
+  absorb:
+  - Fab fragment
+  - antibody Fab fragment
+  reason: Fab abbreviates antigen-binding fragment
+  evidence:
+  - Corvantis et al. 2021
+  - Corvantis et al. 2019 [TEST0058]
+  - Wendlebury et al. 2015
+  - Ostrowind et al. 2022
+  confidence: high
+- absorb_into: instantaneous interface
+  absorb:
+  - instantaneous interface method
+  reason: both use the coarse-grained instantaneous water surface to define interfaces
+  evidence:
+  - Faylisle et al. 2015
+  - Gamberly et al. 2013
+  confidence: medium
+- broader: SP Sepharose
+  narrower:
+  - SP Sepharose Fast Flow
+  - SP Sepharose HP
+  reason: Fast Flow and HP are products of the SP Sepharose strong cation-exchange line
+  evidence:
+  - Nettlecourt et al. 2021 [TEST0031]
+  - Pellingrove et al. 2015
+  - Brackenholt et al. 2009
+  confidence: medium
+- broader: antigen-binding fragment
+  narrower:
+  - immunoglobulin G Fab fragment
+  reason: an IgG-derived Fab is a kind of antigen-binding fragment
+  evidence:
+  - Siltmoor et al. 2012
+  - Corvantis et al. 2021
+  confidence: medium
+- broader: instantaneous interface
+  narrower:
+  - Willard-Chandler instantaneous interface
+  reason: the Willard-Chandler construction is a specific instantaneous interface definition
+  evidence:
+  - Gamberly et al. 2013
+  - Yarrowdene et al. 2021
+  confidence: medium
+- relate:
+  - C180 fullerene
+  - C60 fullerene
+  reason: different size fullerene solutes compared side by side
+  evidence:
+  - Quintavell et al. 2009
+  confidence: high
+- relate:
+  - CM Sepharose Fast Flow
+  - SP Sepharose Fast Flow
+  reason: weak and strong cation-exchange control resins used side by side
+  evidence:
+  - Fennimore et al. 2015 [TEST0053]
+  - Marrowby et al. 2012 [TEST0038]
+  confidence: high
+- relate:
+  - Q Sepharose Fast Flow
+  - SP Sepharose Fast Flow
+  reason: anion-exchange and cation-exchange resins compared side by side
+  evidence:
+  - Pellingrove et al. 2015
+  confidence: high
+- relate:
+  - SP Sepharose Fast Flow
+  - SP Sepharose HP
+  reason: different bead grades of the SP Sepharose line
+  evidence:
+  - Thistlewood et al. 2010
+  - Brackenholt et al. 2009
+  confidence: high
+- relate:
+  - antigen-binding fragment
+  - fragment antigen-binding domain
+  reason: a cleaved Fab fragment versus the Fab domain modeled within an intact antibody
+  evidence:
+  - Corvantis et al. 2021
+  - Tallowmere and Kestrin 2018
+  confidence: medium

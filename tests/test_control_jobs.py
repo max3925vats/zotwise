@@ -1,0 +1,258 @@
+"""Control jobs with fake commands: every refusal, the caps, the Batch API rules, detached jobs and their stop.
+
+No real zotwise command runs: the launch prefixes point at a fake that prints its argv and environment, sleeps
+and exits as told."""
+
+import json
+import os
+import subprocess
+import sys
+import textwrap
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterator
+
+import pytest
+
+from zotwise.config import Config
+from zotwise.control import records
+from zotwise.control.jobs import Launch, job_log, jobs, start, stop
+
+# The conftest guard refuses every subprocess; these tests start fake commands on purpose, and only those.
+REAL_POPEN = subprocess.Popen
+FAKE = textwrap.dedent("""
+    import json, os, sys, time
+    print(json.dumps({"argv": sys.argv[1:], "only": os.environ.get("ZOTWISE_SUBSCRIPTION_ONLY")}), flush=True)
+    time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
+    sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
+""")
+
+
+@pytest.fixture(autouse=True)
+def _fakes_may_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(subprocess, "Popen", REAL_POPEN)
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> Config:
+    data = tmp_path / "data"
+    data.mkdir()
+    return Config(vault_root=tmp_path / "vault", data_dir=data)
+
+
+@pytest.fixture
+def launch(tmp_path: Path) -> Launch:
+    fake = tmp_path / "fake.py"
+    fake.write_text(FAKE)
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    return Launch(zotwise=(sys.executable, str(fake)), script=(sys.executable, str(fake)),
+                  extra_env=(("PYTHONPATH", src),))
+
+
+def _with(launch: Launch, **env: str) -> Launch:
+    return Launch(zotwise=launch.zotwise, script=launch.script, extra_env=(*launch.extra_env, *env.items()))
+
+
+def _wait_until(test, timeout: float = 15.0) -> None:  # type: ignore[no-untyped-def]
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if test():
+            return
+        time.sleep(0.1)
+    raise AssertionError("condition not reached in time")
+
+
+@pytest.fixture
+def live_pid() -> Iterator[int]:
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    yield proc.pid
+    proc.kill()
+    proc.wait()
+
+
+# ---- refusals -----------------------------------------------------------------------------------------------------
+
+def test_unknown_action_and_caller_are_refused(cfg: Config, launch: Launch) -> None:
+    assert start(cfg, "ingest.clear-hold", {}, "app", launch=launch).outcome == "refused"
+    assert "unknown caller" in start(cfg, "doctor", {}, "robot", launch=launch).message
+
+
+def test_chat_starts_only_chat_actions(cfg: Config, launch: Launch) -> None:
+    out = start(cfg, "ingest", {"limit": 2}, "chat", launch=launch)
+    assert out.outcome == "refused" and "app or the terminal" in out.message
+    assert start(cfg, "ingest.dry_run", {"limit": 2}, "chat", launch=launch).outcome == "ran"
+
+
+def test_parameter_and_cap_refusals(cfg: Config, launch: Launch) -> None:
+    assert "limit is required" in start(cfg, "ingest", {}, "app", launch=launch).message
+    over = start(cfg, "ingest", {"limit": 41}, "app", launch=launch)
+    assert over.outcome == "refused" and "max_papers in the [control] table" in over.message
+    assert "not a valid key" in start(cfg, "ingest.clear_hold", {"keys": "nope"}, "app", launch=launch).message
+
+
+def test_batch_api_refused_without_permission(cfg: Config, launch: Launch) -> None:
+    out = start(cfg, "ingest", {"limit": 2, "route": "batch_api"}, "app", launch=launch)
+    assert out.outcome == "refused" and "Batch API" in out.message
+    out = start(cfg, "backlog.triage", {"limit": 5, "fallback": "batch_api"}, "app", launch=launch)
+    assert out.outcome == "refused"
+    out = start(cfg, "experiment.api", {"name": "x", "items": "ABCD1234", "usd_total": 1}, "app", launch=launch)
+    assert out.outcome == "refused" and "paid API" in out.message
+    out = start(cfg, "ingest.dry_run", {"limit": 2}, "chat", allow_batch=True, launch=launch)
+    assert out.outcome == "refused" and "never starts Batch API" in out.message
+
+
+def test_lock_held_names_its_holder(cfg: Config, launch: Launch, live_pid: int) -> None:
+    (cfg.data_dir / "library.lock").write_text(f"pid {live_pid} ingest 20261208T150200Z\n")
+    out = start(cfg, "ingest", {"limit": 2}, "app", launch=launch)
+    assert out.outcome == "refused" and "library lock is held by ingest 20261208T150200Z" in out.message
+    # An action that takes no lock is not held up.
+    assert start(cfg, "ingest.status", {}, "app", launch=launch).outcome == "ran"
+
+
+def test_usage_caps_reached_refuse_model_work(cfg: Config, launch: Launch) -> None:
+    resets = time.time() + 3600 * 24
+    event = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
+        "five_hour": {"utilization": 0.1, "resetsAt": resets}, "seven_day": {"utilization": 0.7, "resetsAt": resets}}}}
+    (cfg.data_dir / "logs").mkdir()
+    (cfg.data_dir / "logs" / "session.log").write_text(json.dumps(event) + "\n")
+    out = start(cfg, "ingest", {"limit": 2}, "app", launch=launch)
+    assert out.outcome == "refused" and "weekly cap reached" in out.message
+    # The start's own cap option passes it, as on the command line.
+    assert start(cfg, "ingest", {"limit": 2, "weekly_max": 80}, "app", execute=False,
+                 launch=launch).outcome == "planned"
+    # No model work, no usage check.
+    assert start(cfg, "db.status", {}, "app", launch=launch).outcome == "ran"
+
+
+# ---- routes and the subscription-only environment ----------------------------------------------------------------
+
+def test_model_start_without_batch_is_forced_to_the_subscription(cfg: Config, launch: Launch) -> None:
+    out = start(cfg, "ingest", {"limit": 2}, "app", launch=_with(launch, FAKE_SLEEP="0"))
+    assert out.outcome == "started"
+    assert out.argv[-2:] == ["--route", "subscription"]
+    job = records.load_job(cfg.data_dir, out.job_id or "")
+    assert job is not None
+    _wait_until(lambda: not job.running)
+    printed = json.loads(job_log(cfg, job.id).splitlines()[0])  # type: ignore[union-attr]
+    assert printed["only"] == "1" and printed["argv"][-2:] == ["--route", "subscription"]
+
+
+def test_batch_with_permission_keeps_its_route(cfg: Config, launch: Launch) -> None:
+    out = start(cfg, "summaries", {"limit": 3, "route": "batch_api", "usd_total": 2}, "app", allow_batch=True,
+                launch=launch)
+    assert out.outcome == "started" and "--route" in out.argv
+    assert out.argv[out.argv.index("--route") + 1] == "batch_api" and out.argv[-1] != "subscription"
+    job = records.load_job(cfg.data_dir, out.job_id or "")
+    assert job is not None
+    _wait_until(lambda: not job.running)
+    assert json.loads(job_log(cfg, job.id).splitlines()[0])["only"] is None  # type: ignore[union-attr]
+
+
+def test_scripts_get_the_route_after_their_zotwise_words(cfg: Config, launch: Launch) -> None:
+    out = start(cfg, "auto_run.ingest", {"total": 10}, "app", execute=False, launch=launch)
+    assert out.outcome == "planned"
+    assert out.argv[-4:] == ["--", "ingest", "--route", "subscription"]
+    assert out.argv[2].endswith("scripts/auto_run.sh") and "--total" in out.argv
+
+
+def test_subscription_only_overrides_config_and_the_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zotwise.config import load_config
+    from zotwise.discovery.triage.apikey import KeyFailure, keychain_key
+    path = tmp_path / "config.toml"
+    path.write_text(f'vault_root = "{tmp_path}"\ndata_dir = "{tmp_path}"\nextract_route = "batch_api"\n'
+                    'summary_fallback = "batch_api"\ntriage_mode = "batch_api"\n')
+    assert load_config(path).extract_route == "batch_api"
+    monkeypatch.setenv("ZOTWISE_SUBSCRIPTION_ONLY", "1")
+    cfg = load_config(path)
+    assert (cfg.extract_route, cfg.summary_fallback, cfg.triage_mode, cfg.triage_fallback) == (
+        "subscription", "none", "subscription", "none")
+
+    def runner(*a: object, **k: object) -> object:
+        raise AssertionError("the Keychain is never read")
+    with pytest.raises(KeyFailure, match="started without Batch API permission"):
+        keychain_key(runner)
+
+
+# ---- short and long jobs ------------------------------------------------------------------------------------------
+
+def test_short_action_returns_its_output(cfg: Config, launch: Launch) -> None:
+    out = start(cfg, "doctor.offline", {}, "cli", launch=_with(launch, FAKE_EXIT="1"))
+    assert out.outcome == "ran" and out.code == 1
+    assert json.loads(out.stdout)["argv"] == ["doctor", "--offline"]
+
+
+def test_planned_start_runs_nothing(cfg: Config, launch: Launch) -> None:
+    out = start(cfg, "ingest", {"limit": 2}, "cli", execute=False, launch=launch)
+    assert out.outcome == "planned" and "would run" in out.message
+    assert not records.job_dir(cfg.data_dir).exists()
+
+
+def test_detached_job_survives_its_caller_and_stops_by_group(cfg: Config, launch: Launch, tmp_path: Path) -> None:
+    caller = textwrap.dedent(f"""
+        import json, sys
+        from pathlib import Path
+        from zotwise.config import Config
+        from zotwise.control.jobs import Launch, start
+        cfg = Config(vault_root=Path({str(tmp_path / 'vault')!r}), data_dir=Path({str(cfg.data_dir)!r}))
+        launch = Launch(zotwise={launch.zotwise!r}, extra_env=(*{launch.extra_env!r}, ("FAKE_SLEEP", "60")))
+        print(start(cfg, "db.build", {{}}, "app", launch=launch).job_id)
+    """)
+    env = {**os.environ, "PYTHONPATH": dict(launch.extra_env)["PYTHONPATH"]}
+    done = subprocess.run([sys.executable, "-c", caller], capture_output=True, text=True, env=env, check=True)
+    job_id = done.stdout.strip()
+    # The caller has exited; the job is still running in its own process group.
+    job = records.load_job(cfg.data_dir, job_id)
+    assert job is not None and job.running and job.record["caller"] == "app"
+    assert os.getpgid(job.record["pid"]) == job.record["pgid"] != os.getpgid(0)
+    # Stopped once the command itself runs, so the group signal is what ends it.
+    _wait_until(lambda: bool(job_log(cfg, job_id)))
+    out = stop(cfg, job_id)
+    assert out.outcome == "stopped" and "code 143" in out.message
+    assert job.state == "finished" and job.exit_code == 143
+    assert stop(cfg, job_id).outcome == "refused"
+
+
+def test_job_record_after_the_process_ends(cfg: Config, launch: Launch) -> None:
+    out = start(cfg, "db.build", {}, "app", launch=_with(launch, FAKE_EXIT="3"))
+    job = records.load_job(cfg.data_dir, out.job_id or "")
+    assert job is not None
+    _wait_until(lambda: job.exit_code is not None)
+    listed = jobs(cfg)[0]
+    assert listed["id"] == out.job_id and listed["state"] == "finished" and listed["exit_code"] == 3
+    assert listed["argv"][-2:] == ["db", "build"] and listed["ended"]
+
+
+def test_stop_touches_only_running_control_jobs(cfg: Config, launch: Launch) -> None:
+    assert "no control job" in stop(cfg, "20261208T1502Z-ingest").message
+    assert stop(cfg, "../../etc/passwd").outcome == "refused"
+    out = start(cfg, "db.build", {}, "app", launch=_with(launch, FAKE_SLEEP="30"))
+    assert "chat does not stop" in stop(cfg, out.job_id or "", caller="chat").message
+    # A stop right after the start, before the command may have started, still ends the job and records it.
+    stopped = stop(cfg, out.job_id or "")
+    assert stopped.outcome == "stopped" and stopped.code == 143
+
+
+def test_job_ids_never_collide(cfg: Config, launch: Launch) -> None:
+    when = datetime(2026, 12, 8, 15, 2, tzinfo=timezone.utc)
+    first = start(cfg, "db.build", {}, "app", launch=launch, now=when)
+    second = start(cfg, "db.build", {}, "app", launch=launch, now=when)
+    assert first.job_id == "20261208T1502Z-db.build" and second.job_id == "20261208T1502Z-db.build-2"
+
+
+# ---- the action log -----------------------------------------------------------------------------------------------
+
+def test_every_start_refusal_and_stop_is_logged_and_old_lines_pruned(cfg: Config, launch: Launch) -> None:
+    path = records.actions_log(cfg.data_dir)
+    path.parent.mkdir(parents=True)
+    old = (datetime.now(timezone.utc) - timedelta(days=91)).isoformat(timespec="seconds")
+    path.write_text(json.dumps({"time": old, "action": "old"}) + "\nnot json\n")
+    start(cfg, "ingest", {"limit": 99}, "app", launch=launch)
+    start(cfg, "db.status", {}, "chat", launch=launch)
+    stop(cfg, "20261208T1502Z-ingest")
+    lines = path.read_text().splitlines()
+    assert lines[0] == "not json"
+    entries = [json.loads(line) for line in lines[1:]]
+    assert [(e["caller"], e["action"], e["outcome"]) for e in entries] == [
+        ("app", "ingest", "refused"), ("chat", "db.status", "ran"), ("app", "stop", "refused")]
+    assert entries[0]["params"] == {"limit": 99}

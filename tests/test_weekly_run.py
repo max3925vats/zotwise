@@ -1,0 +1,537 @@
+"""scripts/weekly_run.sh end to end, with fakes only. On PATH: a fake `zotwise` (ingest,
+consolidate, summaries, all), `claude` (only `auth status`), `curl` (Zotero's local API), `open`, `osascript`,
+`launchctl` and `sleep`. scripts/auto_run.sh runs for real on the fake zotwise, as in test_auto_run.py. The
+library gates come from WEEKLY_RUN_FACTS. HOME, the config, data and vault are all under tmp_path, so nothing
+here touches data/, ~/Library or a real model, Zotero or launchd.
+"""
+
+import json
+import os
+import plistlib
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import pytest
+
+from zotwise.config import REPO_ROOT
+from zotwise.legacy_names import OLD_AGENT_LABELS
+
+# The conftest guard refuses every subprocess; these tests run the script on purpose, with fakes only.
+REAL_POPEN = subprocess.Popen
+SCRIPT = REPO_ROOT / "scripts" / "weekly_run.sh"
+WARNING_LINE = (Path(__file__).parent / "fixtures" / "transcripts" / "rate_limit_allowed_warning.jsonl").read_text().strip()
+
+FAKE_ZOTWISE = r"""#!/usr/bin/env bash
+# Fake zotwise. Plans, one line per call of that command, in $FAKE_DIR:
+#   ingest_plan:    <exit> <5-hour> <weekly> <ok keys|-> <failed keys|-> <refused keys|->
+#   summaries_plan: <exit> <5-hour> <weekly> <summaries written> <refused batches>
+#   equations_plan: <exit> <5-hour> <weekly> <transcribed high> <ambiguous>
+# A command past the end of its plan finds nothing to do. consolidate exits $FAKE_DIR/consolidate_code (0).
+set -euo pipefail
+if [[ " $* " == *" --parse-only "* ]]; then exit 0; fi
+echo "$*" >> "$FAKE_DIR/calls"
+cmd="$1"
+n=$(grep -c "^$cmd" "$FAKE_DIR/calls" || true)
+started=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+run_id="$cmd$n"
+mkdir -p "$FAKE_DATA/logs/runs" "$FAKE_DATA/logs/sessions"
+echo "fake $cmd output" > "$FAKE_DATA/logs/runs/$run_id.log"
+case "$cmd" in
+  ingest)
+    line=$(sed -n "${n}p" "$FAKE_DIR/ingest_plan" 2>/dev/null || true)
+    read -r code five week ok failed refused <<< "${line:-0 0.1 0.1 - - -}"
+    nok=0
+    for outcome in ok failed refused; do
+      keys="${!outcome}"
+      [[ "$keys" == - ]] && continue
+      for k in ${keys//,/ }; do
+        printf '{"type": "paper", "run_id": "%s", "item_key": "%s", "outcome": "%s"}\n' "$run_id" "$k" "$outcome" >> "$FAKE_DATA/run_log.jsonl"
+        if [[ $outcome == ok ]]; then
+          nok=$((nok + 1))
+          mkdir -p "$FAKE_VAULT/Literature/Extractions"
+          printf -- '---\nzotero_key: %s\n---\n' "$k" > "$FAKE_VAULT/Literature/Extractions/Note $k.md"
+        fi
+      done
+    done
+    printf '{"type": "run", "run_id": "%s", "started": "%s", "outcomes": {"ok": %s}, "newly_held": []}\n' "$run_id" "$started" "$nok" >> "$FAKE_DATA/run_log.jsonl"
+    python3 "$FAKE_DIR/event.py" "$FAKE_DATA/logs/sessions/$run_id.log" "$five" "$week"
+    exit "$code" ;;
+  summaries)
+    line=$(sed -n "${n}p" "$FAKE_DIR/summaries_plan" 2>/dev/null || true)
+    read -r code five week written refused <<< "${line:-0 0.1 0.1 0 0}"
+    batches=$(( (written > 0 ? 1 : 0) + refused ))
+    printf '{"type": "summaries", "run_id": "%s", "started": "%s", "batches": %s, "batches_ok": %s, "concepts_ok": %s, "summaries": %s, "explainers": 0, "refused": %s}\n' \
+      "$run_id" "$started" "$batches" "$(( written > 0 ? 1 : 0 ))" "$written" "$written" "$refused" >> "$FAKE_DATA/run_log.jsonl"
+    python3 "$FAKE_DIR/event.py" "$FAKE_DATA/logs/sessions/$run_id.log" "$five" "$week"
+    exit "$code" ;;
+  equations)
+    line=$(sed -n "${n}p" "$FAKE_DIR/equations_plan" 2>/dev/null || true)
+    read -r code five week high amb <<< "${line:-0 0.1 0.1 0 0}"
+    stored=$(( high + amb ))
+    printf '{"type": "equations", "run_id": "%s", "started": "%s", "batches": %s, "batches_ok": %s, "equations_ok": %s, "stored_by_status": {"transcribed": %s, "ambiguous": %s}, "transcribed_by_confidence": {"high": %s}, "refused": []}\n' \
+      "$run_id" "$started" "$(( stored > 0 ? 1 : 0 ))" "$(( stored > 0 ? 1 : 0 ))" "$stored" "$high" "$amb" "$high" >> "$FAKE_DATA/run_log.jsonl"
+    python3 "$FAKE_DIR/event.py" "$FAKE_DATA/logs/sessions/$run_id.log" "$five" "$week"
+    exit "$code" ;;
+  consolidate)
+    code=$(cat "$FAKE_DIR/consolidate_code" 2>/dev/null || echo 0)
+    printf '{"type": "consolidate", "run_id": "%s", "started": "%s", "applied": 2, "pending": []}\n' "$run_id" "$started" >> "$FAKE_DATA/run_log.jsonl"
+    exit "$code" ;;
+  check)
+    printf '{"type": "check", "run_id": "%s", "started": "%s", "checked": [], "new_suspects": ["AAAA1111"], "flagged_rows": 2, "flagged_keys": ["AAAA1111"]}\n' "$run_id" "$started" >> "$FAKE_DATA/run_log.jsonl"
+    exit 0 ;;
+  all) exit 0 ;;
+esac
+echo "fake zotwise: unexpected command $*" >&2
+exit 9
+"""
+
+EVENT_PY = """import json, sys, time
+path, five, week = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+e = json.loads(%r)
+info = e["rate_limit_info"]
+info["status"] = "allowed"
+info["unifiedWindows"]["five_hour"] = {"utilization": five, "resetsAt": int(time.time()) + 3600}
+info["unifiedWindows"]["seven_day"] = {"utilization": week, "resetsAt": int(time.time()) + 86400}
+info["resetsAt"] = int(time.time()) + 3600
+open(path, "w").write(json.dumps(e) + "\\n")
+""" % WARNING_LINE
+
+FAKES = {
+    # Records the seconds and returns at once. A lock held "until N sleeps" is removed at the Nth.
+    "sleep": r"""#!/usr/bin/env bash
+echo "$1" >> "$FAKE_DIR/sleeps"
+# A wait for the 5-hour window ends with a fresh low reading when the test says so.
+if [[ -f "$FAKE_DIR/sleep_resets_usage" ]]; then
+  python3 "$FAKE_DIR/event.py" "$FAKE_DATA/logs/sessions/after_sleep.log" 0.05 0.2
+fi
+if [[ -f "$FAKE_DIR/release_lock_after" ]] && [[ $(wc -l < "$FAKE_DIR/sleeps") -ge $(cat "$FAKE_DIR/release_lock_after") ]]; then
+  rm -f "$FAKE_DATA/library.lock" "$FAKE_DATA/ingest.lock"
+fi
+""",
+    # Zotero's local API answers 200 while $FAKE_DIR/zotero_up exists.
+    "curl": r"""#!/usr/bin/env bash
+echo "$*" >> "$FAKE_DIR/curl"
+if [[ -f "$FAKE_DIR/zotero_up" ]]; then printf 200; else printf 000; exit 7; fi
+""",
+    # `open -a Zotero` starts Zotero when the test says it will.
+    "open": r"""#!/usr/bin/env bash
+echo "$*" >> "$FAKE_DIR/open"
+[[ -f "$FAKE_DIR/zotero_starts" ]] && touch "$FAKE_DIR/zotero_up"
+exit 0
+""",
+    "osascript": "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$FAKE_DIR/osascript\"\n",
+    "launchctl": "#!/usr/bin/env bash\necho \"$*\" >> \"$FAKE_DIR/launchctl\"\n",
+    # Only `claude auth status`; anything else would be a model session and fails the test.
+    "claude": r"""#!/usr/bin/env bash
+if [[ "$1 $2" == "auth status" ]]; then
+  if [[ -f "$FAKE_DIR/logged_out" ]]; then echo '{"loggedIn": false}'; exit 1; fi
+  echo '{"loggedIn": true, "authMethod": "claude.ai"}'; exit 0
+fi
+echo "$*" >> "$FAKE_DIR/claude_model"
+exit 99
+""",
+}
+
+
+OLD_LABEL = OLD_AGENT_LABELS.get("com.zotwise.weekly")
+# The bootout of the agent from before the rename, when this copy still knows one.
+OLD_BOOTOUT = [f"bootout gui/{os.getuid()}/{OLD_LABEL}"] if OLD_LABEL else []
+needs_old = pytest.mark.skipif(not OLD_LABEL, reason="no name from before the rename")
+
+
+@pytest.fixture()
+def fake(tmp_path):
+    bin_dir, fake_dir, data, vault, home = (tmp_path / x for x in ("bin", "fake", "data", "vault", "home"))
+    for d in (bin_dir, fake_dir, data / "logs", vault, home):
+        d.mkdir(parents=True)
+    for name, body in {**FAKES, "zotwise": FAKE_ZOTWISE}.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    (fake_dir / "event.py").write_text(EVENT_PY)
+    (fake_dir / "zotero_up").touch()
+    config = tmp_path / "config.toml"
+    config.write_text(f'vault_root = "{vault}"\ndata_dir = "{data}"\nzotero_api = "http://zotero.test/api/users/0"\n'
+                      '[weekly_run]\nmax_papers = 25\n')
+    facts = fake_dir / "facts.json"
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake_dir), "FAKE_DATA": str(data),
+           "FAKE_VAULT": str(vault), "AUTO_RUN_CONFIG": str(config), "WEEKLY_RUN_FACTS": str(facts),
+           "AUTO_RUN_CAFFEINATED": "1", "WEEKLY_RUN_CAFFEINATED": "1", "HOME": str(home)}
+    return {"dir": fake_dir, "data": data, "vault": vault, "home": home, "env": env, "facts": facts}
+
+
+def _facts(fake, consolidate_new: int = 0, summaries_due: int = 0, refused_lines: Optional[List[str]] = None,
+           equations_due: int = 0) -> None:
+    fake["facts"].write_text(json.dumps({"consolidate_new": consolidate_new, "summaries_due": summaries_due,
+                                         "equations_due": equations_due,
+                                         "concepts_refused": 1 if refused_lines else 0,
+                                         "refused_lines": refused_lines or []}))
+
+
+def _plan(fake, name: str, lines: List[str]) -> None:
+    (fake["dir"] / name).write_text("".join(x + "\n" for x in lines))
+
+
+def _run(fake, *args: str) -> Dict[str, Any]:
+    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT, text=True)
+    out, _ = proc.communicate(timeout=300)
+
+    def read(name: str) -> List[str]:
+        path = fake["dir"] / name
+        return path.read_text().splitlines() if path.exists() else []
+    notes = list((fake["vault"] / "Literature" / "Runs").glob("Weekly run *.md"))
+    run_log = fake["data"] / "run_log.jsonl"
+    weekly = [json.loads(x) for x in run_log.read_text().splitlines() if '"weekly"' in x] if run_log.exists() else []
+    return {"code": proc.returncode, "out": out, "calls": read("calls"), "sleeps": read("sleeps"),
+            "open": read("open"), "osascript": read("osascript"), "launchctl": read("launchctl"),
+            "model": read("claude_model"), "note": notes[0].read_text() if notes else "", "notes": notes,
+            "weekly": weekly,
+            "log": (fake["data"] / "weekly_run.log").read_text() if (fake["data"] / "weekly_run.log").exists() else ""}
+
+
+def _commands(r) -> List[str]:
+    return [c.split()[0] for c in r["calls"]]
+
+
+def _ok(r) -> None:
+    assert r["model"] == [], "a real claude session was started"
+    assert len(r["notes"]) == 1 and len(r["weekly"]) == 1 and len(r["osascript"]) == 1, r["out"]
+    assert "Literature vault" in r["osascript"][0]
+    assert "\u2014" not in r["note"] + r["log"] + r["osascript"][0]
+
+
+def test_full_run(fake):
+    _facts(fake, consolidate_new=3, summaries_due=12)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111,BBBB2222 CCCC3333 -"])
+    _plan(fake, "summaries_plan", ["0 0.2 0.3 5 0"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 0, r["out"]
+    assert _commands(r) == ["ingest", "ingest", "consolidate", "summaries", "summaries", "check", "all"]
+    assert "--limit 10" in r["calls"][0] and r["calls"][3].startswith("summaries --no-render --limit 40")
+    assert "Outcome: completed." in r["note"]
+    assert "[[Note AAAA1111]], [[Note BBBB2222]]" in r["note"] and "Failed: 1 (CCCC3333)" in r["note"]
+    assert "Merges applied: 2" in r["note"] and "Summaries written: 5" in r["note"]
+    assert 'Weekly run: 2 papers, 5 summaries, 2 merges' in r["osascript"][0]
+    w = r["weekly"][0]
+    assert w["outcome"] == "completed" and w["steps"]["consolidate"]["status"] == "ok"
+    assert "ingest: ok" in r["log"]
+    auto_log = (fake["data"] / "auto_run.log").read_text()
+    assert "weekly max 60%, batch 10, total 25," in auto_log           # max_papers reached auto_run as --total
+
+
+def test_zotero_down_then_up_after_open(fake):
+    (fake["dir"] / "zotero_up").unlink()
+    (fake["dir"] / "zotero_starts").touch()
+    _facts(fake)
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 0 and r["open"] == ["-a Zotero"]
+    assert "preconditions: ok" in r["log"] and "ingest" in _commands(r)
+
+
+def test_zotero_never_up_stops_and_still_reports(fake):
+    (fake["dir"] / "zotero_up").unlink()
+    _facts(fake, consolidate_new=3, summaries_due=3)
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1 and r["open"] == ["-a Zotero"]
+    assert r["calls"] == []                                             # nothing ran, not even the render
+    assert sum(int(s) for s in r["sleeps"]) == 120                      # waited 2 minutes after opening it
+    assert "Weekly run stopped: Zotero not running" in r["osascript"][0]
+    assert "stopped at preconditions: Zotero not running" in r["note"]
+    assert r["weekly"][0]["stopped_at"] == "preconditions"
+
+
+def _hold_lock(fake, name: str = "library.lock") -> None:
+    # A live process: this test's own pytest.
+    (fake["data"] / name).write_text(f"pid {os.getpid()} ingest 20261124T000000Z\n")
+
+
+def test_lock_held_then_released(fake):
+    _hold_lock(fake)
+    (fake["dir"] / "release_lock_after").write_text("3")
+    _facts(fake)
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 0 and r["sleeps"] == ["60", "60", "60"]
+    assert "the library lock is held" in r["log"] and "ingest" in _commands(r)
+
+
+def test_an_old_ingest_lock_counts_as_held(fake):
+    # A run started before the two locks existed still holds ingest.lock; the weekly run waits for it.
+    _hold_lock(fake, "ingest.lock")
+    (fake["dir"] / "release_lock_after").write_text("2")
+    _facts(fake)
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 0 and r["sleeps"] == ["60", "60"]
+    assert "the old ingest lock is held" in r["log"] and "ingest" in _commands(r)
+
+
+def test_lock_held_past_the_wait(fake):
+    _hold_lock(fake)
+    _facts(fake, consolidate_new=1, summaries_due=1)
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1 and r["calls"] == []
+    assert sum(int(s) for s in r["sleeps"]) == 7200
+    assert "library lock still held after 2 hours" in r["osascript"][0]
+    assert (fake["data"] / "library.lock").exists()                     # never taken or removed
+
+
+def test_ingest_stops_on_the_weekly_cap(fake):
+    _facts(fake, consolidate_new=5, summaries_due=20)
+    _plan(fake, "ingest_plan", ["0 0.1 0.65 AAAA1111 - -"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1
+    # No consolidate, no summaries; the check (code only) and the render ran.
+    assert _commands(r) == ["ingest", "check", "all"]
+    assert "Consolidate: skipped (an earlier step stopped)" in r["note"]
+    assert "Summaries: skipped (an earlier step stopped)" in r["note"]
+    assert "stopped at ingest: weekly cap reached" in r["note"]
+    assert r["osascript"][0].count("Weekly run stopped: weekly cap reached") == 1 and "1 papers" in r["osascript"][0]
+
+
+def test_nothing_new_runs_no_model_step(fake):
+    _facts(fake)
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 0 and _commands(r) == ["ingest", "all"]
+    assert "Consolidate: skipped (no new concept names)" in r["note"]
+    assert "Summaries: skipped (nothing due)" in r["note"]
+    assert "Equations fill: skipped (nothing due)" in r["note"] and "Equations filled: 0" in r["note"]
+    assert "Weekly run: 0 papers, 0 summaries" in r["osascript"][0]
+
+
+def test_equations_fill_runs_when_due_after_summaries(fake):
+    _facts(fake, summaries_due=2, equations_due=7)
+    _plan(fake, "summaries_plan", ["0 0.1 0.1 2 0"])
+    _plan(fake, "equations_plan", ["0 0.1 0.1 5 1"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 0, r["out"]
+    assert _commands(r) == ["ingest", "summaries", "summaries", "equations", "equations", "all"]
+    assert r["calls"][3].startswith("equations fill --no-render --limit 80")
+    assert "Equations fill: ok" in r["note"]
+    assert "Equations filled: 6 (transcribed 5: high 5; ambiguous 1)" in r["note"]
+    assert r["weekly"][0]["equations_filled"] == {"transcribed": 5, "ambiguous": 1}
+
+
+def test_a_summaries_stop_skips_the_equations_fill(fake):
+    _facts(fake, summaries_due=2, equations_due=7)
+    _plan(fake, "summaries_plan", ["1 0.1 0.1 0 0"])
+    r = _run(fake, "--now")
+    assert "equations" not in _commands(r) and "all" in _commands(r)
+    assert "Equations fill: skipped (an earlier step stopped)" in r["note"]
+
+
+def test_summaries_refused_lists_the_retry_command(fake):
+    retry = '  retry: uv run zotwise summaries --concepts "protein A resin" --model claude-opus-5'
+    _facts(fake, summaries_due=4, refused_lines=["Refused on a model: 1 concepts", retry])
+    _plan(fake, "summaries_plan", ["0 0.1 0.1 3 1"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 0 and "summaries" in _commands(r)
+    assert retry in r["note"]
+    assert "3 summaries, 1 refused" in r["osascript"][0]
+
+
+def test_claude_logged_out_stops_before_anything(fake):
+    (fake["dir"] / "logged_out").touch()
+    _facts(fake)
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1 and r["calls"] == [] and "claude is not logged in" in r["osascript"][0]
+
+
+def test_dry_run_runs_nothing(fake):
+    _hold_lock(fake)
+    (fake["dir"] / "zotero_up").unlink()
+    _facts(fake, consolidate_new=2, summaries_due=9)
+    r = _run(fake, "--dry-run")
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == [] and r["sleeps"] == [] and r["open"] == [] and r["osascript"] == []
+    assert r["launchctl"] == [] and r["notes"] == [] and r["weekly"] == [] and r["log"] == ""
+    assert "DRY RUN" in r["out"] and "would wait up to 2 h" in r["out"] and "would open Zotero" in r["out"]
+    assert "2 new concept names; would run zotwise consolidate" in r["out"]
+    assert "9 concepts due" in r["out"] and "--total 25 ingest" in r["out"]
+    assert not (fake["data"] / "auto_run.log").exists()
+    # Each step's refusal fallback list, off by default.
+    assert "fallback:      ingest off; consolidate off; summaries off; equations off" in r["out"]
+
+
+def test_install_writes_the_plist_and_loads_it_idempotently(fake):
+    plist = fake["home"] / "Library" / "LaunchAgents" / "com.zotwise.weekly.plist"
+    for _ in range(2):
+        r = _run(fake, "--install")
+        assert r["code"] == 0, r["out"]
+    got = plistlib.loads(plist.read_bytes())
+    assert got["StartCalendarInterval"] == {"Weekday": 2, "Hour": 18, "Minute": 30}
+    assert got["ProgramArguments"][-2:] == [str(SCRIPT), "--now"] and got["WorkingDirectory"] == str(REPO_ROOT)
+    path = got["EnvironmentVariables"]["PATH"].split(":")
+    assert str(Path(fake["env"]["PATH"].split(":")[0])) in path            # the fake claude's folder
+    uid = os.getuid()
+    assert r["launchctl"] == [*OLD_BOOTOUT, f"bootout gui/{uid}/com.zotwise.weekly",
+                              f"bootstrap gui/{uid} {plist}"] * 2
+    r = _run(fake, "--uninstall")
+    assert r["code"] == 0 and not plist.exists()
+    assert r["launchctl"][-1 - len(OLD_BOOTOUT):] == [f"bootout gui/{uid}/com.zotwise.weekly", *OLD_BOOTOUT]
+    assert _run(fake, "--uninstall")["code"] == 0                          # again: nothing to remove, still fine
+
+
+@needs_old
+def test_install_removes_the_agent_from_before_the_rename(fake):
+    agents = fake["home"] / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True, exist_ok=True)
+    old = agents / f"{OLD_LABEL}.plist"
+    old.write_text("old")
+    r = _run(fake, "--install")
+    assert r["code"] == 0, r["out"]
+    assert not old.exists() and (agents / "com.zotwise.weekly.plist").exists()
+    assert f"removed the old agent {old}" in r["out"]
+
+
+@needs_old
+def test_uninstall_removes_the_agent_from_before_the_rename_too(fake):
+    agents = fake["home"] / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True, exist_ok=True)
+    old = agents / f"{OLD_LABEL}.plist"
+    old.write_text("old")
+    r = _run(fake, "--uninstall")
+    assert r["code"] == 0 and not old.exists()
+
+
+@pytest.mark.parametrize("args", [[], ["--bogus"], ["--now", "--dry-run"]])
+def test_bad_arguments(fake, args):
+    r = _run(fake, *args)
+    assert r["code"] == 2 and r["calls"] == []
+
+
+def test_the_check_runs_on_the_new_extractions_once_the_thresholds_are_set(fake):
+    config = Path(fake["env"]["AUTO_RUN_CONFIG"])
+    config.write_text(config.read_text().replace("[weekly_run]", 'check_quote_threshold = 85\ncheck_title_threshold = 80\n'
+                      'check_unreadable_min_chars = 20\ncheck_unreadable_max_bad_share = 0.3\ncheck_suspect_rows = 2\n'
+                      "[weekly_run]"))
+    _facts(fake)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111,BBBB2222 CCCC3333 -"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert "check --items AAAA1111 BBBB2222" in r["calls"]
+    assert _commands(r).index("check") < _commands(r).index("all")
+    assert "- Check: ok" in r["note"] and "Check: 1 new suspects, 2 flagged rows" in r["note"]
+
+
+def test_the_check_runs_on_the_default_values(fake):
+    # Every check value has a default, so a config.toml that sets none still runs the check.
+    _facts(fake)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    r = _run(fake, "--now")
+    assert "check --items AAAA1111" in r["calls"]
+    assert "- Check: ok" in r["note"]
+
+
+def test_a_batch_api_route_key_caps_the_step_by_the_api_cap(fake):
+    # Each step follows its route key; on batch_api it gets --usd-total, not the usage caps.
+    path = fake["data"].parent / "config.toml"
+    path.write_text(path.read_text().replace("[weekly_run]", 'extract_route = "batch_api"\napi_usd_cap_per_run = 7\n'
+                                             "[weekly_run]"))
+    _facts(fake)
+    r = _run(fake, "--dry-run")
+    assert r["code"] == 0, r["out"]
+    assert "would run auto_run.sh --usd-total 7 --total 25 ingest (route batch_api)" in r["out"]
+
+
+def test_each_step_passes_its_own_tasks_caps(fake):
+    # Per-step caps from [usage], not one pair from [weekly_run]; the dry run prints each with its source.
+    path = fake["data"].parent / "config.toml"
+    path.write_text(path.read_text() + "[usage]\nweekly_max = 55\n[usage.ingest]\nfive_hour_max = 85\n"
+                                       "[usage.summaries]\nweekly_max = 40\n")
+    _facts(fake, summaries_due=3)
+    r = _run(fake, "--dry-run")
+    assert r["code"] == 0, r["out"]
+    assert "caps ingest:      5-hour max 85% ([usage.ingest]), weekly max 55% ([usage]), max wait 6 h (built-in)" \
+        in r["out"]
+    assert "caps summaries:   5-hour max 90% (built-in), weekly max 40% ([usage.summaries])" in r["out"]
+    assert "would run auto_run.sh --five-hour-max 85 --weekly-max 55 --max-wait 6 --total 25 ingest" in r["out"]
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    _plan(fake, "summaries_plan", ["0 0.2 0.3 5 0"])
+    r = _run(fake, "--now")
+    auto_log = (fake["data"] / "auto_run.log").read_text()
+    assert "start: ingest (5-hour max 85%, weekly max 55%" in auto_log
+    assert "start: summaries --no-render (5-hour max 90%, weekly max 40%" in auto_log
+
+
+def _usage_tables(fake, text: str) -> None:
+    path = fake["data"].parent / "config.toml"
+    path.write_text(path.read_text() + text)
+
+
+def test_consolidate_waits_out_the_five_hour_window_then_runs(fake):
+    # [usage.consolidate] at or over its 5-hour cap waits for the reset, then runs.
+    _usage_tables(fake, "[usage.consolidate]\nfive_hour_max = 50\n")
+    _facts(fake, consolidate_new=2)
+    _plan(fake, "ingest_plan", ["0 0.6 0.2 AAAA1111 - -", "0 0.6 0.2 - - -"])
+    (fake["dir"] / "sleep_resets_usage").touch()
+    r = _run(fake, "--now")
+    assert r["code"] == 0, r["out"]
+    assert "consolidate" in _commands(r)
+    assert "consolidate: wait" in r["log"] and "5-hour 60% >= 50%, sleeping until" in r["log"]
+    assert len(r["sleeps"]) == 1 and 3600 <= int(r["sleeps"][0]) <= 3800
+
+
+def test_consolidate_is_skipped_at_its_own_weekly_cap(fake):
+    _usage_tables(fake, "[usage.consolidate]\nweekly_max = 50\n")
+    _facts(fake, consolidate_new=2)
+    _plan(fake, "ingest_plan", ["0 0.1 0.55 AAAA1111 - -", "0 0.1 0.55 - - -"])
+    r = _run(fake, "--now")
+    assert "consolidate" not in _commands(r) and r["sleeps"] == []
+    assert "consolidate: skipped (weekly cap reached (weekly 55% >= 50%)" in r["log"]
+
+
+def test_consolidate_is_skipped_when_the_wait_is_over_its_max(fake):
+    _usage_tables(fake, "[usage.consolidate]\nfive_hour_max = 50\nmax_wait_hours = 0.5\n")
+    _facts(fake, consolidate_new=2)
+    _plan(fake, "ingest_plan", ["0 0.6 0.2 AAAA1111 - -", "0 0.6 0.2 - - -"])
+    r = _run(fake, "--now")
+    assert "consolidate" not in _commands(r) and r["sleeps"] == []
+    assert "consolidate: skipped (usage: 5-hour 60% >= 50%, wait" in r["log"]
+    assert "is over --max-wait 0.5 h (max_wait_hours of [usage.consolidate])" in r["log"]
+    assert "consolidate" in r["note"]
+
+
+def test_the_dry_run_says_consolidate_would_wait(fake):
+    _usage_tables(fake, "[usage.consolidate]\nfive_hour_max = 50\n")
+    _facts(fake, consolidate_new=2)
+    # A reading of 60% in the 5-hour window, as a session log holds it.
+    e = json.loads(WARNING_LINE)
+    e["rate_limit_info"]["status"] = "allowed"
+    e["rate_limit_info"]["unifiedWindows"] = {"five_hour": {"utilization": 0.6, "resetsAt": int(time.time()) + 3600},
+                                             "seven_day": {"utilization": 0.2, "resetsAt": int(time.time()) + 86400}}
+    (fake["data"] / "logs" / "sessions").mkdir(parents=True, exist_ok=True)
+    (fake["data"] / "logs" / "sessions" / "x.log").write_text(json.dumps(e) + "\n")
+    r = _run(fake, "--dry-run")
+    assert r["code"] == 0 and r["sleeps"] == [] and r["calls"] == []
+    assert "would run zotwise consolidate (read again after ingest); usage now: wait" in r["out"]
+    assert "5-hour 60% >= 50%, sleeping until" in r["out"]
+
+
+def test_quiet_full_run_prints_only_its_end_and_passes_quiet_down(fake):
+    _facts(fake, consolidate_new=3, summaries_due=12)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111,BBBB2222 CCCC3333 -"])
+    _plan(fake, "summaries_plan", ["0 0.2 0.3 5 0"])
+    r = _run(fake, "--now", "-q")
+    _ok(r)
+    assert r["code"] == 0, r["out"]
+    assert all("--quiet" in c for c in r["calls"])
+    own = [x for x in r["out"].splitlines() if x[:2] == "20"]     # the script's own lines, time-stamped
+    assert own and all(" end: " in x or " done: " in x or " stop: " in x for x in own), own
+    assert "ingest: ok" in r["log"]                              # weekly_run.log as without the flag
+
+
+def test_quiet_and_verbose_are_refused(fake):
+    r = _run(fake, "--dry-run", "--quiet", "--verbose")
+    assert r["code"] == 2 and "cannot be used together" in r["out"] and r["calls"] == []

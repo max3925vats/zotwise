@@ -1,0 +1,145 @@
+"""Readings and decisions for scripts/discovery_run.sh, so they are unit-tested in Python.
+
+    uv run python scripts/discovery_report.py settings
+    uv run python scripts/discovery_report.py plist --repo DIR --path DIRS
+    uv run python scripts/discovery_report.py notify --since ISO --code N
+
+`settings` and `notify` print shell-readable `key=value` lines; `plist` prints the launchd plist. Nothing here
+writes. The config is config.toml at the repo root, or the file AUTO_RUN_CONFIG names (the tests' temp one).
+`notify` reads the candidates store read-only: the run of kind `run` started at or after `--since`, and the
+counts the run recorded there (sunday.py).
+"""
+
+import argparse
+import json
+import plistlib
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import weekly_report  # noqa: E402  (a sibling script, not a package)
+
+from zotwise.config import Config, ConfigError  # noqa: E402
+from zotwise.discovery.store import open_store_readonly, store_path  # noqa: E402
+
+LABEL = "com.zotwise.discovery"
+# `zotwise discovery run` exit codes, as command.py and triage/run.py give them.
+WHY_BY_CODE = {2: "claude is not logged in, Zotero did not answer, or the API key failed",
+               3: "usage limit reached during triage",
+               4: "the library or discovery lock was still held after 2 hours"}
+
+
+def settings(cfg: Config) -> Dict[str, Any]:
+    """The folders the script needs and the schedule `[discovery_run]` resolves to, with where it comes from."""
+    run = cfg.discovery_run
+    return {"data_dir": cfg.data_dir, "zotero_api": (cfg.zotero_api or weekly_report.ZOTERO_API).rstrip("/"),
+            "weekday": run.weekday, "time": run.time, "source": run.source_words}
+
+
+def plist(cfg: Config, repo: Path, path: str) -> bytes:
+    """The launchd agent: the day and time of `[discovery_run]` (local; launchd counts weekdays from Sunday = 0),
+    the repo as working directory, PATH so `uv` and `claude` resolve, stdout and stderr to
+    <data_dir>/logs/runs/discovery_launchd.log."""
+    run = cfg.discovery_run
+    log = str(cfg.data_dir / "logs" / "runs" / "discovery_launchd.log")
+    return plistlib.dumps({
+        "Label": LABEL,
+        "ProgramArguments": ["/bin/bash", str(repo / "scripts" / "discovery_run.sh")],
+        "WorkingDirectory": str(repo),
+        "EnvironmentVariables": {"PATH": path},
+        "StartCalendarInterval": {"Weekday": run.weekday_number, "Hour": run.hour, "Minute": run.minute},
+        "StandardOutPath": log, "StandardErrorPath": log,
+        "RunAtLoad": False,
+    })
+
+
+def _when(value: str) -> Optional[datetime]:
+    try:
+        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.astimezone()
+
+
+def latest_run(data_dir: Path, since: str) -> Optional[Dict[str, Any]]:
+    """The newest run of kind `run` started at or after `since`, with its counts; None when there is none."""
+    conn = open_store_readonly(store_path(data_dir))
+    if conn is None:
+        return None
+    start = _when(since)
+    try:
+        rows = conn.execute("SELECT run_id, start, outcome, counts FROM runs WHERE kind = 'run' "
+                            "ORDER BY start DESC").fetchall()
+    finally:
+        conn.close()
+    for r in rows:
+        began = _when(r["start"] or "")
+        if start is None or (began is not None and began >= start):
+            return {"run_id": r["run_id"], "outcome": r["outcome"] or "", "counts": json.loads(r["counts"] or "{}")}
+    return None
+
+
+def _counts(counts: Dict[str, Any]) -> str:
+    note = counts.get("note") or {}
+    moved = (counts.get("past_notes") or {}).get("moved", 0)
+    return (f"{note.get('name', 'no note')}: close {note.get('close', 0)}, adjacent {note.get('adjacent', 0)}, "
+            f"preprints {note.get('preprint', 0)}, could not triage {note.get('could_not_triage', 0)}, "
+            f"added to library {moved}")
+
+
+def notification(run: Optional[Dict[str, Any]], code: int) -> Dict[str, str]:
+    """The notification line and the outcome (ok or failed). A failed run that still wrote a note says both."""
+    counts = (run or {}).get("counts") or {}
+    skipped = (counts.get("triage") or {}).get("skipped")
+    if code == 0 and counts.get("note"):
+        # A triage skipped at a usage cap is no failure, but the notification says so.
+        return {"outcome": "ok", "notification": f"Discovery: {_counts(counts)}" + (f"; {skipped}" if skipped else "")}
+    reasons: List[str] = []
+    stopped = (counts.get("triage") or {}).get("stopped")
+    if stopped:
+        reasons.append(f"triage stopped: {stopped}")
+    outcome = (run or {}).get("outcome") or ""
+    if outcome.startswith("failed"):
+        reasons.append(f"feeds {outcome}")
+    if not reasons:
+        reasons.append(WHY_BY_CODE.get(code, f"zotwise discovery run exited {code}; see its run log"))
+    text = f"Discovery run failed: {'; '.join(reasons)}"
+    if counts.get("note"):
+        text += f" ({_counts(counts)})"
+    return {"outcome": "failed", "notification": text}
+
+
+def _print(pairs: Dict[str, Any]) -> None:
+    for key, value in pairs.items():
+        sys.stdout.write(f"{key}={str(value).replace(chr(10), ' ')}\n")
+
+
+def main(argv: List[str]) -> int:
+    parser = argparse.ArgumentParser(prog="discovery_report.py")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("settings")
+    p = sub.add_parser("plist")
+    p.add_argument("--repo", type=Path, required=True)
+    p.add_argument("--path", required=True, help="PATH for the agent")
+    n = sub.add_parser("notify")
+    n.add_argument("--since", required=True, help="the script's start, ISO")
+    n.add_argument("--code", type=int, required=True, help="zotwise discovery run's exit code")
+    args = parser.parse_args(argv)
+    try:
+        cfg = weekly_report.config()
+    except ConfigError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    if args.cmd == "settings":
+        _print(settings(cfg))
+    elif args.cmd == "plist":
+        sys.stdout.write(plist(cfg, args.repo, args.path).decode("utf-8"))
+    else:
+        _print(notification(latest_run(cfg.data_dir, args.since), args.code))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

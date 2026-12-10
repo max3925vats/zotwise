@@ -1,0 +1,172 @@
+# Configuration
+
+All settings live in `config.toml` at the root of your checkout, copied from `config.example.toml`, which documents
+every one in place. A setting left out takes its default. This page groups them; the template has the full
+comments.
+
+## Changing a setting from the terminal or the app
+
+You can edit `config.toml` in any text editor. `zotwise config` does the same from the terminal, one value at a
+time, and the app's Setup page uses it underneath:
+
+```bash
+uv run zotwise config init                         # copy the template to config.toml when there is none
+uv run zotwise config show                         # every key: its value, comment and doctor's verdict
+uv run zotwise config set ingest_limit 10          # shows the change; writes nothing
+uv run zotwise config set ingest_limit 10 --apply  # writes it, after keeping a copy of the old file
+uv run zotwise config set usage.weekly_max 50      # a key inside a table: weekly_run, discovery_run, usage,
+                                                   # usage.TASK or control
+```
+
+A change that would leave the file invalid is refused before anything is written, and a change to either schedule
+warns when the two runs would start under 12 hours apart. The secret keys and the Scholar Alerts addresses are
+never set this way, because the value would stay in your shell history: type those into `config.toml` yourself.
+`config show` masks them.
+
+## Paths
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `vault_root` | (required) | Absolute path of your Obsidian vault |
+| `data_dir` | `"data"` | Where records, stores, caches and logs go; relative to the checkout or absolute |
+| `zotero_api` | `http://localhost:23119/api/users/0` | Zotero's local API |
+| `zotero_data_dir` | `~/Zotero` | Zotero's data folder; `storage/` is read and hashed, never written |
+
+## Extraction
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `model`, `effort` | `claude-opus-5-5`, `high` | The pinned extraction model (a full ID, never an alias) and effort |
+| `priority_collections` | `[]` | Collections extracted first, highest priority first |
+| `ingest_limit` | 5 | Papers per run without `--limit` |
+| `item_types`, `extract_tag` | articles, papers, preprints, reports, book sections; `extract` | Which items are eligible |
+| `scope_collections` | `[]` (whole library) | Limit new extraction to these collections |
+
+## Model steps
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `consolidate_model`, `consolidate_effort` | `claude-opus-5-5`, `high` | Concept merges |
+| `summary_model`, `summary_effort` | `claude-opus-5-5`, `high` | Concept summaries |
+| `summary_min_papers` | 3 | Papers a concept needs for a summary and a short explainer |
+| `explainer_long_min_papers` | 5 | Papers a concept needs for a long explainer |
+| `summary_refresh_min_added` | 2 | New papers that make a summary due again |
+| `equations_model`, `equations_effort` | `claude-opus-5-5`, `high` | Equations fill |
+| `triage_model`, `triage_effort` | `claude-opus-5`, `medium` | Discovery triage |
+| `ask_model`, `ask_effort` | empty: `model` and `effort` | The ask evaluation only |
+| `ask_eval_file`, `ask_skill_dir` | `""` | The evaluation's questions file and the skill folder it tests; or `--questions-file`, `--skill-dir` |
+
+## Runs: route, input and parallelism
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `extract_input` | `"pdf"` | `pdf`, `md` or `mixed`; see [Ingest](how-it-works/ingest.md#inputs-other-than-the-pdf) |
+| `extract_md_skill_dir`, `extract_mixed_skill_dir` | `""` | Folders of the experimental Markdown skills |
+| `extract_route`, `summary_route`, `equations_route`, `triage_mode` | `"subscription"` | Or `"batch_api"` |
+| `extract_fallback`, `summary_fallback`, `equations_fallback` | `"none"` | Where a usage limit's leftovers go: `"none"` or `"batch_api"` |
+| `triage_fallback` | `"batch_api"` | The same, for triage |
+| `session_workers` | 1 | Sessions at once (1 to 8) |
+| `session_timeout_minutes` | 45 | A session running longer is stopped and its item fails |
+| `api_batch_max_wait_hours` | 6 | How long a Batch API run polls |
+| `api_usd_cap_per_run` | 20 | The most one Batch API run may spend, in US dollars |
+| `check_workers` | 0 | Processes for the checks; 0 is the core count minus one |
+| `extract_refusal_models`, `summary_refusal_models`, `equations_refusal_models`, `consolidate_refusal_models`, `triage_refusal_models` | `[]` | Opt-in [refusal fallback](how-it-works/automation.md#refusal-fallback-opt-in), as `"MODEL:EFFORT"`; empty is off |
+| `docling_page_marker` | `""` | The page marker in Markdown attachments, a regex whose one group is the page number |
+
+## Services
+
+| Setting | Meaning |
+|---|---|
+| `crossref_mailto` | Your email, sent only to Crossref for its faster polite pool |
+| `openalex_api_key` | Secret; sent only to OpenAlex, as a header. Without it OpenAlex runs slowly on a small daily budget |
+| `s2_api_key` | Secret; sent only to Semantic Scholar. Without it the shared pool can throttle |
+| `hf_token` | Secret; used only for the one-time embedding model download |
+| `openalex_refetch_days`, `crossref_retry_days` | 180 and 90: when references are looked up again |
+| `unmatched_signal_share`, `unmatched_signal_min` | 0.4 and 5: the misread-bibliography signal |
+
+The Anthropic API key (for the Batch API routes) and any Scholar Alerts app passwords are never in this file: they go
+in the macOS Keychain, under the services `zotwise-anthropic-api` and `zotwise-scholar-imap`.
+
+## Related papers
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `embedding_model`, `embedding_revision` | SPECTER2 at a pinned commit | Empty turns related papers off |
+| `related_min_similarity` | 0.92 | Content signal threshold |
+| `related_min_shared_refs`, `related_min_coupling` | 5, 0.1 | Shared-reference signal thresholds |
+| `related_max`, `related_top_content` | 5, 10 | Papers listed per note; papers the content signal considers |
+
+## Integrity checks
+
+| Setting | Default |
+|---|---|
+| `check_quote_threshold` | 80 |
+| `check_title_threshold` | 85 |
+| `check_unreadable_min_chars` | 200 |
+| `check_unreadable_max_bad_share` | 0.05 |
+| `check_suspect_rows`, `check_suspect_share` | 5, 0.33 |
+| `check_known_bad` | `[]`: item keys whose PDF is known to be wrong, for calibration |
+
+See [Integrity checks](how-it-works/checks.md#defaults-and-calibrating-your-own).
+
+## Discovery
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `discovery_feeds` | every feed | Which feeds a run uses |
+| `discovery_overlap_days` | 7 | How far each run reaches back before the last good run |
+| `scholar_imap_user` | unset (feed off) | The Gmail account your Scholar Alerts arrive in |
+| `scholar_imap_backlog_users` | unset | Further accounts read only by the one-time backlog (still in development) |
+| `alert_title_min_ratio`, `alert_title_min_coverage` | 0.92, 0.75 | How closely an alert's title must match a Crossref title |
+| `alert_page_hosts` | a short list of publishers | Publisher sites whose article pages may be read, one request a second, to find an alert's DOI |
+| `discovery_cuts` | none | Staged cuts turned on |
+| `preprint_recheck_days`, `preprint_recheck_per_run`, `preprint_recheck_years` | 30, 500, 3 | How often, how many a run, and for how long preprints are looked up again for a published version |
+| `discovery_learned` | `"auto"` | `"off"` keeps the cold score whatever the fits say |
+| `discovery_learned_model` | `"logistic"` | Or `"boosted"` |
+| `topic_exclude` | two broad topics | OpenAlex topics never followed |
+| `discovery_dir` | `Literature/Discovery` | Where the discovery notes go |
+| `anthropic_key_expires` | unset | Warns a week before the API key expires |
+
+The journal, author and query lists are separate files in `data/discovery/`; see
+[Set up with an agent](agents/setup.md#7-discovery-lists).
+
+## Vault folders
+
+All relative to `vault_root`; none may sit inside another.
+
+| Setting | Default |
+|---|---|
+| `paper_dir` | `Literature/Extractions` |
+| `hub_dir` | `Literature/Connections/Concepts` |
+| `hub_sparse_dir` | `Literature/Connections/Concepts/Sparse` |
+| `answers_dir` | `Literature/Answers` (the only folder `zotwise mcp` writes) |
+| `runs_dir` | `Literature/Runs` |
+| `briefing_concepts_dir` | `Concepts`: another tool's folder, never written; its file names are read for "See also" links |
+
+Changing a folder setting moves nothing: move the folder in Obsidian first, then change the setting.
+
+## Logs, schedules and usage caps
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `keep_full_transcripts` | false | Keep session transcripts whole instead of slimming them |
+| `logs_warn_gb` | 2 | `zotwise doctor` warns above this |
+| `[weekly_run] weekday`, `time` | Tuesday, 18:30 | When the weekly run starts; install again after a change |
+| `[weekly_run] max_papers` | 40 | Papers ingested per week at most |
+| `[discovery_run] weekday`, `time` | empty: two days before the weekly run, 06:00 | When the discovery run starts; install again after a change |
+| `[usage] five_hour_max`, `weekly_max`, `max_wait_hours` | 90, 60, 6 | See [usage caps](how-it-works/automation.md#usage-caps-and-waits) |
+| `[usage.<task>]` | inherits `[usage]` | Per-task caps: ingest, summaries, equations, consolidate, triage, ask_eval, experiment |
+
+## Control limits
+
+`[control]` sets how much one start from the app, a chat or `zotwise control start` may take. Each start of a model
+action names its size and is refused over these.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `max_papers` | 40 | Papers per ingest or rerun |
+| `max_concepts` | 40 | Concepts per summaries run |
+| `max_equations` | 80 | Equations per equations fill |
+| `max_candidates` | 200 | Candidates per discovery, backlog or backfill triage |
+
+See [Control from chat and the terminal](control.md).

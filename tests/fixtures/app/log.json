@@ -1,0 +1,11 @@
+{
+ "schema": 1,
+ "job": "20261208T185500Z-ingest",
+ "lines": [
+  "ingest: 12 papers queued",
+  "[3/12] QX7T2M9A ok (4 min)",
+  "[4/12] N8VW3F6E ok (3 min)",
+  "[5/12] B4KD8WZ1 refused",
+  "[6/12] H2PL5R0C running"
+ ]
+}

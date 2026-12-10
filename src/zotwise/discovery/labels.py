@@ -1,0 +1,145 @@
+"""Labels from what gets saved to Zotero: `discovery labels sync`, and the first step of every
+real `discovery run`, after the Zotero inventory is refreshed.
+
+- Positive, weight 1, source `zotero_save`: a shown candidate whose DOI is in the inventory, or whose normalised
+  title plus first author matches an inventory item added on or after the day it was first shown; also every
+  candidate in the library that was never shown (it was in the library when found, so it shows what kind of paper
+  gets saved).
+- Negative, weight 0.5, source `unsaved`: shown as close or adjacent (a preprint is either), not saved, 28 days or
+  more after it was first shown.
+- A save turns an earlier negative (unsaved, or a tick) positive. Anything never shown, and anything triaged
+  `not` (never shown), is never a label. Calibration ticks are read by backlog/calibrate.py,
+  after this sync, in `discovery labels sync`.
+
+A positive is never taken back by a later sync: a paper removed from Zotero keeps its label.
+"""
+
+import json
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from ..console import cut
+from .store import _surname, mark_in_library, normalize_doi, title_key
+
+POS, NEG = "pos", "neg"
+SAVE, UNSAVED, TICK = "zotero_save", "unsaved", "tick"
+POS_WEIGHT, UNSAVED_WEIGHT = 1.0, 0.5
+UNSAVED_AFTER_DAYS = 28
+# `shown.section` values a candidate is listed under; Could not triage is never an unsaved negative.
+CLOSE, ADJACENT, PREPRINT, NOT_TRIAGED = "close", "adjacent", "preprint", "could_not_triage"
+ALERTS = "scholar_alert"       # From your Scholar Alerts: close and adjacent items found only by alerts
+BACKLOG = "backlog"             # a backlog note by hub: close and adjacent items
+BACKFILL = "backfill"           # a backfill note by hub: the same
+VERDICT_SECTIONS = (CLOSE, ADJACENT, PREPRINT, ALERTS, BACKLOG, BACKFILL)
+
+
+@dataclass
+class LabelStats:
+    """What one sync found: labels by kind afterwards, and the candidates it made positive."""
+    by_kind: Dict[str, int] = field(default_factory=dict)       # "pos zotero_save", "neg unsaved", ...
+    new_positive: List[sqlite3.Row] = field(default_factory=list)
+    new_negative: int = 0
+    flipped: int = 0                                            # negatives turned positive by a save
+
+    def lines(self) -> List[str]:
+        kinds = ", ".join(f"{k} {n}" for k, n in sorted(self.by_kind.items())) or "none"
+        out = [f"Labels: {kinds}",
+               f"  new since the last sync: positive {len(self.new_positive)} (of them {self.flipped} were negative), "
+               f"unsaved negative {self.new_negative}"]
+        rows = [f"  + {' '.join((r['title'] or '').split())} "
+                f"({'https://doi.org/' + r['doi'] if r['doi'] else 'no DOI'})" for r in self.new_positive]
+        return out + cut(rows)
+
+
+def _day(value: Optional[str]) -> Optional[date]:
+    """The date part of an ISO date or timestamp; None when absent or unreadable."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def added_by_key(items: Iterable[Dict[str, Any]]) -> Tuple[Dict[str, Optional[date]], Dict[str, Optional[date]]]:
+    """Library DOI -> the day its item was added, and title key -> the same; the earliest when two items share one."""
+    by_doi: Dict[str, Optional[date]] = {}
+    by_key: Dict[str, Optional[date]] = {}
+    for item in items:
+        added = _day(item.get("date_added"))
+        doi = normalize_doi(item.get("doi"))
+        key = title_key(item.get("title"), (item.get("first_author") or {}).get("last"))
+        for target, k in ((by_doi, doi), (by_key, key)):
+            if k is None:
+                continue
+            have = target.get(k)
+            target[k] = added if have is None or (added is not None and added < have) else have
+    return by_doi, by_key
+
+
+def _first_shown(conn: sqlite3.Connection) -> Dict[int, Tuple[date, set]]:
+    """cand_id -> (the first day it was listed in a note, the sections it was listed under)."""
+    out: Dict[int, Tuple[date, set]] = {}
+    for r in conn.execute("SELECT cand_id, note_date, section FROM shown"):
+        day = _day(r["note_date"])
+        if day is None:
+            continue
+        cid = int(r["cand_id"])
+        first, sections = out.get(cid, (day, set()))
+        out[cid] = (min(first, day), sections | {r["section"]})
+    return out
+
+
+def _saved(row: sqlite3.Row, first: date, by_doi: Dict[str, Optional[date]],
+           by_key: Dict[str, Optional[date]]) -> bool:
+    """A shown candidate is saved when its DOI is in the library, or its title key matches an item added on or after
+    the day it was first shown (an older item with that title is another paper, or was matched before)."""
+    if row["doi"] and row["doi"] in by_doi:
+        return True
+    key = row["title_key"] or title_key(row["title"], _surname(json.loads(row["authors"] or "[]")))
+    added = by_key.get(key) if key else None
+    return added is not None and added >= first
+
+
+def sync_labels(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: datetime) -> LabelStats:
+    """Writes the labels table from the inventory and the `shown` rows; returns what changed."""
+    mark_in_library(conn, items)
+    by_doi, by_key = added_by_key(items)
+    shown = _first_shown(conn)
+    before = {int(r["cand_id"]): (r["label"], r["source"]) for r in conn.execute("SELECT * FROM labels")}
+    stamp, today = now.isoformat(), now.astimezone().date()
+    stats = LabelStats()
+    writes: List[Tuple[int, str, float, str, str]] = []
+    rows = conn.execute("SELECT cand_id, doi, title, authors, title_key, in_library FROM candidates").fetchall()
+    for row in rows:
+        cid = int(row["cand_id"])
+        had = before.get(cid)
+        if cid in shown:
+            first, sections = shown[cid]
+            if _saved(row, first, by_doi, by_key):
+                label = (POS, POS_WEIGHT, SAVE)
+            elif sections & set(VERDICT_SECTIONS) and today - first >= timedelta(days=UNSAVED_AFTER_DAYS):
+                label = (NEG, UNSAVED_WEIGHT, UNSAVED)
+            else:
+                continue
+        elif row["in_library"]:
+            label = (POS, POS_WEIGHT, SAVE)
+        else:
+            continue
+        if had is not None and had[0] == POS:
+            continue                    # a positive stays; a negative is never written over a save
+        if had is not None and label[0] == NEG:
+            continue                    # an earlier negative (unsaved or a tick) is kept as written
+        writes.append((cid, *label, stamp))
+        if label[0] == POS:
+            stats.new_positive.append(row)
+            stats.flipped += had is not None
+        else:
+            stats.new_negative += 1
+    conn.executemany("INSERT OR REPLACE INTO labels (cand_id, label, weight, source, time) VALUES (?,?,?,?,?)", writes)
+    conn.commit()
+    stats.by_kind = {f"{r[0]} {r[1]}": int(r[2]) for r in
+                     conn.execute("SELECT label, source, COUNT(*) FROM labels GROUP BY label, source")}
+    return stats

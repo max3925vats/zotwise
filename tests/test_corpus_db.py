@@ -1,0 +1,151 @@
+"""The corpus database: full rebuild into a temp file, checks, atomic swap; every table; both skill versions."""
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pytest
+
+from zotwise.config import Config
+from zotwise.db.build import build_database
+from zotwise.db.schema import COLUMNS
+from zotwise.render.corpus import newest_per_key
+from zotwise.render.passes import pass_a
+
+from conftest import zotero_item
+
+FIXTURES = Path(__file__).parent / "fixtures"
+OLD = json.loads((FIXTURES / "Quillfeather_et_al-2003.json").read_text())        # string concepts, as in 0.5.2
+NEW = json.loads((FIXTURES / "hand_made_0.6.0" / "TEST0103.json").read_text())   # concept objects, used_as
+SNAPSHOT = {
+    "AAAA0001": zotero_item("AAAA0001", "Zotero title for A", [("Odile", "Quillfeather"), ("Bertram", "Haskovane")], 2003,
+                            doi="10.1/a", doi_source="DOI", publication_title="J. Invented Sep. Sci."),
+    "BBBB0002": zotero_item("BBBB0002", "Zotero title for B", [("Bo", "Smith")], 2001),
+}
+
+
+def _cfg(tmp: Path) -> Config:
+    return Config(vault_root=tmp / "vault", data_dir=tmp / "data")
+
+
+def _put(cfg: Config, version: str, key: str, record: Dict[str, Any]) -> Path:
+    record = json.loads(json.dumps(record))
+    record["source"]["skill_version"] = version
+    if "item_key" in record["source"]:
+        record["source"]["item_key"] = key
+    path = cfg.out_dir / version / f"{key}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record))
+    return path
+
+
+def _build(cfg: Config, index: bool = True):
+    paths = newest_per_key(cfg.out_dir)
+    if index:
+        pass_a(paths, cfg.index_dir, None, SNAPSHOT)
+    return build_database(cfg, SNAPSHOT, paths, cfg.index_dir, None, "fingerprint-1")
+
+
+def _rows(cfg: Config, sql: str, *args: Any) -> List[tuple]:
+    conn = sqlite3.connect(cfg.corpus_db_path)
+    try:
+        return conn.execute(sql, args).fetchall()
+    finally:
+        conn.close()
+
+
+@pytest.fixture()
+def cfg(tmp_path: Path) -> Config:
+    c = _cfg(tmp_path)
+    _put(c, "0.5.2", "AAAA0001", OLD)
+    _put(c, "0.6.0", "BBBB0002", NEW)
+    return c
+
+
+def test_one_papers_row_per_corpus_item_and_every_table_exists(cfg):
+    result = _build(cfg)
+    assert result.ok, result.reason
+    assert _rows(cfg, "SELECT item_key, skill_version FROM papers ORDER BY item_key") == [
+        ("AAAA0001", "0.5.2"), ("BBBB0002", "0.6.0")]
+    tables = {r[0] for r in _rows(cfg, "SELECT name FROM sqlite_master WHERE type IN ('table')")}
+    assert set(COLUMNS) | {"meta"} <= tables
+    meta = dict(_rows(cfg, "SELECT key, value FROM meta"))
+    assert meta["schema_version"] == "5" and meta["corpus_fingerprint"] == "fingerprint-1"
+    assert meta["rows.papers"] == "2" and meta["library_items"] == "2" and meta["extracted_items"] == "2"
+    assert not cfg.corpus_db_path.with_name("corpus.sqlite.tmp").exists()
+
+
+def test_zotero_first_json_second_and_authors_from_the_snapshot(cfg):
+    _build(cfg)
+    (title, year, doi), = _rows(cfg, "SELECT title, year, doi FROM papers WHERE item_key = 'AAAA0001'")
+    assert (title, year, doi) == ("Zotero title for A", 2003, "10.1/a")
+    assert _rows(cfg, "SELECT position, last_name, first_name FROM authors WHERE item_key = 'AAAA0001'") == [
+        (1, "Quillfeather", "Odile"), (2, "Haskovane", "Bertram")]
+
+
+def test_both_concept_shapes_load(cfg):
+    _build(cfg)
+    old = _rows(cfg, "SELECT name, used_as FROM paper_concepts WHERE item_key = 'AAAA0001'")
+    new = _rows(cfg, "SELECT name, used_as FROM paper_concepts WHERE item_key = 'BBBB0002'")
+    assert old and all(used_as is None for _, used_as in old)
+    assert new and all(isinstance(used_as, str) for _, used_as in new)
+    # Every link joins a concepts row (a build check, here from the outside).
+    assert _rows(cfg, "SELECT count(*) FROM paper_concepts WHERE concept_key NOT IN "
+                      "(SELECT concept_key FROM concepts)") == [(0,)]
+
+
+def test_a_newer_skill_version_replaces_the_items_rows(cfg):
+    _put(cfg, "0.6.0", "AAAA0001", NEW)
+    assert _build(cfg).ok
+    assert _rows(cfg, "SELECT skill_version FROM papers WHERE item_key = 'AAAA0001'") == [("0.6.0",)]
+    n_new = len([x for b in NEW["concepts"].values() for x in b])
+    assert _rows(cfg, "SELECT count(*) FROM paper_concepts WHERE item_key = 'AAAA0001'") == [(n_new,)]
+    assert _rows(cfg, "SELECT count(*) FROM list_items WHERE item_key = 'AAAA0001' AND field = 'limitations'") == [
+        (len(NEW["limitations"]),)]
+
+
+def test_an_item_gone_from_the_corpus_leaves_no_rows(cfg):
+    assert _build(cfg).ok
+    (cfg.out_dir / "0.6.0" / "BBBB0002.json").unlink()
+    assert _build(cfg).ok
+    for table in ("papers", "authors", "paper_concepts", "results", "parameters", "equations", "exhibits",
+                  "list_items", "key_citations", "issues", "fts"):
+        assert _rows(cfg, f"SELECT count(*) FROM {table} WHERE item_key = 'BBBB0002'") == [(0,)], table
+
+
+def test_a_failed_check_leaves_the_previous_database_byte_identical(cfg):
+    assert _build(cfg).ok
+    before = cfg.corpus_db_path.read_bytes()
+    # A new paper whose concepts pass A has not indexed: paper_concepts would not join concepts.
+    extra = json.loads(json.dumps(NEW))
+    extra["concepts"] = {"methods": [{"name": "a concept nobody indexed", "used_as": "x"}]}
+    _put(cfg, "0.6.0", "CCCC0003", extra)
+    result = _build(cfg, index=False)
+    assert not result.ok and "paper_concepts without a concepts row" in result.reason
+    assert cfg.corpus_db_path.read_bytes() == before
+    assert not cfg.corpus_db_path.with_name("corpus.sqlite.tmp").exists()
+
+
+def test_fts_finds_a_word_from_a_limitation_with_diacritics_removed(cfg):
+    _build(cfg)
+    hits = _rows(cfg, "SELECT DISTINCT item_key, field FROM fts WHERE fts MATCH 'heuristic' ORDER BY item_key")
+    assert ("AAAA0001", "limitations") in hits and ("BBBB0002", "limitations") in hits
+    extra = json.loads(json.dumps(NEW))
+    extra["limitations"] = ["Behaviour near the critical point is näive."]
+    _put(cfg, "0.6.0", "BBBB0002", extra)
+    _build(cfg)
+    assert _rows(cfg, "SELECT item_key FROM fts WHERE fts MATCH 'naive'") == [("BBBB0002",)]
+
+
+def test_child_tables_carry_the_record(cfg):
+    _build(cfg)
+    assert _rows(cfg, "SELECT count(*) FROM results WHERE item_key = 'BBBB0002'") == [
+        (len(NEW["quantitative_results"]),)]
+    assert _rows(cfg, "SELECT count(*) FROM key_citations WHERE item_key = 'BBBB0002'") == [
+        (len(NEW["key_citations"]),)]
+    labels = [r[0] for r in _rows(cfg, "SELECT label FROM equations WHERE item_key = 'BBBB0002' ORDER BY position")]
+    assert labels and all(lab.startswith(("Eq. ", "Unnumbered eq. ")) for lab in labels)
+    kinds = {r[0] for r in _rows(cfg, "SELECT kind FROM issues")}
+    assert {"source_issue", "unextractable", "flag_reason"} <= kinds
+    assert _rows(cfg, "SELECT count(*) FROM related") == [(0,)]   # no model configured

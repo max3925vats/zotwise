@@ -1,0 +1,288 @@
+"""The weekly run's note, notification and `weekly` run log line. Standard library only.
+
+Everything here is built from what this run left on disk: the lines of `run_log.jsonl` started at or after the
+run's start, the step results scripts/weekly_run.sh recorded (read from auto_run.log and exit codes by
+scripts/weekly_report.py), and the vault's paper notes for wikilinks. Never from a command's terminal output.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+STEPS = ("preconditions", "ingest", "consolidate", "summaries", "equations", "check", "render")
+TITLES = {"preconditions": "Preconditions", "ingest": "Ingest", "consolidate": "Consolidate",
+          "summaries": "Summaries", "equations": "Equations fill", "check": "Check", "render": "Render"}
+# Equation fill statuses and confidences, in the order the note lists them.
+EQ_STATUSES = ("transcribed", "ambiguous", "not_on_page", "unreadable")
+EQ_CONFIDENCES = ("high", "medium", "low")
+_KEY = re.compile(r"^zotero_key:\s*['\"]?([A-Z0-9]{8})['\"]?\s*$", re.MULTILINE)
+HEAD_BYTES = 4096       # the frontmatter sits at the top of a note
+KEYS_SHOWN = 5          # keys listed in full up to this many, then "+N more" (as the run summaries do)
+
+
+@dataclass
+class Week:
+    """What this run's run log lines say, summed over its ingest batches and summaries runs."""
+    ok: List[str] = field(default_factory=list)
+    failed: List[str] = field(default_factory=list)
+    refused: List[str] = field(default_factory=list)
+    held: List[str] = field(default_factory=list)
+    merges_applied: int = 0
+    merges_pending: int = 0
+    summaries: int = 0
+    explainers: int = 0
+    summaries_run_ids: List[str] = field(default_factory=list)
+    equations_by_status: Dict[str, int] = field(default_factory=dict)
+    equations_by_confidence: Dict[str, int] = field(default_factory=dict)
+    # The check step: suspects new this run, and flagged rows in the papers it checked.
+    check_ran: bool = False
+    new_suspects: List[str] = field(default_factory=list)
+    flagged_rows: int = 0
+    flagged_keys: List[str] = field(default_factory=list)
+    # The refusal fallback's counts per step, then per model: [sent, stored, still refused].
+    fallback: Dict[str, Dict[str, List[int]]] = field(default_factory=dict)
+    # Papers refused this week and then extracted, with the model that extracted them.
+    after_refusal: Dict[str, str] = field(default_factory=dict)
+
+
+def read_lines(run_log: Path) -> List[Dict[str, Any]]:
+    if not run_log.exists():
+        return []
+    out = []
+    for line in run_log.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue        # a cut line never stops the report
+        if isinstance(event, dict):
+            out.append(event)
+    return out
+
+
+def _keys(value: Any) -> List[str]:
+    return [str(x) for x in value] if isinstance(value, list) else []
+
+
+def _int(value: Any) -> int:
+    if isinstance(value, list):
+        return len(value)
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def week_of(lines: Sequence[Dict[str, Any]], since: str) -> Week:
+    """The ingest, consolidate and summaries lines started at or after `since` (ISO UTC; one format compares as
+    strings), and the paper lines of those ingest runs."""
+    w = Week()
+    runs = set()
+    for e in lines:
+        if str(e.get("started") or "") < since:
+            continue
+        kind = e.get("type")
+        _add_fallback(w, FALLBACK_STEPS.get(str(kind)), e.get("refusal_fallback"))
+        if kind == "run":
+            runs.add(e.get("run_id"))
+            w.held += _keys(e.get("newly_held")) + _keys(e.get("newly_refusal_held"))
+        elif kind == "consolidate":
+            w.merges_applied += _int(e.get("applied"))
+            w.merges_pending += _int(e.get("pending"))
+        elif kind == "summaries":
+            w.summaries += _int(e.get("summaries"))
+            w.explainers += _int(e.get("explainers"))
+            w.summaries_run_ids.append(str(e.get("run_id")))
+        elif kind == "check":
+            w.check_ran = True
+            w.new_suspects += [k for k in _keys(e.get("new_suspects")) if k not in w.new_suspects]
+            w.flagged_rows += _int(e.get("flagged_rows"))
+            w.flagged_keys += [k for k in _keys(e.get("flagged_keys")) if k not in w.flagged_keys]
+        elif kind == "equations":
+            for target, counts in ((w.equations_by_status, e.get("stored_by_status")),
+                                   (w.equations_by_confidence, e.get("transcribed_by_confidence"))):
+                for k, v in (counts.items() if isinstance(counts, dict) else ()):
+                    target[str(k)] = target.get(str(k), 0) + _int(v)
+    for e in lines:
+        if e.get("type") != "paper" or e.get("run_id") not in runs:
+            continue
+        key, outcome = str(e.get("item_key")), e.get("outcome")
+        target = {"ok": w.ok, "failed": w.failed, "refused": w.refused}.get(str(outcome))
+        if target is not None and key not in target:
+            target.append(key)
+        if outcome == "ok" and key in w.refused:
+            w.after_refusal[key] = str(e.get("model_requested") or "another model")
+    # A paper refused and then extracted (by a refusal fallback model) is listed as ingested only.
+    w.refused = [k for k in w.refused if k not in w.ok]
+    return w
+
+
+# The run log line types that carry `refusal_fallback`, by the step they belong to.
+FALLBACK_STEPS = {"run": "ingest", "consolidate": "consolidate", "summaries": "summaries", "equations": "equations"}
+
+
+def _add_fallback(w: Week, step: Optional[str], entries: Any) -> None:
+    if step is None or not isinstance(entries, list):
+        return
+    for x in entries:
+        if not isinstance(x, dict):
+            continue
+        counts = w.fallback.setdefault(step, {}).setdefault(str(x.get("model")), [0, 0, 0])
+        for i, k in enumerate(("sent", "ok", "refused")):
+            counts[i] += _int(x.get(k))
+
+
+def fallback_lines(w: Week, step: str) -> List[str]:
+    """One line per model when a refusal fallback ran in this step, none otherwise."""
+    return [f"Refusal fallback ({m}): {n[0]} sent, {n[1]} stored, {n[2]} still refused"
+            for m, n in w.fallback.get(step, {}).items()]
+
+
+def note_names(paper_dir: Path, keys: Sequence[str]) -> Dict[str, str]:
+    """Item key -> paper note name (file stem), read from each note's `zotero_key` frontmatter line."""
+    wanted, found = set(keys), {}
+    if not wanted or not paper_dir.is_dir():
+        return found
+    for note in paper_dir.rglob("*.md"):
+        try:
+            with note.open("rb") as fh:
+                head = fh.read(HEAD_BYTES).decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        match = _KEY.search(head)
+        if match and match.group(1) in wanted:
+            found.setdefault(match.group(1), note.stem)
+    return found
+
+
+def _listed(keys: Sequence[str]) -> str:
+    shown = ", ".join(keys[:KEYS_SHOWN])
+    return shown + (f" +{len(keys) - KEYS_SHOWN} more" if len(keys) > KEYS_SHOWN else "")
+
+
+def _counted(label: str, keys: Sequence[str]) -> str:
+    return f"{label}: {len(keys)}" + (f" ({_listed(keys)})" if keys else "")
+
+
+def equations_line(w: Week) -> str:
+    """"Equations filled: 14 (transcribed 12: high 10, medium 1, low 1; ambiguous 2)"."""
+    total = sum(w.equations_by_status.values())
+    parts = []
+    for status in EQ_STATUSES:
+        n = w.equations_by_status.get(status, 0)
+        if not n:
+            continue
+        conf = [f"{c} {w.equations_by_confidence[c]}" for c in EQ_CONFIDENCES if w.equations_by_confidence.get(c)]
+        parts.append(f"{status} {n}" + (f": {', '.join(conf)}" if status == "transcribed" and conf else ""))
+    return f"Equations filled: {total}" + (f" ({'; '.join(parts)})" if parts else "")
+
+
+def check_line(w: Week) -> str:
+    """"Check: 1 new suspects, 3 flagged rows" with the keys of each."""
+    if not w.check_ran:
+        return "Check: not run"
+    line = f"Check: {len(w.new_suspects)} new suspects, {w.flagged_rows} flagged rows"
+    parts = [f"new suspects {_listed(w.new_suspects)}" if w.new_suspects else "",
+             f"flagged in {_listed(w.flagged_keys)}" if w.flagged_keys else ""]
+    parts = [p for p in parts if p]
+    return line + (f" ({'; '.join(parts)})" if parts else "") + \
+        (" (`uv run zotwise check --suspects`)" if w.new_suspects else "")
+
+
+def outcome(steps: Dict[str, Dict[str, str]]) -> Dict[str, Optional[str]]:
+    """Completed, or stopped at the first step that stopped, with why. A partial consolidate (some parts
+    applied, not all) stops the run as a stopped step does."""
+    for name in STEPS:
+        step = steps.get(name) or {}
+        if step.get("status") in ("stopped", "partial"):
+            return {"outcome": "stopped", "step": name, "why": step.get("why") or "no reason recorded"}
+    return {"outcome": "completed", "step": None, "why": None}
+
+
+def notification(w: Week, concepts_refused: int, out: Dict[str, Optional[str]]) -> str:
+    """One line, such as "Weekly run: 6 papers, 2 summaries, 1 refused"."""
+    parts = [f"{len(w.ok)} papers", f"{w.summaries} summaries"]
+    if w.merges_applied:
+        parts.append(f"{w.merges_applied} merges")
+    refused = len(w.refused) + concepts_refused
+    if refused:
+        parts.append(f"{refused} refused")
+    if out["outcome"] == "completed":
+        return "Weekly run: " + ", ".join(parts)
+    done = len(w.ok) or w.summaries or w.merges_applied or refused
+    return f"Weekly run stopped: {out['why']}" + (f" ({', '.join(parts)})" if done else "")
+
+
+def _local(iso: str) -> str:
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return iso
+
+
+def _pct(value: Any) -> str:
+    return f"{value:g}%" if isinstance(value, (int, float)) else "unknown"
+
+
+def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Week, links: Dict[str, str],
+              refused_lines: Sequence[str], usage_before: Dict[str, Any], usage_after: Dict[str, Any],
+              logs: Sequence[str], waiting: Sequence[str] = (), open_batches: Sequence[str] = (),
+              fallback_on: bool = False, logs_line: str = "") -> str:
+    """`waiting`: one line per paper saved from discovery and waiting for a PDF; `open_batches`: the Batch API
+    batches left open. Each heading is left out when there are none.
+    `fallback_on`: extract_refusal_models is set, so the note does not say refused papers never go on.
+    `logs_line`: the logs' size and whether transcripts wait to be slimmed, first under Logs."""
+    out = outcome(steps)
+    date = _local(started)[:10]
+    said = "completed" if out["outcome"] == "completed" else f"stopped at {out['step']}: {out['why']}"
+    lines = ["---", "type: weekly-run", f"date: {date}", f"outcome: {out['outcome']}", "---",
+             f"# Weekly run {date}", "",
+             f"Started {_local(started)}, ended {_local(ended)}.", f"Outcome: {said}.", "", "## Steps", ""]
+    for name in STEPS:
+        step = steps.get(name) or {"status": "not reached"}
+        why = f" ({step['why']})" if step.get("why") else ""
+        lines.append(f"- {TITLES[name]}: {step.get('status')}{why}")
+    linked = [(f"[[{links[k]}]]" if k in links else k)
+              + (f" ({w.after_refusal[k]} after a refusal)" if k in w.after_refusal else "") for k in w.ok]
+    lines += ["", "## Papers", "", f"Ingested: {len(w.ok)}" + (f": {', '.join(linked)}" if linked else ""),
+              "", _counted("Failed", w.failed), _counted("Refused", w.refused), _counted("Held", w.held)]
+    if w.refused and not fallback_on:
+        lines.append("Refused papers are never sent to another model automatically.")
+    elif w.refused:
+        lines.append("Refused papers held on the run's model go to extract_refusal_models.")
+    lines += fallback_lines(w, "ingest")
+    if waiting:
+        lines += ["", "## Saved from discovery, waiting for a PDF", "", *waiting]
+    if open_batches:
+        lines += ["", "## Batch API batches still open", "", *open_batches]
+    lines += ["", "## Consolidate", "", f"Merges applied: {w.merges_applied}; pending review: {w.merges_pending}"
+              + (" (`uv run zotwise merges review`)" if w.merges_pending else ""), *fallback_lines(w, "consolidate"),
+              "", "## Summaries", "", f"Summaries written: {w.summaries}; explainers written: {w.explainers}",
+              *fallback_lines(w, "summaries")]
+    if refused_lines:
+        lines += ["", "Concepts refused this run, with the retry command (as `summaries status` gives it):", "",
+                  "```", *refused_lines, "```"]
+    lines += ["", "## Equations", "", equations_line(w), *fallback_lines(w, "equations")]
+    lines += ["", "## Check", "", check_line(w)]
+    lines += ["", "## Usage", "",
+              f"5-hour window: {_pct(usage_before.get('five'))} before, {_pct(usage_after.get('five'))} after",
+              f"Weekly window: {_pct(usage_before.get('weekly'))} before, {_pct(usage_after.get('weekly'))} after",
+              "", "## Logs", "", *([logs_line, ""] if logs_line else []), *[f"- `{p}`" for p in logs], ""]
+    return "\n".join(lines)
+
+
+def weekly_line(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Week, concepts_refused: int,
+                usage_before: Dict[str, Any], usage_after: Dict[str, Any], note: str) -> Dict[str, Any]:
+    """The one `weekly` line in run_log.jsonl: step outcomes and counts, for a later run or a later review."""
+    out = outcome(steps)
+    return {"type": "weekly", "started": started, "ended": ended, "outcome": out["outcome"],
+            "stopped_at": out["step"], "reason": out["why"],
+            "steps": {name: steps.get(name) or {"status": "not reached"} for name in STEPS},
+            "papers_ok": w.ok, "papers_failed": w.failed, "papers_refused": w.refused, "papers_held": w.held,
+            "merges_applied": w.merges_applied, "merges_pending": w.merges_pending, "summaries": w.summaries,
+            "explainers": w.explainers, "concepts_refused": concepts_refused,
+            "equations_filled": w.equations_by_status, "equations_confidence": w.equations_by_confidence,
+            "check_new_suspects": w.new_suspects, "check_flagged_rows": w.flagged_rows,
+            "usage_before": usage_before,
+            "usage_after": usage_after, "note": note,
+            # Only when a refusal fallback ran this week.
+            **({"refusal_fallback": w.fallback} if w.fallback else {})}

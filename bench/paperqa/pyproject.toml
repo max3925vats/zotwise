@@ -1,0 +1,22 @@
+[project]
+name = "pqa-bench"
+version = "0.1.0"
+description = "PaperQA2 run over the extracted papers, started by zotwise as a subprocess"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "paper-qa[local]==2026.8.12",
+    # The last release with LiteLLMModel.get_router, which paper-qa's default agent (ToolSelector) calls;
+    # 0.47.0 and later dropped it, and the agent would fail on its first step.
+    "fhlmi==0.46.2",
+    # The PDF text reader zotwise's own page reading uses, at its version and with fontTools (which pypdf
+    # needs for some fonts), so both tools read the same page text.
+    "pypdf==6.21.4",
+    "fonttools>=4.69.1",
+]
+
+[tool.uv]
+package = false
+# fhlmi (every release up to 1.11.0) caps litellm at 1.84.1, which has published security advisories;
+# 1.100.4 is the lowest release with none open. The override lifts the cap. The runner registers the
+# models and builds the effort parameters itself, and the bench tests check those against this litellm.
+override-dependencies = ["litellm==1.100.4"]

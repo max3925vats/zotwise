@@ -1,0 +1,180 @@
+"""Status fields that explain themselves: refusal counts split by what they mean, papers on another model named
+against the configured one, usage with a "no current reading" state, schedules with no next run when not
+installed, and a describe entry for every field. Temp folders only."""
+
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any, Dict
+
+import pytest
+
+from zotwise.config import Config
+from zotwise.control import status
+from zotwise.control.describe import DESCRIBE
+from zotwise.control.text import holds_lines, status_lines
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> Config:
+    data = tmp_path / "data"
+    data.mkdir()
+    (tmp_path / "vault").mkdir()
+    return Config(vault_root=tmp_path / "vault", data_dir=data, model="claude-model-now")
+
+
+def _state(**over: Any) -> Dict[str, Any]:
+    base: Dict[str, Any] = {"held": [], "refusal_held": [], "wrong_pdf": [], "shared_pdf": [], "refused": [],
+                            "other_model": [], "latest_extraction_model": {}}
+    return {**base, **over}
+
+
+@pytest.fixture
+def refused_corpus(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> Config:
+    """Three refused papers: two extracted since (one on another model, its hold flag still set), one waiting
+    and held; and one paper on another model never refused."""
+    refused = [
+        {"item_key": "AAAA0001", "model": "claude-model-now", "count": 3, "last_reason": "refused", "held": 1,
+         "extracted": True},
+        {"item_key": "AAAA0002", "model": "claude-model-now", "count": 1, "last_reason": "refused", "held": 0,
+         "extracted": True},
+        {"item_key": "AAAA0003", "model": "claude-model-now", "count": 3, "last_reason": "refused", "held": 1,
+         "extracted": False},
+    ]
+    fake = _state(refused=refused, refusal_held=[("AAAA0003", ["claude-model-now"])],
+                  other_model=["AAAA0001", "BBBB0001"],
+                  latest_extraction_model={"AAAA0001": "claude-model-old", "AAAA0002": "claude-model-now",
+                                           "BBBB0001": "claude-model-old"})
+    monkeypatch.setattr(status, "_state", lambda _cfg: fake)
+    monkeypatch.setattr(status, "_waiting", lambda *_a: 0)
+    import zotwise.render.corpus as rc
+    monkeypatch.setattr(rc, "newest_per_key", lambda _out: [Path(f"{k}.json") for k in
+                                                            ("AAAA0001", "AAAA0002", "BBBB0001")])
+    return cfg
+
+
+def test_refusal_counts_say_which_refusals_they_mean(refused_corpus: Config) -> None:
+    p = status.corpus(refused_corpus)["papers"]
+    assert (p["refused_waiting"], p["refused_then_extracted"], p["ever_refused"]) == (1, 2, 3)
+    assert p["on_hold"] == 1 and p["on_hold_by_kind"]["refusals"] == 1
+    assert "refused" not in p and "other_model" not in p
+
+
+def test_other_model_is_named_against_the_configured_one(refused_corpus: Config) -> None:
+    p = status.corpus(refused_corpus)["papers"]
+    assert p["extracted_with_other_model"] == 2 and p["configured_model"] == "claude-model-now"
+    assert p["extracted_with_other_model_and_refused_before"] == 1
+    assert p["refusal_fallback"] == []
+
+
+def test_an_extracted_paper_is_history_not_a_hold(refused_corpus: Config) -> None:
+    rows = {r["key"]: r for r in status.holds(refused_corpus)["refusals_ever"]}
+    assert rows["AAAA0001"]["extracted_since"] is True and rows["AAAA0001"]["held_now"] is False
+    assert rows["AAAA0001"]["extracted_with"] == "claude-model-old"
+    assert rows["AAAA0003"]["held_now"] is True and rows["AAAA0003"]["extracted_with"] is None
+    assert "1 still waiting, 2 extracted since" in "\n".join(holds_lines(status.holds(refused_corpus)))
+
+
+def test_the_text_never_says_fallback_unless_one_is_set(refused_corpus: Config) -> None:
+    snap = status.snapshot(refused_corpus, ["corpus"])
+    text = "\n".join(status_lines(snap))
+    assert "refusal fallback off" in text
+    assert "1 refused and not extracted, 2 refused before and extracted since (3 ever refused)" in text
+
+
+def _session_log(path: Path, resets: float, when: float, five: float = 0.2, week: float = 0.4) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    event = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": resets,
+             "unifiedWindows": {"five_hour": {"utilization": five, "resetsAt": resets},
+                                "seven_day": {"utilization": week, "resetsAt": resets}}}}
+    path.write_text(json.dumps(event) + "\n")
+    os.utime(path, (when, when))
+
+
+def test_usage_with_no_log_is_none_never_zero(cfg: Config) -> None:
+    u = status.usage(cfg)
+    assert u["state"] == "none" and u["five_hour"]["pct"] is None and u["weekly"]["pct"] is None
+
+
+def test_a_reading_past_its_reset_is_stale(cfg: Config) -> None:
+    now = time.time()
+    _session_log(cfg.data_dir / "logs" / "summaries" / "a.log", now - 3600, now - 7200)
+    u = status.usage(cfg)
+    assert u["state"] == "stale" and u["five_hour"]["pct"] is None and u["weekly"]["resets"] is None
+    assert u["from_log"]["kind"] == "production" and u["from_log"]["written"]
+    assert "no recent usage reading" in "\n".join(status_lines(status.snapshot(cfg, ["usage"])))
+
+
+def test_a_reading_with_a_future_reset_is_current(cfg: Config) -> None:
+    now = time.time()
+    _session_log(cfg.data_dir / "out" / "s.log", now + 3600, now - 60, five=0.25, week=0.5)
+    u = status.usage(cfg)
+    assert u["state"] == "current" and u["five_hour"]["pct"] == 25.0 and u["weekly"]["pct"] == 50.0
+    assert u["five_hour"]["resets"]
+
+
+def test_an_experiment_reading_counts_only_when_newer_than_every_production_log(cfg: Config) -> None:
+    now = time.time()
+    experiment = cfg.data_dir / "experiments" / "x" / "e.log"
+    _session_log(experiment, now + 3600, now - 600, five=0.9)
+    assert status.usage(cfg)["from_log"]["kind"] == "experiment"
+    # A production log written later, even one without a reading, retires the experiment's reading.
+    later = cfg.data_dir / "logs" / "ask" / "today.log"
+    later.parent.mkdir(parents=True)
+    later.write_text("no reading here\n")
+    _session_log(cfg.data_dir / "logs" / "summaries" / "old.log", now - 3600, now - 7200)
+    u = status.usage(cfg)
+    assert u["from_log"]["kind"] == "production" and u["state"] == "stale"
+
+
+def test_an_uninstalled_agent_has_no_next_run_and_names_its_fix(cfg: Config, tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    (tmp_path / "home" / "Library" / "LaunchAgents").mkdir(parents=True)
+    value = status.schedules(cfg)
+    assert value["sunday"]["next"] is None and value["sunday"]["fix"] == "scripts/discovery_run.sh --install"
+    assert value["weekly"]["next"] is None and value["weekly"]["fix"] == "scripts/weekly_run.sh --install"
+
+
+def test_every_status_field_has_a_describe_entry(refused_corpus: Config) -> None:
+    snap = status.snapshot(refused_corpus)
+    for name in status.SECTIONS:
+        if not snap[name]["ok"]:
+            continue        # concepts needs a built index, which a temp folder has not
+        value = snap[name]["value"]
+        fields = {f"{name}.{k}" for k in value} if isinstance(value, dict) else {name}
+        for field in fields:
+            # A field is covered by its own entry, a parent's, or (for nested blocks) a child's.
+            covered = any(field == k or field.startswith(k + ".") or k.startswith(field + ".") for k in DESCRIBE)
+            assert covered, field
+    assert set(snap["describe"]) <= set(DESCRIBE)
+
+
+def test_merges_lists_pending_ids_and_revertable_runs(cfg: Config) -> None:
+    from zotwise.consolidate.store import append_entries, review_path
+    append_entries(review_path(cfg), [{"id": "20261201T000000Z-1", "absorb_into": "alpha", "absorb": ["beta"],
+                                       "confidence": "medium", "reason": "same thing", "evidence": ["K1"]}])
+    append_entries(cfg.merges_path, [{"absorb_into": "gamma", "absorb": ["delta"], "decided_by": "pass2-R1"},
+                                     {"absorb_into": "eps", "absorb": ["zeta"], "decided_by": "pass2-R1"},
+                                     {"absorb_into": "eta", "absorb": ["theta"], "decided_by": "hand"}])
+    value = status.merges(cfg)
+    assert [m["id"] for m in value["pending"]] == ["20261201T000000Z-1"]
+    assert "beta" in value["pending"][0]["what"] and value["pending"][0]["confidence"] == "medium"
+    assert value["runs"] == [{"run_id": "R1", "applied": 2}]
+
+
+def test_a_schedule_reports_its_source_and_the_time_it_was_installed_with(cfg: Config, tmp_path: Path,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    import plistlib
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    agents = tmp_path / "home" / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    # Installed for Saturday 06:00 while the config (empty [discovery_run]) says Sunday 06:00.
+    (agents / "com.zotwise.discovery.plist").write_bytes(plistlib.dumps(
+        {"Label": "com.zotwise.discovery", "StartCalendarInterval": {"Weekday": 6, "Hour": 6, "Minute": 0}}))
+    value = status.schedules(cfg)["sunday"]
+    assert value["when"] == "Sunday 06:00" and value["source"] == "weekly run"
+    assert value["installed_when"] == "Saturday 06:00" and "T06:00" in value["next"]
+    assert value["fix"] == "scripts/discovery_run.sh --install"

@@ -1,0 +1,295 @@
+"""zotwise: pass A (index), pass B (render), pass C (hubs), or all three.
+
+With no version, the corpus is the newest JSON per item key across <data_dir>/out/
+(ignoring _superseded/ and _invalid/). A version argument resolves to <data_dir>/out/<version>/ alone,
+for comparison renders. --vault is the vault root and defaults to vault_root in config.toml; paper notes
+go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/Concepts.
+    zotwise all                                # A, database, B, C over the newest-per-key corpus (takes the library lock)
+    zotwise index  0.5.2
+    zotwise render 0.5.2                       # pass B, one version folder
+    zotwise render data/out/0.5.2/X.json       # pass B, one file
+    zotwise hubs   0.5.2 [--dry-run]           # pass C alone
+    zotwise all    0.5.2                       # A, then B, then C
+    zotwise all    0.4.4 --vault compare/0.4.4 --index-dir compare/0.4.4/.index
+                                                # comparison render, canonical index untouched
+    zotwise zotero inventory                   # read-only Zotero library report to <data_dir>/zotero/
+    zotwise migrate-keys 0.5.2 [--dry-run]     # one-time: stems to Zotero item keys
+    zotwise ingest [--limit N] [--items KEY ...] [--collection C ...] [--model M] [--effort L] [--dry-run]
+    zotwise ingest status | clear-hold KEY ... | release KEY ... | rerun KEY ... | adopt --experiment N --arm A KEY=REPEAT ...
+    zotwise refs resolve [--limit N] | status  # citation graph: OpenAlex and Crossref
+    zotwise consolidate [--dry-run]            # pass 2 merges; takes the library lock
+    zotwise merges review | accept ID ... | reject ID ... | revert RUN_ID
+    zotwise summaries [--dry-run] [--limit N] [--concepts NAME ...] [--explainers] [--all] [--split-refused] | status
+                                                # concept summaries and explainers; takes the library lock
+    zotwise equations fill [--dry-run] [--limit N] [--keys KEY ...] [--redo] [--no-render] | status
+                                                # null equations from page images; takes the library lock
+    zotwise check [--items KEY ...] [--dry-run] [--suspects]   # integrity checks; takes the library lock
+    zotwise check calibrate [--sample N]       # read only: scores for the check thresholds
+    zotwise db build | status                  # corpus database; build takes the library lock
+    zotwise mcp [--print-config]               # ask tool server over stdio; never locks
+    zotwise ask eval --name N [--only 1,2,19] [--dry-run] | ask eval report --name N
+                                                # the ask evaluation; subscription only, library lock
+    zotwise discovery status                   # library abstracts, vectors, candidates
+    zotwise discovery library-abstracts | vectors   # OpenAlex abstracts and vectors for library papers
+    zotwise discovery run (--dry-run | --plan) [--feeds F,...] [--since DATE]
+                                                # fetch the feeds and store candidates; --plan sends nothing
+    zotwise discovery enrich --refresh primary-topic | language   # OpenAlex fields for stored candidates
+    zotwise related compare                    # both embedding candidates side by side
+    zotwise logs status | slim [--apply]       # the logs' sizes; slim session transcripts (--apply writes)
+    zotwise doctor [--offline] [--json]        # is this install ready: one line per check, read only
+    zotwise control status | actions | help [ACTION] | jobs | log JOB | holds | report weekly|discovery
+    zotwise control start ACTION [--param NAME=VALUE ...] [--allow-batch] [--yes] | stop JOB
+                                                # what the Claude app and chat use; --json on each
+    zotwise config show [--json] | set KEY VALUE [--apply] | init   # config.toml from the command line
+    zotwise experiment run --name N (--items K ... | --collection C ...) --repeats R [--model M] [--effort L]
+                            [--skill-dir P] [--dry-run]   # repeated extractions apart from the corpus
+    zotwise experiment report --name N         # <data_dir>/experiments/<N>/report.md
+
+Index files live in <data_dir>/index/ unless --index-dir is given;
+concepts_merges.yaml is read from <data_dir>/. Every pass reads the Zotero
+snapshot <data_dir>/zotero/inventory.json, never Zotero itself, so rendering stays
+offline and deterministic.
+"""
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+from .cli_args import Parser, closest
+from .config import Config, ConfigError, load_config
+from .console import is_quiet, progress, run_console, run_id_for, step, take_flags
+from .checks.store import current_outcomes
+from .db.build import build_database
+from .eligibility import WHY, split
+from .equations.store import read_current as read_fills
+from .ingest.render_step import fingerprint_for, related_context, summary_context
+from .lock import LIBRARY, LockHeld, locks
+from .migrate import run_migrate
+from .output_flags import LastLine, refuse_both
+from .refs.graph import load_view
+from .render.errors import RenderError
+from .render.corpus import corpus_paths
+from .related import step as embed_step
+from .render.hubs import pass_c
+from .render.passes import INDEX_NAME, _load_yaml, load_notenames, pass_a, render_notes
+from .render.paths import check_paths
+from .render.zotero_meta import load_snapshot
+from .zotero import run_inventory
+
+logger = logging.getLogger("renderer")
+
+
+def _resolve_target(target: Optional[str], out_dir: Path) -> Path:
+    """A .json path is used as given (single-file render); a version is its folder; none is out/."""
+    if target is None:
+        return out_dir
+    if target.endswith(".json"):
+        return Path(target)
+    return out_dir / target
+
+
+def main(argv: List[str] | None = None) -> int:
+    # --verbose and --quiet are accepted by every command, wherever they are written; both at once is refused
+    # before anything runs.
+    taken = take_flags(sys.argv[1:] if argv is None else argv)
+    if taken is None:
+        return refuse_both()
+    if not is_quiet() or taken[:1] == ["mcp"] or "-h" in taken or "--help" in taken or "--json" in taken:
+        # The ask server's stdout is its protocol channel, and --json output is one object: neither is cut down.
+        return _dispatch(taken)
+    # --quiet: what bypasses a run's console is kept, and only its last line printed at the end.
+    sink = LastLine(sys.stdout)
+    sys.stdout = sink
+    try:
+        return _dispatch(taken)
+    finally:
+        sys.stdout = sink.real
+        sink.finish()
+
+
+# Every first word zotwise takes.
+COMMANDS = ("ingest", "refs", "experiment", "consolidate", "merges", "summaries", "equations", "check", "mcp", "ask",
+            "db", "discovery", "related", "logs", "doctor", "index", "render", "hubs", "all", "zotero", "migrate-keys",
+            "control", "config")
+
+
+def _dispatch(argv: List[str]) -> int:
+    if argv[:1] == ["ingest"]:
+        # Ingest has its own subcommands and flags.
+        from .ingest.command import ingest_main
+        return ingest_main(argv[1:])
+    if argv[:1] == ["refs"]:
+        from .refs.command import refs_main
+        return refs_main(argv[1:])
+    if argv[:1] == ["experiment"]:
+        from .experiment.command import experiment_main
+        return experiment_main(argv[1:])
+    if argv[:1] == ["consolidate"]:
+        from .consolidate.command import consolidate_main
+        return consolidate_main(argv[1:])
+    if argv[:1] == ["merges"]:
+        # The pending list, accept, reject, revert.
+        from .consolidate.command import merges_main
+        return merges_main(argv[1:])
+    if argv[:1] == ["summaries"]:
+        from .summaries.command import summaries_main
+        return summaries_main(argv[1:])
+    if argv[:1] == ["equations"]:
+        from .equations.command import equations_main
+        return equations_main(argv[1:])
+    if argv[:1] == ["check"]:
+        from .checks.command import check_main
+        return check_main(argv[1:])
+    if argv[:1] == ["mcp"]:
+        # The ask tool server, or its desktop configuration block.
+        from .ask.command import mcp_main
+        return mcp_main(argv[1:])
+    if argv[:1] == ["ask"]:
+        from .ask.eval_command import ask_main
+        return ask_main(argv[1:])
+    if argv[:1] == ["db"]:
+        from .db.command import db_main
+        return db_main(argv[1:])
+    if argv[:1] == ["discovery"]:
+        from .discovery.command import discovery_main
+        return discovery_main(argv[1:])
+    if argv[:1] == ["logs"]:
+        from .logs.command import logs_main
+        return logs_main(argv[1:])
+    if argv[:1] == ["doctor"]:
+        from .doctor import doctor_main
+        return doctor_main(argv[1:])
+    if argv[:1] == ["control"]:
+        # Status, the action catalogue, jobs: what the Claude app and a chat use.
+        from .control.command import control_main
+        return control_main(argv[1:])
+    if argv[:1] == ["config"]:
+        from .config_file import config_main
+        return config_main(argv[1:])
+    if argv[:1] == ["related"]:
+        # Imports nothing heavy until a model is actually loaded.
+        from .related.compare import related_main
+        return related_main(argv[1:])
+    if argv[:1] and not argv[0].startswith("-") and argv[0] not in COMMANDS:
+        # A mistyped command: the closest names, one line, before any parser prints its usage.
+        near = closest(argv[0], COMMANDS)
+        sys.stderr.write(f"zotwise: unknown command {argv[0]!r}"
+                         + (f"; did you mean {' or '.join(near)}?" if near else "; --help lists them") + "\n")
+        return 2
+    parser = Parser(prog="zotwise", description=__doc__.splitlines()[0])
+    parser.add_argument("command", choices=["index", "render", "hubs", "all", "zotero", "migrate-keys"])
+    parser.add_argument("target", nargs="?",
+                        help="skill version (e.g. 0.5.2) or none for the newest-per-key corpus, or one JSON "
+                             "path for `render`; for `zotero`, the subcommand (`inventory`)")
+    parser.add_argument("--vault", type=Path, help="vault root (default: vault_root in config.toml)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="`hubs` and `migrate-keys` only: print every change without making it")
+    parser.add_argument("--index-dir", type=Path,
+                        help="the index files' folder [<data_dir>/index]; another one for a comparison render")
+    args = parser.parse_args(argv)
+    if args.command == "zotero" and args.dry_run:
+        parser.error("--dry-run applies to `hubs` and `migrate-keys` only; `zotero inventory` has none")
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
+    try:
+        cfg = load_config()
+    except ConfigError as exc:
+        logger.error("%s", exc)
+        return 1
+    # A header, progress for long steps, a short summary, the log path.
+    with run_console(cfg.data_dir, run_id_for(args.command if args.command != "zotero" else "zotero-inventory")):
+        return _command(parser, args, cfg)
+
+
+def _command(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Config) -> int:
+    if args.command == "zotero":
+        if args.target != "inventory":
+            parser.error("the only zotero subcommand is `inventory`")
+        return run_inventory(cfg)
+    vault = args.vault if args.vault is not None else cfg.vault_root
+    if args.command == "migrate-keys":
+        if args.target is None:
+            parser.error("migrate-keys needs a version")
+        return run_migrate(args.target, cfg.data_dir, vault, dry_run=args.dry_run)
+    target = _resolve_target(args.target, cfg.out_dir)
+    index_dir = args.index_dir if args.index_dir is not None else cfg.index_dir
+    if args.command in ("index", "hubs", "all") and not target.is_dir():
+        parser.error(f"pass A and pass C need a corpus directory ({target} is not one); "
+                     "there is no single-file index or hub render")
+    if args.command == "render" and not target.exists():
+        parser.error(f"{target} does not exist")
+    if args.dry_run and args.command != "hubs":
+        parser.error("--dry-run applies to `hubs` and `migrate-keys` only")
+    step(f"zotwise {args.command} {target}" + (f", vault {vault}" if args.command != "index" else "")
+         + (" (dry run)" if args.dry_run else ""))
+    if args.command == "all" and args.target is None:
+        # The corpus render writes the canonical index and the vault, so it takes the library lock,
+        # keeping it from writing alongside an ingest. A comparison render (with a version) writes elsewhere
+        # and does not.
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            with locks(cfg.data_dir, (LIBRARY,), "all (corpus render)"):
+                return _passes(args, cfg, vault, target, index_dir)
+        except LockHeld as exc:
+            logger.error("%s", exc)
+            return 1
+    return _passes(args, cfg, vault, target, index_dir)
+
+
+def _passes(args: argparse.Namespace, cfg: Config, vault: Path, target: Path, index_dir: Path) -> int:
+    """Pass A, B and C as the command asks, after the argument checks in `main`."""
+    try:
+        if args.command != "index":
+            check_paths(vault, cfg.layout)
+        # Every pass reads the snapshot: names and paper order (A), notes (B), hub labels (C).
+        snapshot = load_snapshot(cfg.zotero_out_dir / "inventory.json")
+        paths = [target] if target.suffix == ".json" else corpus_paths(target)
+        # The corpus render holds out items gone from Zotero or whose PDF is missing or changed, so they
+        # count nowhere until restored or extracted again; a comparison render (a version folder) renders
+        # what it is given.
+        in_corpus = target == cfg.out_dir or (target.suffix == ".json" and cfg.out_dir in target.resolve().parents)
+        corpus, held = split(paths, snapshot, cfg.state_path) if in_corpus else (paths, {})
+        if held:
+            step(f"Held out of the corpus: {len(held)} (" + ", ".join(f"{k} {WHY[w]}" for k, w in
+                                                                    sorted(held.items())[:5])
+                 + (f", +{len(held) - 5} more" if len(held) > 5 else "") + ")")
+        if args.command in ("index", "all"):
+            step(f"Index: {pass_a(paths, index_dir, cfg.merges_path, snapshot, held)}")
+        if args.command == "index":
+            return 0
+        status = 0
+        # The reference layer, read-only; absent before any `refs resolve` or ingest run.
+        refs = load_view(cfg.state_path, cfg.refs_dir)
+        related = None
+        if args.command == "all" and args.target is None:
+            # Embed the profiles missing from the cache first (local; the network only for a model not
+            # downloaded yet), then build the database between pass A and pass B, since pass B reads
+            # `related` from it (None while no model is configured).
+            for line in embed_step.run_step(cfg, corpus, snapshot):
+                step(f"Embeddings: {line}")
+            with progress(None, "corpus database"):
+                db = build_database(cfg, snapshot, corpus, index_dir, refs,
+                                    fingerprint_for(cfg, {"items": list(snapshot.values())}, refs), held)
+            step(f"Database: {db.line()}")
+            status = 0 if db.ok else 1
+            related = related_context(cfg, snapshot)
+        if args.command in ("render", "all"):
+            notes = render_notes(paths, vault, index_dir, snapshot, refs, related, cfg.layout,
+                                 read_fills(cfg.equations_path), held, current_outcomes(cfg.checks_path))
+            step(f"Notes: {notes.rendered} rendered, {len(notes.changed)} changed, {notes.renamed} renamed, "
+                 f"{len(notes.failed)} failed" + (f" ({', '.join(notes.failed)})" if notes.failed else ""))
+            status = (1 if notes.failed else 0) or status
+        if args.command in ("hubs", "all"):
+            entries = _load_yaml(index_dir / INDEX_NAME) or []
+            report = pass_c(corpus, vault, entries, load_notenames(index_dir), snapshot, dry_run=args.dry_run,
+                            layout=cfg.layout, summaries=summary_context(cfg))
+            step(f"Hubs{' (dry run)' if args.dry_run else ''}: {report.total}, {len(report.written)} "
+                 f"{'to write' if args.dry_run else 'written'}, {len(report.renamed)} renamed, "
+                 f"{len(report.moved)} moved, "
+                 f"{len(report.deleted)} orphans deleted, {len(report.parked)} parked, {len(report.failed)} failed")
+            status = status or (1 if report.failed else 0)
+        return status
+    except RenderError as exc:
+        logger.error("%s", exc)
+        return 1

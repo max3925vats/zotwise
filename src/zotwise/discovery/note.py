@@ -1,0 +1,311 @@
+"""The Sunday note: `<vault_root>/<discovery_dir>/YYYY-MM-DD Discovery.md`, written after
+triage in a real `discovery run`; a later run the same day writes `... Discovery 2.md`, then 3.
+
+Lists every candidate with a close or adjacent verdict (its newest triage row) or given up on (Could not triage),
+not in the library and not listed in an earlier note. Sections in order: Close (journal papers), Adjacent,
+Preprints (close then adjacent, not peer reviewed), From your Scholar Alerts (close and adjacent items every
+sighting of which is `scholar_alert`; left out when empty), Could not triage, Published version of a preprint in
+your library (library_preprints.py; left out when empty), then the footer. An alert item with
+no DOI links its listing's target URL (the host name as text) and says `No DOI found; from the alert.`; past-note
+updating never moves it, since it has no DOI line. Within a section by score,
+highest first; a section of more than 15 items is grouped under hub headings (an item under its first hub, hubs
+in the order of their best item, items with no hub last). No tick boxes: the note is read only, links to click.
+
+Item lines carry `<!-- cand_id: N -->`; every listed item is recorded in `shown` with its DOI and the note's
+vault-relative path, so a later run finds its line by the DOI link (pastnotes.py). Written atomically. No model
+calls: everything comes from the candidates store.
+"""
+
+import json
+import os
+import sqlite3
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+from urllib.parse import urlsplit
+
+from ruamel.yaml import YAML, YAMLError
+
+from ..config import Config
+from ..render.concepts import ConceptIndex
+from ..render.errors import RenderError
+from ..render.passes import INDEX_NAME
+from . import library_preprints
+from .feeds import BUILT
+from .labels import ADJACENT, ALERTS, CLOSE, NOT_TRIAGED, PREPRINT
+from .bars import NOT_LEARNED
+from .store import WEEKLY_SIGHTING
+from .triage.store import FAILS_TO_GIVE_UP, ensure_tables
+
+GROUP_OVER = 15                    # a section with more items than this is grouped under hub headings
+NO_HUB = "No hub"
+NONE_LINE = "None this week"
+TITLES = OrderedDict([(CLOSE, "Close"), (ADJACENT, "Adjacent"), (PREPRINT, "Preprints (not peer reviewed)"),
+                      (ALERTS, "From your Scholar Alerts"), (NOT_TRIAGED, "Could not triage")])
+OMIT_WHEN_EMPTY = (ALERTS,)
+ALERT_ONLY_FEED = "scholar_alert"
+
+
+@dataclass(frozen=True)
+class Item:
+    cand_id: int
+    title: str
+    venue: Optional[str]
+    year: Optional[int]
+    first_author: Optional[str]
+    more_authors: bool
+    doi: Optional[str]
+    why: str                        # the triage reason, or why it could not be triaged
+    verdict: Optional[str]          # close, adjacent; None for could not triage
+    hubs: Sequence[str]
+    feeds: Sequence[str]
+    title_only: bool
+    score: Optional[float]
+    alert_url: Optional[str] = None   # the listing's target URL, for an alert item with no DOI
+
+
+@dataclass
+class NoteResult:
+    path: Path
+    rel: str                                        # vault-relative, as `shown.note_file` holds it
+    counts: Dict[str, int] = field(default_factory=dict)
+
+    @property
+    def name(self) -> str:
+        return self.path.stem
+
+
+def _surname(authors_json: Optional[str]) -> tuple:
+    authors = json.loads(authors_json or "[]")
+    if not authors:
+        return None, False
+    first = authors[0]
+    return (first.get("family") or first.get("name") or None), len(authors) > 1
+
+
+def _feeds(conn: sqlite3.Connection, cid: int) -> List[str]:
+    seen = {r[0] for r in conn.execute("SELECT DISTINCT feed FROM sightings WHERE cand_id = ?", (cid,))}
+    return [f for f in BUILT if f in seen] + sorted(seen - set(BUILT))
+
+
+def _alert_url(conn: sqlite3.Connection, cid: int) -> Optional[str]:
+    row = conn.execute("SELECT resolved_url FROM alert_listings WHERE cand_id = ? AND resolved_url IS NOT NULL "
+                       "ORDER BY alert_date DESC, msg_uid, idx LIMIT 1", (cid,)).fetchone()
+    return str(row[0]) if row else None
+
+
+def _item(conn: sqlite3.Connection, row: sqlite3.Row, why: str, verdict: Optional[str], hubs: Sequence[str]) -> Item:
+    surname, more = _surname(row["authors"])
+    cid = int(row["cand_id"])
+    feeds = tuple(_feeds(conn, cid))
+    url = _alert_url(conn, cid) if not row["doi"] and ALERT_ONLY_FEED in feeds else None
+    return Item(cid, " ".join((row["title"] or "").split()) or f"candidate {row['cand_id']}",
+                row["venue"], row["year"], surname, more, row["doi"], " ".join((why or "").split()), verdict,
+                tuple(hubs), feeds, bool(row["title_only"]), row["score"], url)
+
+
+# A candidate's score under the version the run recorded (`:version`), so cold and learned rows never mix; with
+# no version recorded, its newest cold score (a learned probability is never compared with a cosine).
+SCORE = """CASE WHEN :version IS NOT NULL
+         THEN (SELECT s.score FROM scores s WHERE s.cand_id = c.cand_id AND s.model_version = :version)
+         ELSE (SELECT s.score FROM scores s WHERE s.cand_id = c.cand_id AND """ + NOT_LEARNED + """
+               ORDER BY s.scored_at DESC LIMIT 1) END"""
+# The newest triage row per candidate, and its score, for candidates neither in the library nor shown.
+LISTED = """
+SELECT c.*, t.verdict, t.reason, t.hubs,
+       """ + SCORE + """ AS score
+FROM candidates c JOIN triage t USING (cand_id)
+WHERE c.in_library = 0 AND t.verdict IN ('close', 'adjacent') AND """ + WEEKLY_SIGHTING + """
+  AND t.time = (SELECT MAX(t2.time) FROM triage t2 WHERE t2.cand_id = c.cand_id)
+  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id)
+"""
+GIVEN_UP = """
+SELECT c.*, f.reason,
+       """ + SCORE + """ AS score
+FROM candidates c JOIN triage_failures f USING (cand_id)
+WHERE c.in_library = 0 AND f.fails >= :fails AND """ + WEEKLY_SIGHTING + """
+  AND f.time = (SELECT MAX(f2.time) FROM triage_failures f2 WHERE f2.cand_id = c.cand_id AND f2.fails >= :fails)
+  AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id)
+  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id)
+"""
+
+
+def _by_score(items: List[Item]) -> List[Item]:
+    return sorted(items, key=lambda i: (i.score is None, -(i.score or 0.0), i.cand_id))
+
+
+def gather(conn: sqlite3.Connection, version: Optional[str] = None) -> Dict[str, List[Item]]:
+    """Section -> its items, each section by score under `version` (the run's), highest first; preprints close
+    then adjacent."""
+    out: Dict[str, List[Item]] = {s: [] for s in TITLES}
+    params = {"version": version, "fails": FAILS_TO_GIVE_UP}
+    for row in conn.execute(LISTED, params).fetchall():
+        item = _item(conn, row, row["reason"], row["verdict"], json.loads(row["hubs"] or "[]"))
+        if item.feeds == (ALERT_ONLY_FEED,):
+            out[ALERTS].append(item)       # found by alerts alone
+        else:
+            out[PREPRINT if row["is_preprint"] else str(row["verdict"])].append(item)
+    seen = set()
+    for row in conn.execute(GIVEN_UP, params).fetchall():
+        if int(row["cand_id"]) not in seen:
+            seen.add(int(row["cand_id"]))
+            out[NOT_TRIAGED].append(_item(conn, row, row["reason"], None, ()))
+    for section, items in out.items():
+        items = _by_score(items)
+        if section in (PREPRINT, ALERTS):
+            items = [i for i in items if i.verdict == CLOSE] + [i for i in items if i.verdict != CLOSE]
+        out[section] = items
+    return out
+
+
+def hub_linker(cfg: Config) -> Callable[[str], str]:
+    """Hub name -> its path wikilink with the name as alias (never a bare link, which
+    could resolve to the vault-root Concepts folder). The concept index gives the folder and file stem; without it
+    the hub folder and the name (or its slug)."""
+    try:
+        rows = YAML(typ="safe").load((cfg.index_dir / INDEX_NAME).read_text(encoding="utf-8"))
+        index = ConceptIndex(rows or [], cfg.layout)
+    except (OSError, YAMLError, RenderError, TypeError, KeyError):
+        index = ConceptIndex([], cfg.layout)
+    return lambda name: f"[[{index.hub_folder(name)}/{index.hub_stem(name)}|{name}]]"
+
+
+def _sentence(text: str) -> str:
+    text = text.strip()
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+def item_lines(item: Item, link: Callable[[str], str]) -> List[str]:
+    """The item as the note shows it, the cand_id comment closing the first line."""
+    bits = ", ".join(str(x) for x in (item.venue, item.year) if x)
+    head = f"- **{item.title}**" + (f" ({bits})." if bits else ".")
+    if item.first_author:
+        head += f" {item.first_author}" + (" et al." if item.more_authors else ".")
+    if item.doi:
+        head += f" [doi.org/{item.doi}](https://doi.org/{item.doi})"
+    elif item.alert_url:
+        head += f" [{urlsplit(item.alert_url).hostname or 'link'}](<{item.alert_url}>)"
+    else:
+        head += " No DOI."
+    head += f" <!-- cand_id: {item.cand_id} -->"
+    why = _sentence(item.why) if item.verdict else _sentence(f"could not triage: {item.why or 'no reason recorded'}")
+    parts = [f"Why: {why}"]
+    if item.hubs:
+        parts.append(f"Hubs: {', '.join(link(h) for h in item.hubs)}.")
+    if item.feeds:
+        parts.append(f"Found by: {', '.join(item.feeds)}.")
+    if item.title_only:
+        parts.append("Title only.")
+    if not item.doi and ALERT_ONLY_FEED in item.feeds:
+        parts.append("No DOI found; from the alert.")
+    return [head, "  " + " ".join(parts)]
+
+
+def _grouped(items: Sequence[Item]) -> "OrderedDict[str, List[Item]]":
+    groups: Dict[str, List[Item]] = {}
+    for item in items:
+        groups.setdefault(item.hubs[0] if item.hubs else NO_HUB, []).append(item)
+    named = [g for g in groups if g != NO_HUB]           # first appearance follows the section's order
+    return OrderedDict((g, groups[g]) for g in named + ([NO_HUB] if NO_HUB in groups else []))
+
+
+def section_lines(section: str, items: Sequence[Item], link: Callable[[str], str]) -> List[str]:
+    lines = [f"## {TITLES[section]}", ""]
+    if not items:
+        return lines + [NONE_LINE, ""]
+    if len(items) <= GROUP_OVER:
+        for item in items:
+            lines += item_lines(item, link)
+        return lines + [""]
+    for hub, members in _grouped(items).items():
+        lines += [f"### {hub}", ""]
+        for item in members:
+            lines += item_lines(item, link)
+        lines.append("")
+    return lines
+
+
+def footer_lines(counts: Mapping[str, Any], triaged: int, shown: int) -> List[str]:
+    """The run's numbers: items per feed, scored, above the bar, triaged, shown, date range."""
+    feeds = counts.get("feeds") or {}
+    total = counts.get("total") or {}
+    window = counts.get("window") or ["?", "?"]
+    per_feed = ", ".join(f"{name} {feeds[name].get('items', 0)}" for name in feeds) or "none"
+    above = total.get("above_bar")
+    return ["## This run", "",
+            f"Found per feed: {per_feed}.",
+            f"Scored {counts.get('scored', 0)}, above the bar {'-' if above is None else above}, triaged {triaged}, "
+            f"shown {shown}.",
+            f"Dates covered: {window[0]} to {window[1]}.", *_learned_lines(counts), *_skipped_line(counts), ""]
+
+
+def _skipped_line(counts: Mapping[str, Any]) -> List[str]:
+    """The line saying triage was skipped at a usage cap, when it was."""
+    skipped = (counts.get("triage") or {}).get("skipped")
+    return [f"{skipped}."] if skipped else []
+
+
+def _learned_lines(counts: Mapping[str, Any]) -> List[str]:
+    """The score in use and the learned fit, and the feed pruning proposals, when the run has
+    them (an older run has neither, and its footer is as it was)."""
+    out = []
+    line = (counts.get("learned") or {}).get("line")
+    if line:
+        out.append(f"{line}.")
+    pruning = counts.get("feed_pruning")
+    if isinstance(pruning, dict) and "proposals" in pruning:
+        out.append(f"Feed pruning: {pruning['proposals']} proposals (discovery feeds).")
+    return out
+
+
+def note_text(run_id: str, day: date, window: Sequence[str], sections: Mapping[str, Sequence[Item]],
+              footer: Sequence[str], link: Callable[[str], str], extra: Sequence[str] = ()) -> str:
+    lines = ["---", "type: discovery", f"run_id: {run_id}", f"date: {day.isoformat()}", f"from: {window[0]}",
+             f"to: {window[1]}", "---", f"# Discovery {day.isoformat()}", "",
+             "Click a DOI link and save with the Zotero Connector. Saved papers move to Added to library on the "
+             "next run.", ""]
+    for section in TITLES:
+        if section in OMIT_WHEN_EMPTY and not sections.get(section):
+            continue
+        lines += section_lines(section, sections.get(section, ()), link)
+    return "\n".join(lines + list(extra) + list(footer)).rstrip("\n") + "\n"
+
+
+def note_path(folder: Path, day: date) -> Path:
+    path = folder / f"{day.isoformat()} Discovery.md"
+    n = 2
+    while path.exists():
+        path = folder / f"{day.isoformat()} Discovery {n}.md"
+        n += 1
+    return path
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Temp file in the same folder, then rename, so Obsidian never sees half a note."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def write_note(cfg: Config, conn: sqlite3.Connection, run_id: str, day: date, counts: Mapping[str, Any],
+               triaged: int) -> NoteResult:
+    """Writes the note and records every listed item in `shown`."""
+    ensure_tables(conn)          # triage may have stopped before creating its tables
+    sections = gather(conn, counts.get("model_version"))
+    shown = sum(len(v) for v in sections.values())
+    window = counts.get("window") or [day.isoformat(), day.isoformat()]
+    folder = cfg.vault_root / cfg.discovery_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    path = note_path(folder, day)
+    published = library_preprints.due(conn, weekly=True)
+    text = note_text(run_id, day, window, sections, footer_lines(counts, triaged, shown), hub_linker(cfg),
+                     library_preprints.lines(published))
+    write_atomic(path, text)
+    rel = str(PurePosixPath(cfg.discovery_dir) / path.name)
+    library_preprints.record_shown(conn, published, day.isoformat(), rel)
+    conn.executemany("INSERT OR REPLACE INTO shown (cand_id, note_date, section, doi, note_file) VALUES (?,?,?,?,?)",
+                     [(i.cand_id, day.isoformat(), s, i.doi, rel) for s, items in sections.items() for i in items])
+    conn.commit()
+    return NoteResult(path, rel, {s: len(v) for s, v in sections.items() if v or s not in OMIT_WHEN_EMPTY})

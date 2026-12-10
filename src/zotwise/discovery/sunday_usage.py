@@ -1,0 +1,100 @@
+"""The Sunday run's triage within its usage caps.
+
+`discovery run` reads usage with `[usage.triage]`'s caps before triage starts, and the triage pool checks before
+every session (sessions.py). On the subscription route:
+
+- weekly cap reached, before or during triage: no (more) triage that day and no Batch API fallback for it; the
+  note says `Triage skipped: weekly usage N% (cap M%); the candidates wait for next Sunday`, and so does the
+  notification. They stay due (triage/inputs.py `due_rows` keeps every weekly candidate with no triage row).
+- 5-hour cap reached: wait inside the run until the reset plus 2 minutes, at most `max_wait_hours` in all, then go
+  on. Over the max wait: skipped as at the weekly cap, with the reason. The run holds its locks while waiting (it
+  runs at 06:00 Sunday, when nothing else runs).
+- an actual usage-limit rejection (not a cap) keeps `triage_fallback` as before.
+
+The Batch API route reads no subscription usage and runs as before.
+"""
+
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Optional, Sequence, TextIO
+
+from .. import sessions
+from ..config import Config
+from ..console import say
+from ..ingest.extract import Extractor, run_claude
+from ..usage import decide, reading
+from ..usage_caps import caps_for
+from .triage.run import BATCH_API
+from .triage.command import triage_step_why
+from .triage.run import TriageOptions
+
+__all__ = ["SKIPPED", "SundayTriage", "sunday_triage"]
+
+SKIPPED = "Triage skipped"
+WAIT_FOR = "the candidates wait for the next discovery run"
+CAP_STOP = "usage threshold"        # how sessions.py words a stop at a cap
+# Rounds of read, wait and triage; each cap stop is followed by a wait or a skip, so this only guards a loop.
+MAX_ROUNDS = 12
+
+
+@dataclass(frozen=True)
+class SundayTriage:
+    """Triage's exit code, why it stopped (empty when it did not), and the note line when it was skipped."""
+
+    code: int
+    stopped: str = ""
+    skipped: str = ""
+
+
+def skip_line(d: Dict[str, Any], r: Dict[str, Any], five_max: float, weekly_max: float, max_wait: float) -> str:
+    """The note's line for a triage skipped at a cap, from `usage.decide`'s stop."""
+    if d["reason"] == "weekly":
+        if r["rejected"] and r["type"].startswith(("seven_day", "overage")):
+            why = f"weekly usage limit reached ({r['type']} rejected)"
+        else:
+            why = f"weekly usage {r['seven_day']['pct']:g}% (cap {weekly_max:g}%)"
+    elif d["reason"] == "max_wait":
+        why = (f"5-hour usage {r['five_hour']['pct']:g}% (cap {five_max:g}%), its reset {d['wait'] / 3600:.1f} h "
+               f"away, over max_wait_hours {max_wait:g}")
+    else:
+        why = f"usage: {d['message']}"
+    return f"{SKIPPED}: {why}; {WAIT_FOR}"
+
+
+def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_id: str, out: Optional[TextIO],
+                  extractor: Extractor = run_claude, client_factory: Optional[Any] = None,
+                  version: Optional[str] = None, sleep: Callable[[float], None] = time.sleep,
+                  clock: Callable[[], float] = time.time) -> SundayTriage:
+    """Step 4 of the Sunday run (sunday.py): triage within `[usage.triage]`, waiting out the 5-hour window and
+    skipping at the weekly cap (module docstring). `sleep` and `clock` are the tests'."""
+    opts = TriageOptions(cap_fallback=False)
+    if cfg.triage_mode == BATCH_API:
+        code, stopped = triage_step_why(cfg, conn, items, run_id, opts, out, extractor, client_factory,
+                                        version=version)
+        return SundayTriage(code, stopped)
+    caps = caps_for(cfg, "triage")
+    # --five-hour-max and --weekly-max of `discovery run` (sessions.settings_for) win over the config's caps.
+    rule = sessions.current().thresholds or sessions.thresholds_for(cfg, "triage")
+    waited = 0.0
+    say(f"Triage caps: 5-hour max {rule.five_hour_max:g}%, weekly max {rule.weekly_max:g}%, "
+        f"max wait {caps.max_wait_hours:g} h ([usage.triage] or [usage])", out)
+    for _ in range(MAX_ROUNDS):
+        now = clock()
+        r = reading(cfg.data_dir, now)
+        left = max(caps.max_wait_hours - waited / 3600, 0.0)
+        d = decide(r, rule.five_hour_max, rule.weekly_max, left, now)
+        if d["action"] == "wait":
+            say(f"wait {d['wait']} s: {d['message']}", out)
+            sleep(d["wait"])
+            waited += d["wait"]
+            continue
+        if d["action"] == "stop":
+            line = skip_line(d, r, rule.five_hour_max, rule.weekly_max, caps.max_wait_hours)
+            say(line, out)
+            return SundayTriage(0, "", line)
+        code, stopped = triage_step_why(cfg, conn, items, run_id, opts, out, extractor, client_factory,
+                                        version=version)
+        if not stopped.startswith(CAP_STOP):
+            return SundayTriage(code, stopped)
+        # A cap reached during triage: read again, then wait or skip.
+    return SundayTriage(0, "", f"{SKIPPED}: usage still at a cap after {MAX_ROUNDS} readings; {WAIT_FOR}")

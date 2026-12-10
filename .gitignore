@@ -1,0 +1,27 @@
+# Untracked by decision: JSONs, index files, logs, manifest, merges file (Time Machine is the backup)
+data/
+
+# Machine paths; config.example.toml is the tracked template
+config.toml
+
+# Python environment and caches
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Machine-local Claude Code files (not all of .claude/: the skill symlinks under .claude/skills/ are tracked)
+.claude/settings.local.json
+.claude/logs/
+
+# macOS
+.DS_Store
+
+# The built website (zensical build)
+site/

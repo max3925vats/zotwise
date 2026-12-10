@@ -1,0 +1,207 @@
+"""Ingest's Batch API route with a fake Batch client, for every input, and the fallback after a
+usage limit. No test reaches the network or reads the Keychain."""
+
+import io
+import itertools
+import json
+import sqlite3
+
+import pytest
+
+from zotwise.ingest import api_route
+from zotwise.ingest import extract as extract_mod
+from zotwise.ingest import input_items
+from zotwise.ingest.driver import Options, run_ingest
+from zotwise.ingest.input_modes import MD_SKILLS_SCHEMA
+from zotwise.ingest.page_choice import PageChoice
+from zotwise.refs.run import Clients
+
+from ingest_fakes import FakeExtractor, FakeZotero, config
+from refs_fakes import FakeCrossref, FakeOpenAlex
+from test_experiment_api import FakeClient
+from test_experiment_inputs import _pdf
+from test_ingest_inputs import _markdown, _skill, _with
+
+VERSION = "0.6.1"
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a test tried to run a subprocess: {args[:1]}")
+    monkeypatch.setattr(extract_mod.subprocess, "Popen", refuse)
+
+
+@pytest.fixture()
+def env(tmp_path):
+    z = FakeZotero(tmp_path / "Zotero" / "storage")
+    (tmp_path / "vault").mkdir()
+    z.item("K1", pdf=_pdf(4))
+    z.item("K2", pdf=_pdf(2))
+    _markdown(z, "K1")          # K2 has no Markdown
+    return tmp_path, z, config(tmp_path)
+
+
+def _api(client, cap=50.0, hours=6.0):
+    tick = itertools.count(step=3600)        # each poll is an hour later, so a batch that never ends gives up
+    return api_route.ApiRun(cap=cap, max_wait_hours=hours, client=client, sleep=lambda s: None,
+                            clock=lambda: float(next(tick)))
+
+
+def _ingest(cfg, z, api=None, extractor=None, **opts):
+    out = io.StringIO()
+    code = run_ingest(cfg, Options(limit=2, **opts), fetch=z, extractor=extractor or FakeExtractor(), out=out,
+                      refs_clients=Clients(FakeCrossref(), FakeOpenAlex()), api=api)
+    return code, out.getvalue()
+
+
+def _record(cfg, key):
+    return json.loads((cfg.out_dir / VERSION / f"{key}.json").read_text())
+
+
+def _run_line(cfg):
+    return [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()][-1]
+
+
+def _rows(cfg):
+    conn = sqlite3.connect(cfg.data_dir / "state.sqlite")
+    try:
+        return dict(conn.execute("SELECT item_key, outcome FROM extractions").fetchall())
+    finally:
+        conn.close()
+
+
+def _sent(client):
+    return {r["custom_id"]: r["params"] for batch in client.messages.batches.created for r in batch}
+
+
+def test_pdf_route_sends_the_repaired_pdf_and_marks_the_record(env):
+    tmp, z, cfg = env
+    client = FakeClient()
+    code, text = _ingest(cfg, z, _api(client), route="batch_api")
+    assert code == 0, text
+    sent = _sent(client)
+    assert sorted(sent) == ["K1", "K2"] and len(client.messages.batches.created) == 1
+    content = sent["K1"]["messages"][0]["content"]
+    assert content[0]["type"] == "document" and "item_key=K1" in content[-1]["text"]
+    assert "tools" not in sent["K1"] and "fallbacks" not in sent["K1"]
+    rec = _record(cfg, "K1")
+    assert rec["source"]["route"] == "batch_api" and rec["source"]["page_coverage"] == api_route.NO_COVERAGE
+    assert "input" not in rec["source"]
+    assert _rows(cfg) == {"K1": "ok", "K2": "ok"}
+    line = _run_line(cfg)
+    assert line["route"] == "batch_api" and line["batch_submitted"] == "msgbatch_1" and line["batches_open"] == []
+    assert (cfg.data_dir / "ingest_batches.jsonl").exists() and not (cfg.data_dir / "library.lock").exists()
+    assert "Route: batch_api; 2 requests" in text
+
+
+def test_the_default_route_writes_no_route_field(env):
+    tmp, z, cfg = env
+    code, text = _ingest(cfg, z)
+    assert code == 0 and "route" not in _record(cfg, "K1")["source"] and "route" not in _run_line(cfg)
+
+
+def test_md_sends_the_markdown_and_falls_back_to_pdf_per_item(env):
+    tmp, z, cfg = env
+    md = _skill(tmp, "md-paper-extract")
+    client = FakeClient()
+    code, text = _ingest(_with(cfg, extract_input="md", extract_md_skill_dir=md), z, _api(client), route="batch_api")
+    assert code == 0, text
+    sent = _sent(client)
+    assert sent["K1"]["messages"][0]["content"][0]["type"] == "text"           # the Markdown, no PDF
+    assert "md-paper-extract" in sent["K1"]["system"][0]["text"] or sent["K1"]["system"] != sent["K2"]["system"]
+    assert sent["K2"]["messages"][0]["content"][0]["type"] == "document"       # no Markdown: extracted as pdf
+    k1, k2 = _record(cfg, "K1"), _record(cfg, "K2")
+    assert k1["source"]["input"] == "md" and k1["source"]["schema_version"] == MD_SKILLS_SCHEMA
+    assert k2["source"]["input"] == "pdf" and k2["source"]["route"] == "batch_api"
+
+
+def test_mixed_sends_the_markdown_and_the_chosen_pages(env, monkeypatch):
+    tmp, z, cfg = env
+    mixed = _skill(tmp, "paper-extract-mixed")
+    monkeypatch.setattr(input_items, "choose_pages", lambda data, a, b: PageChoice((3, 4), 4, 0, None))
+    client = FakeClient()
+    code, text = _ingest(_with(cfg, extract_input="mixed", extract_mixed_skill_dir=mixed), z, _api(client),
+                         route="batch_api", items=["K1"])
+    assert code == 0, text
+    content = _sent(client)["K1"]["messages"][0]["content"]
+    assert [b["type"] for b in content] == ["text", "document", "text"] and "pages_attached=3,4" in content[-1]["text"]
+    rec = _record(cfg, "K1")
+    assert rec["source"]["input"] == "mixed" and rec["source"]["pages_attached"] == [3, 4]
+
+
+def test_a_refusal_is_refused_on_the_model_and_a_bad_reply_fails(env):
+    tmp, z, cfg = env
+    code, text = _ingest(cfg, z, _api(FakeClient({"K1": "refusal", "K2": "wrong_sha"})), route="batch_api")
+    assert code == 0
+    assert _rows(cfg) == {"K1": "refused", "K2": "failed"}
+    assert not (cfg.out_dir / VERSION / "K1.json").exists() and not (cfg.out_dir / VERSION / "K2.json").exists()
+    conn = sqlite3.connect(cfg.data_dir / "state.sqlite")
+    assert conn.execute("SELECT COUNT(*) FROM refusals WHERE item_key = 'K1'").fetchone()[0] == 1
+    conn.close()
+
+
+def test_papers_over_the_cap_wait_and_nothing_is_sent(env):
+    tmp, z, cfg = env
+    client = FakeClient()
+    code, text = _ingest(cfg, z, _api(client), route="batch_api", usd_total=0.01)
+    assert code == 0 and client.messages.batches.created == [] and _rows(cfg) == {}
+    assert "0 fit, 2 wait for the next run" in text and sorted(_run_line(cfg)["over_cap"]) == ["K1", "K2"]
+
+
+def test_an_open_batch_is_skipped_by_every_run_and_resumed_by_the_next(env):
+    tmp, z, cfg = env
+    open_client = FakeClient(status=["in_progress"])
+    code, text = _ingest(cfg, z, _api(open_client), route="batch_api")
+    assert code == 0 and _run_line(cfg)["batches_open"] == ["msgbatch_1"] and _rows(cfg) == {}
+    assert "still open, collected by the next run" in text
+    # A subscription run meanwhile skips both papers.
+    fake = FakeExtractor()
+    code, text = _ingest(cfg, z, extractor=fake)
+    assert code == 0 and fake.calls == [] and _run_line(cfg)["queued"] == []
+    # The next Batch API run collects the open batch (same batch id, nothing new sent).
+    open_client.messages.batches.status = ["ended"]
+    code, text = _ingest(cfg, z, _api(open_client), route="batch_api")
+    assert code == 0 and len(open_client.messages.batches.created) == 1
+    assert _rows(cfg) == {"K1": "ok", "K2": "ok"} and _run_line(cfg)["batches_open"] == []
+
+
+def test_the_fallback_sends_the_rest_of_the_queue_after_a_usage_limit(env):
+    tmp, z, cfg = env
+    client = FakeClient()
+    code, text = _ingest(_with(cfg, extract_fallback="batch_api"), z, _api(client), extractor=FakeExtractor(
+        {"K2": "limit", "K1": "limit"}))
+    assert code == 0, text
+    assert sorted(_sent(client)) == ["K1", "K2"] and _rows(cfg) == {"K1": "ok", "K2": "ok"}
+    assert _run_line(cfg)["fell_back"] == 2 and "go to the Batch API (extract_fallback)" in text
+
+
+def test_dry_run_prints_the_plan_and_sends_nothing(env):
+    tmp, z, cfg = env
+    code, text = _ingest(cfg, z, _api(FakeClient()), route="batch_api", workers=3, dry_run=True)
+    assert code == 0 and "route batch_api, 3 workers" in text and "Route: batch_api; 2 requests" in text
+    assert not (cfg.data_dir / "ingest_batches.jsonl").exists() and not (cfg.data_dir / "state.sqlite").exists()
+
+
+def test_a_batch_another_run_collected_meanwhile_is_not_written_twice(env):
+    # Review of h59: while this run polls with the lock released, another run collects and closes its batch.
+    from zotwise.batch_api import BatchStore
+    tmp, z, cfg = env
+    client = FakeClient(status=["in_progress", "ended"])
+    api = _api(client)
+
+    def sleep(_):
+        BatchStore(cfg.data_dir, "ingest").close("msgbatch_1")
+    api.sleep = sleep
+    code, text = _ingest(cfg, z, api, route="batch_api")
+    assert code == 0 and _rows(cfg) == {} and not (cfg.out_dir / VERSION / "K1.json").exists()
+
+
+def test_the_fallback_never_overrides_another_stop():
+    from zotwise.ingest.driver import _usage_stopped
+    from zotwise.ingest.report import RunReport
+    r = RunReport(run_id="x", version="v", model="m")
+    r.stopped = "a protected path changed during the session of K2; check out/x"
+    assert not _usage_stopped(r)
+    r.stopped = "usage or rate limit at K1: limit"
+    assert _usage_stopped(r)

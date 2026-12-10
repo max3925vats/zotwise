@@ -1,0 +1,112 @@
+# The zotwise app
+
+The zotwise app is a control panel that runs as its own Mac app, with a window, a Dock icon and notifications,
+and a menu bar item if you turn one on. It is one HTML file in this repository, `app/zotwise.html`, which you
+publish as a Claude artifact and install from the Claude desktop app.
+
+This page says what each part of the app is for and how to install it. For step-by-step guides, what a warning
+means and how to fix it, open **Help** inside the app: it is written against the version you have installed.
+
+## What it does
+
+A sidebar on the left holds the pages (Cmd+1 to Cmd+5; a page's shortcut shows when the pointer is on it) and, at
+the bottom, when zotwise was last read, a green dot while something runs, and Settings. The sidebar works on every
+page, Setup included. Every card folds from its title, and the app remembers which are folded; a list opened with
+Show all stays open when the app refreshes.
+
+The app shows little detail on purpose: names, counts and the next step. Ids, item keys, paths, durations and
+reasons are on hover, and a "?" shows the first sentence of its help on hover and all of it on a click. Everything
+is still in the logs and the terminal output.
+
+- **Dashboard.** A slim Now strip at the top: grey with the next scheduled run when nothing runs, green with what
+  runs in plain words ("Extracting papers"), a progress count where its log has one, and Stop (the task name and how
+  long it has run are on hover). Below it the corpus (papers extracted, waiting and on hold; the other counts under
+  More; hover a number for what it counts), holds and refusals by paper title with a one-word reason (the key and
+  the full reason on hover; click a title to open the item in Zotero), and the two
+  usage windows as rings with the cap marked on each (this card starts folded; its title line gives both readings). A
+  count zotwise did not return shows n/a with the reason on hover, never a 0, and is left out under More. Under the holds, the refusals at the
+  current skill version that still ask for a decision: papers not extracted yet, and papers extracted on a model other
+  than the configured one. Extract again opens a dry run in Control. Keep accepts the extraction you have and hides
+  the row in this app only; zotwise's record of the refusal stays, and "Show the kept ones again" brings them back.
+- **History.** The latest weekly, discovery and auto runs and the control jobs, newest first, by plain name
+  ("Papers extracted", "Database rebuilt"), each with its outcome and Open note and Open log in the same place on
+  every row (greyed out when the run has none; the task, length and who started it are on hover); the merges
+  waiting for review, medium confidence first, then low, with a filter by confidence when both are there (accept or
+  reject each); and, on their own card, the consolidate runs by date and merges applied (the run id on hover), each
+  of which can be reverted.
+- **Control.** Six group tiles (papers, concepts and hubs, discovery, checks and database, schedules, and logs) and a
+  search box (Cmd+K) over every task. A group page shows its everyday tasks first and the rest under "All tasks". Every
+  task is a card of the same size: its name, one line (the rest on hover), a badge only when it always costs money, and
+  its buttons. Dry run or Run... opens the task's choices in a dialog: a plain sentence with its one or two choices
+  filled in ("Extract up to 10 papers due from Zotero, on your subscription"), everything else under More options.
+  Output never shows inside a card: a running panel opens at the top of every page with the task's name, Stop, and
+  its output at full width in a small monospace font, scrolling inside a capped height. When the task ends the panel
+  folds to one line with Show output and Dismiss, and History keeps the last output. Run first shows what will run
+  (whether it costs money or uses your subscription, and the command). Tasks that are hard to take back are in
+  red: re-extractions (reruns and Release), consolidate, Revert a merge run, the alert rematch writes, slimming logs,
+  and anything that spends money on the Batch API. They open a warning with what will change and, where one exists,
+  what the dry run reports, and run only after you tick "I understand". Edits that are easy to undo or redo (accepting
+  or rejecting a merge, installing or removing a schedule) show what will change in the plain dialog, with no tick.
+  Batch API work asks for a dollar limit at or under `api_usd_cap_per_run`. Experiments, the ask eval and adopting
+  experiment runs are not in the app: they run from the terminal only.
+- **Setup.** Finds your zotwise folder and `uv` (once found, the step is one line, "Found", with Change), creates
+  `config.toml` from the template if there is none, and shows a form of its keys in columns (placeholders first,
+  each saying it is still the template's example; a key's comment is on hover). Every change shows the exact
+  edit before anything is written; Save writes it and keeps a copy of the old file. Then it runs `zotwise doctor`
+  and says how many things there are to fix, listing only those in groups (sign-ins and keys; Zotero, vault and
+  files; schedules; software; "Show all checks" lists the rest), one line each with the rest on hover; a check about
+  a setting leads to
+  its field. Each warning or failure gets its fix: open Zotero and turn on its local API, Full Disk Access for a
+  protected vault folder, or a terminal inside the app with the sign-in or Keychain command typed for you to run.
+  Last, it sets the day and time of the weekly run and of the discovery run, whose inputs first offer "Follow the
+  weekly run" (two days before it, at 06:00), and installs or removes the two scheduled runs. Save writes only what
+  changed; after a change to an installed run's time it names the runs to install again, and a run installed at
+  another time than the config shows both times with an Install again button. "Done, go to the
+  dashboard" works as soon as zotwise and its config are found; checks that fail stay listed, they never lock the app.
+- **Help.** A support centre: one search box over everything, then Getting started, How to (short guides, each with a
+  Do it button that opens the task), Troubleshooting (what you see, why, and the fix, for each check and hold
+  reason; Setup's fixes link here), FAQ, and All tasks, which lists every task in folding sections by group (Discovery
+  splits again into the run, Scholar Alerts and the backlog), each with its choices, command and full `--help` text.
+- **Settings.** The menu bar item (off by default), notifications, the theme (system, light or dark), the zotwise
+  folder and `uv` path from Setup, and a Permissions button to change what the app may do on this Mac.
+
+Everything refreshes every 30 seconds while the window is shown and every 5 minutes while it is hidden. If the
+zotwise folder is older than the app and lacks part of what the app reads, one banner says to update it.
+
+The app reaches zotwise only through `zotwise control`, `zotwise doctor` and `zotwise config`, run with `uv` in
+your zotwise folder. Long work is started as a control job, so it keeps running if the window closes. The app never
+runs git and never edits zotwise's files except through `zotwise config set --apply`.
+
+## Publish your own copy
+
+Each person publishes their own copy, because running programs on your Mac is allowed only for an artifact of your
+own organization that nobody outside it has written in.
+
+1. In a Claude chat (or Claude Code with the artifact tools), publish `app/zotwise.html` as an artifact with the
+   `desktop` capability.
+2. Open the artifact in the Claude desktop app and choose **Install as app**.
+3. Open the app. On the first press of **Allow and start** it asks for its permissions.
+4. Go through Setup once. On an install that already works it finds everything set and the dashboard opens.
+
+The page holds no path, name or address of its own: the zotwise folder and the `uv` path are saved in
+`~/Library/Application Support/zotwise-app/settings.json`, and everything else comes from zotwise's output.
+
+## Permissions and why each
+
+| Permission | What the app uses it for | Without it |
+|---|---|---|
+| Full access (files and programs) | Running `uv run zotwise ...`, reading its settings file, opening Zotero and Obsidian, the setup terminal | The app cannot work and says so |
+| Menu bar | Only once you turn the item on in Settings: what is running (or "idle" with the weekly usage) and the latest notes | No menu bar item |
+| Notifications | A job you started from the app ends, the weekly usage crosses its cap, doctor fails at launch | No notifications |
+
+Quitting the app (Cmd+Q) stops its refresh, closes the setup terminal and removes the menu bar item. Jobs started
+from it keep running, since they are separate from the app; while one runs, the sidebar says so, and the dashboard
+shows it again when the app opens. With the menu bar item on, closing the window only hides it. Stop is only in the
+window.
+
+## Chat and the app
+
+A chat with the control server only looks and dry-runs. Every run that writes, costs money or starts model work is
+started from the app or a terminal; Batch API work is never started from a chat. The app, a chat and the terminal
+share one list of actions and the same checks before a start: see
+[Control from chat and the terminal](control.md).

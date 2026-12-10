@@ -1,0 +1,334 @@
+{
+ "schema": 1,
+ "taken": "2026-12-08T14:02:11-05:00",
+ "locks": {
+  "ok": true,
+  "value": {
+   "library": {
+    "holder": "pid 4242 ingest 20261208T185500Z",
+    "since": "2026-12-08T13:55-05:00"
+   },
+   "discovery": null,
+   "legacy": null
+  }
+ },
+ "jobs": {
+  "ok": true,
+  "value": [
+   {
+    "id": "20261208T185500Z-ingest",
+    "action": "ingest",
+    "params": {
+     "limit": 12
+    },
+    "argv": [
+     "uv",
+     "run",
+     "zotwise",
+     "ingest",
+     "--limit",
+     "12"
+    ],
+    "caller": "app",
+    "pid": 4242,
+    "pgid": 4242,
+    "started": "2026-12-08T18:55:00+00:00",
+    "allow_batch": false,
+    "log": "/home/example/zotwise/data/control/jobs/20261208T185500Z-ingest.log",
+    "state": "running",
+    "exit_code": null,
+    "ended": null
+   }
+  ]
+ },
+ "last_runs": {
+  "ok": true,
+  "value": {
+   "weekly": {
+    "started": "2026-12-01 18:30:05",
+    "ended": "2026-12-01 19:12:40",
+    "outcome": "completed",
+    "note": "/home/example/Vault/Literature/Runs/Weekly run 2026-12-01.md",
+    "log": "/home/example/zotwise/data/weekly_run.log"
+   },
+   "sunday": {
+    "run_id": "20261206T110000Z-discovery-run",
+    "started": "2026-12-06T11:00:04+00:00",
+    "outcome": "completed",
+    "counts": {}
+   },
+   "auto_run": {
+    "started": "2026-11-30 09:00:00",
+    "first": "start: ingest total 30",
+    "last": "2026-11-30 11:40:12 end: completed 30",
+    "log": "/home/example/zotwise/data/auto_run.log"
+   }
+  }
+ },
+ "usage": {
+  "ok": true,
+  "value": {
+   "state": "current",
+   "status": "allowed",
+   "rejected": false,
+   "from_log": {
+    "path": "/home/example/zotwise/data/logs/summaries/s.log",
+    "kind": "production",
+    "written": "2026-12-08T13:58-05:00"
+   },
+   "five_hour": {
+    "pct": 34.0,
+    "resets": "2026-12-08 17:00 EST"
+   },
+   "weekly": {
+    "pct": 47.5,
+    "resets": "2026-12-11 09:00 EST"
+   },
+   "caps": {
+    "ingest": {
+     "five_hour_max": 90.0,
+     "five_hour_source": "built-in",
+     "weekly_max": 60.0,
+     "weekly_source": "built-in",
+     "max_wait_hours": 6.0,
+     "max_wait_source": "built-in"
+    },
+    "summaries": {
+     "five_hour_max": 90.0,
+     "five_hour_source": "built-in",
+     "weekly_max": 60.0,
+     "weekly_source": "built-in",
+     "max_wait_hours": 6.0,
+     "max_wait_source": "built-in"
+    },
+    "equations": {
+     "five_hour_max": 90.0,
+     "five_hour_source": "built-in",
+     "weekly_max": 60.0,
+     "weekly_source": "built-in",
+     "max_wait_hours": 6.0,
+     "max_wait_source": "built-in"
+    },
+    "consolidate": {
+     "five_hour_max": 90.0,
+     "five_hour_source": "built-in",
+     "weekly_max": 60.0,
+     "weekly_source": "built-in",
+     "max_wait_hours": 6.0,
+     "max_wait_source": "built-in"
+    },
+    "triage": {
+     "five_hour_max": 90.0,
+     "five_hour_source": "built-in",
+     "weekly_max": 60.0,
+     "weekly_source": "built-in",
+     "max_wait_hours": 6.0,
+     "max_wait_source": "built-in"
+    },
+    "ask_eval": {
+     "five_hour_max": 90.0,
+     "five_hour_source": "built-in",
+     "weekly_max": 60.0,
+     "weekly_source": "built-in",
+     "max_wait_hours": 6.0,
+     "max_wait_source": "built-in"
+    },
+    "experiment": {
+     "five_hour_max": 90.0,
+     "five_hour_source": "built-in",
+     "weekly_max": 60.0,
+     "weekly_source": "built-in",
+     "max_wait_hours": 6.0,
+     "max_wait_source": "built-in"
+    }
+   }
+  }
+ },
+ "corpus": {
+  "ok": true,
+  "value": {
+   "papers": {
+    "extracted": 412,
+    "waiting": 28,
+    "on_hold": 3,
+    "on_hold_by_kind": {
+     "failures": 1,
+     "refusals": 1,
+     "wrong_pdf": 1,
+     "shared_pdf": 0
+    },
+    "refused_waiting": 1,
+    "refused_then_extracted": 6,
+    "ever_refused": 7,
+    "extracted_with_other_model": 9,
+    "configured_model": "claude-opus-5-5",
+    "extracted_with_other_model_and_refused_before": 4,
+    "refusal_fallback": []
+   },
+   "database": {
+    "path": "/home/example/zotwise/data/corpus.sqlite",
+    "built": "2026-12-01T19:12-05:00"
+   },
+   "render": {
+    "last": "2026-12-01T19:12-05:00"
+   }
+  }
+ },
+ "concepts": {
+  "ok": false,
+  "error": "LibraryError: index/concepts.yaml missing: run `zotwise all` first"
+ },
+ "discovery": {
+  "ok": true,
+  "value": {
+   "candidates": 5120,
+   "waiting_for_triage_about": 64
+  }
+ },
+ "holds": {
+  "ok": true,
+  "value": {
+   "holds": [
+    {
+     "key": "QX7T2M9A",
+     "kind": "failures",
+     "reason": "2 failures, last: session timed out",
+     "clear_with": "ingest.clear_hold",
+     "title": "Salt-tolerant mixed-mode ligands for antibody capture"
+    },
+    {
+     "key": "B4KD8WZ1",
+     "kind": "refusals",
+     "reason": "refused on claude-opus-5-5",
+     "clear_with": "ingest.refused (with another model)",
+     "title": "Membrane fouling in tangential flow filtration of high-concentration feeds"
+    },
+    {
+     "key": "H2PL5R0C",
+     "kind": "wrong_pdf",
+     "reason": "the PDF looks like another paper (title score 41, 2026-12-01)",
+     "clear_with": "ingest.release",
+     "title": "Viral clearance by anion exchange in flow-through mode"
+    }
+   ],
+   "refusals_ever": [
+    {
+     "key": "B4KD8WZ1",
+     "model": "claude-opus-5-5",
+     "count": 3,
+     "reason": "safety check stopped the session",
+     "extracted_since": false,
+     "extracted_with": null,
+     "held_now": true,
+     "title": "Membrane fouling in tangential flow filtration of high-concentration feeds"
+    },
+    {
+     "key": "N8VW3F6E",
+     "model": "claude-opus-5-5",
+     "count": 3,
+     "reason": "safety check stopped the session",
+     "extracted_since": true,
+     "extracted_with": "claude-opus-5",
+     "held_now": false,
+     "title": "Modelling breakthrough curves with the general rate model"
+    }
+   ]
+  }
+ },
+ "merges": {
+  "ok": true,
+  "value": {
+   "pending": [
+    {
+     "id": "20261204T101500Z-1",
+     "verb": "absorb",
+     "what": "absorb salt tolerance into salt-tolerant ligands",
+     "confidence": "medium",
+     "reason": "the same property named two ways",
+     "evidence": [
+      "QX7T2M9A"
+     ]
+    }
+   ],
+   "runs": [
+    {
+     "run_id": "20261204T101500Z",
+     "applied": 38
+    }
+   ]
+  }
+ },
+ "schedules": {
+  "ok": true,
+  "value": {
+   "weekly": {
+    "installed": true,
+    "when": "Tuesday 18:30",
+    "source": "config",
+    "installed_when": "Tuesday 18:30",
+    "next": "2026-12-08T18:30-05:00",
+    "fix": null
+   },
+   "sunday": {
+    "installed": false,
+    "when": "Sunday 06:00",
+    "source": "weekly run",
+    "installed_when": null,
+    "next": null,
+    "fix": "scripts/discovery_run.sh --install"
+   }
+  }
+ },
+ "notes": {
+  "ok": true,
+  "value": {
+   "weekly": "/home/example/Vault/Literature/Runs/Weekly run 2026-12-01.md",
+   "sunday": "/home/example/Vault/Literature/Discovery/2026-12-06 Discovery.md"
+  }
+ },
+ "describe": {
+  "locks.library": "Who holds the library lock now (the stores, out/ and the vault's paper and hub folders), or null when it is free.",
+  "locks.discovery": "Who holds the discovery lock now (discovery.sqlite and the Discovery folder), or null when it is free.",
+  "locks.legacy": "A lock file left by a run started before the library and discovery locks existed, or null.",
+  "jobs": "Control jobs (actions started from the app, a chat dry run or `zotwise control start`) still running. Scheduled runs started by launchd are not listed here unless they took a lock.",
+  "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its outcome and its note. Null when the log has no run yet.",
+  "last_runs.sunday": "The newest discovery run recorded in discovery.sqlite, with its outcome and counts. An empty outcome means it is still running or was stopped.",
+  "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
+  "usage.state": "current: a subscription usage reading whose window resets in the future. stale: the newest reading has passed its reset time or has none, so it says nothing about usage now. none: no session log holds a reading. Only a current reading gives percentages.",
+  "usage.status": "The status field of that reading as the service sent it (allowed, allowed_warning, rejected), or none; it describes the moment of the reading, so it is stale with it.",
+  "usage.rejected": "True only when the reading is a rejection whose window has not reset yet.",
+  "usage.five_hour.resets": "When the 5-hour window resets, from a current reading; null otherwise.",
+  "usage.weekly.resets": "When the weekly window resets, from a current reading; null otherwise.",
+  "usage.five_hour.pct": "Percent of the 5-hour subscription window used, from a current reading; null when the reading is stale or there is none (never 0 for an unknown).",
+  "usage.weekly.pct": "Percent of the weekly subscription window used, from a current reading; null when the reading is stale or there is none (never 0 for an unknown).",
+  "usage.from_log": "The session log the reading came from, its kind (a production or an experiment log) and when it was written. An experiment log counts only when it is newer than every production session log.",
+  "usage.caps": "The usage caps in force for each task (percent of each window at which no new session starts) and where each value comes from (built-in, [usage] or the task's own table).",
+  "corpus.papers.on_hold_by_kind": "on_hold split by reason: failures, refusals, wrong_pdf (the PDF looks like another paper) and shared_pdf (the same PDF on another item).",
+  "corpus.papers.extracted": "Papers with a kept extraction JSON at any skill version.",
+  "corpus.papers.waiting": "Papers the next ingest would queue, by the queue's own rule on the last saved Zotero inventory; null when there is no inventory yet.",
+  "corpus.papers.on_hold": "Papers not extracted that are held now, for any reason (by_kind splits them). Extracted papers are never counted, even if an old hold flag is still set on them.",
+  "corpus.papers.refused_waiting": "Papers a model refused at the current skill version that have not been extracted since. Held ones among them are also in on_hold.",
+  "corpus.papers.refused_then_extracted": "Papers a model refused at the current skill version that were extracted afterwards, by any model and any route. It does not say which route.",
+  "corpus.papers.ever_refused": "Every paper with a refusal count at the current skill version: refused_waiting plus refused_then_extracted.",
+  "corpus.papers.extracted_with_other_model": "Papers whose newest extraction requested a model other than the configured one (configured_model). It does not say why: a hand run with --model, an older config, an experiment adopted, or the refusal fallback when one is configured.",
+  "corpus.papers.configured_model": "The extraction model set in config.toml (`model`).",
+  "corpus.papers.extracted_with_other_model_and_refused_before": "How many of extracted_with_other_model were also refused by some model before. An overlap, not a cause.",
+  "corpus.papers.refusal_fallback": "The models the refusal fallback sends refused papers to (extract_refusal_models); empty means the fallback is off.",
+  "corpus.database.built": "When data/corpus.sqlite was last written.",
+  "corpus.render.last": "When the last `zotwise all` or render run log was written.",
+  "concepts.summaries_due": "Concept hubs whose summary is missing or out of date.",
+  "concepts.equations_due": "Equations an equations fill would transcribe now.",
+  "concepts.null_equations": "Equations an extraction left empty, due or not.",
+  "concepts.merges_pending": "Concept merge proposals waiting for review.",
+  "discovery.candidates": "Every candidate paper in discovery.sqlite, triaged or not.",
+  "discovery.waiting_for_triage_about": "Candidates scored above the bar, outside the library, with no triage verdict yet; about, since the run also applies its window and limits.",
+  "holds.holds": "Papers not extracted that are held now, each with its kind, reason and the action that clears it.",
+  "holds.refusals_ever": "Every refusal count at the current skill version, one row per paper and model. extracted_since says the paper was extracted afterwards; held_now says it is held and still waiting. A row with extracted_since true is history, not a hold.",
+  "merges.pending": "Concept merge proposals of medium or low confidence waiting for review; accept or reject each by its id.",
+  "merges.runs": "Consolidate runs with merges applied (high confidence goes in without review), newest first, with how many each applied; a revert takes a run's merges back out.",
+  "schedules.weekly": "The weekly run's launchd agent: installed or not, the day and time config.toml gives (when, source config), the time it was installed with (installed_when, read from its plist), and the next run from that time (null when not installed). fix names the install command when it is not installed or its time differs from the config.",
+  "schedules.sunday": "The discovery run's launchd agent, the same fields: when is [discovery_run]'s day and time, with source config, or weekly run when both keys are empty and follow the weekly run (two days before it, at 06:00).",
+  "notes.weekly": "The newest note in the vault's runs folder.",
+  "notes.sunday": "The newest note in the vault's discovery folder."
+ }
+}

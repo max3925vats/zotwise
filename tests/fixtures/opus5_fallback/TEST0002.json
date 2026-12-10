@@ -1,0 +1,639 @@
+{
+ "source": {
+  "path": "TEST0002.pdf",
+  "skill_version": "0.6.1",
+  "pages": 5,
+  "supporting_information": "none_referenced",
+  "model": "claude-opus-5-5",
+  "pdf_sha256": "6ce87ab4ca40cf5aa50b3db301273ba9b36ea72cc885c2388699f38578b152f8",
+  "item_key": "TEST0002",
+  "extracted_at": "2026-10-24T13:21:04Z"
+ },
+ "bib": {
+  "title": "redacted",
+  "authors": [
+   "redacted",
+   "redacted",
+   "redacted",
+   "redacted"
+  ],
+  "year": 1988,
+  "venue": "redacted",
+  "doi": null,
+  "item_type": "redacted"
+ },
+ "core_finding": "redacted",
+ "core_finding_conf": "redacted",
+ "background_motivation": "redacted",
+ "background_motivation_conf": "redacted",
+ "novelty": "redacted",
+ "novelty_conf": "redacted",
+ "study_type": "redacted",
+ "study_type_secondary": null,
+ "scale": "redacted",
+ "scale_evidence": "redacted",
+ "methods_summary": "redacted",
+ "methods_summary_conf": "redacted",
+ "experimental_conditions": "redacted",
+ "experimental_conditions_conf": "redacted",
+ "materials_systems": [
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted"
+ ],
+ "materials_systems_conf": "redacted",
+ "materials_systems_evidence": "redacted",
+ "key_parameters": [
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "note": "redacted"
+  },
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "note": "redacted"
+  },
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "note": "redacted"
+  },
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "note": null
+  },
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "note": null
+  },
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "note": "redacted"
+  },
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "note": "redacted"
+  },
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "note": "redacted"
+  },
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "note": "redacted"
+  },
+  {
+   "name": "redacted",
+   "value": "redacted",
+   "units": null,
+   "note": "redacted"
+  }
+ ],
+ "key_parameters_conf": "redacted",
+ "key_parameters_evidence": "redacted",
+ "key_equations": [],
+ "statistical_methods": "redacted",
+ "statistical_methods_conf": "redacted",
+ "quantitative_results": [
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": null
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": "redacted"
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": null
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": null
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": null
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": null
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": null
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": "redacted"
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": null
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": "redacted"
+  },
+  {
+   "claim": "redacted",
+   "value": "redacted",
+   "units": "redacted",
+   "conditions": "redacted",
+   "evidence_location": "redacted",
+   "evidence_quote": "redacted"
+  }
+ ],
+ "exhibits": [
+  {
+   "kind": "redacted",
+   "label": "redacted",
+   "shows": "redacted",
+   "finding": "redacted",
+   "evidence_location": "redacted"
+  },
+  {
+   "kind": "redacted",
+   "label": "redacted",
+   "shows": "redacted",
+   "finding": "redacted",
+   "evidence_location": "redacted"
+  },
+  {
+   "kind": "redacted",
+   "label": "redacted",
+   "shows": "redacted",
+   "finding": "redacted",
+   "evidence_location": "redacted"
+  },
+  {
+   "kind": "redacted",
+   "label": "redacted",
+   "shows": "redacted",
+   "finding": "redacted",
+   "evidence_location": "redacted"
+  },
+  {
+   "kind": "redacted",
+   "label": "redacted",
+   "shows": "redacted",
+   "finding": "redacted",
+   "evidence_location": "redacted"
+  },
+  {
+   "kind": "redacted",
+   "label": "redacted",
+   "shows": "redacted",
+   "finding": "redacted",
+   "evidence_location": "redacted"
+  }
+ ],
+ "assumptions": [
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted"
+ ],
+ "assumptions_conf": "redacted",
+ "limitations": [
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted",
+  "redacted"
+ ],
+ "limitations_conf": "redacted",
+ "open_questions": [
+  "redacted",
+  "redacted",
+  "redacted"
+ ],
+ "open_questions_conf": "redacted",
+ "what_would_falsify": "redacted",
+ "actionable_insights": "redacted",
+ "comparison_to_prior": "redacted",
+ "comparison_to_prior_conf": "redacted",
+ "key_citations": [
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": true,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": true,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": true,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": true,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": true,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": true,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": true,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  },
+  {
+   "ref_marker": "redacted",
+   "reference_string": "redacted",
+   "reference_string_normalized": null,
+   "relation": "redacted",
+   "citing_sentence": "redacted",
+   "quote_repaired": false,
+   "context": "redacted",
+   "evidence_location": null
+  }
+ ],
+ "concepts": {
+  "methods": [
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   }
+  ],
+  "materials": [
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   }
+  ],
+  "targets": [
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   }
+  ],
+  "topics": [
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   },
+   {
+    "name": "redacted",
+    "used_as": "redacted"
+   }
+  ]
+ },
+ "hygiene": {
+  "software_code": null,
+  "funding": "redacted",
+  "conflicts_of_interest": null,
+  "data_availability": null
+ },
+ "quality": {
+  "overall_confidence": "redacted",
+  "pages_unverified": null,
+  "flag_for_review": false,
+  "flag_reasons": [],
+  "unextractable": [
+   {
+    "what": "redacted",
+    "where": "redacted",
+    "reason": "redacted"
+   },
+   {
+    "what": "redacted",
+    "where": "redacted",
+    "reason": "redacted"
+   },
+   {
+    "what": "redacted",
+    "where": "redacted",
+    "reason": "redacted"
+   },
+   {
+    "what": "redacted",
+    "where": "redacted",
+    "reason": "redacted"
+   }
+  ],
+  "source_issues": [
+   {
+    "what": "redacted",
+    "where": "redacted",
+    "reason": "redacted",
+    "ruled_out": "redacted"
+   }
+  ],
+  "notes": "redacted"
+ }
+}

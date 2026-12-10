@@ -1,0 +1,129 @@
+"""Equations fill on the Batch API route with a fake client: one request per paper, the page
+images attached, ok, refused, a malformed reply, the cap, an open batch resumed, a paper split, and the fallback."""
+
+import io
+import itertools
+import json
+import sqlite3
+
+import pytest
+
+from zotwise.batch_api import ApiRun
+from zotwise.equations import inputs as inputs_mod
+from zotwise.equations.run import EXIT_OK, FillOptions, run_fill
+from zotwise.equations.store import read_current, read_refused
+from zotwise.ingest import extract as extract_mod
+
+from equations_fakes import FakeRenderer, FakeTranscribe, add_item, dump, environment, equation, good, rows, \
+    write_record
+from skill_api_fakes import FakeSkillClient
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a test tried to run a subprocess: {args[:1]}")
+    monkeypatch.setattr(extract_mod.subprocess, "Popen", refuse)
+
+
+@pytest.fixture()
+def env(tmp_path):
+    cfg, skill = environment(tmp_path)
+    write_record(cfg, "AAAA0001", [equation("(1)"), equation("(2)", "x = 1"), equation("(3)", page=4)])
+    write_record(cfg, "BBBB0002", [equation(None)])
+    for key in ("AAAA0001", "BBBB0002"):
+        add_item(cfg, key)
+    return cfg, skill
+
+
+def make(folder):
+    return dump([good(r) for r in rows(folder)])
+
+
+def _api(client, cap=50.0):
+    tick = itertools.count(step=3600)
+    return ApiRun(cap=cap, max_wait_hours=6, client=client, sleep=lambda s: None, clock=lambda: float(next(tick)))
+
+
+def _run(cfg, skill, api, fake=None, **opts):
+    out = io.StringIO()
+    opts.setdefault("no_render", True)
+    code = run_fill(cfg, FillOptions(**opts), extractor=fake or FakeTranscribe(data_dir=cfg.data_dir), out=out,
+                    skill_dir=skill, verbose=True, renderer=FakeRenderer(), api=api)
+    return code, out.getvalue()
+
+
+def _line(cfg):
+    return [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()
+            if json.loads(x)["type"] == "equations"][-1]
+
+
+def test_one_request_per_paper_with_its_page_images(env):
+    cfg, skill = env
+    client = FakeSkillClient(make, cfg.equations_model)
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK, text
+    sent = {r["custom_id"]: r["params"] for r in client.sent()}
+    assert sorted(sent) == ["AAAA0001_1", "BBBB0002_1"]
+    kinds = [b["type"] for b in sent["AAAA0001_1"]["messages"][0]["content"]]
+    assert kinds.count("image") == 2 and kinds[-1] == "text"           # pages 3 and 4, then the invocation
+    assert sorted(read_current(cfg.equations_path).rows) == [("AAAA0001", 1), ("AAAA0001", 3), ("BBBB0002", 1)]
+    conn = sqlite3.connect(cfg.equations_path)
+    assert {r[0] for r in conn.execute("SELECT route FROM fills")} == {"batch_api"}
+    conn.close()
+    line = _line(cfg)
+    assert line["route"] == "batch_api" and line["equations_ok"] == 3 and line["usd_spent"] > 0
+
+
+def test_a_refusal_marks_only_its_paper_and_a_malformed_reply_fails(env):
+    cfg, skill = env
+
+    def behaviour(folder):
+        return "refusal" if rows(folder)[0][0].startswith("AAAA") else "malformed"
+
+    code, text = _run(cfg, skill, _api(FakeSkillClient(make, cfg.equations_model, behaviour)), route="batch_api")
+    assert code == EXIT_OK, text
+    assert {m.item_key for m in read_refused(cfg.equations_path)} == {"AAAA0001"}
+    assert read_current(cfg.equations_path).rows == {}
+    assert any("no fenced block" in f for f in _line(cfg)["failed"])
+
+
+def test_over_the_cap_nothing_is_sent(env):
+    cfg, skill = env
+    client = FakeSkillClient(make, cfg.equations_model)
+    code, text = _run(cfg, skill, _api(client), route="batch_api", usd_total=0.0001)
+    assert code == EXIT_OK and client.sent() == [] and sorted(_line(cfg)["over_cap"]) == ["AAAA0001_1", "BBBB0002_1"]
+
+
+def test_an_open_batch_waits_and_the_next_run_collects_it(env):
+    cfg, skill = env
+    client = FakeSkillClient(make, cfg.equations_model, status=["in_progress"])
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK and _line(cfg)["batches_open"] == ["msgbatch_1"]
+    fake = FakeTranscribe(data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, None, fake)
+    assert fake.calls == [] and "In an open Batch API batch" in text
+    client.messages.batches.status = ["ended"]
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK and len(client.messages.batches.created) == 1
+    assert len(read_current(cfg.equations_path).rows) == 3
+
+
+def test_a_paper_past_one_requests_limits_is_split_and_said(env, monkeypatch):
+    cfg, skill = env
+    monkeypatch.setattr(inputs_mod, "MAX_PAGES", 1)
+    client = FakeSkillClient(make, cfg.equations_model)
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK, text
+    assert sorted(r["custom_id"] for r in client.sent()) == ["AAAA0001_1", "AAAA0001_2", "BBBB0002_1"]
+    assert "AAAA0001: 2 equations in 2 requests" in text and _line(cfg)["split_papers"]
+
+
+def test_the_fallback_sends_what_a_usage_limit_left(env):
+    cfg, skill = env
+    cfg = cfg.__class__(**{**cfg.__dict__, "equations_fallback": "batch_api"})
+    client = FakeSkillClient(make, cfg.equations_model)
+    code, text = _run(cfg, skill, _api(client), FakeTranscribe(mode="limit", data_dir=cfg.data_dir))
+    assert code == EXIT_OK, text
+    assert "go to the Batch API (equations_fallback)" in text and _line(cfg)["fell_back"] == 3
+    assert len(read_current(cfg.equations_path).rows) == 3

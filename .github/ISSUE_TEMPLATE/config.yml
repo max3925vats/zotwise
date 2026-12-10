@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Zotero general usage questions
+    url: https://forums.zotero.org/
+    about: For questions about Zotero itself (not zotwise), the Zotero Forums are the best place.
+  - name: Security vulnerabilities
+    url: https://github.com/max3925vats/zotwise/security/advisories/new
+    about: Report privately through GitHub Security Advisories. Do not open a public issue.

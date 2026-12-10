@@ -1,0 +1,1869 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zotwise</title>
+<meta name="claude:search" content="A desktop control panel for zotwise, a research library pipeline that turns a Zotero library into Obsidian notes. It guides first-time setup, checks the install, shows a dashboard of the corpus, holds and usage, a history of runs and merges, and starts each zotwise action from task cards with a dry run first. A sidebar app in indigo with Bricolage Grotesque and IBM Plex.">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access", "menu-bar", "notifications"]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* A library workbench: a sidebar on the left that also drags the window, one working surface on the right.
+   The corpus is the loudest thing on the dashboard; colour means state (green running or fine, amber needs a look,
+   red failed or cannot be undone, grey idle), indigo marks what can be pressed. */
+:root{
+  --bg:#eef0f7;--panel:#fff;--panel2:#f5f6fb;--ink:#161a2e;--muted:#5d6480;--line:#dcdfeb;--grid:#e9ebf4;
+  --accent:#4f46e5;--accent-ink:#fff;--accent-soft:#e7e6fc;
+  --ok:#1f8a4c;--ok-soft:#dff3e7;--warn:#b86b00;--warn-soft:#fbefd9;--bad:#c4283a;--bad-soft:#fbe3e6;--idle:#8a90a8;
+  --code:#f1f2f8;
+  --f-display:"Bricolage Grotesque","Avenir Next",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --r:12px;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --bg:#0e0f1c;--panel:#161830;--panel2:#1b1e39;--ink:#e6e8f6;--muted:#9ba1c2;--line:#2b2f50;--grid:#202442;
+  --accent:#8f8bff;--accent-ink:#0c0b2a;--accent-soft:#25244d;
+  --ok:#5ccf8a;--ok-soft:#163626;--warn:#f0b04e;--warn-soft:#3a2c12;--bad:#f06b7b;--bad-soft:#3d1820;--idle:#6f7596;
+  --code:#12142a;color-scheme:dark}}
+:root[data-theme=dark]{
+  --bg:#0e0f1c;--panel:#161830;--panel2:#1b1e39;--ink:#e6e8f6;--muted:#9ba1c2;--line:#2b2f50;--grid:#202442;
+  --accent:#8f8bff;--accent-ink:#0c0b2a;--accent-soft:#25244d;
+  --ok:#5ccf8a;--ok-soft:#163626;--warn:#f0b04e;--warn-soft:#3a2c12;--bad:#f06b7b;--bad-soft:#3d1820;--idle:#6f7596;
+  --code:#12142a;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--f-body)}
+button,input,select,textarea{font:inherit;color:inherit}
+h1,h2,h3{font-family:var(--f-display);font-weight:700;margin:0;letter-spacing:-.01em;text-wrap:balance}
+h1{font-size:1.75rem;line-height:1.15}
+h2{font-size:1.1rem}
+h3{font-size:.95rem}
+p{margin:0}
+code,pre,.mono{font-family:var(--f-mono);font-size:12.5px}
+code{overflow-wrap:anywhere}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.muted{color:var(--muted)}
+.small{font-size:.82rem}
+.eyebrow{font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600}
+
+/* shell and sidebar: the sidebar is the window's drag region, its controls are not */
+.shell{display:grid;grid-template-columns:176px minmax(0,1fr);min-height:100%}
+.rail{position:sticky;top:0;align-self:start;height:100vh;display:flex;flex-direction:column;gap:14px;padding:18px 12px;border-right:1px solid var(--line);background:var(--panel2);app-region:drag;-webkit-app-region:drag;overflow-y:auto}
+body.desktop .rail{padding-top:46px}
+.rail>*,.rail button{app-region:no-drag;-webkit-app-region:no-drag}
+.brand{display:flex;align-items:center;gap:10px;padding:0 6px;app-region:drag;-webkit-app-region:drag}
+.brand img{width:30px;height:30px;border-radius:8px;flex:none}
+.brand b{font-family:var(--f-display);font-size:1.15rem;white-space:nowrap}
+nav.tabs{display:flex;flex-direction:column;gap:2px}
+nav.tabs button,.rail-foot .navbtn{display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:8px;border:0;background:none;cursor:pointer;font-weight:500;text-align:left;width:100%;white-space:nowrap;color:var(--ink)}
+nav.tabs button:hover,.rail-foot .navbtn:hover{background:var(--accent-soft)}
+nav.tabs button[aria-current=page],.rail-foot .navbtn[aria-current=page]{background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);color:var(--accent)}
+nav.tabs svg,.navbtn svg{width:18px;height:18px;flex:none}
+/* the shortcut shows only while the pointer is on its button; the keys work either way */
+.kbd{margin-left:auto;font-family:var(--f-mono);font-size:.7rem;color:var(--muted);opacity:0;transition:opacity .12s}
+nav.tabs button:hover .kbd,nav.tabs button:focus-visible .kbd{opacity:1}
+.rail-foot{margin-top:auto;display:flex;flex-direction:column;gap:6px;font-size:.8rem}
+.sync{display:flex;align-items:center;gap:7px;color:var(--muted);padding:0 9px;white-space:nowrap}
+.sync i{width:8px;height:8px;border-radius:50%;background:var(--idle);flex:none}
+.sync[data-s=run] i{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.sync[data-s=err] i{background:var(--bad)}
+.quitnote{color:var(--muted);padding:0 9px;font-size:.75rem;line-height:1.35}
+.lbl{min-width:0;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:900px){
+  .shell{grid-template-columns:84px minmax(0,1fr)}
+  .rail{padding-left:8px;padding-right:8px}
+  .rail .lbl,.rail .kbd,.brand b,.quitnote{display:none}
+  nav.tabs button,.rail-foot .navbtn{justify-content:center;padding:9px 0}
+  .brand{justify-content:center;padding:0}
+  .sync{justify-content:center;padding:0}
+}
+
+main{min-width:0;padding:26px 22px 60px}
+body.desktop main{padding-top:34px}
+.wrap{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:18px;width:100%}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px;min-width:0}
+.phead{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.phead .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+.err{color:var(--bad);font-size:.82rem}
+/* a card folds from its title; the fold is remembered */
+.fold{border:0;background:none;padding:0;cursor:pointer;display:flex;align-items:center;gap:8px;text-align:left}
+.fold::before{content:"";width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin:0 4px 3px 2px;transition:transform .12s}
+.panel.folded .fold::before{transform:rotate(-45deg);margin-bottom:0}
+.panel.folded>.body{display:none}
+.panel.folded>.phead{margin-bottom:0}
+.keylink{border:0;background:none;padding:0;cursor:pointer;font-family:var(--f-mono);font-size:12.5px;color:var(--accent);text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
+.keylink:hover{text-decoration-color:currentColor}
+/* rows whose buttons sit in the same columns from row to row */
+.grid-rows>div{display:grid;gap:4px 12px;align-items:center;padding:9px 0;border-top:1px solid var(--grid)}
+.grid-rows>div:first-child{border-top:0}
+.holdrows>div{grid-template-columns:minmax(0,1fr) 6.8em 13.5em}
+.keylink.clip{display:block;width:100%;overflow:hidden;text-align:left;min-width:0;font-family:inherit;font-size:13.5px;color:var(--text)}
+.keylink.clip .line{display:block}
+.more-stats{margin-top:10px}.more-stats>summary{cursor:pointer}
+.holdrows>div>:last-child{justify-self:end;text-align:right}
+.refrows>div{grid-template-columns:minmax(0,1fr) auto 9em 5.5em}
+.runrows>div{grid-template-columns:auto minmax(0,1fr) 7.5em 7.5em}
+.mergerows>div{grid-template-columns:5.2em minmax(0,1fr) auto auto;min-height:58px}
+.mergerows>div>.chip{justify-self:center;justify-content:center;min-width:4.6em}
+.clip{min-width:0}
+.clip .line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conrows>div{grid-template-columns:minmax(0,1fr) auto}
+.grid-rows>.more{display:block;grid-column:1/-1;border-top:0;padding:4px 0 0}
+.grid-rows .btn{justify-content:center}
+.cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px 22px;align-items:start}
+.cols>.row{border-top:0;padding:4px 0}
+.groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;align-items:stretch}
+.group{border:1px solid var(--grid);border-radius:10px;padding:10px 12px;background:var(--panel2);display:flex;flex-direction:column;min-width:0}
+.group h3{display:flex;gap:8px;align-items:center;margin-bottom:4px}
+.group>summary{display:flex;gap:10px;align-items:baseline;padding:2px 0}
+.group>summary .gname{font-family:var(--f-display);font-size:.95rem}
+.group .row{padding:6px 0}
+.group .push{margin-top:auto;padding-top:10px;display:flex;gap:8px}
+.chk{display:grid;grid-template-columns:10px minmax(0,max-content) minmax(0,1fr);gap:8px;align-items:center;width:100%;text-align:left;border:0;background:none;padding:0;color:inherit}
+.chk .name,.chk .detail{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chk.link{cursor:pointer}
+.chk.link:hover .name{color:var(--accent)}
+@keyframes flash{from{box-shadow:0 0 0 3px var(--accent)}to{box-shadow:0 0 0 3px transparent}}
+.flash{animation:flash 1.6s ease-out;border-radius:8px}
+.banner{border-radius:10px;padding:10px 14px;background:var(--warn-soft);color:var(--ink);border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.banner.bad{background:var(--bad-soft);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
+.q{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--muted);font-size:11px;font-weight:700;cursor:help;padding:0;flex:none}
+#pop{position:fixed;z-index:30;max-width:340px;background:var(--ink);color:var(--bg);padding:10px 12px;border-radius:8px;font-size:13px;line-height:1.45;box-shadow:0 6px 24px #0004}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:6px 12px;min-height:32px;cursor:pointer;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn.danger{border-color:var(--bad);color:var(--bad);font-weight:600}
+.btn.danger.primary{background:var(--bad);color:#fff}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--accent)}
+.btn.sm{padding:3px 9px;min-height:26px;font-size:.8rem}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.danger-label{color:var(--bad);font-weight:700}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:.72rem;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);white-space:nowrap}
+.chip.ok{color:var(--ok);border-color:currentColor}.chip.warn{color:var(--warn);border-color:currentColor}.chip.bad{color:var(--bad);border-color:currentColor}.chip.acc{color:var(--accent);border-color:currentColor}
+button.chip{cursor:pointer}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.fail{color:var(--bad)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--idle);flex:none}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.fail{background:var(--bad)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:9px 0;border-top:1px solid var(--grid)}
+.row:first-child{border-top:0}
+.row .grow{flex:1 1 14em}
+pre.log{background:var(--code);border-radius:8px;padding:8px 10px;margin:8px 0 0;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+details>summary{cursor:pointer;list-style:none;padding:4px 0}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"\25B8  ";color:var(--muted)}
+details[open]>summary::before{content:"\25BE  "}
+label.f{display:grid;gap:3px;margin:8px 0}
+label.f>span{font-size:.8rem;color:var(--muted);display:flex;gap:6px;align-items:center}
+input[type=text],input[type=number],input[type=search],input[type=time],select{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 9px;min-height:34px;width:100%}
+.check{display:flex;gap:8px;align-items:flex-start;margin:10px 0}
+.check input{width:18px;height:18px;margin-top:2px}
+
+/* Now strip */
+.now{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--muted);flex-wrap:wrap}
+.now.run{background:var(--ok-soft);border-color:color-mix(in srgb,var(--ok) 50%,transparent);color:var(--ink)}
+.now .pulse{width:10px;height:10px;border-radius:50%;background:var(--idle);flex:none}
+.now.run .pulse{background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 25%,transparent)}
+@media (prefers-reduced-motion:no-preference){.now.run .pulse{animation:beat 1.6s ease-in-out infinite}@keyframes beat{50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--ok) 10%,transparent)}}}
+.now .jobs{display:flex;flex-direction:column;gap:6px;flex:1 1 20em}
+.now .job{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.prog{display:inline-block;width:120px;height:6px;border-radius:99px;background:color-mix(in srgb,var(--ok) 18%,transparent);overflow:hidden;vertical-align:middle}
+.prog i{display:block;height:100%;background:var(--ok)}
+
+/* corpus readouts */
+.big{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));grid-auto-rows:1fr;gap:12px}
+.stat{padding:12px 14px;border-radius:10px;background:var(--panel2);border:1px solid var(--grid)}
+.stat b{display:block;font-family:var(--f-mono);font-size:1.9rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.stat span{color:var(--muted);font-size:.8rem}
+.stat.warn b{color:var(--warn)}.stat.good b{color:var(--ok)}
+.smallstats{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:14px;padding-top:12px;border-top:1px solid var(--grid)}
+.smallstats div{font-size:.82rem;color:var(--muted)}
+.smallstats b{font-family:var(--f-mono);color:var(--ink);font-weight:600;margin-right:4px}
+.smallstats b.plain{font-family:var(--f-body)}
+.na{color:var(--muted)!important;font-weight:400!important}
+.stat b.na{font-size:1.2rem;padding:.35rem 0}
+
+/* usage dials */
+.dials{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.dial{display:flex;align-items:center;gap:16px;padding:10px 14px;border-radius:10px;background:var(--panel2);border:1px solid var(--grid)}
+.dial svg{width:92px;height:92px;flex:none}
+.dial .words{display:flex;flex-direction:column;gap:2px}
+.usage-note{margin-top:10px}
+.dial .v{font-family:var(--f-mono);font-weight:600;font-size:22px;fill:var(--ink)}
+.dial .v.none{font-size:12px;fill:var(--muted);font-family:var(--f-body);font-weight:500}
+
+/* control */
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.tile{display:flex;gap:12px;align-items:flex-start;text-align:left;padding:14px;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);cursor:pointer}
+.tile:hover{border-color:var(--accent);box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 12%,transparent)}
+.tile .ic{width:38px;height:38px;border-radius:10px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;flex:none}
+.tile .ic svg{width:20px;height:20px}
+.tile b{font-family:var(--f-display);font-size:1rem;display:block}
+.crumb{display:flex;gap:6px;align-items:center;color:var(--muted)}
+.crumb button{border:0;background:none;color:var(--accent);cursor:pointer;padding:0;font-weight:600}
+.helpsearch input{font-size:15px;padding:10px 12px}
+.helptabs{display:flex;gap:6px;margin:12px 0;flex-wrap:wrap}
+.helptabs button{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:999px;padding:6px 14px;cursor:pointer;font:inherit;font-size:13.5px}
+.helptabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.helpentry{border-top:1px solid var(--line);padding:10px 0}
+.helpentry:first-child{border-top:0}
+.helpentry summary{cursor:pointer;font-weight:600}
+.helpentry ol,.helpentry ul{margin:6px 0 6px 20px}
+.helpentry p{margin:6px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;align-items:stretch}
+.card.task{height:138px;gap:6px}
+.card.task h3{font-size:14.5px;min-height:2.6em}
+.card.task h3 .clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card.task .desc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+.card.task .foot{margin-top:auto;display:flex;gap:6px;align-items:center}
+.card.task .foot .grow{flex:1}
+.runpanel{position:sticky;top:8px;z-index:5;margin-bottom:14px;border-color:var(--accent)}
+.runpanel .rp-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.log.term{min-height:0;background:#0d0e1a;color:#e6e8f2;font-family:var(--f-mono);font-size:12px;line-height:1.45;max-height:38vh;overflow:auto;margin:10px 0 0;white-space:pre-wrap}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.card.dangerous{border-left:4px solid var(--bad)}
+.card.focus{box-shadow:0 0 0 2px var(--accent)}
+.card h3{display:flex;gap:6px;align-items:center}
+.sentence{line-height:2.4}
+.sentence input,.sentence select{display:inline-block;width:auto;min-height:30px;padding:3px 8px;margin:0 3px;vertical-align:middle}
+.sentence input[type=number]{width:5.5em}
+.sentence input[type=text]{width:11em}
+.picks{display:flex;gap:5px;flex-wrap:wrap}
+.picks.inl{display:inline-flex;vertical-align:middle}
+.subhead{margin:6px 0 -6px;color:var(--muted)}
+.searchbar{display:flex;gap:8px;align-items:center}
+.searchbar input{max-width:520px}
+
+dialog{border:1px solid var(--line);border-radius:14px;padding:0;background:var(--panel);color:var(--ink);width:min(680px,94vw);max-height:88vh}
+dialog::backdrop{background:#0008}
+dialog.danger{border:3px solid var(--bad)}
+dialog .in{padding:18px 20px;overflow:auto;max-height:84vh}
+dialog h2{margin:0 0 8px;font-size:1.2rem}
+.cmd{background:var(--code);border-radius:8px;padding:8px 10px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.term{background:#0d0e1a;color:#e6e8f2;border-radius:8px;padding:8px 10px;min-height:280px;max-height:420px;overflow:auto;white-space:pre;font-family:var(--f-mono);font-size:12px;line-height:1.3;outline:none}
+.term .cur{background:#8f8bff;color:#000}
+.steps li{margin:4px 0}
+.helpitem{border-top:1px solid var(--grid);padding:10px 0}
+.toggle{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--grid)}
+.toggle:first-child{border-top:0}
+.toggle input[type=checkbox]{width:18px;height:18px}
+.toggle .grow{flex:1}
+.center{min-height:100%;display:grid;place-items:center;padding:24px;text-align:center}
+</style>
+</head>
+<body>
+<div id="outside" class="center" hidden>
+  <div>
+    <h1 style="font-size:36px">zotwise</h1>
+    <p id="outside-line" class="muted" style="margin-top:8px">Checking where this page is open.</p>
+    <p style="margin-top:12px"><button id="install" class="btn primary" hidden>Install as app</button></p>
+  </div>
+</div>
+
+<div id="app" class="shell" hidden>
+<aside class="rail">
+  <div class="brand"><img id="brand-icon" alt=""><b>zotwise</b></div>
+  <nav class="tabs" aria-label="Sections">
+    <button data-tab="dashboard" data-icon="home"><span class="lbl">Dashboard</span><span class="kbd">&#8984;1</span></button>
+    <button data-tab="history" data-icon="clock"><span class="lbl">History</span><span class="kbd">&#8984;2</span></button>
+    <button data-tab="control" data-icon="sliders"><span class="lbl">Control</span><span class="kbd">&#8984;3</span></button>
+    <button data-tab="setup" data-icon="wrench"><span class="lbl">Setup</span><span class="kbd">&#8984;4</span></button>
+    <button data-tab="help" data-icon="help"><span class="lbl">Help</span><span class="kbd">&#8984;5</span></button>
+  </nav>
+  <div class="rail-foot">
+    <div class="sync" id="sync" data-s="idle"><i></i><span class="lbl" id="sync-text">starting</span></div>
+    <p class="quitnote" id="quitnote" hidden></p>
+    <button class="navbtn" data-tab="settings" data-icon="gear"><span class="lbl">Settings</span></button>
+  </div>
+</aside>
+<main>
+<div class="wrap">
+  <div id="banner"></div>
+  <div id="run-panel" class="panel runpanel" hidden></div>
+  <section id="welcome" class="panel" hidden>
+    <h2>Before the first look</h2>
+    <p style="margin:8px 0">zotwise runs as programs on this Mac: the app needs permission to run them and read their files, and may send notifications. Nothing runs until you press the button.</p>
+    <p id="perm-line" class="err" hidden></p>
+    <p style="margin-top:10px"><button id="perm-go" class="btn primary">Allow and start</button> <button id="perm-manage" class="btn" hidden>Permissions</button></p>
+  </section>
+
+  <section id="view-dashboard" class="view" hidden>
+    <div class="wrap">
+      <div class="head"><h1>Dashboard</h1></div>
+      <div id="now" class="now"><span class="pulse"></span><span>Reading zotwise's state.</span></div>
+      <div class="panel" id="p-corpus"><div class="phead"><h2>Corpus</h2><button class="q" data-help="corpus">?</button><span class="right err"></span></div><div class="body"></div></div>
+      <div class="panel" id="p-holds"><div class="phead"><h2>Holds and refusals</h2><button class="q" data-help="holds">?</button><span class="right err"></span></div><div class="body"></div></div>
+      <div class="panel" id="p-usage"><div class="phead"><h2>Usage</h2><button class="q" data-help="usage">?</button><span class="small muted" id="usage-sum"></span><span class="right err"></span></div><div class="body"></div></div>
+    </div>
+  </section>
+
+  <section id="view-history" class="view" hidden>
+    <div class="wrap">
+      <div class="head"><h1>History</h1></div>
+      <div class="panel" id="h-runs"><div class="phead"><h2>Runs</h2><button class="q" data-help="runs">?</button><span class="right err"></span></div><div class="body"></div></div>
+      <div class="panel" id="h-merges"><div class="phead"><h2>Merges to review</h2><button class="q" data-help="merges">?</button><span class="right err"></span></div><div class="body"></div></div>
+      <div class="panel" id="h-consolidate"><div class="phead"><h2>Consolidate runs</h2><button class="q" data-help="consolidate">?</button><span class="right err"></span></div><div class="body"></div></div>
+    </div>
+  </section>
+
+  <section id="view-control" class="view" hidden>
+    <div class="wrap" id="control-body"><p class="muted">Loading the tasks.</p></div>
+  </section>
+
+  <section id="view-setup" class="view" hidden>
+    <div class="wrap">
+      <div class="head"><h1>Setup</h1><button class="btn primary" id="setup-done" disabled>Done, go to the dashboard</button></div>
+      <p class="muted small" id="setup-line">Find zotwise first. Checks that fail stay listed below as things to fix; they never lock the app.</p>
+      <div class="panel" id="s-find"><div class="phead"><h2>1. Find zotwise</h2><button class="q" data-help="s-find">?</button></div><div class="body"></div></div>
+      <div class="panel" id="s-config"><div class="phead"><h2>2. Config</h2><button class="q" data-help="s-config">?</button></div><div class="body"></div></div>
+      <div class="panel" id="s-checks"><div class="phead"><h2>3. Checks</h2><button class="q" data-help="s-checks">?</button></div><div class="body"></div></div>
+      <div class="panel" id="s-sched"><div class="phead"><h2>4. Schedules</h2><button class="q" data-help="s-sched">?</button></div><div class="body"></div></div>
+    </div>
+  </section>
+
+  <section id="view-help" class="view" hidden>
+    <div class="wrap">
+      <div class="head"><h1>Help</h1></div>
+      <label class="f helpsearch"><input type="search" id="help-q" placeholder="Search help: refused paper, merges, Zotero, cost" aria-label="Search help"></label>
+      <div class="helptabs" id="help-tabs" role="tablist"></div>
+      <div class="panel"><div id="help-list"><p class="muted small">Loading.</p></div></div>
+    </div>
+  </section>
+
+  <section id="view-settings" class="view" hidden>
+    <div class="wrap">
+      <div class="head"><h1>Settings</h1></div>
+      <div class="panel" id="settings-body"></div>
+    </div>
+  </section>
+</div>
+</main>
+</div>
+
+<div id="pop" role="tooltip" hidden></div>
+<dialog id="dlg"><div class="in" id="dlg-in"></div></dialog>
+
+<script type="module">
+{
+// ---------- small helpers: every value from zotwise is set as text, never as markup ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "text") n.textContent = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat(Infinity)) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : String(c));
+  return n;
+}
+const fill = (node, ...kids) => { node.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false)); return node; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const has = (v) => v !== null && v !== undefined && v !== "";
+
+// ---------- dates and numbers people read: never a raw timestamp, never "null" or "undefined" ----------
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function toDate(v) {
+  if (!has(v)) return null;
+  // zotwise writes ISO times with or without an offset, "YYYY-MM-DD HH:MM[:SS]" in local time, and usage resets
+  // with a zone abbreviation; the abbreviation is the Mac's own zone, so local time reads it right.
+  let s = String(v).trim().replace(/\s+[A-Z]{2,5}$/, "");
+  s = s.replace(/^(\d{4}-\d\d-\d\d) (\d)/, "$1T$2").replace(/(\.\d{3})\d+/, "$1");
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+const clock = (d = new Date()) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function when(v) {
+  const d = v instanceof Date ? v : toDate(v);
+  if (!d) return has(v) ? String(v) : "";
+  const year = d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : "";
+  return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${year}, ${clock(d)}`;
+}
+function rel(v) {
+  const d = v instanceof Date ? v : toDate(v); if (!d) return "";
+  const s = (Date.now() - d.getTime()) / 1000; const a = Math.abs(s);
+  const t = a < 90 ? `${Math.round(a)} s` : a < 5400 ? `${Math.round(a / 60)} min` : a < 172800 ? `${Math.round(a / 3600)} h` : `${Math.round(a / 86400)} days`;
+  return s >= 0 ? `${t} ago` : `in ${t}`;
+}
+function span(a, b) {
+  const x = toDate(a), y = b ? toDate(b) : new Date(); if (!x || !y) return "";
+  const m = Math.max(0, Math.round((y - x) / 60000));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+const fmt = (v) => (typeof v === "number" ? v.toLocaleString() : String(v));
+
+// ---------- the help text written in the app ----------
+const HELP = {
+  corpus: "How many papers are extracted, waiting or held, and what the concept layer and discovery have queued. Hover a number to see exactly what it counts. A count zotwise did not return shows n/a, with the reason on hover.",
+  holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
+  usage: "Your subscription's two usage windows, read from the newest session log. The mark on each ring is the cap at which zotwise starts no new session for the weekly run's extraction. With no recent reading the dial stays grey: nothing is shown as 0.",
+  runs: "The latest weekly run, discovery run and auto run, and the jobs started from this app, a chat or the terminal, newest first. Open note opens the run's note in Obsidian and Open log shows its log; a button is greyed out when the run has none.",
+  merges: "Concept merges the consolidate step was not sure of wait here for you, medium confidence first, then low; the buttons above the list show one kind at a time. Hover a row for its id and full reason. Accept or reject each after the review that opens; it changes the concept hubs at the next render.",
+  consolidate: "Each consolidate run that applied merges on its own (the ones it was sure of), newest first. Revert takes all of one run's applied merges back out; the hubs change at the next render.",
+  "s-find": "The app runs zotwise from its repository folder with uv, the Python tool zotwise is installed with. Give the folder that holds zotwise's pyproject.toml; uv is looked for on its own.",
+  "s-config": "config.toml holds the paths and settings zotwise runs with. Fields with a placeholder come first. Each change shows the exact edit before anything is written; Save writes them, keeping a copy of the old file. Secrets and alert addresses are edited by hand, never here.",
+  "s-checks": "Click a check to go to the setting it is about. zotwise doctor checks the install: Python and packages, the config, the claude command and its sign-in, the vault and data folders, Zotero's local API, the Keychain entries and the scheduled agents. Each warning or failure has its fix below it.",
+  "s-sched": "Two launchd agents run zotwise on their own: the weekly run (extract, render, summaries, a report note) and the discovery run (new papers, triage, the Discovery note), each on the day and time you choose. Left on Follow the weekly run, discovery runs two days before the weekly run at 06:00, so what you save from its note is ingested that week. Save writes only what you changed. launchd keeps the time an agent was installed with, so install it again after a change; remove takes it off the schedule and changes nothing else.",
+};
+
+// ---------- state ----------
+const DEFAULTS = { repo: "", uv: "", menuBar: false, notify: true, theme: "system", setupDone: false, folds: {}, kept: [] };
+const S = { desktop: null, settings: { ...DEFAULTS }, env: null, home: "", catalogue: null, status: null, prev: {},
+  config: null, doctor: null, myJobs: new Map(), follow: null, tab: "dashboard", timer: null, notified: new Set(),
+  jobs: null, ctl: { view: "home", group: null, focus: null, preset: null, query: "" }, lastGood: null, opened: new Set(),
+  checkOpen: new Map(), mergeFilter: "" };
+const SETTINGS = "~/Library/Application Support/zotwise-app/settings.json";
+// The settings from before the rename: read once when the new file is missing, then saved under the new folder.
+const OLD_SETTINGS = "";
+// The status sections and fields this page reads; a zotwise older than the page lacks some of them.
+const NEEDS = ["corpus", "holds", "usage", "jobs", "locks", "last_runs", "merges", "schedules", "notes", "describe"];
+
+// ---------- processes: zotwise is reached only through these few fixed calls ----------
+function spawnCollect(program, args, opts = {}) {
+  return new Promise((resolve) => {
+    let out = "", err = "", done = false;
+    const finish = (code) => { if (!done) { done = true; resolve({ code, stdout: out, stderr: err }); } };
+    let child;
+    try { child = S.desktop.childProcess.spawn(program, args, { cwd: opts.cwd, env: opts.env || S.env || undefined }); }
+    catch (e) { err = String(e.message || e); finish(-1); return; }
+    child.stdout.on("data", (c) => { out += c; });
+    child.stderr.on("data", (c) => { err += c; });
+    child.on("error", (e) => { err += `\n${e.message}`; finish(-1); });
+    child.on("close", (code) => finish(code));
+    if (opts.timeout) setTimeout(() => { if (!done) { child.kill().catch(() => {}); err += "\n(timed out)"; finish(null); } }, opts.timeout);
+  });
+}
+// The only way the app runs zotwise: `uv run --directory REPO zotwise ...` with the words given here.
+function lv(words, timeout = 120000) {
+  if (!S.settings.repo || !S.settings.uv) return Promise.resolve({ code: -1, stdout: "", stderr: "zotwise is not found yet: finish step 1 of Setup" });
+  return spawnCollect(S.settings.uv, ["run", "--directory", S.settings.repo, "zotwise", ...words], { cwd: S.settings.repo, timeout });
+}
+async function lvJson(words, timeout) {
+  const r = await lv(words, timeout);
+  try { return JSON.parse(r.stdout); }
+  catch { throw new Error((r.stderr || r.stdout || `exit ${r.code}`).trim().split("\n").slice(-3).join(" ")); }
+}
+// The fixed reads the app makes.
+const call = {
+  status: () => lvJson(["control", "status", "--json"]),
+  actions: () => lvJson(["control", "actions", "--json"]),
+  help: (name) => lvJson(["control", "help", name, "--json"]),
+  jobs: () => lvJson(["control", "jobs", "--limit", "20", "--json"]),
+  log: (job, lines) => lvJson(["control", "log", job, "--lines", String(lines), "--json"]),
+  stop: (job) => lvJson(["control", "stop", job, "--json"]),
+  doctor: () => lvJson(["doctor", "--json"], 180000),
+  configShow: () => lvJson(["config", "show", "--json"]),
+  configSet: (key, value, apply) => lv(["config", "set", key, value, ...(apply ? ["--apply"] : [])]),
+  configInit: () => lv(["config", "init"]),
+};
+// A start: the action's name and its typed parameters, nothing else. Without --yes it only checks and plans.
+function startWords(name, params, allowBatch, yes) {
+  const words = ["control", "start", name];
+  for (const [k, v] of Object.entries(params)) for (const one of [].concat(v)) words.push("--param", `${k}=${one}`);
+  if (allowBatch) words.push("--allow-batch");
+  if (yes) words.push("--yes");
+  words.push("--json");
+  return words;
+}
+const plan = (name, params, allowBatch) => lvJson(startWords(name, params, allowBatch, false));
+const runStart = (name, params, allowBatch) => lvJson(startWords(name, params, allowBatch, true), 600000);
+// Opening things the person asked to open: an app, a Zotero item, an obsidian:// link, a log file.
+const openThing = (target) => spawnCollect("/usr/bin/open", [target]);
+const openApp = (name) => spawnCollect("/usr/bin/open", ["-a", name]);
+const obsidian = (path) => openThing(`obsidian://open?path=${encodeURIComponent(path)}`);
+const ZKEY = /^[A-Z0-9]{8}$/;
+const zotero = (key) => (ZKEY.test(key) ? openThing(`zotero://select/library/items/${key}`) : null);
+const openFile = (path) => S.desktop.shell.openPath(path).catch((e) => toast(`Could not open the file: ${e.message}`));
+
+// ---------- settings ----------
+async function loadSettings() {
+  try { S.settings = { ...DEFAULTS, ...JSON.parse(await S.desktop.fs.readFile(SETTINGS, "utf8")) }; }
+  catch {
+    try {
+      S.settings = { ...DEFAULTS, ...JSON.parse(await S.desktop.fs.readFile(OLD_SETTINGS, "utf8")) };
+      await saveSettings();
+    } catch { /* first run */ }
+  }
+  applyTheme();
+}
+async function saveSettings() {
+  try {
+    await S.desktop.fs.mkdir("~/Library/Application Support/zotwise-app", { recursive: true });
+    await S.desktop.fs.writeFile(SETTINGS, JSON.stringify(S.settings, null, 2), "utf8");
+  } catch (e) { console.error(e); }
+}
+function applyTheme() {
+  const t = S.settings.theme;
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+}
+const expand = (p) => (p && p.startsWith("~/") ? S.home + p.slice(1) : p);
+
+// The login shell's environment, so zotwise finds claude, uv and git as it does in a terminal. Kept in memory only.
+async function loginEnv() {
+  const r = await spawnCollect("/bin/zsh", ["-lc", "env -0"], { env: undefined, timeout: 15000 });
+  if (r.code !== 0) return null;
+  const env = {};
+  for (const pair of r.stdout.split("\0")) { const i = pair.indexOf("="); if (i > 0) env[pair.slice(0, i)] = pair.slice(i + 1); }
+  return env.PATH ? env : null;
+}
+async function findUv() {
+  const r = await spawnCollect("/bin/zsh", ["-lc", "command -v uv"], { timeout: 15000 });
+  const found = r.stdout.trim().split("\n").pop();
+  if (r.code === 0 && found.startsWith("/")) return found;
+  for (const p of ["~/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv"]) if (await S.desktop.fs.exists(p).catch(() => false)) return expand(p);
+  return "";
+}
+async function isRepo(folder) {
+  try { return /^name\s*=\s*"zotwise"/m.test(await S.desktop.fs.readFile(`${folder.replace(/\/$/, "")}/pyproject.toml`, "utf8")); }
+  catch { return false; }
+}
+
+// ---------- icons: fixed line drawings written here, never data ----------
+const ICONS = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  wrench: '<path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5a4 4 0 0 0-2-2z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h0"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+  paper: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+  hub: '<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 7l3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  broom: '<path d="M19 3l-7 7M9 9l6 6-2 6-9-9 6-2z"/>',
+  flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7.5 15h9"/>',
+};
+function icon(name) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-width", "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
+  s.setAttribute("aria-hidden", "true"); s.innerHTML = ICONS[name] || "";
+  return s;
+}
+$$("[data-icon]").forEach((b) => b.prepend(icon(b.dataset.icon)));
+
+// ---------- popovers: the one "?" per panel, and hover text on numbers ----------
+const pop = $("#pop");
+// A "?" shows the first sentence of its help on hover; a click shows all of it. Hover tips show in full.
+function firstSentence(text) {
+  const m = String(text).match(/^.*?[.!?](?=\s+[A-Z(]|$)/s);
+  return m ? m[0] : String(text);
+}
+function showPop(node, full) {
+  const all = node.dataset.text || node.dataset.tip || HELP[node.dataset.help] || "";
+  if (!all) return;
+  const isQ = node.classList.contains("q");
+  const short = isQ && !full ? firstSentence(all) : all;
+  pop.textContent = short + (short.length < all.length ? " (click ? for more)" : ""); pop.hidden = false;
+  const r = node.getBoundingClientRect();
+  const w = Math.min(340, window.innerWidth - 24);
+  pop.style.left = `${Math.max(12, Math.min(r.left, window.innerWidth - w - 12))}px`;
+  pop.style.top = `${r.bottom + 8 + pop.offsetHeight > window.innerHeight ? r.top - pop.offsetHeight - 8 : r.bottom + 8}px`;
+}
+const hidePop = () => { pop.hidden = true; };
+document.addEventListener("mouseover", (e) => { const b = e.target.closest?.(".q,[data-tip]"); if (b) showPop(b); });
+document.addEventListener("mouseout", (e) => { if (e.target.closest?.(".q,[data-tip]")) hidePop(); });
+document.addEventListener("focusin", (e) => { if (e.target.classList?.contains("q")) showPop(e.target); });
+document.addEventListener("focusout", (e) => { if (e.target.classList?.contains("q")) hidePop(); });
+document.addEventListener("click", (e) => { const b = e.target.closest?.(".q"); if (b) { e.preventDefault(); showPop(b, true); } });
+const q = (text) => el("button", { class: "q", type: "button", "aria-label": "What this means", "data-text": text || "" }, "?");
+
+// ---------- dialogs: every start is shown before it runs ----------
+const dlg = $("#dlg");
+function openDialog(danger, ...kids) {
+  dlg.classList.toggle("danger", !!danger);
+  fill($("#dlg-in"), kids);
+  if (!dlg.open) dlg.showModal();
+}
+const closeDialog = () => dlg.open && dlg.close();
+dlg.addEventListener("click", (e) => { if (e.target === dlg) closeDialog(); });
+dlg.addEventListener("close", () => { S.follow = null; });
+const toast = (text) => openDialog(false, el("p", { text }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Close")));
+
+// ---------- navigation: the sidebar works on every screen, Setup included ----------
+const TABS = ["dashboard", "history", "control", "setup", "help", "settings"];
+function show(tab) {
+  if (!TABS.includes(tab)) return;
+  if (!S.started) return;   // before permission, only the welcome panel shows
+  S.tab = tab; hidePop();
+  for (const b of $$("[data-tab]")) { if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
+  for (const v of $$(".view")) v.hidden = v.id !== `view-${tab}`;
+  if (tab === "dashboard") renderDashboard();
+  if (tab === "history") renderHistory(true);
+  if (tab === "control") renderControl();
+  if (tab === "setup") renderSetup();
+  if (tab === "help") renderHelp();
+  if (tab === "settings") renderSettings();
+  window.scrollTo(0, 0);
+}
+// Going to a page from the sidebar, a shortcut or the menu starts on its main page: Control leaves a group or task
+// it was showing. Opening a task from elsewhere calls show() directly and keeps the task it set.
+function goTab(tab) {
+  if (tab === "control" && S.ctl) Object.assign(S.ctl, { view: "home", group: null, focus: null, query: "" });
+  show(tab);
+}
+$$("[data-tab]").forEach((b) => b.addEventListener("click", () => goTab(b.dataset.tab)));
+// In the narrow sidebar the labels are hidden, so each icon names itself and its shortcut on hover.
+const narrow = matchMedia("(max-width:900px)");
+const tipNav = () => $$("nav.tabs [data-tab],.rail-foot [data-tab]").forEach((b) => {
+  const k = b.querySelector(".kbd")?.textContent; const name = b.querySelector(".lbl")?.textContent || "";
+  if (narrow.matches) b.dataset.tip = k ? `${name}, ${k}` : name; else delete b.dataset.tip;
+});
+narrow.addEventListener("change", tipNav); tipNav();
+// Every card with a title folds from it. S.settings.folds keeps each choice the person made, by card id; a card
+// they never touched takes its default (the ids in FOLDED start folded, the rest open).
+const FOLDED = ["p-usage"];
+const isFolded = (id, byDefault) => (id in (S.settings.folds || {}) ? !!S.settings.folds[id] : byDefault);
+function setFold(id, folded) { S.settings.folds = { ...(S.settings.folds || {}), [id]: folded }; saveSettings(); }
+function setupFolds() {
+  for (const panel of $$(".panel[id]")) {
+    const h = panel.querySelector(":scope>.phead>h2"); if (!h || h.parentElement.querySelector(".fold")) continue;
+    const b = el("button", { class: "fold", type: "button", "aria-expanded": "true" }); h.replaceWith(b); b.append(h);
+    const apply = () => { const f = isFolded(panel.id, FOLDED.includes(panel.id)); panel.classList.toggle("folded", f); b.setAttribute("aria-expanded", String(!f)); };
+    b.addEventListener("click", () => { setFold(panel.id, !panel.classList.contains("folded")); apply(); });
+    panel.applyFold = apply; apply();
+  }
+}
+const applyFolds = () => $$(".panel[id]").forEach((p) => p.applyFold?.());
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") hidePop();
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+  const i = "12345".indexOf(e.key);
+  if (i >= 0) { e.preventDefault(); goTab(TABS[i]); }
+  if (e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); }
+});
+
+// ---------- the app icon: a book with a small citation graph on its right page ----------
+function drawIcon(size, template) {
+  const c = document.createElement("canvas"); c.width = c.height = size;
+  const g = c.getContext("2d"); const u = size / 256;
+  if (!template) {
+    const grad = g.createLinearGradient(0, 0, 0, size); grad.addColorStop(0, "#f4f5f6"); grad.addColorStop(1, "#cfd2d6");
+    g.fillStyle = grad; g.beginPath(); g.roundRect(8 * u, 8 * u, 240 * u, 240 * u, 52 * u); g.fill();
+  }
+  const ink = template ? "#000" : "#15171a";
+  g.lineJoin = "round"; g.lineCap = "round";
+  g.strokeStyle = ink; g.lineWidth = (template ? 18 : 12) * u;
+  g.beginPath(); g.moveTo(128 * u, 70 * u); g.quadraticCurveTo(88 * u, 52 * u, 44 * u, 60 * u); g.lineTo(44 * u, 196 * u);
+  g.quadraticCurveTo(88 * u, 188 * u, 128 * u, 206 * u); g.quadraticCurveTo(168 * u, 188 * u, 212 * u, 196 * u);
+  g.lineTo(212 * u, 60 * u); g.quadraticCurveTo(168 * u, 52 * u, 128 * u, 70 * u); g.lineTo(128 * u, 206 * u); g.stroke();
+  if (!template) { g.lineWidth = 6 * u; for (const y of [96, 122, 148]) { g.beginPath(); g.moveTo(66 * u, y * u); g.lineTo(108 * u, (y + 3) * u); g.stroke(); } }
+  const pts = [[152, 150], [176, 100], [194, 160]];
+  g.strokeStyle = template ? "#000" : "#ff4f00"; g.lineWidth = (template ? 14 : 8) * u;
+  g.beginPath(); g.moveTo(pts[0][0] * u, pts[0][1] * u); g.lineTo(pts[1][0] * u, pts[1][1] * u); g.lineTo(pts[2][0] * u, pts[2][1] * u); g.lineTo(pts[0][0] * u, pts[0][1] * u); g.stroke();
+  g.fillStyle = template ? "#000" : "#ff4f00";
+  for (const [x, y] of pts) { g.beginPath(); g.arc(x * u, y * u, (template ? 17 : 12) * u, 0, Math.PI * 2); g.fill(); }
+  return c.toDataURL("image/png");
+}
+$("#brand-icon").src = drawIcon(64, false);
+
+// ---------- what counts as dangerous: shown in bold red, run only after the warning and a tick ----------
+// Only what is hard to take back: work redone from scratch, results rewritten in place, money spent. An edit
+// that is easy to undo or redo (accepting or rejecting a merge, adopting a record, a schedule) shows its warning
+// in the plain dialog instead.
+const STRONG = new Set(["ingest.release", "consolidate", "merges.revert", "logs.slim.apply",
+  "alerts.rematch.apply", "alerts.rematch.redo", "alerts.rematch.override"]);
+const isRerun = (a) => /\.rerun/.test(a.name) && a.kind !== "read";
+const dangerous = (a, batch) => STRONG.has(a.name) || isRerun(a) || a.paid === "always" || !!batch;
+const byName = (n) => S.catalogue?.actions.find((a) => a.name === n);
+// The dry run of an action: only a read action counts, since it writes nothing and may run while a warning is open.
+function twinOf(a) {
+  if (!S.catalogue) return null;
+  const base = a.name.replace(/\.(apply|now)$/, "");
+  for (const n of [`${a.name}.dry_run`, `${a.name}.plan`, `${base}.dry_run`, `${base}.check`, base]) {
+    const x = n !== a.name ? byName(n) : null;
+    if (x && x.kind === "read" && !x.network && !x.model_work) return x;
+  }
+  return null;
+}
+
+// ---------- status: one refresh feeds every page ----------
+function part(name) {
+  const s = S.status?.[name];
+  if (s && s.ok) return [s.value, null];
+  if (s) return [S.prev[name], s.error || "no answer"];
+  if (S.statusError) return [S.prev[name], S.statusError];
+  return [S.prev[name], S.status ? "this zotwise does not report it" : null];
+}
+const meaning = (key) => S.status?.describe?.[key] || "";
+function tooOld() {
+  if (!S.status || S.statusError) return null;
+  const missing = NEEDS.filter((k) => !(k in S.status));
+  if (S.status.schema !== 1 || missing.length) return missing;
+  return null;
+}
+async function refresh() {
+  setSync("idle", "refreshing");
+  try {
+    const snap = await call.status();
+    S.prev = Object.fromEntries(Object.entries(S.status || {}).filter(([, v]) => v?.ok).map(([k, v]) => [k, v.value]));
+    S.status = snap; S.statusError = null; S.lastGood = new Date();
+  } catch (e) { S.statusError = e.message; }
+  renderBanner(); renderSync();
+  if (S.tab === "dashboard") renderDashboard();
+  if (S.tab === "history") renderHistory(false);
+  await afterRefresh();
+}
+function schedule() {
+  clearTimeout(S.timer);
+  const ms = document.visibilityState === "visible" ? 30000 : 300000;
+  S.timer = setTimeout(async () => { await refresh(); schedule(); }, ms);
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.ready) { refresh(); schedule(); } });
+
+function running() {
+  const [jobs] = part("jobs"); const [locks] = part("locks"); const [runs] = part("last_runs");
+  const out = [];
+  for (const j of jobs || []) out.push({ job: j, label: j.action, started: j.started, by: j.caller });
+  const w = runs?.weekly;
+  if (w && w.started && !w.ended) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
+  if (!out.length) for (const [d, v] of Object.entries(locks || {})) if (v && v.holder) out.push({ label: `${d} lock held`, started: v.since, by: v.holder });
+  return out;
+}
+function setSync(state, text) { const s = $("#sync"); s.dataset.s = state; $("#sync-text").textContent = text; }
+function renderSync() {
+  const run = running();
+  if (S.statusError) setSync("err", `refresh failed ${clock()}`);
+  else setSync(run.length ? "run" : "idle", S.lastGood ? `updated ${clock(S.lastGood)}` : "not read yet");
+  const jobs = run.filter((r) => r.job);
+  const note = $("#quitnote");
+  note.hidden = !jobs.length;
+  note.textContent = jobs.length ? `${jobs.map((r) => r.label).join(", ")} keeps running if you quit; reopen the app to watch or stop it.` : "";
+}
+function renderBanner() {
+  const box = $("#banner"); const old = tooOld();
+  if (old) {
+    fill(box, el("div", { class: "banner" }, el("b", {}, "This app needs a newer zotwise."),
+      el("span", { class: "grow" }, `Update the repo (git pull in its folder), then reopen the app. Missing from its status: ${old.join(", ") || "the expected schema"}.`)));
+    return;
+  }
+  if (S.statusError && S.settings.repo) {
+    fill(box, el("div", { class: "banner bad" }, el("b", {}, "Could not read zotwise's state."), el("span", { text: S.statusError }),
+      el("button", { class: "btn sm", onclick: () => show("setup") }, "Open Setup")));
+    return;
+  }
+  fill(box);
+}
+// A number for people: 0 is "0"; a value the status did not return is a muted n/a with the reason on hover.
+function figure(v, why) {
+  if (typeof v === "number") return el("b", { text: fmt(v) });
+  return el("b", { class: "na", text: "n/a", "data-tip": why || "zotwise did not return this number." });
+}
+
+// ---------- dashboard ----------
+function panelErr(id, err) { const p = $(`#${id} .phead .err`); if (p) p.textContent = err ? `Could not refresh at ${clock()}: ${err}` : ""; }
+function renderDashboard() {
+  if (!S.status && !S.statusError) return;
+  renderNow(); renderCorpus(); renderHolds(); renderUsage();
+}
+function renderNow() {
+  const box = $("#now"); const run = running(); const [sched] = part("schedules"); const [runs] = part("last_runs");
+  box.classList.toggle("run", run.length > 0);
+  if (run.length) { fill(box, el("span", { class: "pulse" }), el("div", { class: "jobs" }, run.map(nowJob))); return; }
+  const next = [["weekly run", sched?.weekly], ["discovery run", sched?.sunday]].filter(([, s]) => s?.installed && toDate(s.next)).sort((a, b) => toDate(a[1].next) - toDate(b[1].next))[0];
+  const last = [["weekly run", runs?.weekly], ["discovery run", runs?.sunday]].filter(([, r]) => toDate(r?.started)).sort((a, b) => toDate(b[1].started) - toDate(a[1].started))[0];
+  fill(box, el("span", { class: "pulse" }), el("span", {}, el("b", {}, "Idle."), next ? ` Next: ${next[0]} ${when(next[1].next)}.` : " No schedule installed."),
+    last ? el("span", { class: "small", style: "margin-left:auto" }, `Last: ${last[0]} ${rel(last[1].started)}, ${last[1].outcome || "no outcome"}`) : null);
+}
+function nowJob(r) {
+  const prog = el("span", { class: "small muted" });
+  const row = el("div", { class: "job", "data-tip": `${r.label}, running ${span(r.started)}${r.by ? `, started by ${r.by}` : ""}` }, el("b", { text: r.job ? plainName(r.label) : r.label[0].toUpperCase() + r.label.slice(1) }), prog);
+  if (r.job) {
+    call.log(r.job.id, 8).then((l) => {
+      // Extraction logs count papers as "[done/total]"; where there is one, show it as a bar.
+      const all = [...(l.lines || []).join("\n").matchAll(/\[(\d+)\/(\d+)\]/g)]; const m = all[all.length - 1];
+      if (m) fill(prog, el("span", { class: "prog" }, el("i", { style: `width:${Math.min(100, (100 * m[1]) / m[2])}%` })), ` ${m[1]} of ${m[2]}`);
+    }).catch(() => {});
+    row.append(el("span", { style: "margin-left:auto;display:flex;gap:6px" }, el("button", { class: "btn sm", onclick: () => followJob(r.job.id) }, "Follow"),
+      el("button", { class: "btn sm danger", onclick: () => confirmStop(r.job) }, "Stop")));
+  }
+  return row;
+}
+function renderCorpus() {
+  const [corpus, cErr] = part("corpus"); const [concepts, kErr] = part("concepts"); const [disc, dErr] = part("discovery");
+  panelErr("p-corpus", cErr);
+  const p = corpus?.papers || {};
+  const why = (err) => (err ? `Not returned: ${err}` : "");
+  const stat = (label, v, key, err, cls) => el("div", { class: `stat ${typeof v === "number" && v > 0 ? cls || "" : ""}`, "data-tip": meaning(key) || null }, figure(v, why(err)), el("span", { text: label }));
+  const small = (label, v, key, err) => el("div", { "data-tip": meaning(key) || null }, figure(v, why(err)), label);
+  const kinds = Object.entries(p.on_hold_by_kind || {}).filter(([, n]) => n).map(([k, n]) => `${k.replace("_", " ")} ${n}`).join(", ");
+  // A number that is not known (n/a) is left out rather than shown as a gap.
+  const known = (v) => typeof v === "number";
+  const more = [
+    known(concepts?.summaries_due) ? small("summaries due", concepts.summaries_due, "concepts.summaries_due", kErr) : null,
+    known(concepts?.equations_due) ? small("equations due", concepts.equations_due, "concepts.equations_due", kErr) : null,
+    known(concepts?.merges_pending) ? small("merges to review", concepts.merges_pending, "concepts.merges_pending", kErr) : null,
+  ].filter(Boolean);
+  const open = S.opened.has("corpus-more");
+  const details = el("details", { class: "more-stats", open }, el("summary", { class: "small muted" }, "More"),
+    el("div", { class: "smallstats" }, more,
+      small("refused, not extracted", p.refused_waiting, "corpus.papers.refused_waiting", cErr),
+      small("refused before, extracted since", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr),
+      small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr),
+      small("discovery candidates waiting for triage", disc?.waiting_for_triage_about, "discovery.waiting_for_triage_about", dErr),
+      el("div", { "data-tip": meaning("corpus.database.built") || null }, "database built ", el("b", { class: "plain", text: corpus?.database?.built ? rel(corpus.database.built) : "never" })),
+      el("div", { "data-tip": meaning("corpus.render.last") || null }, "last render ", el("b", { class: "plain", text: corpus?.render?.last ? rel(corpus.render.last) : "never" }))));
+  details.addEventListener("toggle", () => { if (details.open) S.opened.add("corpus-more"); else S.opened.delete("corpus-more"); });
+  fill($("#p-corpus .body"),
+    el("div", { class: "big" },
+      stat("papers extracted", p.extracted, "corpus.papers.extracted", cErr, "good"),
+      stat("waiting", p.waiting, "corpus.papers.waiting", cErr),
+      el("div", { class: `stat ${p.on_hold > 0 ? "warn" : ""}`, "data-tip": `${meaning("corpus.papers.on_hold") || ""}${kinds ? ` Now: ${kinds}.` : ""}` || null }, figure(p.on_hold, why(cErr)), el("span", { text: "on hold" }))),
+    details);
+}
+// Long lists show five rows and a button for the rest. Which lists are open is kept in S.opened, so a background
+// refresh redraws an opened list open.
+function fiveThenAll(rows, id) {
+  if (rows.length <= 5) return rows;
+  const rest = rows.slice(5); const set = (open) => { rest.forEach((r) => { r.hidden = !open; }); more.textContent = open ? "Show fewer" : `Show all ${rows.length}`; };
+  const more = el("button", { class: "btn sm ghost", style: "justify-self:start", onclick: () => { const open = !S.opened.has(id); if (open) S.opened.add(id); else S.opened.delete(id); set(open); } });
+  set(S.opened.has(id));
+  return [...rows, el("div", { class: "more" }, more)];
+}
+// Short button words for the tasks that clear a hold; any other task shows its own title.
+const HOLD_FIX = { "ingest.clear_hold": "Clear hold", "ingest.release": "Release", "ingest.refused": "Extract again", "ingest.rerun": "Extract again" };
+// Plain names for what a task does, while it runs and once it has run. The action name stays on hover and in logs.
+const PLAIN = {
+  ingest: ["Extracting papers", "Papers extracted"], summaries: ["Writing concept summaries", "Concept summaries written"],
+  equations: ["Filling equations", "Equations filled"], consolidate: ["Merging concepts", "Concepts merged"],
+  merges: ["Updating merges", "Merges updated"], db: ["Rebuilding the database", "Database rebuilt"],
+  all: ["Rendering notes and hubs", "Notes and hubs rendered"], hubs: ["Rendering hubs", "Hubs rendered"],
+  render: ["Rendering notes", "Notes rendered"], refs: ["Resolving references", "References resolved"],
+  check: ["Checking extractions", "Extractions checked"], discovery: ["Looking for new papers", "Discovery"],
+  alerts: ["Reading Scholar Alerts", "Scholar Alerts read"], zotero: ["Reading Zotero", "Zotero read"],
+  logs: ["Tidying logs", "Logs tidied"], doctor: ["Checking the install", "Install checked"],
+  experiment: ["Running an experiment", "Experiment"], ask: ["Running the ask eval", "Ask eval"],
+  weekly_run: ["Weekly run", "Weekly run"], discovery_run: ["Discovery run", "Discovery run"],
+  auto_run: ["Auto run", "Auto run"], rematch_run: ["Rematching alerts", "Alerts rematched"],
+};
+function plainName(action, done) {
+  const hit = PLAIN[String(action || "").split(".")[0]];
+  return hit ? hit[done ? 1 : 0] : String(action || "task").replace(/[._]/g, " ");
+}
+// A paper by its title (key and detail on hover); the key opens it in Zotero.
+const paperLink = (key, title, tip) => el("button", { class: "keylink clip", "data-tip": `${key}${tip ? `: ${tip}` : ""}. Opens in Zotero.`, onclick: () => zotero(key) }, el("span", { class: "line", text: title || key }));
+const keyLink = (key) => el("button", { class: "keylink", "data-tip": "Open in Zotero", onclick: () => zotero(key) }, key);
+const keptId = (r) => `${r.key}@${r.extracted_with || ""}`;
+const HOLD_WORD = { failures: "failed", refusals: "refused", wrong_pdf: "wrong PDF", shared_pdf: "shared PDF" };
+function renderHolds() {
+  const [h, hErr] = part("holds"); panelErr("p-holds", hErr);
+  if (!h) { fill($("#p-holds .body"), el("p", { class: "muted small", text: "No holds read yet." })); return; }
+  const rows = (h.holds || []).map((x) => {
+    const name = String(x.clear_with || "").split(" ")[0]; const a = byName(name);
+    return el("div", {}, paperLink(x.key, x.title, x.reason), el("span", {}, el("span", { class: `chip ${x.kind === "wrong_pdf" || x.kind === "shared_pdf" ? "warn" : "bad"}`, "data-tip": x.reason || null, text: HOLD_WORD[x.kind] || String(x.kind).replace("_", " ") })),
+      a ? el("button", { class: `btn sm ${dangerous(a) ? "danger" : ""}`, onclick: () => openTask(a.name, { keys: [x.key], items: [x.key], limit: 1 }) }, `${HOLD_FIX[a.name] || cardTitle(a)}...`) : el("span", { class: "small muted", text: x.clear_with || "" }));
+  });
+  // The refusal record is history for most papers. Shown are the ones that still ask for a decision: not extracted
+  // and not already listed as a hold above, or extracted on a model other than the configured one and not kept.
+  const [corpus] = part("corpus"); const model = corpus?.papers?.configured_model;
+  const kept = new Set(S.settings.kept || []);
+  const ref = h.refusals_ever || [];
+  const waiting = ref.filter((r) => !r.extracted_since && !r.held_now);
+  const other = ref.filter((r) => r.extracted_since && (!model || r.extracted_with !== model));
+  const open = other.filter((r) => !kept.has(keptId(r)));
+  const keptN = other.length - open.length;
+  const settled = ref.filter((r) => r.extracted_since).length - other.length;
+  const keep = (r) => { S.settings.kept = [...new Set([...(S.settings.kept || []), keptId(r)])]; saveSettings(); renderHolds(); };
+  const refRow = (r) => el("div", {}, paperLink(r.key, r.title, `${r.count} refusal${r.count === 1 ? "" : "s"} on ${r.model}: ${r.reason || "no reason recorded"}`),
+    el("span", {}, el("span", { class: `chip ${r.extracted_since ? "ok" : "warn"}`, "data-tip": r.extracted_since ? `extracted on ${r.extracted_with || "another model"}` : null, text: r.extracted_since ? "other model" : "not extracted" })),
+    el("button", { class: "btn sm", onclick: () => (r.extracted_since ? openTask("ingest.rerun", { keys: [r.key], limit: 1 }) : openTask("ingest.refused", { items: [r.key], limit: 1 })) }, "Extract again..."),
+    r.extracted_since ? el("button", { class: "btn sm ghost", "data-tip": `Keep the extraction on ${r.extracted_with || "that model"} and hide this row`, onclick: () => keep(r) }, "Keep") : el("span"));
+  const refused = [...waiting, ...open].map(refRow);
+  const foot = [settled ? `${settled} more were extracted on ${model || "the configured model"} afterwards.` : "", keptN ? `${keptN} kept, so hidden.` : ""].filter(Boolean).join(" ");
+  fill($("#p-holds .body"),
+    rows.length ? el("div", { class: "grid-rows holdrows" }, fiveThenAll(rows, "holds")) : el("p", { class: "muted small", text: "No paper is held." }),
+    ref.length ? el("h3", { style: "margin:18px 0 4px", "data-tip": meaning("holds.refusals_ever") || null }, "Refused at this skill version") : null,
+    refused.length ? el("div", { class: "grid-rows refrows" }, fiveThenAll(refused, "refused")) : ref.length ? el("p", { class: "muted small", text: "Nothing here needs a decision." }) : null,
+    foot || keptN ? el("p", { class: "small muted", style: "margin-top:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, foot,
+      keptN ? el("button", { class: "btn sm ghost", onclick: () => { S.settings.kept = []; saveSettings(); renderHolds(); } }, "Show the kept ones again") : null) : null);
+}
+function dial(label, w, cap, key) {
+  const R = 46, C = 2 * Math.PI * R; const pct = typeof w?.pct === "number" ? w.pct : null;
+  const ns = "http://www.w3.org/2000/svg"; const svg = document.createElementNS(ns, "svg"); svg.setAttribute("viewBox", "0 0 120 120");
+  const add = (tag, at) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); svg.append(n); return n; };
+  add("circle", { cx: 60, cy: 60, r: R, fill: "none", stroke: "var(--grid)", "stroke-width": 10 });
+  const tone = pct === null ? "var(--idle)" : cap && pct >= cap ? "var(--bad)" : cap && pct >= cap * 0.8 ? "var(--warn)" : "var(--ok)";
+  if (pct !== null) add("circle", { cx: 60, cy: 60, r: R, fill: "none", stroke: tone, "stroke-width": 10, "stroke-linecap": "round", "stroke-dasharray": `${(C * Math.min(100, pct)) / 100} ${C}`, transform: "rotate(-90 60 60)" });
+  if (typeof cap === "number") {
+    // The cap as a short tick across the ring, at its share of the full circle.
+    const t = (cap / 100) * 2 * Math.PI - Math.PI / 2;
+    add("line", { x1: 60 + (R - 9) * Math.cos(t), y1: 60 + (R - 9) * Math.sin(t), x2: 60 + (R + 9) * Math.cos(t), y2: 60 + (R + 9) * Math.sin(t), stroke: "var(--ink)", "stroke-width": 2.5, "stroke-linecap": "round" });
+  }
+  const txt = add("text", { x: 60, y: pct === null ? 64 : 68, "text-anchor": "middle", class: pct === null ? "v none" : "v" }); txt.textContent = pct === null ? "no reading" : `${Math.round(pct)}%`;
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: ${pct === null ? "no reading" : `${pct} percent`}${cap ? `, cap ${cap} percent` : ""}`);
+  const resets = pct === null ? "" : toDate(w?.resets) ? `resets ${when(w.resets)}` : has(w?.resets) ? `resets ${w.resets}` : "";
+  return el("div", { class: "dial", "data-tip": meaning(key) || null }, svg, el("div", { class: "words" }, el("b", { text: label }),
+    resets ? el("span", { class: "small muted", text: resets }) : null,
+    typeof cap === "number" ? el("span", { class: "small muted", text: `weekly run stops new sessions at ${cap}%` }) : null));
+}
+function renderUsage() {
+  const [u, uErr] = part("usage"); panelErr("p-usage", uErr);
+  if (!u) { fill($("#p-usage .body"), el("div", { class: "dials" }, dial("5-hour window", null), dial("Weekly window", null))); return; }
+  const cap = u.caps?.ingest || {};
+  const current = u.state === "current";
+  const pct = (w) => (current && typeof w?.pct === "number" ? `${Math.round(w.pct)}%` : "no reading");
+  $("#usage-sum").textContent = `5-hour ${pct(u.five_hour)}, weekly ${pct(u.weekly)}`;
+  const src = u.from_log;
+  fill($("#p-usage .body"),
+    el("div", { class: "dials" },
+      dial("5-hour window", current ? u.five_hour : null, cap.five_hour_max, "usage.five_hour.pct"),
+      dial("Weekly window", current ? u.weekly : null, cap.weekly_max, "usage.weekly.pct")),
+    el("p", { class: "small muted usage-note" },
+        current ? `Read from a${src?.kind === "experiment" ? "n experiment" : " production"} log written ${rel(src?.written)}. The mark on each ring is the weekly run's cap for extraction.`
+          : u.state === "none" ? "No session log holds a usage reading yet." : `No recent reading: the newest, written ${rel(src?.written)}, is past its reset.`));
+}
+
+// ---------- history ----------
+async function renderHistory(fetchJobs) {
+  if (fetchJobs || !S.jobs) { try { S.jobs = (await call.jobs()).jobs || []; S.jobsErr = null; } catch (e) { S.jobsErr = e.message; } }
+  const [runs, rErr] = part("last_runs"); const [notes] = part("notes");
+  panelErr("h-runs", rErr || (S.jobsErr && `jobs: ${S.jobsErr}`));
+  const list = [];
+  if (runs?.weekly) list.push({ title: "Weekly run", start: runs.weekly.started, end: runs.weekly.ended, outcome: runs.weekly.outcome || (runs.weekly.ended ? "" : "running"), note: notes?.weekly || runs.weekly.note, log: runs.weekly.log });
+  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: runs.sunday.outcome || "running, or stopped without an outcome", note: notes?.sunday });
+  if (runs?.auto_run) list.push({ title: "Auto run", start: runs.auto_run.started, outcome: String(runs.auto_run.last || "").replace(/^[\d-]+ [\d:]+ (end: )?/, ""), log: runs.auto_run.log });
+  for (const j of S.jobs || []) list.push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: j.state === "running" ? "running" : j.exit_code === 0 ? "completed" : j.exit_code === null ? "ended without an exit code" : `failed, exit ${j.exit_code}`, job: j.id });
+  list.sort((a, b) => (toDate(b.start) || 0) - (toDate(a.start) || 0));
+  const tone = (o) => (o === "running" || /^(completed|ok|end: completed)/.test(o) ? "ok" : /fail|error|stopped/.test(o) ? "fail" : o ? "warn" : "");
+  const runRow = (r) => el("div", {},
+    el("span", { class: `dot ${tone(r.outcome)}` }),
+    el("span", { "data-tip": [r.action, r.end ? `took ${span(r.start, r.end)}` : "", r.by ? `started by ${r.by}` : ""].filter(Boolean).join(", ") || null }, el("b", { text: r.title }), el("span", { class: "small muted" }, ` ${when(r.start)}`), el("div", { class: "small", text: r.outcome || "" })),
+    el("button", { class: "btn sm", disabled: !r.note, title: r.note ? "" : "This run writes no note", onclick: () => obsidian(r.note) }, "Open note"),
+    el("button", { class: "btn sm", disabled: !(r.job || r.log), title: r.job || r.log ? "" : "No log is known for this run", onclick: () => (r.job ? followJob(r.job) : openFile(r.log)) }, "Open log"));
+  const last = S.lastOutput ? el("p", { class: "small", style: "display:flex;gap:10px;align-items:center;margin:0 0 8px" }, el("span", { class: "muted" }, "Last output in this app: "), el("b", { text: S.lastOutput.title }), el("span", { class: "muted", text: when(S.lastOutput.at) }),
+    el("button", { class: "btn sm", onclick: () => { Object.assign(RP, { job: null, title: S.lastOutput.title, text: S.lastOutput.text, state: S.lastOutput.state, open: true }); drawPanel(); window.scrollTo(0, 0); } }, "Show output")) : null;
+  fill($("#h-runs .body"), last, list.length ? el("div", { class: "grid-rows runrows" }, fiveThenAll(list.map(runRow), "runs")) : el("p", { class: "muted small", text: "No run yet." }));
+  const [m, mErr] = part("merges"); panelErr("h-merges", mErr); panelErr("h-consolidate", mErr);
+  if (!m) { for (const id of ["h-merges", "h-consolidate"]) fill($(`#${id} .body`), el("p", { class: "muted small", text: mErr ? "Merges could not be read." : "No merges read yet." })); return; }
+  const CONF = ["medium", "low"];
+  const rank = (e) => { const i = CONF.indexOf(e.confidence); return i < 0 ? CONF.length : i; };
+  const all = [...(m.pending || [])].sort((a, b) => rank(a) - rank(b) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+  const shown = all.filter((e) => !S.mergeFilter || e.confidence === S.mergeFilter);
+  const confChip = (c) => el("span", { class: `chip ${c === "medium" ? "warn" : c === "low" ? "bad" : ""}`, text: c || "?" });
+  const pend = shown.map((e) => el("div", {}, confChip(e.confidence),
+    el("div", { class: "clip" }, el("div", { class: "line", "data-tip": e.what || null, text: e.what || "" }), el("div", { class: "line small muted", "data-tip": `${e.id}: ${e.reason || ""}`, text: e.reason || "" })),
+    el("button", { class: "btn sm", onclick: () => reviewDirect("merges.accept", { ids: [e.id] }) }, "Accept"),
+    el("button", { class: "btn sm", onclick: () => reviewDirect("merges.reject", { ids: [e.id] }) }, "Reject")));
+  const count = (c) => all.filter((e) => !c || e.confidence === c).length;
+  const filter = CONF.every((c) => count(c)) ? el("div", { class: "picks", style: "margin-bottom:8px" }, [["", "All"], ...CONF.map((c) => [c, c[0].toUpperCase() + c.slice(1)])].filter(([c]) => !c || count(c)).map(([c, label]) =>
+    el("button", { class: `chip ${(S.mergeFilter || "") === c ? "acc" : ""}`, "aria-pressed": String((S.mergeFilter || "") === c), onclick: () => { S.mergeFilter = c; renderHistory(false); } }, `${label} ${count(c)}`))) : null;
+  fill($("#h-merges .body"), filter, pend.length ? el("div", { class: "grid-rows mergerows" }, fiveThenAll(pend, "merges")) : el("p", { class: "muted small", text: "No merge waits for review." }));
+  const stamp = (id) => when(String(id).replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z.*/, "$1-$2-$3T$4:$5:$6Z"));
+  const runs2 = [...(m.runs || [])].sort((a, b) => String(b.run_id).localeCompare(String(a.run_id))).map((r) => el("div", {}, el("span", { "data-tip": `Run ${r.run_id}` }, el("b", { text: stamp(r.run_id) }), el("span", { class: "small muted" }, ` ${r.applied} merges applied`)),
+    dangerButton("Revert this run", "merges.revert", { run_id: r.run_id })));
+  fill($("#h-consolidate .body"), runs2.length ? el("div", { class: "grid-rows conrows" }, fiveThenAll(runs2, "consolidate")) : el("p", { class: "muted small", text: "No consolidate run has applied merges." }));
+}
+function dangerButton(label, action, params) { return el("button", { class: "btn sm danger", onclick: () => reviewDirect(action, params) }, label); }
+function confirmStop(j) {
+  openDialog(true, el("h2", {}, `Stop ${plainName(j.action).toLowerCase()}?`),
+    el("p", {}, "zotwise sends the job a stop signal; it finishes or abandons the paper or step it is on, and everything it completed is kept. A stopped run can be started again later."),
+    el("pre", { class: "cmd", text: `zotwise control stop ${j.id}` }),
+    el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Cancel"),
+      el("button", { class: "btn danger primary", onclick: async (e) => { e.target.disabled = true; const r = await call.stop(j.id).catch((x) => ({ message: x.message })); fill($("#dlg-in"), el("h2", {}, "Stop"), el("p", { text: r.message || r.outcome || "" }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Close"))); refresh(); } }, "Stop")));
+}
+function followJob(id) {
+  const j = [...(part("jobs")[0] || []), ...(S.jobs || [])].find((x) => x.id === id);
+  watchJob({ id, action: j?.action || "" }, j ? plainName(j.action) : `Job ${id}`);
+}
+
+// ---------- after each refresh: finished jobs, the usage cap, the menu bar ----------
+async function afterRefresh() {
+  if (S.myJobs.size) {
+    const list = await call.jobs().catch(() => null);
+    for (const j of list?.jobs || []) {
+      if (!S.myJobs.has(j.id) || j.state === "running") continue;
+      notify(`job-${j.id}`, `${j.action} ${j.exit_code === 0 ? "finished" : j.exit_code === null ? "ended without an exit code" : `failed (exit ${j.exit_code})`}`);
+      S.myJobs.delete(j.id);
+    }
+  }
+  const [u] = part("usage");
+  const cap = u?.caps?.ingest?.weekly_max;
+  if (u && u.state === "current" && typeof u.weekly?.pct === "number" && cap) {
+    const over = u.weekly.pct >= cap;
+    if (over && !S.settings.weeklyOver) notify(`week-${u.weekly.resets}`, `Weekly usage ${u.weekly.pct}% crossed the cap of ${cap}%; no new sessions start until it resets ${when(u.weekly.resets)}.`);
+    if (over !== !!S.settings.weeklyOver) { S.settings.weeklyOver = over; saveSettings(); }
+  }
+  setTray();
+}
+async function notify(key, body) {
+  if (S.notified.has(key) || S.settings.notify === false) return;
+  S.notified.add(key);
+  if ((await S.desktop.permissions.state("notifications").catch(() => "")) !== "granted") return;
+  S.desktop.notification.show({ body: body.slice(0, 300) }).catch(console.error);
+}
+// The menu bar item is off unless turned on in Settings; while off it is never set.
+async function setTray() {
+  if (!S.settings.menuBar) return;
+  if ((await S.desktop.permissions.state("menu-bar").catch(() => "")) !== "granted") return;
+  const run = running(); const [u] = part("usage"); const [notes] = part("notes");
+  const title = run.length ? `${run[0].label} ${span(run[0].started)}${run.length > 1 ? ` +${run.length - 1}` : ""}` : `idle${typeof u?.weekly?.pct === "number" ? `, week ${Math.round(u.weekly.pct)}%` : ""}`;
+  const menu = [
+    { label: "Open zotwise", click: () => S.desktop.window.show() },
+    { label: "Latest weekly note", enabled: !!notes?.weekly, click: () => notes?.weekly && obsidian(notes.weekly) },
+    { label: "Latest discovery note", enabled: !!notes?.sunday, click: () => notes?.sunday && obsidian(notes.sunday) },
+    { type: "separator" },
+    ...(run.length ? run.map((r) => ({ label: `${r.label}, ${span(r.started)}`, enabled: false })) : [{ label: "Nothing running", enabled: false }]),
+  ];
+  S.desktop.tray.set({ icon: S.trayIcon, title: title.slice(0, 30), toolTip: "zotwise: the research library pipeline", menu }).catch(console.error);
+}
+// Leaving: the refresh timer, the setup terminal and the menu bar item end with the page. Jobs started through
+// control run detached from the app, so they keep running.
+window.addEventListener("pagehide", () => {
+  clearTimeout(S.timer);
+  S.pty?.kill().catch(() => {});
+  S.desktop?.tray?.remove().catch(() => {});
+});
+
+// ---------- control: group tiles, then one card per task ----------
+const GROUPS = [
+  { id: "papers", title: "Papers", line: "Extract papers, extract again, clear holds.", icon: "paper" },
+  { id: "concepts", title: "Concepts and hubs", line: "Render notes and hubs, merges, summaries, equations.", icon: "hub" },
+  { id: "discovery", title: "Discovery", line: "The discovery run, feeds, Scholar Alerts, the backlog.", icon: "compass" },
+  { id: "checks", title: "Checks and database", line: "Integrity checks, the corpus database, references, doctor.", icon: "shield" },
+  { id: "schedules", title: "Schedules", line: "The weekly and discovery runs, auto runs in batches.", icon: "calendar" },
+  { id: "housekeeping", title: "Logs and housekeeping", line: "Log sizes and slimming the transcripts.", icon: "broom" },
+];
+// The catalogue has finer groups than the tiles; this folds them in, by the catalogue's group and the action name.
+// The tasks each group shows first; the others are one click away under "All tasks". A group not listed shows all.
+const EVERYDAY = {
+  papers: ["ingest", "ingest.refused"],
+  concepts: ["all", "consolidate", "summaries", "equations.fill"],
+  checks: ["db.build", "db.status", "refs.resolve", "refs.status", "check", "check.suspects", "zotero.inventory", "doctor"],
+  discovery: ["discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.status", "discovery.triage", "discovery.labels.sync",
+    "discovery.preprints.published.status", "alerts.status", "backlog.triage", "backfill.triage"],
+  schedules: ["auto_run.ingest", "auto_run.summaries", "auto_run.equations", "auto_run.backlog_triage", "auto_run.backfill_triage",
+    "weekly_run.now", "weekly_run.dry_run", "discovery_run.dry_run"],
+};
+function groupOf(a) {
+  if (["all", "index", "render", "hubs", "hubs.dry_run"].includes(a.name) || a.group === "concepts") return "concepts";
+  if (["discovery", "alerts", "backlog"].includes(a.group)) return "discovery";
+  if (a.group === "papers") return "papers";
+  if (a.group === "scheduled") return "schedules";
+  if (a.group === "experiments") return "experiments";
+  if (a.name.startsWith("logs.")) return "housekeeping";
+  return "checks";
+}
+// Experiments, evaluation and adopting experiment runs are terminal work: the app lists none of them.
+const inApp = (a) => a.group !== "experiments" && a.name !== "ingest.adopt";
+// One card per task: the dry runs and plans that are another action's twin fold into that action's card.
+function cards() {
+  if (S.cards) return S.cards;
+  const acts = S.catalogue.actions.filter(inApp); const twins = new Set();
+  for (const a of acts) { if (a.kind === "read") continue; const t = twinOf(a); if (t) twins.add(t.name); }
+  S.cards = acts.filter((a) => !twins.has(a.name));
+  return S.cards;
+}
+const baseOf = (name) => { const a = byName(name); if (!a) return null; if (cards().includes(a)) return a; return cards().find((c) => twinOf(c)?.name === name) || a; };
+const cardTitle = (a) => a.line.replace(/ \(dry run\)$/, "");
+// The plain sentence each common task reads as, its one or two choices inline; {name} is a parameter.
+const SENTENCE = {
+  ingest: "Extract up to {limit} papers due from Zotero, on {route}.",
+  "ingest.refused": "Extract again up to {limit} papers a model refused, on {route}.",
+  "ingest.rerun": "Extract {keys} again, at most {limit} papers, on {route}.",
+  "ingest.rerun_older": "Extract again up to {limit} papers made with an older skill, on {route}.",
+  "ingest.rerun_model": "Extract again up to {limit} papers made with {extracted_with}, on {route}.",
+  "ingest.clear_hold": "Clear the failure hold on {keys}.",
+  "ingest.release": "Release the wrong-PDF hold on {keys}.",
+  summaries: "Write summaries for up to {limit} concepts due, on {route}.",
+  "equations.fill": "Transcribe the empty equations in up to {limit} papers, on {route}.",
+  "merges.accept": "Accept merge {ids}.",
+  "merges.reject": "Reject merge {ids}.",
+  "merges.revert": "Take consolidate run {run_id}'s merges back out.",
+  "discovery.triage": "Judge up to {limit} due candidates, on {route}.",
+  "auto_run.ingest": "Extract {total} papers in batches of {batch}.",
+  "auto_run.summaries": "Write {total} summaries in batches of {batch}.",
+  "auto_run.equations": "Transcribe equations in {total} papers in batches of {batch}.",
+  "auto_run.rerun_older": "Rerun {total} papers made with an older skill, in batches of {batch}.",
+  "alerts.rematch": "Rematch up to {limit} alert listings.",
+  "refs.resolve": "Resolve references for up to {limit} papers.",
+};
+// Starting values for counts a task requires but the catalogue leaves open: small enough to look at first.
+const START = { limit: 10, total: 40, batch: 10 };
+const ROUTE_WORDS = { subscription: "your subscription", batch_api: "the Batch API (costs money)" };
+function picks(p) {
+  const [h] = part("holds"); const [m] = part("merges"); const [c] = part("corpus");
+  if (p.kind === "key") {
+    const seen = new Map();
+    for (const x of h?.holds || []) seen.set(x.key, String(x.kind).replace("_", " "));
+    for (const r of h?.refusals_ever || []) if (!seen.has(r.key)) seen.set(r.key, r.extracted_since ? "refused before" : "refused");
+    return [...seen].map(([k, why]) => ({ value: k, label: `${k} (${why})` }));
+  }
+  if (p.kind === "merge_id") return (m?.pending || []).map((e) => ({ value: e.id, label: e.what }));
+  if (p.kind === "run_id") return (m?.runs || []).map((r) => ({ value: r.run_id, label: `${r.run_id}, ${r.applied} merges` }));
+  if (p.kind === "model") return [...new Set([c?.papers?.configured_model, ...(h?.refusals_ever || []).flatMap((r) => [r.model, r.extracted_with])].filter(Boolean))].map((v) => ({ value: v, label: v }));
+  return [];
+}
+let uid = 0;
+function paramInput(p, value, inline) {
+  const v = value ?? p.default ?? (p.required && START[p.name] !== undefined ? START[p.name] : "");
+  const at = { "data-param": p.name, "aria-label": p.name.replace(/_/g, " ") };
+  const words = p.name.replace(/_/g, " ");
+  if (p.kind === "bool") return el("label", { class: "check" }, el("input", { ...at, type: "checkbox", checked: v === true || v === "true" }), el("span", { class: "small" }, words, " ", q(p.help)));
+  let input;
+  if (p.kind === "enum") {
+    const isRoute = p.name === "route";
+    input = el("select", at, el("option", { value: "" }, isRoute ? "your subscription" : p.default ? `the default (${p.default})` : "the default"),
+      ...(p.choices || []).filter((c) => !(isRoute && c === "subscription")).map((c) => el("option", { value: c, selected: String(v) === c }, ROUTE_WORDS[c] || c)));
+  } else {
+    const list = picks(p); const id = `dl-${++uid}`;
+    input = el("input", { ...at, type: ["int", "float"].includes(p.kind) ? "number" : "text", value: Array.isArray(v) ? v.join(" ") : String(v), step: p.kind === "float" ? "any" : null, min: p.minimum ?? null, max: p.maximum ?? null, placeholder: list.length ? "pick below" : words, list: list.length ? id : null });
+    if (list.length) {
+      const dl = el("datalist", { id }, list.map((o) => el("option", { value: o.value }, o.label)));
+      const chips = el("div", { class: inline ? "picks inl" : "picks", "data-for": words }, list.slice(0, 12).map((o) => el("button", { type: "button", class: "chip acc", onclick: () => {
+        const cur = input.value.trim().split(/[\s,]+/).filter(Boolean);
+        input.value = p.many ? [...new Set([...cur, o.value])].join(" ") : o.value;
+      } }, o.label)));
+      return inline ? el("span", {}, input, dl, chips) : el("label", { class: "f" }, el("span", {}, words, " ", q(p.help)), input, dl, chips);
+    }
+  }
+  return inline ? input : el("label", { class: "f" }, el("span", {}, words, p.required ? " (required)" : "", " ", q(p.help + (p.cap ? ` At most the [control] ${p.cap} in config.toml.` : ""))), input);
+}
+function readParams(a, root) {
+  const out = {};
+  for (const p of a.params) {
+    const n = $(`[data-param="${p.name}"]`, root); if (!n) continue;
+    if (p.kind === "bool") { if (n.checked) out[p.name] = "true"; continue; }
+    const v = n.value.trim(); if (!v) continue;
+    out[p.name] = p.many ? v.split(/[\s,]+/).filter(Boolean) : v;
+  }
+  return out;
+}
+// The choices of a task: its sentence with the one or two that matter, then More options.
+function taskForm(a, preset = {}) {
+  const tmpl = SENTENCE[a.name];
+  const inlineNames = new Set(tmpl ? [...tmpl.matchAll(/\{(\w+)\}/g)].map((x) => x[1]) : a.params.filter((p) => p.required || p.name === "route").map((p) => p.name));
+  const pmap = Object.fromEntries(a.params.map((p) => [p.name, p]));
+  let sentence;
+  if (tmpl) {
+    sentence = el("p", { class: "sentence" }, tmpl.split(/(\{\w+\})/).map((bit) => { const m = bit.match(/^\{(\w+)\}$/); return m ? (pmap[m[1]] ? paramInput(pmap[m[1]], preset[m[1]], true) : "") : bit; }));
+  } else {
+    const inl = a.params.filter((p) => inlineNames.has(p.name));
+    sentence = inl.length ? el("p", { class: "sentence" }, inl.map((p) => el("span", {}, `${p.name === "route" ? "on" : p.name.replace(/_/g, " ")} `, paramInput(p, preset[p.name], true), " "))) : null;
+  }
+  // Pick lists of inline choices sit under the sentence, so the sentence still reads as one line.
+  const pickRows = sentence ? $$(".picks.inl", sentence).map((c) => { c.remove(); return el("div", { class: "small muted" }, `Pick ${c.dataset.for}: `, c); }) : [];
+  const rest = a.params.filter((p) => !inlineNames.has(p.name));
+  return el("div", { class: "taskform" }, sentence, pickRows,
+    a.paid === "config" ? el("label", { class: "check" }, el("input", { type: "checkbox", "data-allow-batch": "1" }), el("span", { class: "small danger-label", text: "Let it use the Batch API where config.toml routes it there (costs money)." })) : null,
+    rest.length ? el("details", {}, el("summary", { class: "small" }, `More options (${rest.length})`), rest.map((p) => paramInput(p, preset[p.name], false))) : null);
+}
+// A task with nothing to change and nothing to risk shows its answer straight away.
+const showOnly = (a) => a.kind === "read" && !a.network && !a.model_work && !twinOf(a);
+function taskCard(a) {
+  const twin = twinOf(a); const danger = dangerous(a);
+  const open = (mode) => () => (showOnly(a) && !a.params.length ? runInPanel(a, {}, false) : taskDialog(a, {}, mode));
+  return el("article", { class: `card task ${danger ? "dangerous" : ""}`, "data-card": a.name },
+    el("h3", { "data-tip": a.help + (a.warning ? ` Changes: ${a.warning}` : "") }, el("span", { class: `clamp ${danger ? "danger-label" : ""}`, text: cardTitle(a) })),
+    el("p", { class: "small muted desc", "data-tip": a.help, text: firstSentence(a.help || "") }),
+    el("div", { class: "foot" },
+      a.paid === "always" ? el("span", { class: "chip bad", text: "costs money" }) : null,
+      el("span", { class: "grow" }),
+      showOnly(a) ? el("button", { class: "btn sm primary", onclick: open("show") }, a.dry_run ? "Dry run" : "Show")
+        : [twin ? el("button", { class: "btn sm", onclick: open("dry") }, "Dry run") : null,
+          el("button", { class: `btn sm ${danger ? "danger" : "primary"}`, onclick: open("run") }, "Run...")]));
+}
+// The start dialog: the choices, then Dry run (output in the running panel) or Run (the check, then the start).
+function taskDialog(a, preset = {}, mode = "run") {
+  const twin = twinOf(a); const form = taskForm(a, preset);
+  const keepFor = (act, params) => Object.fromEntries(Object.entries(params).filter(([k]) => act.params.some((p) => p.name === k)));
+  const btns = [el("button", { class: "btn", onclick: closeDialog }, "Cancel")];
+  if (showOnly(a)) btns.push(el("button", { class: "btn primary", onclick: () => { const ps = readParams(a, form); closeDialog(); runInPanel(a, ps, false); } }, a.dry_run ? "Dry run" : "Show"));
+  else {
+    if (twin) btns.push(el("button", { class: `btn ${mode === "dry" ? "primary" : ""}`, onclick: () => { const ps = keepFor(twin, readParams(a, form)); closeDialog(); runInPanel(twin, ps, false, `Dry run: ${cardTitle(a)}`); } }, "Dry run"));
+    btns.push(el("button", { class: `btn ${dangerous(a) ? "danger" : mode === "dry" ? "" : "primary"}`, onclick: () => review(a, form) }, "Run..."));
+  }
+  openDialog(false, el("h2", {}, cardTitle(a)), el("p", { class: "small muted", text: firstSentence(a.help || "") }), form, el("div", { class: "actions" }, btns));
+}
+
+// ---------- the running panel: a task's output at full width, at the top of every page ----------
+// Short tasks show their answer here; a job's log follows every 3 seconds and folds to one line when it ends.
+const RP = { job: null, title: "", text: "", state: "idle", open: true, timer: 0 };
+function drawPanel() {
+  const box = $("#run-panel");
+  if (RP.state === "idle") { box.hidden = true; return; }
+  box.hidden = false;
+  const done = RP.state !== "running";
+  const word = { running: "running", done: "finished", failed: "failed" }[RP.state];
+  const pre = el("pre", { class: "log term", text: RP.text || "" });
+  fill(box, el("div", { class: "rp-head" },
+    el("span", { class: `dot ${RP.state === "failed" ? "fail" : "ok"}` }), el("b", { text: RP.title }), el("span", { class: "small muted", text: word }),
+    el("span", { style: "margin-left:auto;display:flex;gap:6px" },
+      !done && RP.job ? el("button", { class: "btn sm danger", onclick: () => confirmStop(RP.job) }, "Stop") : null,
+      done ? el("button", { class: "btn sm", onclick: () => { RP.open = !RP.open; drawPanel(); } }, RP.open ? "Hide output" : "Show output") : null,
+      done ? el("button", { class: "btn sm ghost", onclick: () => { RP.state = "idle"; drawPanel(); } }, "Dismiss") : null)),
+    RP.open ? pre : null);
+  pre.scrollTop = pre.scrollHeight;
+}
+function keepLast() { S.lastOutput = { title: RP.title, text: RP.text, state: RP.state, at: new Date().toISOString() }; }
+async function runInPanel(a, params, batch, title) {
+  clearTimeout(RP.timer);
+  Object.assign(RP, { job: null, title: title || cardTitle(a), text: "Starting.", state: "running", open: true });
+  drawPanel(); window.scrollTo(0, 0);
+  let r; try { r = await runStart(a.name, params, batch); } catch (e) { r = { outcome: "refused", message: e.message }; }
+  if (r.outcome === "started" && r.job_id) { S.myJobs.set(r.job_id, a.name); watchJob({ id: r.job_id, action: a.name }, RP.title); refresh(); return; }
+  Object.assign(RP, { text: [r.stdout, r.stderr, r.message].filter(Boolean).join("\n").trim() || "(no output)", state: r.outcome === "ran" && r.code === 0 ? "done" : "failed" });
+  keepLast(); drawPanel();
+  if (r.outcome === "ran") refresh();
+}
+function watchJob(job, title) {
+  clearTimeout(RP.timer);
+  Object.assign(RP, { job, title: title || plainName(job.action), text: "Reading the log.", state: "running", open: true });
+  drawPanel(); window.scrollTo(0, 0);
+  const tick = async () => {
+    if (RP.job?.id !== job.id) return;
+    try { const l = await call.log(job.id, 200); RP.text = (l.lines || []).join("\n") || "(log empty)"; } catch (e) { RP.text = e.message; }
+    let j = null; try { j = ((await call.jobs()).jobs || []).find((x) => x.id === job.id); } catch (e) { j = null; }
+    if (j && j.state !== "running") { Object.assign(RP, { state: j.exit_code === 0 ? "done" : "failed", open: false }); keepLast(); drawPanel(); refresh(); return; }
+    // While it runs, only the text changes, so a scroll back through the output is kept.
+    const pre = $("#run-panel pre.term");
+    if (pre && RP.state === "running") { const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8; pre.textContent = RP.text; if (atEnd) pre.scrollTop = pre.scrollHeight; } else drawPanel();
+    RP.timer = setTimeout(tick, 3000);
+  };
+  tick();
+}
+async function ensureCatalogue() { if (!S.catalogue) { S.catalogue = await call.actions(); S.cards = null; } return S.catalogue; }
+const toHome = () => { Object.assign(S.ctl, { view: "home", group: null, focus: null, query: "" }); renderControl(); };
+async function renderControl() {
+  const box = $("#control-body");
+  try { await ensureCatalogue(); } catch (e) { fill(box, el("div", { class: "head" }, el("h1", {}, "Control")), el("p", { class: "err", text: `Could not read the tasks: ${e.message}` })); return; }
+  const C = S.ctl;
+  const search = el("input", { type: "search", id: "ctl-q", placeholder: "Find a task: extract, merges, weekly, hold", value: C.query });
+  search.addEventListener("input", () => { C.query = search.value; drawList(); });
+  const listBox = el("div", { class: "wrap" });
+  const grp = C.view === "group" ? GROUPS.find((g) => g.id === C.group) : null;
+  fill(box,
+    el("div", { class: "head" }, grp ? el("div", {}, el("div", { class: "crumb small" }, el("button", { onclick: toHome }, "Control"), " › ", grp.title), el("h1", {}, grp.title)) : el("h1", {}, "Control"),
+      grp ? el("button", { class: "btn", onclick: toHome }, "Back") : null),
+    el("div", { class: "searchbar" }, search, el("span", { class: "small muted" }, "⌘K")),
+    listBox);
+  drawList();
+  if (C.focus) {
+    const card = $(`[data-card="${C.focus}"]`, box);
+    if (card) { card.classList.add("focus"); card.scrollIntoView({ block: "center" }); }
+    C.focus = null; C.preset = null;
+  }
+  function drawList() {
+    const all = cards(); const term = C.query.trim().toLowerCase();
+    if (term) {
+      const hits = all.filter((a) => `${a.name} ${a.line} ${a.help} ${a.warning}`.toLowerCase().includes(term));
+      fill(listBox, hits.length ? el("div", { class: "cards" }, hits.map((a) => taskCard(a))) : el("p", { class: "muted", text: "No task matches." }));
+      return;
+    }
+    if (grp) {
+      const mine = all.filter((a) => groupOf(a) === grp.id);
+      // A group opens on its everyday tasks; the rest wait behind "All tasks", unless a task asked for is among them.
+      const daily = EVERYDAY[grp.id];
+      const allOpen = !daily || S.opened.has(`group-${grp.id}`) || (C.focus && !daily.includes(C.focus) && mine.some((a) => a.name === C.focus));
+      const shown = allOpen ? mine : mine.filter((a) => daily.includes(a.name));
+      const sub = [...new Set(shown.map((a) => a.group))];
+      const rest = mine.length - shown.length;
+      const toggle = daily && mine.length > mine.filter((a) => daily.includes(a.name)).length ? el("button", { class: "btn ghost", style: "margin-top:12px", onclick: () => { const id = `group-${grp.id}`; if (S.opened.has(id)) S.opened.delete(id); else S.opened.add(id); drawList(); } },
+        allOpen ? "Show the everyday tasks only" : `All tasks (${rest} more)`) : null;
+      fill(listBox, sub.map((gname) => {
+        const g = S.catalogue.groups.find((x) => x.name === gname);
+        return [sub.length > 1 ? el("h3", { class: "subhead" }, g?.title || gname, " ", g ? q(g.help) : null) : null,
+          el("div", { class: "cards" }, shown.filter((a) => a.group === gname).map((a) => taskCard(a)))];
+      }), toggle);
+      return;
+    }
+    fill(listBox,
+      el("div", { class: "tiles" }, GROUPS.map((g) => {
+        const n = all.filter((a) => groupOf(a) === g.id).length;
+        return n ? el("button", { class: "tile", onclick: () => { Object.assign(C, { view: "group", group: g.id }); renderControl(); } }, el("span", { class: "ic" }, icon(g.icon)),
+          el("span", {}, el("b", { text: g.title }), el("span", { class: "small muted", text: g.line }))) : null;
+      })));
+  }
+}
+function openSearch() { show("control"); setTimeout(() => $("#ctl-q")?.focus(), 0); }
+// From anywhere: open the card that holds this action (its own, or the one it is the dry run of), filled in.
+async function openTask(name, preset = {}) {
+  try { await ensureCatalogue(); } catch (e) { toast(`Could not read the tasks: ${e.message}`); return; }
+  const a = baseOf(name); if (!a) { toast(`This zotwise has no task ${name}.`); return; }
+  Object.assign(S.ctl, { view: "group", group: groupOf(a), focus: a.name, preset, query: "" });
+  show("control");
+  if (inApp(a)) taskDialog(a, preset);
+}
+async function reviewDirect(name, params) {
+  try { await ensureCatalogue(); } catch (e) { toast(e.message); return; }
+  const a = byName(name); if (!a) { toast(`This zotwise has no task ${name}.`); return; }
+  review(a, null, params);
+}
+
+// ---------- the check before a run: what will run, then a confirm (red with a tick when it cannot be undone) ----------
+function configValue(key) { const k = S.config?.keys?.find((x) => x.key === key); return k ? k.value ?? k.template_value : undefined; }
+async function review(a, card, given) {
+  if (!S.config) S.config = await call.configShow().catch(() => null);
+  const params = given || readParams(a, card);
+  const batch = params.route === "batch_api" || a.paid === "always" || (a.paid === "config" && !!card && !!$("[data-allow-batch]", card)?.checked);
+  if (batch && a.paid !== "config") {
+    const cap = Number(configValue("api_usd_cap_per_run")); const usd = Number(params.usd_total ?? params.usd_cap);
+    if (!(usd > 0) || (cap && usd > cap)) { openDialog(true, el("h2", {}, "A dollar limit is needed"), el("p", { text: `Batch API work needs usd total (under More options) set to a dollar amount above 0${cap ? ` and at or under the per-run cap of $${cap} in config.toml` : ""}.` }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Back"))); return; }
+  }
+  const danger = dangerous(a, batch);
+  openDialog(danger, el("h2", {}, "Checking"), el("p", { class: "muted", text: "Asking zotwise what this would run. Nothing starts yet." }));
+  let planned; try { planned = await plan(a.name, params, batch); } catch (e) { planned = { outcome: "refused", message: e.message }; }
+  if (planned.outcome === "refused") {
+    openDialog(danger, el("h2", {}, "Not started"), el("p", { class: "fail", text: planned.message || "" }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Back")));
+    return;
+  }
+  // Only what a person needs to decide: whether it costs money or uses the subscription, and the command itself.
+  // The task name, choices and locks are all in the command.
+  const cost = batch ? "Sends requests to the Batch API, billed to your API key." : a.model_work ? "Starts model sessions on your subscription." : "";
+  const summary = el("div", {},
+    cost ? el("p", { class: "small", text: cost }) : null,
+    el("p", { class: "small muted", text: "Command:" }), el("pre", { class: "cmd", text: (planned.argv || []).join(" ") }),
+    // The plan's "would run:" line repeats the command just shown; any other message is kept.
+    /^would run\b/.test(planned.message || "") ? null : el("p", { class: "small", text: planned.message || "" }));
+  const runBtn = el("button", { class: danger ? "btn danger primary" : "btn primary", disabled: danger, onclick: () => go(a, params, batch) }, danger ? runLabel(a, params) : "Run");
+  if (!danger) {
+    openDialog(false, el("h2", {}, a.warning ? runLabel(a, params) : "This will run:"),
+      a.warning ? el("p", {}, el("b", {}, "What will change: "), a.warning) : null, summary,
+      el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Cancel"), el("button", { class: "btn primary", onclick: () => go(a, params, batch) }, a.warning ? runLabel(a, params) : "Run")));
+    return;
+  }
+  const twin = twinOf(a); const dryBox = el("div", {});
+  const tick = el("input", { type: "checkbox", onchange: (e) => { runBtn.disabled = !e.target.checked; } });
+  openDialog(true, el("h2", { class: "danger-label" }, runLabel(a, params)),
+    a.warning ? el("p", {}, el("b", {}, "What will change: "), a.warning) : batch ? el("p", { text: "This sends requests to the Anthropic Batch API, billed to your API key, up to the dollar limit you set." }) : null,
+    summary, dryBox,
+    el("label", { class: "check" }, tick, el("span", { text: "I understand what this changes and that I checked what the warning says to check." })),
+    el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Cancel"), runBtn));
+  if (twin) {
+    fill(dryBox, el("p", { class: "small muted", text: `What the dry run (${twin.name}) reports:` }), el("pre", { class: "log", text: "running the dry run" }));
+    const keep = Object.fromEntries(Object.entries(params).filter(([k]) => twin.params.some((p) => p.name === k)));
+    runStart(twin.name, keep, false).then((r) => { $("pre", dryBox).textContent = [r.stdout, r.stderr, r.message].filter(Boolean).join("\n").trim() || "(no output)"; })
+      .catch((e) => { $("pre", dryBox).textContent = e.message; });
+  }
+}
+function runLabel(a, params) {
+  const n = [].concat(params.ids || []).length;
+  if (a.name === "merges.revert") return "Revert this consolidate run";
+  if (a.name === "merges.accept") return n > 1 ? `Accept these ${n} merges` : "Accept this merge";
+  if (a.name === "merges.reject") return n > 1 ? `Reject these ${n} merges` : "Reject this merge";
+  if (a.name === "ingest.release") return `Release ${[].concat(params.keys || "").join(", ")}`;
+  if (a.name.endsWith(".uninstall")) return `Remove the ${a.name.split(".")[0].replace("_", " ")} schedule`;
+  return `Run: ${cardTitle(a)}`;
+}
+async function go(a, params, batch) {
+  closeDialog();
+  runInPanel(a, params, batch);
+}
+
+// ---------- help: a support centre with search ----------
+// Each entry is a title, its text (paragraphs, or numbered steps) and, for a how-to, the task it opens.
+const GUIDE = {
+  start: [
+    { t: "What zotwise does", p: ["zotwise turns the papers in your Zotero library into structured notes in your Obsidian vault. For each paper a model session reads the PDF and writes a record of its methods, results and concepts; zotwise renders that record as a paper note.", "Concepts are gathered across papers into concept hubs, with cited summaries and equations. A database of the corpus and its citations sits behind them, and once a week zotwise looks for new papers worth reading and writes a note listing them."] },
+    { t: "First setup", steps: ["Open Setup and let it find your zotwise folder and uv.", "Fill in the config keys that still hold the template's example, above all vault_root, and Save.", "Fix what the checks list: usually signing in to claude and turning on Zotero's local API.", "Set the day and time of the weekly and discovery runs, and install them."], act: null },
+    { t: "Your first extraction", steps: ["Make sure Zotero is open.", "In Control, open Papers and press Dry run on Extract papers due: it lists what would be extracted, and nothing starts.", "Press Run..., keep the number small (5 or 10) for the first time, and confirm.", "The output shows at the top of the page while it runs. When it ends, the notes are in your vault and the Dashboard counts change."], act: "ingest" },
+    { t: "What runs on its own", p: ["The weekly run extracts what is due, renders notes and hubs, and writes the weekly note. The discovery run looks for new papers and writes the discovery note. Both run at the times set in Setup, and keep running if this app quits."] },
+  ],
+  howto: [
+    { t: "Extract new papers", steps: ["Control, Papers, Extract papers due.", "Dry run to see the list.", "Run..., choose how many, confirm."], act: "ingest" },
+    { t: "Retry a refused paper", steps: ["The Dashboard lists refusals under Holds and refusals.", "Control, Papers, Extract again the refused papers.", "Dry run, then Run.... A refusal model set in config.toml is tried for papers the main model refuses."], act: "ingest.refused" },
+    { t: "Extract chosen papers again", steps: ["Control, Papers, Extract chosen papers again.", "Pick the papers (hover a title on the Dashboard for its key).", "Run.... The new extraction replaces the old one's note; the old record is kept."], act: "ingest.rerun" },
+    { t: "Clear a failed paper", steps: ["A paper whose extraction failed more than once is held and skipped.", "Fix the cause if you know it (often the PDF), then Control, Papers, Clear a failure hold.", "It is tried again in the next extraction."], act: "ingest.clear_hold" },
+    { t: "Fix a wrong PDF", steps: ["A paper is held when its PDF looks like a different paper.", "Open the PDF in Zotero and check it.", "If it is the right paper: Control, Papers, Release a wrong-PDF hold, and it is extracted.", "If it is not: attach the right PDF in Zotero, then extract that paper again."], act: "ingest.release" },
+    { t: "Review merges", steps: ["History, Merges to review, lists concept merges that are not certain.", "Accept or reject each; both can be redone.", "Accepted merges show in the hubs at the next render."], act: "merges.review" },
+    { t: "Take a consolidate run back", steps: ["History, Consolidate runs.", "Revert the run; its merges come back out of the hubs at the next render."], act: "merges.revert" },
+    { t: "Update notes and hubs", steps: ["Control, Concepts and hubs, Index, database, notes and hubs.", "Run. No model work: it renders from what is already extracted."], act: "all" },
+    { t: "Write concept summaries", steps: ["Control, Concepts and hubs, Concept summaries.", "Dry run shows how many hubs are due.", "Run... on your subscription."], act: "summaries" },
+    { t: "Fill missing equations", steps: ["Control, Concepts and hubs, Fill equations.", "Dry run, then Run...."], act: "equations.fill" },
+    { t: "Run a big batch in steps", steps: ["Control, Schedules, Auto run: extract.", "Give the total and the batch size. It waits for the usage window between batches.", "It keeps going if the app quits; Stop ends it."], act: "auto_run.ingest" },
+    { t: "Change the weekly or discovery time", steps: ["Setup, step 4, Schedules.", "Pick the day and time; the discovery run can follow the weekly run.", "Save, then install again so the schedule takes the new time."], act: null },
+    { t: "Run the weekly run now", steps: ["Control, Schedules, Weekly run now.", "It does what the scheduled run does, now."], act: "weekly_run.now" },
+    { t: "Read the discovery note", steps: ["The Dashboard links the latest discovery note.", "It lists new papers by how close they are to your library, with the hubs each bears on.", "Mark the ones you want in Zotero; Sync labels teaches discovery from your choices."], act: "discovery.labels.sync" },
+    { t: "Fetch Scholar Alerts", steps: ["Control, Discovery, Fetch alert e-mails.", "It reads the alerts mailbox, read-only, and matches each listing to a paper."], act: "alerts.fetch" },
+    { t: "Check the install", steps: ["Setup, step 3, or Control, Checks and database, Doctor.", "Each problem comes with its fix."], act: "doctor" },
+    { t: "Make the logs smaller", steps: ["Control, Logs and housekeeping, Slimming preview.", "Slim transcripts rewrites old transcripts in place; the run logs stay."], act: "logs.slim" },
+  ],
+  trouble: [
+    { t: "claude login: not signed in", k: "claude login", sym: "Extraction and other model work will not start.", cause: "The claude command is not signed in to the account your subscription runs on.", fix: "Setup, Checks, How to fix opens a terminal with the sign-in command typed: press Return and follow the browser." },
+    { t: "claude: not found", k: "claude", sym: "Model work will not start.", cause: "The claude command is not installed or not on the path the app uses.", fix: "Install Claude Code, then Re-check." },
+    { t: "Zotero is not reachable", k: "zotero", sym: "Commands stop at the start with a line about Zotero.", cause: "Zotero is closed, or its local API is off.", fix: "Open Zotero; in its settings, Advanced, turn on \"Allow other applications on this computer to communicate with Zotero\"." },
+    { t: "The vault folder is missing or protected", k: "vault_root", sym: "Notes are not written.", cause: "vault_root in config.toml points to a folder that does not exist, or one macOS protects.", fix: "Set vault_root in Setup, step 2. For a protected folder (iCloud, Documents), give the app Full Disk Access in System Settings." },
+    { t: "The Anthropic key is missing", k: "anthropic key", sym: "Batch API work refuses to start.", cause: "The Keychain has no item zotwise-anthropic-api.", fix: "Only needed for Batch API work. Setup, Checks, How to fix types the Keychain command for you." },
+    { t: "A schedule is not installed or has drifted", k: "launchd", sym: "The weekly or discovery run did not happen.", cause: "Its schedule is not installed, or was installed for another time than config.toml says.", fix: "Setup, step 4: install it again." },
+    { t: "A config key still holds the template's example", k: "config", sym: "Checks warn about config.", cause: "config.toml still has the template's value.", fix: "Setup, step 2: set your own value and Save." },
+    { t: "Python or uv not found", k: "python", sym: "Nothing runs from the app.", cause: "uv or the Python it installs is missing.", fix: "Install uv, then Setup, step 1, Check again." },
+    { t: "Held: failed", k: "failed", sym: "A paper is skipped and listed under holds as failed.", cause: "Its extraction failed more than once (often a broken or scanned PDF).", fix: "Fix the PDF if you can, then Clear a failure hold." },
+    { t: "Held: refused", k: "refused", sym: "A paper is listed as refused.", cause: "The model declined to extract it.", fix: "Extract again the refused papers; a refusal model set in config.toml is tried, or keep it as it is." },
+    { t: "Held: wrong PDF", k: "wrong PDF", sym: "A paper is listed as wrong PDF.", cause: "The PDF's first pages do not show the paper's title or DOI, so it may be another paper.", fix: "Check the PDF. If it is right, Release a wrong-PDF hold; if not, attach the right one in Zotero." },
+    { t: "Held: shared PDF", k: "shared PDF", sym: "A paper is listed as shared PDF.", cause: "Two Zotero items share one PDF file.", fix: "Give each item its own PDF in Zotero." },
+    { t: "A run stopped at the usage cap", k: "usage cap exit 3", sym: "A run ended early saying a cap was reached.", cause: "The five-hour or weekly usage passed the cap set in config.toml.", fix: "Wait for the window to reset (the Dashboard shows when), or raise the cap under [usage] in config.toml." },
+    { t: "Another run holds the lock", k: "lock", sym: "A task says another run is going.", cause: "Two runs that write the library cannot run at once.", fix: "Wait for the running one (it shows at the top of the page), or Stop it." },
+  ],
+  faq: [
+    { t: "What costs money?", p: ["Only Batch API work, which is billed to your API key; those tasks carry a costs money badge and ask for a dollar limit. Everything else runs on your subscription or uses no model at all."] },
+    { t: "How do usage caps work?", p: ["Each task stops starting new sessions once the five-hour or weekly usage passes its cap ([usage] in config.toml). Scheduled runs wait for the window to reset; a run you start stops instead."] },
+    { t: "What can I undo?", p: ["Accepting or rejecting a merge, adopting, and installing a schedule are easy to redo. Extracting again, consolidate, reverting a consolidate run, slimming logs and the rematch writes are hard to take back: they open a red warning first."] },
+    { t: "Where do notes and logs live?", p: ["Paper notes and concept hubs are in your vault (Literature/Extractions and Literature/Connections/Concepts by default). Records, logs and the databases are in the repository's data folder; each run's full log is under data/logs/runs."] },
+    { t: "Does quitting the app stop a run?", p: ["No. Runs started here are jobs that keep going; reopen the app to follow or stop one."] },
+    { t: "What is a dry run?", p: ["It shows what a task would do, without doing it: nothing is written and no model work starts."] },
+    { t: "App or terminal?", p: ["The app covers everyday work and shows little detail. The terminal has every command with full output, plus experiments and the ask eval, which are terminal only."] },
+    { t: "What is a concept hub?", p: ["A note per concept that gathers what your papers say about it, with a cited summary, an explainer, equations and links to the papers."] },
+  ],
+};
+const HELP_TABS = [["start", "Getting started"], ["howto", "How to"], ["trouble", "Troubleshooting"], ["faq", "FAQ"], ["tasks", "All tasks"]];
+const entryText = (e) => [e.t, e.k, e.sym, e.cause, e.fix, ...(e.p || []), ...(e.steps || [])].filter(Boolean).join(" ");
+function helpEntry(e, open) {
+  const body = [];
+  for (const x of e.p || []) body.push(el("p", { text: x }));
+  if (e.steps) body.push(el("ol", {}, e.steps.map((x) => el("li", { text: x }))));
+  if (e.sym) body.push(el("p", {}, el("b", {}, "What you see: "), e.sym), el("p", {}, el("b", {}, "Why: "), e.cause), el("p", {}, el("b", {}, "Fix: "), e.fix));
+  if (e.act) body.push(el("button", { class: "btn sm primary", onclick: () => openTask(e.act) }, "Do it"));
+  return el("details", { class: "helpentry", open }, el("summary", { text: e.t }), body);
+}
+function helpTasks(term) {
+  const mine = cards().filter((a) => !term || `${a.name} ${a.line} ${a.help} ${a.warning || ""}`.toLowerCase().includes(term));
+  return GROUPS.map((g) => [g, mine.filter((a) => groupOf(a) === g.id)]).filter(([, l]) => l.length).map(([g, l]) =>
+    el("details", { class: "helpentry", open: !!term }, el("summary", {}, `${g.title} `, el("span", { class: "small muted", text: `(${l.length})` })),
+      subGroups(l, term)));
+}
+// A long section splits again by the catalogue's own groups (Discovery: the run, alerts, the backlog).
+function subGroups(l, term) {
+  const parts = [...new Set(l.map((a) => a.group))];
+  if (l.length <= 15 || parts.length < 2) return l.map(helpTaskRow);
+  return parts.map((gn) => { const mine = l.filter((a) => a.group === gn); const t = S.catalogue.groups.find((x) => x.name === gn)?.title || gn;
+    return el("details", { class: "helpentry", style: "margin-left:12px", open: !!term }, el("summary", {}, `${t} `, el("span", { class: "small muted", text: `(${mine.length})` })), mine.map(helpTaskRow)); });
+}
+function helpTaskRow(a) {
+  // The raw --help text is one more fold down: the choices and the command already say what it holds.
+  const full = el("pre", { class: "log term", text: "loading" });
+  const raw = el("details", { ontoggle: async (ev) => { if (!ev.target.open || full.dataset.done) return; try { const r = await call.help(a.name); full.textContent = r.command_help || "(no --help text)"; full.dataset.done = "1"; } catch (x) { full.textContent = x.message; } } },
+    el("summary", { class: "small" }, "Full terminal help"), full);
+  return el("div", { style: "padding:6px 0 6px 12px;border-left:2px solid var(--line);margin:6px 0" },
+    el("div", { style: "display:flex;gap:8px;align-items:center" }, el("b", { class: dangerous(a) ? "danger-label" : "", text: cardTitle(a) }), el("span", { style: "flex:1" }),
+      el("button", { class: "btn sm", onclick: () => openTask(a.name) }, "Open")),
+    el("div", { class: "small", text: a.help }),
+    el("details", {}, el("summary", { class: "small" }, "Choices and the command"),
+      a.params.length ? el("ul", { class: "small" }, a.params.map((p) => el("li", {}, el("code", { text: p.name }), `: ${p.help}`))) : null,
+      el("p", { class: "small" }, el("code", { text: a.command })), raw));
+}
+S.helpTab = "start";
+async function renderHelp() {
+  const box = $("#help-list");
+  const term = $("#help-q").value.trim().toLowerCase();
+  fill($("#help-tabs"), HELP_TABS.map(([id, label]) => el("button", { role: "tab", class: !term && S.helpTab === id ? "on" : "", onclick: () => { $("#help-q").value = ""; S.helpTab = id; renderHelp(); } }, label)));
+  if (S.helpTab === "tasks" || term) { try { await ensureCatalogue(); } catch (e) { if (S.helpTab === "tasks") { fill(box, el("p", { class: "err", text: `Could not read the tasks: ${e.message}` })); return; } } }
+  if (!term) { fill(box, S.helpTab === "tasks" ? helpTasks("") : GUIDE[S.helpTab].map((e) => helpEntry(e, false))); return; }
+  // A search covers every tab: guides first, then the tasks that match.
+  const kids = [];
+  for (const [id, label] of HELP_TABS.slice(0, 4)) {
+    const hits = GUIDE[id].filter((e) => entryText(e).toLowerCase().includes(term));
+    if (hits.length) kids.push(el("h3", { style: "margin:14px 0 2px", text: label }), ...hits.map((e) => helpEntry(e, hits.length <= 3)));
+  }
+  const tasks = S.catalogue ? helpTasks(term) : [];
+  if (tasks.length) kids.push(el("h3", { style: "margin:14px 0 2px", text: "Tasks" }), ...tasks);
+  fill(box, kids.length ? kids : [el("p", { class: "muted", text: "Nothing matches." })]);
+}
+// Opens Help on one tab, or on a search (Setup's fixes link here by the check's name).
+function helpAt(tab, term = "") { S.helpTab = tab; $("#help-q").value = term; goTab("help"); }
+$("#help-q").addEventListener("input", () => renderHelp());
+
+// ---------- settings ----------
+function renderSettings() {
+  const body = $("#settings-body");
+  const toggle = (label, line, checked, onchange) => el("label", { class: "toggle" }, el("span", { class: "grow" }, el("b", { text: label }), el("div", { class: "small muted", text: line })), el("input", { type: "checkbox", checked, onchange }));
+  const note = el("p", { class: "small", style: "min-height:1.4em" });
+  const theme = el("select", { style: "width:auto", onchange: (e) => { S.settings.theme = e.target.value; applyTheme(); saveSettings(); } },
+    [["system", "Same as the system"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) => el("option", { value: v, selected: S.settings.theme === v }, l)));
+  fill(body,
+    toggle("Menu bar item", "A small item at the right of the menu bar with what runs and the week's usage. Off by default; while it is on, closing the window only hides it.", !!S.settings.menuBar, async (e) => {
+      const on = e.target.checked;
+      if (on) {
+        const st = await S.desktop.permissions.request(["menu-bar"]).catch(() => null);
+        if (st?.["menu-bar"] !== "granted") { e.target.checked = false; note.className = "small fail"; note.textContent = "The menu bar permission is off: turn it on under Permissions below, then try again."; return; }
+      } else await S.desktop.tray.remove().catch(() => {});
+      S.settings.menuBar = on; note.textContent = ""; await saveSettings(); setTray();
+    }),
+    toggle("Notifications", "When a job you started here ends, when weekly usage crosses its cap, and when doctor finds a problem at launch.", S.settings.notify !== false, async (e) => {
+      const on = e.target.checked;
+      if (on) await S.desktop.permissions.request(["notifications"]).catch(() => null);
+      S.settings.notify = on; await saveSettings();
+    }),
+    el("div", { class: "toggle" }, el("span", { class: "grow" }, el("b", {}, "Theme"), el("div", { class: "small muted", text: "Light, dark, or the system's." })), theme),
+    el("div", { class: "toggle" }, el("span", { class: "grow" }, el("b", {}, "zotwise"), el("div", { class: "small muted" }, "Repository: ", el("code", { text: S.settings.repo || "not set" }), el("br"), "uv: ", el("code", { text: S.settings.uv || "not found" }))),
+      el("button", { class: "btn", onclick: () => show("setup") }, "Change in Setup")),
+    el("div", { class: "toggle" }, el("span", { class: "grow" }, el("b", {}, "Permissions"), el("div", { class: "small muted", text: "What this app may do on this Mac: run programs, notifications, the menu bar item." })),
+      el("button", { class: "btn", onclick: () => S.desktop.permissions.manage().catch(console.error) }, "Permissions")),
+    note,
+    el("p", { class: "small muted", text: "Quitting the app (Cmd+Q) stops its refresh and removes the menu bar item. Jobs started from it keep running: they are separate from the app, and the dashboard shows them again when it opens." }));
+}
+
+// ---------- setup ----------
+async function renderSetup() { renderFind(); renderDone(); if (S.settings.repo && S.settings.uv) { renderConfig(); renderChecks(); renderSchedules(); } }
+// Done needs only zotwise found and a config.toml: doctor's failures stay listed, they never lock the app.
+function renderDone() {
+  const b = $("#setup-done"); const ok = !!(S.settings.repo && S.settings.uv && (S.config ? S.config.exists : true));
+  b.disabled = !ok;
+  $("#setup-line").textContent = ok ? "zotwise is found. Fix what the checks list whenever you like; the app works meanwhile." : "Find zotwise first. Checks that fail stay listed below as things to fix; they never lock the app.";
+}
+$("#setup-done").addEventListener("click", async () => { S.settings.setupDone = true; await saveSettings(); if (!S.ready) await startDashboard(); show("dashboard"); });
+function renderFind() {
+  const body = $("#s-find .body");
+  const repo = el("input", { type: "text", value: S.settings.repo || "", placeholder: "the folder you cloned zotwise into, the one with its pyproject.toml" });
+  const line = el("p", { class: "small" });
+  const uvLine = el("p", { class: "small" });
+  const check = async () => {
+    line.textContent = "Checking the folder.";
+    const folder = expand(repo.value.trim());
+    if (!(await isRepo(folder))) { line.className = "small fail"; line.textContent = "That folder has no pyproject.toml naming the zotwise project."; return; }
+    S.settings.repo = folder; line.className = "small ok"; line.textContent = "zotwise found.";
+    uvLine.textContent = "Looking for uv.";
+    S.settings.uv = await findUv();
+    if (!S.settings.uv) { uvLine.className = "small fail"; fill(uvLine, "uv is not installed or not found. Install it in a terminal with ", el("code", { text: "curl -LsSf https://astral.sh/uv/install.sh | sh" }), ", then press Check again."); }
+    else { uvLine.className = "small ok"; uvLine.textContent = `uv found: ${S.settings.uv}`; }
+    await saveSettings();
+    if (!S.settings.uv) return;
+    S.catalogue = null; S.config = null;
+    if (!S.ready) startDashboard();
+    renderDone(); renderConfig(); renderChecks(); renderSchedules();
+  };
+  const form = () => fill(body, el("label", { class: "f", style: "max-width:640px" }, el("span", {}, "Repository folder"), repo), el("div", { class: "actions", style: "justify-content:flex-start" }, el("button", { class: "btn primary", onclick: check }, "Check again")), line, uvLine);
+  // Once both are found the step is one line; the folder and uv's path are on hover and behind Change.
+  if (S.settings.repo && S.settings.uv) {
+    fill(body, el("div", { style: "display:flex;gap:12px;align-items:center" }, el("span", { class: "ok", "data-tip": `${S.settings.repo}, with uv at ${S.settings.uv}` }, "Found."), el("button", { class: "btn sm ghost", onclick: form }, "Change")));
+    return;
+  }
+  form();
+  if (S.settings.repo) { line.className = "small ok"; line.textContent = "zotwise found."; uvLine.className = "small fail"; uvLine.textContent = "uv not found yet: press Check again."; }
+}
+async function renderConfig() {
+  const body = $("#s-config .body");
+  fill(body, el("p", { class: "muted small", text: "Reading config.toml." }));
+  try { S.config = await call.configShow(); } catch (e) { fill(body, el("p", { class: "err", text: e.message })); return; }
+  renderDone();
+  if (!S.config.exists) {
+    fill(body, el("p", { text: "There is no config.toml yet. This copies the template, with a comment on every key, so the fields below can be filled." }),
+      el("button", { class: "btn primary", onclick: async () => { const r = await call.configInit(); fill(body, el("pre", { class: "log", text: (r.stdout + r.stderr).trim() })); setTimeout(renderConfig, 800); } }, "Create config.toml"));
+    return;
+  }
+  const pending = new Map();
+  const saveBtn = el("button", { class: "btn primary", disabled: true }, "Save");
+  const row = (k) => {
+    const shown = typeof k.value === "string" ? k.value : has(k.value) ? JSON.stringify(k.value) : "";
+    const input = el("input", { type: "text", value: shown, disabled: !k.settable, placeholder: has(k.template_value) ? String(typeof k.template_value === "string" ? k.template_value : JSON.stringify(k.template_value)) : "" });
+    const diff = el("pre", { class: "log", hidden: true });
+    const note = el("div", { class: "small" });
+    const folder = ["vault_root", "zotero_data_dir"].includes(k.key);
+    const check = async () => {
+      if (k.placeholder) note.textContent = "";
+      if (folder && input.value.trim()) note.textContent = (await S.desktop.fs.exists(expand(input.value.trim())).catch(() => false)) ? "" : "That folder does not exist.";
+      note.className = "small fail";
+      if (input.value === shown) { pending.delete(k.key); diff.hidden = true; saveBtn.disabled = !pending.size; return; }
+      const r = await call.configSet(k.key, input.value, false);
+      diff.hidden = false; diff.textContent = (r.stdout + r.stderr).trim();
+      if (r.code === 0 && !/already has that value/.test(r.stdout)) pending.set(k.key, input.value); else pending.delete(k.key);
+      saveBtn.disabled = !pending.size; saveBtn.textContent = pending.size ? `Save ${pending.size} change${pending.size > 1 ? "s" : ""}` : "Save";
+    };
+    input.addEventListener("change", check);
+    if (k.placeholder) { note.className = "small warn"; note.textContent = "Still the template's example: set your own."; }
+    return el("div", { class: "row", style: "display:block", "data-key": k.key }, el("label", { class: "f" }, el("span", { "data-tip": k.comment || null }, el("code", { text: k.key }), k.settable ? null : el("span", { class: "small muted", text: " (edit by hand)" })), input), note, diff);
+  };
+  saveBtn.addEventListener("click", async () => {
+    saveBtn.disabled = true; const out = [];
+    for (const [key, value] of pending) { const r = await call.configSet(key, value, true); out.push((r.stdout + r.stderr).trim().split("\n").pop()); }
+    fill(body, el("pre", { class: "log", text: out.join("\n") })); setTimeout(() => { renderConfig(); renderChecks(); }, 1200);
+  });
+  const keys = S.config.keys || [];
+  const first = keys.filter((k) => k.placeholder || ["vault_root", "data_dir", "zotero_api", "zotero_data_dir"].includes(k.key));
+  const rest = keys.filter((k) => !first.includes(k));
+  const filter = el("input", { type: "search", placeholder: "filter the keys" });
+  const restBox = el("div", { class: "cols" }, rest.map(row));
+  filter.addEventListener("input", () => { const t = filter.value.toLowerCase(); $$(".row", restBox).forEach((r, i) => { r.hidden = t && !`${rest[i].key} ${rest[i].comment}`.toLowerCase().includes(t); }); });
+  const vault = configValue("vault_root");
+  fill(body, S.config.error ? el("p", { class: "err", text: S.config.error }) : null, el("div", { class: "cols" }, first.map(row)),
+    el("details", { style: "margin-top:8px" }, el("summary", {}, `All other keys (${rest.length})`), el("div", { style: "max-width:360px;margin:6px 0" }, filter), restBox),
+    el("div", { class: "actions", style: "justify-content:space-between" }, vault ? el("button", { class: "btn", onclick: () => obsidian(expand(vault)) }, "Open the vault in Obsidian") : el("span"), saveBtn));
+}
+const FIXES = {
+  zotero: () => el("div", {}, el("ol", { class: "steps small" }, el("li", {}, "Open Zotero (the button below)."), el("li", {}, "In Zotero, open Settings, then Advanced, and tick \"Allow other applications on this computer to communicate with Zotero\"."), el("li", {}, "Press Re-check.")),
+    el("button", { class: "btn", onclick: async () => { await openApp("Zotero"); await sleep(4000); renderChecks(); } }, "Open Zotero and re-check")),
+  folder: () => el("ol", { class: "steps small" }, el("li", {}, "Check the folder in step 2 exists (for the vault, the folder Obsidian opens)."),
+    el("li", {}, "If it exists but is not writable, the vault may be in iCloud or another protected place: open System Settings, Privacy and Security, Full Disk Access, and turn it on for Claude (which runs zotwise for this app) and for your terminal app."), el("li", {}, "Press Re-check.")),
+  terminal: (cmd, words) => el("div", {}, el("p", { class: "small", text: words }), el("button", { class: "btn", onclick: () => openTerminal(cmd) }, "Open a terminal with the command typed")),
+};
+// What a check is about, where Setup has it: a config key's field, or a card.
+const CHECK_TARGET = { config: "#s-config", vault_root: "vault_root", data_dir: "data_dir", zotero: "zotero_api", "scholar alerts": "scholar_imap_user", launchd: "#s-sched" };
+function goTo(target) {
+  const card = target.startsWith("#") ? $(target) : $("#s-config");
+  if (card.classList.contains("folded")) { setFold(card.id, false); card.applyFold?.(); }
+  const row = target.startsWith("#") ? null : $(`[data-key="${target}"]`, card);
+  if (row) { const d = row.closest("details"); if (d) d.open = true; }
+  const node = row || card;
+  node.scrollIntoView({ behavior: "smooth", block: "center" });
+  node.classList.remove("flash"); void node.offsetWidth; node.classList.add("flash");
+  row?.querySelector("input")?.focus({ preventScroll: true });
+}
+// Doctor's checks in a few groups by what they are about; a name not listed here lands in Other.
+function checkGroup(name) {
+  if (["claude login", "anthropic key", "scholar alerts"].includes(name)) return "Sign-ins and keys";
+  if (["config", "vault_root", "data_dir", "zotero", "locks", "logs"].includes(name)) return "Zotero, vault and files";
+  if (name === "launchd") return "Schedules";
+  if (["python", "package", "claude", "RapidFuzz", "pypdf", "fontTools"].includes(name) || name.startsWith("skill ")) return "Software";
+  return "Other";
+}
+async function renderChecks() {
+  const body = $("#s-checks .body");
+  fill(body, el("p", { class: "muted small", text: "Running zotwise doctor (it asks Zotero, so it can take a few seconds)." }));
+  try { S.doctor = await call.doctor(); } catch (e) { fill(body, el("p", { class: "err", text: e.message }), el("button", { class: "btn", onclick: renderChecks }, "Re-check")); return; }
+  const rows = (S.doctor.checks || []).map((c) => {
+    let fix = null;
+    if (c.status !== "ok") {
+      if (c.name === "zotero") fix = FIXES.zotero();
+      else if (["vault_root", "data_dir"].includes(c.name)) fix = FIXES.folder();
+      else if (c.name === "claude login") fix = FIXES.terminal(c.fix, "Sign in to the account your subscription runs on. The terminal below opens in the repository with the command typed; press Return in it and follow the browser.");
+      else if (["anthropic key", "scholar alerts"].includes(c.name)) fix = FIXES.terminal(c.fix, "Store the secret in the Keychain. The command is typed for you; replace any <...> part, press Return, and paste the key or app password when it asks. It is never shown or saved anywhere else.");
+      else if (c.name === "launchd") fix = el("p", { class: "small", text: "Install it in step 4 below." });
+      else if (c.name === "config" && c.fix) fix = el("p", { class: "small", text: "Create config.toml in step 2." });
+      else if (c.fix) fix = el("p", { class: "small" }, "Fix: ", el("code", { text: c.fix }));
+    }
+    const target = CHECK_TARGET[c.name];
+    const head = el(target ? "button" : "div", { class: `chk${target ? " link" : ""}`, onclick: target ? () => goTo(target) : null, "data-tip": `${c.name}: ${c.detail || ""}${target ? " (click to open it)" : ""}` },
+      el("span", { class: `dot ${c.status}` }), el("b", { class: "name", text: c.name }), el("span", { class: "small muted detail", text: c.detail || "" }));
+    const node = el("div", { class: "row", style: "display:block" }, head,
+      fix ? el("details", { open: c.status === "fail" }, el("summary", { class: "small" }, "How to fix"), fix, el("button", { class: "btn sm ghost", onclick: () => helpAt("trouble", c.name) }, "More in Help")) : null);
+    return [checkGroup(c.name), c.status, node];
+  });
+  const order = ["Sign-ins and keys", "Zotero, vault and files", "Schedules", "Software", "Other"];
+  const showAll = S.opened.has("checks-all");
+  const problems = rows.filter((r) => r[1] !== "ok").length;
+  const groups = order.map((g) => [g, rows.filter((r) => r[0] === g && (showAll || r[1] !== "ok"))]).filter(([, rs]) => rs.length).map(([g, rs]) => {
+    const bad = rs.filter((r) => r[1] !== "ok").length; const fail = rs.some((r) => r[1] === "fail");
+    // A group opens on its own when something in it needs a look; the person's own open or close is kept.
+    const open = S.checkOpen.has(g) ? S.checkOpen.get(g) : bad > 0;
+    const d = el("details", { class: "group", open }, el("summary", {}, el("b", { class: "gname", text: g }), el("span", { class: `small ${fail ? "fail" : bad ? "warn" : "muted"}`, text: bad ? `${bad} to look at` : `${rs.length} fine` })), rs.map((r) => r[2]));
+    d.addEventListener("toggle", () => S.checkOpen.set(g, d.open));
+    return d;
+  });
+  const all = el("button", { class: "btn ghost", onclick: () => { if (showAll) S.opened.delete("checks-all"); else S.opened.add("checks-all"); renderChecks(); } }, showAll ? "Show only what to fix" : `Show all ${rows.length} checks`);
+  fill(body, el("p", { class: problems ? "warn" : "ok", "data-tip": `${S.doctor.summary?.text || ""}. Checked ${clock()}.`, text: problems ? `${problems} thing${problems === 1 ? "" : "s"} to fix, whenever you like.` : "All checks pass." }),
+    groups.length ? el("div", { class: "groups", style: "margin-top:10px" }, groups) : null,
+    el("div", { class: "actions", style: "justify-content:flex-start" }, el("button", { class: "btn", onclick: renderChecks }, "Re-check"), all), el("div", { id: "term-box" }));
+}
+const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+// An empty discovery day follows the weekly run: two days before it, at 06:00.
+function followDay(weekly) { return WEEKDAY_NAMES[(WEEKDAY_NAMES.indexOf(weekly) + 5) % 7]; }
+const FOLLOW_TIME = "06:00";
+async function renderSchedules() {
+  const body = $("#s-sched .body");
+  if (!S.status?.schedules?.ok) { try { S.status = { ...(S.status || {}), ...(await call.status()) }; } catch (e) { fill(body, el("p", { class: "err", text: e.message })); return; } }
+  if (!S.config) S.config = await call.configShow().catch(() => null);
+  const sc = S.status.schedules?.value;
+  if (!sc) { fill(body, el("p", { class: "err", text: "This zotwise does not report its schedules." })); return; }
+  const [day, time] = (sc.weekly?.when || "Tuesday 18:30").split(" ");
+  // What config.toml holds for the discovery run: "" (or absent) follows the weekly run.
+  const dSet = { day: String(configValue("discovery_run.weekday") ?? ""), time: String(configValue("discovery_run.time") ?? "") };
+  const dayIn = el("select", { style: "width:auto" }, WEEKDAY_NAMES.map((d) => el("option", { selected: d === day }, d)));
+  const timeIn = el("input", { type: "time", value: time, style: "width:auto" });
+  const dDayIn = el("select", { style: "width:auto" });
+  const dTimeIn = el("select", { style: "width:auto" });
+  // The first choice of each discovery input follows the weekly run, and names what that resolves to now.
+  const fillDiscovery = (keepDay, keepTime) => {
+    fill(dDayIn, el("option", { value: "" }, `Follow the weekly run (${followDay(dayIn.value)})`), WEEKDAY_NAMES.map((d) => el("option", { value: d }, d)));
+    const times = [...new Set([...Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`), dSet.time].filter(Boolean))].sort();
+    fill(dTimeIn, el("option", { value: "" }, `Follow the weekly run (${FOLLOW_TIME})`), times.map((t) => el("option", { value: t }, t)));
+    dDayIn.value = keepDay; dTimeIn.value = keepTime;
+  };
+  fillDiscovery(dSet.day, dSet.time);
+  const resolved = (wDay) => `${dDayIn.value || followDay(wDay)} ${dTimeIn.value || FOLLOW_TIME}`;
+  const weeklyNote = el("p", { class: "small muted", hidden: true });
+  dayIn.addEventListener("change", () => {
+    fillDiscovery(dDayIn.value, dTimeIn.value);
+    const moves = !dDayIn.value && dayIn.value !== day;
+    weeklyNote.hidden = !moves;
+    weeklyNote.textContent = moves ? `This also moves the discovery run, which follows the weekly run, to ${followDay(dayIn.value)}.` : "";
+  });
+  // Writes only the keys that changed; with none changed, config.toml is not touched.
+  const saveKeys = async (out, changed) => {
+    out.hidden = false; out.textContent = "";
+    if (!changed.length) { out.textContent = "Nothing changed, so config.toml was left as it is."; return; }
+    const before = { weekly: `${day} ${time}`, sunday: sc.sunday?.when };
+    const after = { weekly: `${dayIn.value} ${timeIn.value}`, sunday: resolved(dayIn.value) };
+    for (const [k, v] of changed) { const r = await call.configSet(k, v, true); out.textContent += `${(r.stdout + r.stderr).trim().split("\n").filter((l) => !l.startsWith("+") && !l.startsWith("-") && !l.startsWith("@")).join("\n")}\n`; }
+    const again = [["weekly", "the weekly run"], ["sunday", "the discovery run"]].filter(([k]) => sc[k]?.installed && before[k] !== after[k]).map(([, w]) => w);
+    if (again.length) out.textContent += `Install ${again.join(" and ")} again (Install below) so launchd uses the new time.`;
+    S.status.schedules.ok = false; S.config = null; setTimeout(renderSchedules, 1500);
+  };
+  const out = el("pre", { class: "log", hidden: true }), dOut = el("pre", { class: "log", hidden: true });
+  const save = el("button", { class: "btn primary sm", onclick: () => saveKeys(out, [["weekly_run.weekday", dayIn.value, day], ["weekly_run.time", timeIn.value, time]].filter(([, v, was]) => v !== was)) }, "Save");
+  const dSave = el("button", { class: "btn primary sm", onclick: () => saveKeys(dOut, [["discovery_run.weekday", dDayIn.value, dSet.day], ["discovery_run.time", dTimeIn.value, dSet.time]].filter(([, v, was]) => v !== was)) }, "Save");
+  const field = (label, input) => el("label", { class: "f", style: "margin:0" }, el("span", {}, label), input);
+  const agent = (label, s, inst, uninst, extra) => {
+    // launchd keeps the time an agent was installed with until it is installed again.
+    const drift = s?.installed && s.installed_when && s.installed_when !== s.when;
+    return el("div", { class: "group" }, el("h3", {}, el("span", { class: `dot ${!s?.installed || drift ? "warn" : "ok"}` }), label),
+      el("p", { class: "small", style: "margin:2px 0 8px" }, `${s?.when || ""}${s?.source === "weekly run" ? " (follows the weekly run)" : ""}: `, s?.installed ? `installed, next ${when(s.next)}` : "not installed"),
+      drift ? el("p", { class: "small warn", style: "margin:0 0 8px" }, `Installed for ${s.installed_when}, config says ${s.when}: install it again to move it.`) : null, extra,
+      el("div", { class: "push" }, el("button", { class: `btn sm${drift ? " primary" : ""}`, onclick: () => reviewDirect(inst, {}) }, drift ? "Install again" : "Install"), el("button", { class: "btn sm", onclick: () => reviewDirect(uninst, {}) }, "Remove")));
+  };
+  fill(body, el("div", { class: "groups" },
+    agent("Weekly run", sc.weekly, "weekly_run.install", "weekly_run.uninstall",
+      el("div", {}, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" }, field("Day", dayIn), field("Time", timeIn), save), weeklyNote, out)),
+    agent("Discovery run", sc.sunday, "discovery_run.install", "discovery_run.uninstall",
+      el("div", {}, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" }, field("Day", dDayIn), field("Time", dTimeIn), dSave), dOut))));
+}
+
+// ---------- an embedded terminal: the fix command is typed, the person presses Return ----------
+class Term {
+  constructor(node, cols, rows) { this.node = node; this.cols = cols; this.rows = rows; this.grid = []; this.x = 0; this.y = 0; this.mode = 0; this.seq = ""; this.clear(); }
+  blank() { return Array(this.cols).fill(" "); }
+  clear() { this.grid = Array.from({ length: this.rows }, () => this.blank()); this.x = 0; this.y = 0; }
+  lf() { if (this.y >= this.rows - 1) { this.grid.shift(); this.grid.push(this.blank()); } else this.y++; }
+  put(ch) { if (this.x >= this.cols) { this.x = 0; this.lf(); } this.grid[this.y][this.x++] = ch; }
+  csi(seq) {
+    const fin = seq.slice(-1); const args = seq.slice(0, -1).replace(/^[?>]/, "").split(";").map((n) => parseInt(n, 10));
+    const n = (i, d = 1) => (Number.isFinite(args[i]) && args[i] > 0 ? args[i] : d);
+    const clamp = () => { this.x = Math.max(0, Math.min(this.cols - 1, this.x)); this.y = Math.max(0, Math.min(this.rows - 1, this.y)); };
+    switch (fin) {
+      case "A": this.y -= n(0); break; case "B": this.y += n(0); break; case "C": this.x += n(0); break; case "D": this.x -= n(0); break;
+      case "G": this.x = n(0) - 1; break; case "d": this.y = n(0) - 1; break;
+      case "H": case "f": this.y = n(0) - 1; this.x = n(1) - 1; break;
+      case "J": { const m = args[0] || 0; if (m === 2 || m === 3) this.clear(); else if (m === 0) { this.grid[this.y].fill(" ", this.x); for (let r = this.y + 1; r < this.rows; r++) this.grid[r] = this.blank(); } else { for (let r = 0; r < this.y; r++) this.grid[r] = this.blank(); this.grid[this.y].fill(" ", 0, this.x + 1); } break; }
+      case "K": { const m = args[0] || 0; if (m === 0) this.grid[this.y].fill(" ", this.x); else if (m === 1) this.grid[this.y].fill(" ", 0, this.x + 1); else this.grid[this.y] = this.blank(); break; }
+      case "P": { const row = this.grid[this.y]; row.splice(this.x, n(0)); while (row.length < this.cols) row.push(" "); break; }
+      case "@": { const row = this.grid[this.y]; row.splice(this.x, 0, ...Array(n(0)).fill(" ")); row.length = this.cols; break; }
+      case "X": this.grid[this.y].fill(" ", this.x, this.x + n(0)); break;
+      case "h": case "l": if (seq.startsWith("?1049") || seq.startsWith("?47")) this.clear(); break;
+      default: break;   // colours, scroll regions and modes are left out: text and the cursor are what a fix needs
+    }
+    clamp();
+  }
+  write(text) {
+    for (const ch of text) {
+      if (this.mode === 1) { if (ch === "[") { this.mode = 2; this.seq = ""; } else if (ch === "]") this.mode = 3; else this.mode = 0; continue; }
+      if (this.mode === 2) { this.seq += ch; if (ch >= "@" && ch <= "~") { this.csi(this.seq); this.mode = 0; } continue; }
+      if (this.mode === 3) { if (ch === "\x07" || ch === "\x1b") this.mode = 0; continue; }
+      if (ch === "\x1b") this.mode = 1;
+      else if (ch === "\r") this.x = 0;
+      else if (ch === "\n") this.lf();
+      else if (ch === "\b") this.x = Math.max(0, this.x - 1);
+      else if (ch === "\t") this.x = Math.min(this.cols - 1, (Math.floor(this.x / 8) + 1) * 8);
+      else if (ch >= " ") this.put(ch);
+    }
+    if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); });
+  }
+  draw() {
+    const lines = this.grid.map((r) => r.join(""));
+    const before = lines.slice(0, this.y).join("\n") + (this.y ? "\n" : "") + lines[this.y].slice(0, this.x);
+    const at = lines[this.y][this.x] || " ";
+    const after = lines[this.y].slice(this.x + 1) + "\n" + lines.slice(this.y + 1).join("\n");
+    fill(this.node, before, el("span", { class: "cur" }, at), after.replace(/\s+$/, ""));
+  }
+}
+const KEYS = { Enter: "\r", Backspace: "\x7f", Tab: "\t", Escape: "\x1b", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D", Home: "\x1b[H", End: "\x1b[F", Delete: "\x1b[3~" };
+function openTerminal(command) {
+  const box = $("#term-box"); if (!box) return;
+  if (S.pty) { S.pty.kill().catch(() => {}); S.pty = null; }
+  const screen = el("div", { class: "term", tabindex: "0", "aria-label": "Terminal" });
+  fill(box, el("div", { class: "phead", style: "margin-top:12px" }, el("h2", {}, "Terminal"), el("span", { class: "small muted", text: "Click in it and type. Close ends the shell." }),
+    el("button", { class: "btn", style: "margin-left:auto", onclick: () => { S.pty?.kill().catch(() => {}); S.pty = null; fill(box); renderChecks(); } }, "Close and re-check")), screen);
+  const term = new Term(screen, 100, 24);
+  const pty = S.desktop.pty.spawn(undefined, [], { cols: 100, rows: 24, cwd: S.settings.repo, env: S.env || undefined });
+  S.pty = pty; let typed = false;
+  pty.onData((d) => { term.write(d); if (!typed && command) { typed = true; setTimeout(() => pty.write(command), 400); } });
+  pty.onExit(() => term.write("\r\n[the shell ended]\r\n"));
+  pty.onError((e) => term.write(`\r\n[${e.message}]\r\n`));
+  screen.addEventListener("keydown", (e) => {
+    if (e.metaKey) return;
+    let data = KEYS[e.key];
+    if (!data && e.ctrlKey && e.key.length === 1) data = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) & 31);
+    if (!data && e.key.length === 1) data = e.key;
+    if (data) { e.preventDefault(); e.stopPropagation(); pty.write(data); }
+  });
+  screen.addEventListener("paste", (e) => { e.preventDefault(); pty.write(e.clipboardData.getData("text")); });
+  screen.focus();
+}
+
+// ---------- the application menu bar ----------
+function setMenu() {
+  S.desktop.Menu.setApplicationMenu([
+    { role: "editMenu" },
+    { label: "View", submenu: [
+      { label: "Dashboard", accelerator: "CmdOrCtrl+1", click: () => goTab("dashboard") },
+      { label: "History", accelerator: "CmdOrCtrl+2", click: () => goTab("history") },
+      { label: "Control", accelerator: "CmdOrCtrl+3", click: () => goTab("control") },
+      { label: "Setup", accelerator: "CmdOrCtrl+4", click: () => goTab("setup") },
+      { label: "Help", accelerator: "CmdOrCtrl+5", click: () => goTab("help") },
+      { type: "separator" },
+      { label: "Find a task", accelerator: "CmdOrCtrl+K", click: () => openSearch() },
+      { label: "zotwise settings", click: () => show("settings") },
+      { label: "Refresh now", accelerator: "CmdOrCtrl+Shift+R", click: () => refresh() } ] },
+    { label: "Help", submenu: [
+      { label: "zotwise Help", accelerator: "CmdOrCtrl+Shift+H", click: () => show("help") },
+      { label: "Search the commands", click: () => { show("help"); $("#help-q").focus(); } },
+      { label: "Run the checks", click: () => { show("setup"); } } ] },
+  ]).catch(console.error);
+}
+
+// ---------- start ----------
+async function begin() {
+  $("#welcome").hidden = true; S.started = true;
+  S.home = await S.desktop.os.homedir().catch(() => "");
+  await loadSettings(); setupFolds();
+  S.env = await loginEnv().catch(() => null);
+  if (!S.settings.repo || !S.settings.uv) { show("setup"); return; }
+  await startDashboard();
+}
+async function startDashboard() {
+  if (S.ready) return;
+  S.ready = true;
+  show(S.settings.setupDone ? "dashboard" : "setup");
+  await ensureCatalogue().catch(() => {});
+  await refresh(); schedule();
+  call.doctor().then((d) => { if (d.summary && !d.summary.ready) notify("doctor-launch", `zotwise doctor: ${d.summary.text}. Open Setup to fix it.`); }).catch(() => {});
+}
+async function permissionsThenBegin() {
+  const st = await S.desktop.permissions.request(["full-access", "notifications"]).catch(() => null);
+  if (!st || st["full-access"] !== "granted") {
+    const line = $("#perm-line"); line.hidden = false;
+    line.textContent = st?.["full-access"] === "unavailable" ? "Running programs is not allowed for this copy of the app: publish your own copy from the repository file, then install that one." : "The app cannot run zotwise without permission to run programs. Turn it on under Permissions, then press Allow and start again.";
+    $("#perm-manage").hidden = false; return;
+  }
+  begin();
+}
+async function boot() {
+  const desktop = await window.claude?.use?.("desktop").catch(() => null);
+  S.desktop = desktop;
+  if (!desktop?.fs) {
+    $("#outside").hidden = false;
+    const btn = $("#install");
+    const offer = (state) => {
+      if (state === "opened" || state === "cancelled") return;
+      const canOpen = state === "installed" && desktop?.install?.open;
+      if (canOpen || state === "available") {
+        btn.hidden = false; btn.textContent = canOpen ? "Open app" : "Install as app";
+        btn.onclick = () => desktop.install[canOpen ? "open" : "request"]().then(offer, console.error);
+        $("#outside-line").textContent = "zotwise's control panel runs as an app on this Mac, with its own window.";
+      } else $("#outside-line").textContent = "This page works only as an installed app: open it in the Claude desktop app and choose Install as app.";
+    };
+    offer(await desktop?.install?.state?.().catch(() => "unavailable"));
+    return;
+  }
+  document.body.classList.add("desktop");
+  $("#app").hidden = false;
+  desktop.app.dock.setIcon(drawIcon(256, false)).catch(console.error);
+  S.trayIcon = drawIcon(36, true);
+  // A small drag strip over the page's own top padding: the sidebar is the real drag region, and no control sits in the strip.
+  desktop.window.setOptions({ titleBarStyle: "hiddenInset", dragHeight: 28, minWidth: 720, minHeight: 520 }).catch(console.error);
+  setMenu();
+  const st = await desktop.permissions.state().catch(() => null);
+  if (st?.["full-access"] === "granted") { permissionsThenBegin(); return; }
+  $("#welcome").hidden = false;
+  $("#perm-go").addEventListener("click", permissionsThenBegin);
+  $("#perm-manage").addEventListener("click", () => desktop.permissions.manage().then(() => { $("#perm-line").hidden = true; }).catch(console.error));
+}
+boot();
+}
+</script>
+</body>
+</html>

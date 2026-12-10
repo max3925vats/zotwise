@@ -1,0 +1,40 @@
+# zotwise
+
+> zotwise turns a Zotero library into checked, cited Obsidian paper notes and concept pages. Each paper is read in
+> its own Claude Code session by a pinned skill; code checks every quote, page and number against the PDF; concept
+> names are merged across the library and summarized with citations; a read-only MCP server lets a Claude chat
+> answer from the library with a link on every claim; and a weekly discovery run finds new papers and writes a
+> discovery note into the vault. It runs on macOS with a Claude subscription, with usage caps built in.
+
+## Start here
+
+- [Home](https://max3925vats.github.io/zotwise/): what zotwise is and what it does differently
+- [What's different](https://max3925vats.github.io/zotwise/highlights/): each selling point, the problem and the approach
+- [Getting started](https://max3925vats.github.io/zotwise/getting-started/): requirements, install from GitHub with uv, first ingest
+- [Set up with an agent](https://max3925vats.github.io/zotwise/agents/setup/): step-by-step setup guide written for a coding agent
+
+## How it works
+
+- [Overview](https://max3925vats.github.io/zotwise/how-it-works/): the stores and the two kinds of steps
+- [Ingest and extraction](https://max3925vats.github.io/zotwise/how-it-works/ingest/): Zotero item to validated JSON record
+- [Integrity checks](https://max3925vats.github.io/zotwise/how-it-works/checks/): records checked against their PDFs
+- [Notes and concept pages](https://max3925vats.github.io/zotwise/how-it-works/notes-and-concepts/): rendering, merges, summaries
+- [Equations](https://max3925vats.github.io/zotwise/how-it-works/equations/): empty equations transcribed from page images
+- [References and related papers](https://max3925vats.github.io/zotwise/how-it-works/references/): citation graph and embeddings
+- [Ask](https://max3925vats.github.io/zotwise/how-it-works/ask/): the MCP tool server and its evaluation
+- [Discovery](https://max3925vats.github.io/zotwise/how-it-works/discovery/): feeds, scoring, triage, the discovery note
+- [Automation](https://max3925vats.github.io/zotwise/how-it-works/automation/): scheduled runs and their times, usage caps, routes, locks
+
+## Reference
+
+- [Findings](https://max3925vats.github.io/zotwise/findings/): measured results on a real library
+- [Skills](https://max3925vats.github.io/zotwise/skills/): the eight skills, pinning and the hash check
+- [Using it with Zotero and Obsidian](https://max3925vats.github.io/zotwise/zotero-obsidian/): where to write, frontmatter rules
+- [The zotwise app](https://max3925vats.github.io/zotwise/app/): the Mac control panel, publishing your own copy, permissions
+- [Control from chat and the terminal](https://max3925vats.github.io/zotwise/control/): the control tool server for a chat, `zotwise control` and `zotwise config`
+- [Configuration](https://max3925vats.github.io/zotwise/configuration/): every setting
+- [Commands](https://max3925vats.github.io/zotwise/commands/): every command, which start model sessions
+- [Architecture](https://max3925vats.github.io/zotwise/architecture/): components, data flow, locks
+- [Known limitations](https://max3925vats.github.io/zotwise/limitations/)
+- [Acknowledgements](https://max3925vats.github.io/zotwise/acknowledgements/)
+- [AGENTS.md](https://github.com/max3925vats/zotwise/blob/main/AGENTS.md): rules for coding agents working in the repository

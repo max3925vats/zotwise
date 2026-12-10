@@ -1,0 +1,60 @@
+{
+ "schema": 1,
+ "checks": [
+  {
+   "status": "ok",
+   "name": "python",
+   "detail": "3.11.18",
+   "fix": ""
+  },
+  {
+   "status": "ok",
+   "name": "config",
+   "detail": "config.toml parses, required keys set",
+   "fix": ""
+  },
+  {
+   "status": "ok",
+   "name": "claude",
+   "detail": "2.1.334 (Claude Code)",
+   "fix": ""
+  },
+  {
+   "status": "fail",
+   "name": "claude login",
+   "detail": "not signed in: model sessions cannot start",
+   "fix": "claude auth login"
+  },
+  {
+   "status": "ok",
+   "name": "vault_root",
+   "detail": "/home/example/Vault exists and is writable",
+   "fix": ""
+  },
+  {
+   "status": "fail",
+   "name": "zotero",
+   "detail": "the local API does not answer (open Zotero; enable its local API in Settings)",
+   "fix": "open -a Zotero"
+  },
+  {
+   "status": "warn",
+   "name": "anthropic key",
+   "detail": "not in the Keychain (service zotwise-anthropic-api): enables the Batch API route and the discovery triage backup",
+   "fix": "security add-generic-password -U -s zotwise-anthropic-api -a zotwise -w"
+  },
+  {
+   "status": "warn",
+   "name": "launchd",
+   "detail": "the discovery run not installed: `scripts/discovery_run.sh --install` schedules it",
+   "fix": "scripts/discovery_run.sh --install"
+  }
+ ],
+ "summary": {
+  "ok": 5,
+  "warn": 2,
+  "fail": 2,
+  "text": "doctor: 5 ok, 2 warn, 2 fail",
+  "ready": false
+ }
+}

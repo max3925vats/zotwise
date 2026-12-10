@@ -1,0 +1,163 @@
+"""Summaries on the Batch API route with a fake client: one request per concept, ok, refused, a
+malformed reply, the cap, an open batch resumed, and the fallback after a usage limit. No network, no Keychain."""
+
+import io
+import itertools
+import json
+import sqlite3
+
+import pytest
+
+from zotwise.batch_api import ApiRun
+from zotwise.ingest import extract as extract_mod
+from zotwise.summaries.run import EXIT_LIMIT, EXIT_OK, SummaryOptions, run_summaries
+from zotwise.summaries.store import read_current, read_refused
+
+from skill_api_fakes import FakeSkillClient
+from summaries_fakes import FakeSummarize, default_make, dump, library, packet_keys, rows
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a test tried to run a subprocess: {args[:1]}")
+    monkeypatch.setattr(extract_mod.subprocess, "Popen", refuse)
+
+
+@pytest.fixture()
+def env(tmp_path):
+    return library(tmp_path)
+
+
+def make(folder):
+    return dump([default_make(r, packet_keys((folder / "packets" / r["packet"]).read_text())) for r in rows(folder)])
+
+
+def _api(client, cap=50.0):
+    tick = itertools.count(step=3600)
+    return ApiRun(cap=cap, max_wait_hours=6, client=client, sleep=lambda s: None, clock=lambda: float(next(tick)))
+
+
+def _run(cfg, skill, api, fake=None, **opts):
+    out = io.StringIO()
+    code = run_summaries(cfg, SummaryOptions(**opts), extractor=fake or FakeSummarize(data_dir=cfg.data_dir), out=out,
+                         skill_dir=skill, verbose=True, api=api)
+    return code, out.getvalue()
+
+
+def _line(cfg):
+    return [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()
+            if json.loads(x)["type"] == "summaries"][-1]
+
+
+def _routes(cfg):
+    conn = sqlite3.connect(cfg.summaries_path)
+    try:
+        return {r[0] for r in conn.execute("SELECT route FROM texts WHERE superseded_at IS NULL")}
+    finally:
+        conn.close()
+
+
+def test_one_request_per_concept_stored_as_a_session_would_with_the_route(env):
+    cfg, z, skill = env
+    client = FakeSkillClient(make, cfg.summary_model)
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK, text
+    sent = client.sent()
+    stored = read_current(cfg.summaries_path).keys()
+    assert len(sent) == len(stored) > 1                              # one request per concept
+    first = sent[0]["params"]
+    assert "tools" not in first and first["system"][0]["cache_control"]["ttl"] == "1h"
+    assert first["messages"][0]["content"][-1]["text"] == '/summarize-concepts "inputs" out="summaries.yaml"'
+    assert "You have no tools in this request" in first["system"][0]["text"]
+    assert _routes(cfg) == {"batch_api"}
+    line = _line(cfg)
+    assert line["route"] == "batch_api" and line["usd_spent"] > 0 and line["batches_open"] == []
+    assert (cfg.data_dir / "summaries_batches.jsonl").exists() and not (cfg.data_dir / "library.lock").exists()
+
+
+def test_the_subscription_route_writes_no_route(env):
+    cfg, z, skill = env
+    code, text = _run(cfg, skill, None)
+    conn = sqlite3.connect(cfg.summaries_path)
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(texts)")}
+    conn.close()
+    assert code == EXIT_OK and "route" not in columns and "route" not in _line(cfg)   # the store as before
+
+
+def test_a_refusal_marks_only_its_own_concept_and_a_malformed_reply_fails(env):
+    cfg, z, skill = env
+    names = []
+
+    def behaviour(folder):
+        # In request order: the first concept refused, the second a reply without a fenced block, the rest ok.
+        names.append(rows(folder)[0]["canonical"])
+        return {1: "refusal", 2: "malformed"}.get(len(names), "ok")
+
+    client = FakeSkillClient(make, cfg.summary_model, behaviour)
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK, text
+    marked = [m.canonical for m in read_refused(cfg.summaries_path)]
+    assert marked == [names[0]]                                     # only the refused concept
+    assert len(read_current(cfg.summaries_path).keys()) == len(names) - 2
+    line = _line(cfg)
+    assert len(line["refused"]) == 1 and any("no fenced block" in f for f in line["failed"])
+
+
+def test_concepts_over_the_cap_wait_and_nothing_is_sent(env):
+    cfg, z, skill = env
+    client = FakeSkillClient(make, cfg.summary_model)
+    code, text = _run(cfg, skill, _api(client), route="batch_api", usd_total=0.0001)
+    assert code == EXIT_OK and client.sent() == [] and "0 fit" in text and _line(cfg)["over_cap"]
+
+
+def test_an_open_batch_is_skipped_meanwhile_and_collected_by_the_next_run(env):
+    cfg, z, skill = env
+    client = FakeSkillClient(make, cfg.summary_model, status=["in_progress"])
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK and _line(cfg)["batches_open"] == ["msgbatch_1"]
+    assert not cfg.summaries_path.exists() or read_current(cfg.summaries_path).keys() == []
+    fake = FakeSummarize(data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, None, fake)                       # a subscription run meanwhile: nothing due
+    assert fake.calls == [] and "In an open Batch API batch" in text
+    client.messages.batches.status = ["ended"]
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK and len(client.messages.batches.created) == 1
+    assert len(read_current(cfg.summaries_path).keys()) == len(client.sent())
+
+
+def test_the_fallback_sends_what_a_usage_limit_left(env):
+    cfg, z, skill = env
+    cfg = cfg.__class__(**{**cfg.__dict__, "summary_fallback": "batch_api"})
+    client = FakeSkillClient(make, cfg.summary_model)
+    code, text = _run(cfg, skill, _api(client), FakeSummarize(mode="limit", data_dir=cfg.data_dir))
+    assert code == EXIT_OK, text
+    assert "go to the Batch API (summary_fallback)" in text and _line(cfg)["fell_back"] == len(client.sent()) > 0
+    assert len(read_current(cfg.summaries_path).keys()) == len(client.sent())
+
+
+def test_without_the_fallback_a_usage_limit_stops_with_exit_3(env):
+    cfg, z, skill = env
+    code, text = _run(cfg, skill, _api(FakeSkillClient(make, cfg.summary_model)),
+                      FakeSummarize(mode="limit", data_dir=cfg.data_dir))
+    assert code == EXIT_LIMIT
+
+
+def test_dry_run_prices_one_request_per_concept(env):
+    cfg, z, skill = env
+    code, text = _run(cfg, skill, None, dry_run=True, route="batch_api")
+    assert code == EXIT_OK and "Route: batch_api;" in text and "(one per concept)" in text
+
+
+def test_the_fallback_collects_an_open_batch_instead_of_dropping_it(env):
+    # Review of h59: a batch left open by an earlier Batch API run is stored by a later run's fallback.
+    cfg, z, skill = env
+    client = FakeSkillClient(make, cfg.summary_model, status=["in_progress"])
+    _run(cfg, skill, _api(client), route="batch_api", limit=2)          # two concepts in a batch left open
+    assert len(client.sent()) == 2
+    client.messages.batches.status = ["ended"]
+    cfg = cfg.__class__(**{**cfg.__dict__, "summary_fallback": "batch_api"})
+    code, text = _run(cfg, skill, _api(client), FakeSummarize(mode="limit", data_dir=cfg.data_dir))
+    assert code == EXIT_OK, text
+    stored = read_current(cfg.summaries_path).keys()
+    assert len(stored) == len(client.sent()) > 2 and "no longer due" not in text      # the open batch's two too

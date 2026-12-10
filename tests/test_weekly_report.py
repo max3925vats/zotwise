@@ -1,0 +1,331 @@
+"""The weekly run's settings, decisions, note and plist (scripts/weekly_report.py and
+scripts/weekly_note.py), as unit tests. The script end to end is in test_weekly_run.py. Every path is under
+tmp_path; nothing here runs a process.
+"""
+
+import importlib.util
+import json
+import plistlib
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from zotwise.config import REPO_ROOT, ConfigError, load_config
+
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+_spec = importlib.util.spec_from_file_location("weekly_report", REPO_ROOT / "scripts" / "weekly_report.py")
+wr = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(wr)
+wn = wr.weekly_note
+
+
+def _cfg(tmp_path: Path, extra: str = ""):
+    path = tmp_path / "config.toml"
+    path.write_text(f'vault_root = "{tmp_path / "vault"}"\ndata_dir = "{tmp_path / "data"}"\n{extra}')
+    return load_config(path)
+
+
+# Settings
+
+def test_weekly_run_defaults(tmp_path):
+    cfg = _cfg(tmp_path)
+    w = cfg.weekly_run
+    # The caps live in [usage]; the two old keys are None unless set.
+    assert (w.weekday, w.time, w.five_hour_max, w.weekly_max, w.max_papers) == ("Tuesday", "18:30", None, None, 40)
+    assert (w.weekday_number, w.hour, w.minute) == (2, 18, 30)
+    assert str(cfg.runs_dir) == "Literature/Runs"
+
+
+def test_weekly_run_table_is_read(tmp_path):
+    cfg = _cfg(tmp_path, 'runs_dir = "Logs/Weekly"\n[weekly_run]\nweekday = "sunday"\ntime = "7:05"\n'
+                         'five_hour_max = 80\nweekly_max = 50.5\nmax_papers = 12\n')
+    w = cfg.weekly_run
+    assert (w.weekday, w.weekday_number, w.time, w.hour, w.minute) == ("Sunday", 0, "07:05", 7, 5)
+    assert (w.five_hour_max, w.weekly_max, w.max_papers) == (80, 50.5, 12)
+    assert str(cfg.runs_dir) == "Logs/Weekly"
+
+
+@pytest.mark.parametrize("table, says", [
+    ('weekday = "Tues"', "weekday"), ('time = "25:00"', "time"), ('time = "6pm"', "time"),
+    ("weekly_max = 120", "weekly_max"), ("max_papers = 0", "max_papers"), ("max_paper = 5", "max_paper"),
+])
+def test_bad_weekly_run_values_are_refused_naming_the_key(tmp_path, table, says):
+    with pytest.raises(ConfigError, match=says):
+        _cfg(tmp_path, f"[weekly_run]\n{table}\n")
+
+
+@pytest.mark.parametrize("runs", ["Literature/Extractions/Runs", "Literature/Answers", "/abs", "../out"])
+def test_runs_dir_must_stay_apart_from_the_written_folders(tmp_path, runs):
+    with pytest.raises(ConfigError, match="runs_dir"):
+        _cfg(tmp_path, f'runs_dir = "{runs}"\n')
+
+
+def test_plist_from_settings(tmp_path):
+    cfg = _cfg(tmp_path, '[weekly_run]\nweekday = "Wednesday"\ntime = "06:45"\n')
+    got = plistlib.loads(wr.plist(cfg, Path("/repo"), "/u/bin:/c/bin:/usr/bin"))
+    assert got["Label"] == "com.zotwise.weekly"
+    assert got["ProgramArguments"] == ["/bin/bash", "/repo/scripts/weekly_run.sh", "--now"]
+    assert got["WorkingDirectory"] == "/repo"
+    assert got["EnvironmentVariables"] == {"PATH": "/u/bin:/c/bin:/usr/bin"}
+    assert got["StartCalendarInterval"] == {"Weekday": 3, "Hour": 6, "Minute": 45}
+    log = str(tmp_path / "data" / "logs" / "weekly_launchd.log")
+    assert got["StandardOutPath"] == got["StandardErrorPath"] == log
+
+
+# Step results
+
+def test_auto_step_reads_this_steps_auto_run_lines():
+    done = ["2026-11-24 18:31:00 start: ingest", "2026-11-24 19:00:00 done: --total 40 reached"]
+    assert wr.auto_step(done, 0) == {"status": "ok", "why": "--total 40 reached"}
+    cap = ["2026-11-24 18:31:00 batch: ...", "2026-11-24 19:00:00 stop: weekly cap reached (weekly 61% >= 60%); "
+           "the window resets 2026-12-01 18:00 EST"]
+    assert wr.auto_step(cap, 0) == {"status": "stopped", "why": "weekly cap reached (weekly 61% >= 60%); the "
+                                                                "window resets 2026-12-01 18:00 EST"}
+    err = ["2026-11-24 19:00:00 stop: zotwise exited 1; its full output: x.log", "2026-11-24 19:00:00 its last lines:"]
+    assert wr.auto_step(err, 1) == {"status": "stopped", "why": "zotwise exited 1; its full output: x.log"}
+    assert wr.auto_step([], 2)["status"] == "stopped"
+    assert wr.auto_step([], 0) == {"status": "ok", "why": ""}
+
+
+def test_code_step_by_exit_code():
+    assert wr.code_step("consolidate", 0) == {"status": "ok", "why": ""}
+    assert "usage limit" in wr.code_step("consolidate", 3)["why"]
+    assert "not logged in" in wr.code_step("consolidate", 2)["why"]
+    assert wr.code_step("all", 1) == {"status": "stopped", "why": "zotwise all exited 1; see its run log"}
+
+
+# The note
+
+LINES = [
+    {"type": "run", "run_id": "OLD", "started": "2026-11-17T23:00:00Z", "newly_held": ["OLDHELD1"]},
+    {"type": "paper", "run_id": "OLD", "item_key": "OLDKEY01", "outcome": "ok"},
+    {"type": "run", "run_id": "R1", "started": "2026-11-24T23:31:00Z", "newly_held": ["HELD0001"],
+     "newly_refusal_held": []},
+    {"type": "paper", "run_id": "R1", "item_key": "AAAA1111", "outcome": "ok"},
+    {"type": "paper", "run_id": "R1", "item_key": "BBBB2222", "outcome": "failed"},
+    {"type": "run", "run_id": "R2", "started": "2026-11-24T23:50:00Z", "newly_held": []},
+    {"type": "paper", "run_id": "R2", "item_key": "CCCC3333", "outcome": "ok"},
+    {"type": "paper", "run_id": "R2", "item_key": "DDDD4444", "outcome": "refused"},
+    {"type": "consolidate", "run_id": "C1", "started": "2026-11-25T00:10:00Z", "applied": 3, "pending": ["p1"]},
+    {"type": "summaries", "run_id": "S1", "started": "2026-11-25T00:20:00Z", "summaries": 2, "explainers": 4},
+    {"type": "equations", "run_id": "E1", "started": "2026-11-25T00:40:00Z", "equations_ok": 5,
+     "stored_by_status": {"transcribed": 4, "not_on_page": 1}, "transcribed_by_confidence": {"high": 3, "low": 1}},
+]
+SINCE = "2026-11-24T23:30:00Z"
+
+
+def test_week_reads_only_this_runs_lines():
+    w = wn.week_of(LINES, SINCE)
+    assert (w.ok, w.failed, w.refused, w.held) == (["AAAA1111", "CCCC3333"], ["BBBB2222"], ["DDDD4444"],
+                                                   ["HELD0001"])
+    assert (w.merges_applied, w.merges_pending, w.summaries, w.explainers) == (3, 1, 2, 4)
+    assert w.summaries_run_ids == ["S1"]
+
+
+def test_note_names_from_frontmatter(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "Smith 2020 Resin.md").write_text("---\nzotero_key: AAAA1111\ntitle: x\n---\nbody\n")
+    (tmp_path / "Other.md").write_text("---\nzotero_key: ZZZZ9999\n---\n")
+    assert wn.note_names(tmp_path, ["AAAA1111", "CCCC3333"]) == {"AAAA1111": "Smith 2020 Resin"}
+
+
+STEPS_OK = {n: {"status": "ok", "why": ""} for n in wn.STEPS}
+
+
+def test_note_and_notification_for_a_completed_run():
+    w = wn.week_of(LINES, SINCE)
+    retry = ["Refused on a model: 1 concepts", "  on claude-opus-5-5: 1", "    resin  (marked 2026-11-25)",
+             '  retry: uv run zotwise summaries --concepts "resin" --model claude-opus-5']
+    text = wn.note_text(SINCE, "2026-11-25T01:00:00Z", STEPS_OK, w, {"AAAA1111": "Smith 2020 Resin"}, retry,
+                        {"five": 0.0, "weekly": 12.0}, {"five": 30.0, "weekly": 20.5}, ["/d/weekly_run.log"])
+    assert "Outcome: completed." in text
+    assert "Ingested: 2: [[Smith 2020 Resin]], CCCC3333" in text
+    assert "Failed: 1 (BBBB2222)" in text and "Refused: 1 (DDDD4444)" in text and "Held: 1 (HELD0001)" in text
+    assert "Merges applied: 3; pending review: 1" in text
+    assert "Summaries written: 2; explainers written: 4" in text
+    assert "Equations filled: 5 (transcribed 4: high 3, low 1; not_on_page 1)" in text
+    assert retry[-1] in text
+    assert "Weekly window: 12% before, 20.5% after" in text
+    assert "\u2014" not in text
+    assert wn.notification(w, 1, wn.outcome(STEPS_OK)) == "Weekly run: 2 papers, 2 summaries, 3 merges, 2 refused"
+
+
+def test_notification_for_a_stop():
+    steps = {"preconditions": {"status": "stopped", "why": "Zotero not running"}}
+    assert wn.notification(wn.Week(), 0, wn.outcome(steps)) == "Weekly run stopped: Zotero not running"
+    steps = {**STEPS_OK, "ingest": {"status": "stopped", "why": "weekly cap reached"},
+             "consolidate": {"status": "skipped", "why": "an earlier step stopped"}}
+    w = wn.week_of(LINES, SINCE)
+    out = wn.outcome(steps)
+    assert out == {"outcome": "stopped", "step": "ingest", "why": "weekly cap reached"}
+    assert wn.notification(w, 0, out).startswith("Weekly run stopped: weekly cap reached (2 papers")
+
+
+def test_report_writes_the_note_and_one_weekly_line(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    cfg.data_dir.mkdir()
+    (cfg.data_dir / "run_log.jsonl").write_text("".join(json.dumps(x) + "\n" for x in LINES))
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps({"concepts_refused": 0, "refused_lines": []}))
+    monkeypatch.setenv("WEEKLY_RUN_FACTS", str(facts))
+    state = {"started": SINCE, "usage_before_five": "1", "usage_before_weekly": "2",
+             **{f"step_{n}": "ok" for n in wn.STEPS}}
+    out = wr.report(cfg, state, 1795000000.0)
+    note = Path(out["note"])
+    assert note.parent == cfg.vault_root / "Literature" / "Runs" and note.name.startswith("Weekly run 2026-11-2")
+    assert out["notification"].startswith("Weekly run: 2 papers")
+    wr.report(cfg, state, 1795000000.0)            # the same day again: the note is replaced, not added
+    assert len(list(note.parent.iterdir())) == 1
+    weekly = [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()
+              if json.loads(x)["type"] == "weekly"]
+    assert len(weekly) == 2 and weekly[0]["outcome"] == "completed" and weekly[0]["papers_ok"] == ["AAAA1111", "CCCC3333"]
+
+
+# Saved from discovery, waiting for a PDF
+
+def test_waiting_for_a_pdf_lists_shown_saves_without_a_pdf(tmp_path, monkeypatch):
+    from zotwise.discovery.labels import sync_labels
+    from sunday_fakes import NOW, add, config, item, show, store
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    waiting = add(conn, "Waiting paper", doi="10.9/w")
+    with_pdf = add(conn, "Has its PDF", doi="10.9/p")
+    add(conn, "In the library when found", doi="10.9/l", verdict=None)
+    show(conn, waiting, 20)
+    show(conn, with_pdf, 20)
+    items = [item("Waiting paper", doi="10.9/w", added_days_ago=12, pdf=False),
+             item("Has its PDF", doi="10.9/p", pdf=True),
+             item("In the library when found", doi="10.9/l", added_days_ago=300, pdf=False)]
+    sync_labels(conn, items, NOW)
+    conn.close()
+    cfg.zotero_out_dir.mkdir(parents=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": items}))
+    lines = wr.waiting_lines(cfg, NOW.timestamp())
+    assert lines == ["- **Waiting paper** [doi.org/10.9/w](https://doi.org/10.9/w), waiting 12 days"]
+    w = wn.week_of(LINES, SINCE)
+    args = (SINCE, "2026-11-25T01:00:00Z", STEPS_OK, w, {}, [], {}, {}, [])
+    text = wn.note_text(*args, lines)
+    assert "## Saved from discovery, waiting for a PDF\n\n" + lines[0] + "\n\n## Consolidate" in text
+    assert "waiting for a PDF" not in wn.note_text(*args)                # the heading is left out when empty
+    (tmp_path / "none").mkdir()
+    assert wr.waiting_lines(_cfg(tmp_path / "none"), NOW.timestamp()) == []     # no inventory, no store: none
+
+
+# The check step
+
+CHECK_KEYS = ('check_quote_threshold = 85\ncheck_title_threshold = 80\ncheck_unreadable_min_chars = 20\n'
+              'check_unreadable_max_bad_share = 0.3\ncheck_suspect_rows = 2\n')
+
+
+def test_check_gate_gives_the_new_extractions_and_whether_the_thresholds_are_set(tmp_path):
+    cfg = _cfg(tmp_path)
+    (tmp_path / "data").mkdir()
+    lines = LINES + [{"type": "paper", "run_id": "R2", "item_key": "EEEE5555", "outcome": "model_mismatch"}]
+    (tmp_path / "data" / "run_log.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    assert wr.check_gate(cfg, SINCE) == {"configured": 1, "keys": "AAAA1111 CCCC3333 EEEE5555"}
+    assert wr.check_gate(_cfg(tmp_path, CHECK_KEYS), SINCE)["configured"] == 1
+    # A value left unset (only possible in code, since config gives every one a default) skips the check.
+    assert wr.check_gate(replace(cfg, check_suspect_share=None), SINCE)["configured"] == 0
+
+
+def test_the_note_gives_the_check_line():
+    lines = LINES + [{"type": "check", "run_id": "K1", "started": "2026-11-25T00:50:00Z", "new_suspects": ["AAAA1111"],
+                      "flagged_rows": 3, "flagged_keys": ["AAAA1111", "CCCC3333"]}]
+    w = wn.week_of(lines, SINCE)
+    assert wn.check_line(w) == ("Check: 1 new suspects, 3 flagged rows (new suspects AAAA1111; flagged in AAAA1111, "
+                                "CCCC3333) (`uv run zotwise check --suspects`)")
+    assert wn.check_line(wn.week_of(LINES, SINCE)) == "Check: not run"
+    assert "## Check\n\nCheck: 1 new suspects" in wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
+    assert wr.code_step("check", 4)["why"] == "zotwise check refused: the check thresholds are not set"
+
+
+def test_a_consolidate_that_applied_some_parts_is_partial_and_stops_the_run(tmp_path):
+    # `consolidate: partial, parts 4 of 10` with the reason.
+    cfg = _cfg(tmp_path)
+    (tmp_path / "data").mkdir()
+    old = {"type": "consolidate", "started": "2026-11-17T23:00:00Z", "parts_total": 10, "parts_applied": ["a"]}
+    line = {"type": "consolidate", "started": "2026-11-25T00:40:00Z", "outcome": "refused", "reason": "safety check",
+            "parts_total": 10, "parts_applied": [f"part-0{n}.yaml" for n in range(1, 5)],
+            "parts": "parts 4 of 10 applied; part 5 refused"}
+    log = tmp_path / "data" / "run_log.jsonl"
+    log.write_text(json.dumps(old) + "\n" + json.dumps(line) + "\n")
+    step = wr.consolidate_step(cfg, 1, SINCE)
+    assert step == {"status": "partial", "why": "parts 4 of 10 applied; part 5 refused (safety check)"}
+    out = wn.outcome({**STEPS_OK, "consolidate": step})
+    assert out == {"outcome": "stopped", "step": "consolidate", "why": step["why"]}
+    assert "- Consolidate: partial (parts 4 of 10 applied; part 5 refused" in wn.note_text(
+        SINCE, SINCE, {**STEPS_OK, "consolidate": step}, wn.Week(), {}, [], {}, {}, [])
+    # Every part applied, none applied, or no run since: the exit code decides, as before.
+    for applied in (10, 0):
+        log.write_text(json.dumps({**line, "parts_applied": applied}) + "\n")
+        assert wr.consolidate_step(cfg, 1, SINCE) == wr.code_step("consolidate", 1)
+    log.write_text(json.dumps(old) + "\n")
+    assert wr.consolidate_step(cfg, 0, SINCE) == {"status": "ok", "why": ""}
+
+
+# The refusal fallback's lines in the note, one per step and model, only when one ran.
+
+def test_the_note_has_a_refusal_fallback_line_per_step_only_when_one_ran():
+    w = wn.week_of(LINES, SINCE)
+    plain = wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
+    assert "Refusal fallback (" not in plain and "never sent to another model" in plain
+    lines = LINES + [
+        {"type": "run", "run_id": "R3", "started": "2026-11-25T00:01:00Z",
+         "refusal_fallback": [{"model": "claude-opus-5:high", "sent": 2, "ok": 1, "refused": 1}]},
+        {"type": "summaries", "run_id": "S2", "started": "2026-11-25T00:30:00Z",
+         "refusal_fallback": [{"model": "claude-opus-5:high", "sent": 3, "ok": 3, "refused": 0}]},
+        {"type": "consolidate", "run_id": "C1-fallback1", "started": "2026-11-25T00:15:00Z",
+         "refusal_fallback": [{"model": "claude-opus-5:high", "sent": 1, "ok": 1, "refused": 0}]}]
+    w = wn.week_of(lines, SINCE)
+    text = wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [], fallback_on=True)
+    assert "Refusal fallback (claude-opus-5:high): 2 sent, 1 stored, 1 still refused" in text.split("## Consolidate")[0]
+    assert "Refusal fallback (claude-opus-5:high): 1 sent, 1 stored, 0 still refused" in \
+        text.split("## Consolidate")[1].split("## Summaries")[0]
+    assert "Refusal fallback (claude-opus-5:high): 3 sent, 3 stored, 0 still refused" in \
+        text.split("## Summaries")[1].split("## Equations")[0]
+    assert "never sent to another model" not in text
+    assert wn.weekly_line(SINCE, SINCE, STEPS_OK, w, 0, {}, {}, "n")["refusal_fallback"]["ingest"] == \
+        {"claude-opus-5:high": [2, 1, 1]}
+    assert "refusal_fallback" not in wn.weekly_line(SINCE, SINCE, STEPS_OK, wn.week_of(LINES, SINCE), 0, {}, {}, "n")
+
+
+def test_a_paper_refused_then_extracted_by_the_fallback_is_ingested_only():
+    # Listed under Ingested with the model that wrote it, not also under Refused.
+    lines = LINES + [
+        {"type": "run", "run_id": "R4", "started": "2026-11-25T00:05:00Z"},
+        {"type": "paper", "run_id": "R4", "item_key": "EEEE5555", "outcome": "refused",
+         "model_requested": "claude-opus-5-5"},
+        {"type": "paper", "run_id": "R4", "item_key": "EEEE5555", "outcome": "ok", "model_requested": "claude-opus-5"}]
+    w = wn.week_of(lines, SINCE)
+    assert "EEEE5555" in w.ok and "EEEE5555" not in w.refused and w.refused == ["DDDD4444"]
+    text = wn.note_text(SINCE, SINCE, STEPS_OK, w, {"EEEE5555": "Lee 2021 Membranes"}, [], {}, {}, [],
+                        fallback_on=True)
+    assert "[[Lee 2021 Membranes]] (claude-opus-5 after a refusal)" in text and "Refused: 1 (DDDD4444)" in text
+
+
+def test_the_note_names_the_logs_size_and_unslimmed_transcripts(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    cfg.data_dir.mkdir()
+    (cfg.data_dir / "run_log.jsonl").write_text("".join(json.dumps(x) + "\n" for x in LINES))
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps({"concepts_refused": 0, "refused_lines": []}))
+    monkeypatch.setenv("WEEKLY_RUN_FACTS", str(facts))
+    log = cfg.data_dir / "logs" / "0.6.1" / "K1.log"
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "r1", "content": "page text " * 300}]}}) + "\n")
+    state = {"started": SINCE, **{f"step_{n}": "ok" for n in wn.STEPS}}
+    text = Path(wr.report(cfg, state, 1795000000.0)["note"]).read_text()
+    assert "## Logs\n\nLogs hold " in text
+    assert "some transcripts are not slimmed (`uv run zotwise logs slim --apply`)." in text
+    from zotwise.logs.slim import slim_file
+    slim_file(log)
+    text = Path(wr.report(cfg, state, 1795000000.0)["note"]).read_text()
+    assert "every transcript is slimmed." in text
+
+
+def test_the_logs_line_is_left_out_when_not_given():
+    w = wn.week_of(LINES, SINCE)
+    assert "## Logs\n\n- `/d/a.log`" in wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, ["/d/a.log"])

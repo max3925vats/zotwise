@@ -1,0 +1,349 @@
+# Copy to config.toml and set paths for this machine. A value in the form "/path/to/..." or "<...>" is a placeholder:
+# `zotwise doctor` fails until each one left uncommented is replaced.
+# The Obsidian vault the paper notes and concept hubs are written into (an absolute path).
+vault_root = "/path/to/your Obsidian vault"
+data_dir = "data"          # relative to the repo root, or absolute
+
+# Zotero local API (read-only) and data folder; storage/ is read and hashed, never written.
+zotero_api = "http://localhost:23119/api/users/0"
+zotero_data_dir = "~/Zotero"
+
+# Ingest. The pinned extraction model: a full model ID, never an alias.
+model = "claude-opus-5-5"
+# The pinned effort, passed to every extraction session as --effort, so a change in
+# Claude Code's default never changes production silently. One of low, medium, high, xhigh, max.
+# `zotwise ingest --effort` overrides it for one run.
+effort = "high"
+# Zotero collection names, highest priority first; sub-collections count for their parent.
+priority_collections = []
+# Papers per ingest run when --limit is not given.
+ingest_limit = 5
+# Eligible Zotero item types. An item of any other type is eligible when it carries extract_tag.
+item_types = ["journalArticle", "conferencePaper", "preprint", "report", "magazineArticle", "bookSection"]
+extract_tag = "extract"
+# Restrict every run, the nightly one included, to these collections and their sub-collections
+# (names, or paths such as "Topic/Subtopic"). Empty means the whole library. --collection
+# replaces it for one run; --items ignores it. It limits only new extraction: notes, hubs, references
+# and the database still cover every paper already extracted.
+scope_collections = []
+# scope_collections = ["Topic/Subtopic"]   # off by default (whole library)
+
+# Pass 2 merges: the consolidate session's model (a full model ID) and effort.
+consolidate_model = "claude-opus-5-5"
+consolidate_effort = "high"
+
+# Concept summaries and explainers on hubs. A concept with at least summary_min_papers
+# papers (after merges) gets a library summary and a short background explainer; with at least
+# explainer_long_min_papers, a long explainer.
+summary_min_papers = 3
+explainer_long_min_papers = 5
+# A stored summary is rewritten once this many papers have joined the concept since it was written;
+# papers leaving never trigger a rewrite.
+summary_refresh_min_added = 2
+# The summaries session's model (a full model ID) and effort.
+summary_model = "claude-opus-5-5"
+summary_effort = "high"
+
+# Equations fill pass: the session that transcribes null equations from page images.
+equations_model = "claude-opus-5-5"
+equations_effort = "high"
+
+# Ask: `zotwise ask eval`, the evaluation of the ask-library skill, on the subscription only.
+ask_eval_file = ""                     # the questions file (YAML); or --questions-file
+ask_skill_dir = ""                     # the folder holding the skill's SKILL.md; or --skill-dir
+ask_model = ""                         # empty: `model` above; or --model
+ask_effort = ""                        # empty: `effort` above; or --effort
+# The eval's usage caps are [usage.ask_eval] at the end of this file.
+# ask_model = "claude-opus-5"           # optional: a different model for the ask eval only
+# ask_effort = "medium"
+
+# Experiments: the page marker of docling Markdown attachments, a regex whose
+# one group is the page number (for example '<!-- page (\d+) -->'). Empty: the Markdown has no page markers.
+docling_page_marker = ""
+# docling_page_marker = '<!-- page (\d+) -->'   # optional: set when the Markdown carries page markers
+
+# ---- Runs: route, input and parallelism ---------------------------------------------------------------------------
+# Every setting of how the model steps run is here, so a future user changes route, input and parallelism in one
+# place. The defaults are the subscription route, the "pdf" input and one session at a time: with these, runs go
+# one paper at a time on the subscription, the original behaviour. More workers finish a run sooner but use the
+# subscription's usage window as many times faster, with no gain in the weekly total. Every model step has a route, all "subscription" by default; a step
+# moves to "batch_api" (one Message Batches request per item, paid from API credits with the key in the Keychain,
+# service zotwise-anthropic-api, within api_usd_cap_per_run) only after a trial arm (`zotwise experiment ...
+# --route batch_api`) shows the same quality as its session arm. Each key also has a per-run option (--route,
+# --workers).
+#
+# Extraction input: what an ingest session is given. "pdf" (default, recommended),
+# "md" (the item's docling Markdown only) or "mixed" (the Markdown plus a PDF of only its figure and table pages,
+# chosen in code). Markdown input is supported but not recommended with zotero-docling output: a trial found it
+# captured fewer parameters, results and equations than the PDF and copied converter symbol errors. The Markdown
+# must be a Zotero attachment of the item whose YAML frontmatter carries `zotero_key: "<item key>"`; an item
+# without one, or a "mixed" item whose figure and table pages are over 60% of it or whose text layer is
+# unreadable, is extracted as "pdf". The Markdown skills are not pinned in this repo: set the folder of the one
+# the mode needs (a folder holding its SKILL.md), relative to this file or absolute. docling_page_marker (above,
+# with the experiments) is the page marker both read.
+extract_input = "pdf"                  # "pdf", "md" or "mixed"
+extract_md_skill_dir = ""              # the "md" skill's folder
+extract_mixed_skill_dir = ""           # the "mixed" skill's folder
+# Optional, off by default: to try Markdown input, replace the three lines above with, for example,
+#   extract_input = "mixed"
+#   extract_md_skill_dir = "<skills folder>/md-paper-extract"
+#   extract_mixed_skill_dir = "<skills folder>/paper-extract-mixed"
+# Routes: "subscription" (claude -p sessions, the default) or "batch_api". Each works with every extract_input.
+# Every model step has a Batch API route except consolidate (one request would be about 974,000 tokens)
+# and ask eval (a tool conversation of many rounds); both run on the subscription only.
+extract_route = "subscription"         # ingest
+summary_route = "subscription"         # zotwise summaries: one request per concept on batch_api
+equations_route = "subscription"       # zotwise equations fill: one request per paper on batch_api
+triage_mode = "subscription"           # discovery triage
+# Optional, off by default: to move a step to the Batch API (after a trial arm), change its line above, e.g.
+#   extract_route = "batch_api"
+# Fallbacks: where what a usage limit leaves of a subscription run goes, "none" or "batch_api".
+extract_fallback = "none"              # ingest: the rest of the queue and the limited papers, in one batch
+summary_fallback = "none"              # summaries: the concepts not yet stored, one request each
+equations_fallback = "none"            # equations fill: the equations not yet stored, one request per paper
+triage_fallback = "batch_api"          # triage: the remaining candidates (a login or a refusal never goes)
+# Optional, off by default: to send what a usage limit leaves to the Batch API, change a line above, e.g.
+#   extract_fallback = "batch_api"
+# Parallelism and limits.
+session_workers = 1                    # subscription sessions at once (ingest, summaries, equations, triage,
+                                       # experiment run); with more than 1, usage is read before each start
+# session_workers = 2                  # optional: replace the line above to run two sessions at once
+session_timeout_minutes = 45           # a session still running after this is stopped and its item fails
+api_batch_max_wait_hours = 6           # how long a Batch API run polls (every 5 minutes); a batch still open
+                                       # then is collected by the next run
+check_workers = 0                      # processes for `zotwise check` and `check calibrate`: 0 is the core
+                                       # count minus 1, 1 is one process
+# Refusal fallback: models tried in order, as "MODEL:EFFORT", for items a step's own model refuses on
+# the safety check. Off by default: with an empty list nothing is ever sent to another model, as before. zotwise
+# starts a new session (or Batch API request) that names the listed model, so each result records the model that
+# wrote it; Claude Code's own switch stays off. Ingest falls back once a paper is held on its model (the third
+# refusal); summaries and equations fill at the first refusal, one concept or one paper per session; consolidate
+# runs once more on each listed model. Items already held or marked refused on the step's model go straight to the
+# first listed model they are not held or marked on. A list may not name the step's own model (for consolidate: not
+# at the same effort). `--no-fallback` turns it off for one run. Discovery triage
+# has its own list (triage_refusal_models, below). To switch ingest on, for example:
+#   extract_refusal_models = ["claude-opus-5:high"]
+extract_refusal_models = []            # ingest
+summary_refusal_models = []            # zotwise summaries
+equations_refusal_models = []          # zotwise equations fill
+consolidate_refusal_models = []        # zotwise consolidate
+# Optional, off by default: to switch a step on, replace its line above, for example
+#   extract_refusal_models = ["claude-opus-5:high"]
+#   summary_refusal_models = ["claude-opus-5:high"]
+#   equations_refusal_models = ["claude-opus-5:high"]
+#   consolidate_refusal_models = ["claude-opus-5:high"]
+
+# References. Your email, sent to Crossref only (mailto= and User-Agent) for its
+# polite pool; nothing else is sent. Leave empty to run without it (Crossref's slower public pool).
+crossref_mailto = ""
+# crossref_mailto = "<your email address>"   # optional: replace the line above
+
+# OpenAlex API key (free, from openalex.org account settings).
+# A secret: sent only to OpenAlex as an Authorization header, never in a URL, never printed or logged.
+# Without it OpenAlex calls run at 2 per second, one at a time, on a small daily budget.
+openalex_api_key = ""
+# openalex_api_key = "<your OpenAlex API key>"   # optional: replace the line above
+
+# Semantic Scholar API key, for the weekly
+# s2_recs feed (recommendations seeded with recent saves and calibration ticks) and the findpapers feeds
+# s2_similar and keyword, whose Engine gets this key and no other. A secret: sent only to api.semanticscholar.org
+# as the x-api-key header, never in a URL, never printed or logged. Optional: without it the feeds still run on
+# the shared unauthenticated pool, which can throttle (slower), and the s2_recs report line says to add one.
+# Request one at semanticscholar.org/product/api.
+s2_api_key = ""
+# s2_api_key = "<your Semantic Scholar API key>"   # optional: replace the line above
+
+# Discovery. The feeds a run uses (default: every discovery feed; feeds
+# not built yet are skipped), and how many days each run's window reaches back before the last ok run's
+# start (the first run reaches back 14 days).
+# discovery_feeds = ["journal", "topic", "author", "europepmc", "preprint", "scholar_alert", "citation",
+#                    "s2_similar", "keyword", "s2_recs"]
+discovery_overlap_days = 7
+# Preprints: every run looks up a published version of the preprints it first sees; the discovery run looks again
+# for those last looked up more than preprint_recheck_days ago, oldest first, at most preprint_recheck_per_run a
+# run (0 turns the recheck off), and stops rechecking a preprint posted more than preprint_recheck_years ago.
+# preprint_recheck_days = 30
+# preprint_recheck_per_run = 500
+# preprint_recheck_years = 3
+# Google Scholar Alerts. The alerts Gmail account, read weekly over
+# read-only IMAP; empty turns the scholar_alert feed off. Further accounts read only by the one-time backlog
+# (may not repeat scholar_imap_user). Not secrets, but never printed: output names each by an 8-digit tag.
+# Each account's Google app password goes in the macOS Keychain, never here:
+#   security add-generic-password -U -s zotwise-scholar-imap -a <alerts address> -w
+# scholar_imap_user = "<alerts address>"
+# scholar_imap_backlog_users = ["<main address>", "<iCloud address>"]
+# An account on iCloud Mail (backlog only) needs its host and, since iCloud has no All Mail, the folder its
+# alerts land in; both are tables, so they go at the end of this file beside [weekly_run]:
+#   [scholar_imap_hosts]            # address = host; imap.gmail.com (default) or imap.mail.me.com
+#   "<iCloud address>" = "imap.mail.me.com"
+#   [scholar_imap_mailboxes]        # address = [mailbox names]; INBOX (with a warning) when absent
+#   "<iCloud address>" = ["Scholar Alerts"]
+# iCloud's app-specific password (account.apple.com, Sign-In and Security) goes in the same Keychain service.
+# Alert title matching through Crossref, overrides only: the token set ratio cut-off, and the coverage guard
+# (shorter title's tokens over the longer's; 0 is off, and with it on a title under 5 tokens needs both surname
+# and year). Unset, they are the title rule's own: ratio 0.92 and coverage 0.75.
+# alert_title_min_ratio = 0.92
+# alert_title_min_coverage = 0.75
+# Publisher hosts whose article pages the alert resolver may read for a DOI (one plain request a second per
+# host; ScienceDirect, ACS, Wiley, ResearchGate and MDPI are never asked). Default: the hosts that answered a
+# plain request when tried.
+# alert_page_hosts = ["iopscience.iop.org", "intechopen.com", "taylorfrancis.com",
+#                     "ieeexplore.ieee.org", "jstage.jst.go.jp", "cambridge.org"]
+# The staged cuts that are on, each turned on alone after `zotwise discovery cuts`
+# has shown what it would remove: "types" (journal articles, reviews, letters and preprints only),
+# "retired" (candidates seen only from sources no longer followed), "primary_topic" (the topic feed by main
+# topic only), "centered" (similarities on centered vectors), "language" (non-English candidates), "notices"
+# (corrections, retraction notices, covers, contents lists and other records that are not papers), "retracted"
+# (papers a source marks retracted or withdrawn). Default: none.
+# discovery_cuts = ["types", "retired", "centered", "language"]
+# discovery_cuts = ["types", "retired", "centered", "language", "primary_topic"]   # with the main-topic cut too
+# discovery_cuts = ["types", "retired", "centered", "language", "notices", "retracted"]   # with the not-a-paper and retracted cuts
+# The learned score: each real discovery run fits one once there are 100 positive and
+# 100 negative labels by weight, and uses it after two qualifying fits in a row. "off" keeps the cold score in
+# use whatever the fits say (fits are still made and reported). Default: "auto".
+# discovery_learned = "auto"            # or "off"
+# Which learned model the switch rule and scoring use: "logistic" (default) or "boosted"; the other is always
+# fitted beside it and logged only. Boosted is worth considering at around 1,000+ labels, when the logged
+# numbers show it ahead.
+# discovery_learned_model = "logistic"  # or "boosted"
+# OpenAlex topic IDs the topic feed never follows, whatever the density rule says;
+# `discovery topics` lists them as excluded, and candidates seen only through them are retired. Default:
+# Data Visualization and Analytics, and Statistical Methods and Applications (broad topics that brought in
+# about 125 papers a week above the bar, almost all off the library's interests). An empty list excludes nothing.
+# topic_exclude = ["T10799", "T13141"]
+# Vault folder for discovery notes and the triage trial note; same rules
+# as paper_dir, and apart from answers_dir and runs_dir.
+# discovery_dir = "Literature/Discovery"
+
+# Triage. Its route keys, triage_mode and triage_fallback, are in the "Runs" block above.
+# Model and effort for triage, either route; the defaults are the best of `zotwise discovery triage-trial`.
+# triage_model = "claude-opus-5"
+# triage_effort = "medium"
+# Models tried in order, as "MODEL:EFFORT", for papers the main model refuses on the safety check, on the same
+# route: a refused batch is halved and retried on triage_model down to single papers, then those refused alone go
+# together to the first model here, then to the next. An empty list turns
+# the fallback off: refused papers are listed as could not triage.
+# triage_refusal_models = ["claude-sonnet-5-5:medium"]
+# The most one run may spend on the Batch API, in US dollars: the run counts tokens first and refuses to
+# submit above this (triage and the trial alike).
+# api_usd_cap_per_run = 20
+# The day the Anthropic API key expires, as the console shows it. From 7
+# days before, `discovery status`, `discovery triage` and the run report print a warning; after it, the Batch
+# API route refuses to start. Empty (the default): no warning. Update it with each new key.
+# anthropic_key_expires = "<YYYY-MM-DD>"   # the expiry date of your Anthropic API key
+
+# Days before an OpenAlex reference list is fetched again.
+openalex_refetch_days = 180
+# Days before an unmatched key citation string is looked up on Crossref again.
+crossref_retry_days = 90
+# Flag a paper whose key citations are this share or more unmatched, with at least this many key
+# citations.
+unmatched_signal_share = 0.4
+unmatched_signal_min = 5
+
+# Hugging Face. A secret: used only to authenticate the one-time
+# embedding model download, sent only to Hugging Face, never printed or logged. Optional.
+hf_token = ""
+# hf_token = "<your Hugging Face token>"   # optional: replace the line above
+
+# Related works. Embedding model as a Hugging Face id, and its pinned commit hash.
+# SPECTER2, picked by comparing the candidates side by side (`zotwise related compare`); while empty,
+# embeddings are skipped and no note gains a Related block.
+embedding_model = "allenai/specter2_base"
+embedding_revision = "3447645e1def9117997203454fa4495937bfbd83"
+# Selection thresholds, set from the same comparison. Empty means unset.
+# Minimum cosine similarity for a content neighbour (top 10 by similarity).
+related_min_similarity = 0.92
+# Minimum shared OpenAlex references for a coupling neighbour.
+related_min_shared_refs = 5
+# Minimum coupling score (shared / sqrt(len_a * len_b)) for a coupling neighbour.
+related_min_coupling = 0.1
+# Most related works listed per note, and how many papers by similarity the content signal considers.
+related_max = 5
+related_top_content = 10
+
+# Integrity checks. The four values below are the defaults set from the second calibration run, and the
+# suspect rule's two from the third; a line left out or empty takes the default.
+# Quote score (0 to 100) at or above which a quote counts as found on its page.
+check_quote_threshold = 80
+# Title score (0 to 100) on PDF pages 1 and 2 at or above which the PDF counts as the right paper (titles of
+# 4 words or more; shorter titles pass as title_too_short).
+check_title_threshold = 85
+# A page is unreadable to code when its normalised text is shorter than this many characters, or
+# when the share of bad characters in it (U+FFFD, private-use, undecoded glyph names) is above the share below.
+check_unreadable_min_chars = 200
+check_unreadable_max_bad_share = 0.05
+# A paper is a suspect when it is wrong_pdf, duplicate_content, or when at least check_suspect_rows of its quotes
+# are not_found and they make up at least check_suspect_share of its checked quotes. Number mismatches do not count.
+check_suspect_rows = 5
+check_suspect_share = 0.33
+# Item keys whose attached PDF is known to be the wrong paper; `zotwise check calibrate` reports their titles
+# on those files as a set of its own. Empty (the default): no such set.
+# check_known_bad = ["<item key>", "<item key>"]
+
+# Vault folders, relative to vault_root. Never absolute, never with "..";
+# no folder may equal or sit inside another. The briefing folder belongs to the briefing skills and is
+# never written, whatever it is set to (its filename list is read for See also links). Changing a
+# setting moves nothing: move the folder in Obsidian first, then set the new path; a run whose folder
+# is missing while notes or hubs sit elsewhere stops without writing.
+paper_dir = "Literature/Extractions"
+hub_dir = "Literature/Connections/Concepts"
+briefing_concepts_dir = "Concepts"
+# Hubs of concepts below summary_min_papers papers, so the main hub folder holds the concepts worth
+# browsing. Inside hub_dir or beside it, never hub_dir itself or its _orphaned folder. Hubs move between
+# the two folders when their concept crosses the threshold; `zotwise hubs --dry-run` shows the count first.
+hub_sparse_dir = "Literature/Connections/Concepts/Sparse"
+# The only folder `zotwise mcp` writes, one new note per saved answer, never
+# overwritten. Same rules as the folders above, and apart from all three.
+answers_dir = "Literature/Answers"
+# The folder of the weekly run notes (`Weekly run YYYY-MM-DD.md`), machine-written,
+# replaced when the same day runs twice. Same rules as the folders above, and apart from answers_dir.
+runs_dir = "Literature/Runs"
+
+# Logs. false (the default): each session transcript drops the PDF pages and files its tools returned once
+# its run has read them, keeping everything zotwise reads back; true keeps them whole. Ask eval transcripts
+# are always kept whole.
+keep_full_transcripts = false
+# `zotwise doctor` warns when the logs under data/logs hold more than this many gigabytes.
+logs_warn_gb = 2
+
+# The weekly run (scripts/weekly_run.sh, started by launchd). A table, so it stays
+# at the end of this file with [usage]. `scripts/weekly_run.sh --install` writes the launchd schedule from weekday and time;
+# install again after changing them.
+[weekly_run]
+weekday = "Tuesday"        # just after the weekly usage window resets, at about 18:00 Eastern
+time = "18:30"             # 24-hour, local time
+max_papers = 40            # papers ingested per week at most (auto_run.sh --total); the rest are next week's
+
+# The discovery run (scripts/discovery_run.sh, started by launchd). Left empty, each key follows the weekly
+# run: two days before its day, at 06:00 (Sunday 06:00 with the weekly run above). Set either to fix it.
+# `scripts/discovery_run.sh --install` writes the launchd schedule; install again after changing these, or the
+# weekly run's day while discovery follows it. `zotwise doctor` warns when the two start under 12 hours apart.
+[discovery_run]
+weekday = ""               # Monday to Sunday; "" follows the weekly run
+time = ""                  # 24-hour, local time; "" is 06:00
+
+# Usage caps. No new subscription session starts at or over them: every
+# model task checks its own caps before each session, whether typed by hand or run by a script. A command typed
+# by hand never waits: at a cap it finishes the sessions running, starts no more and exits 3. The scripts
+# (auto_run.sh, auto_backlog.sh, the weekly run, the discovery run) wait out the 5-hour window, at most
+# max_wait_hours, and stop at the weekly cap. [usage] holds the defaults; each task may have its own sub-table
+# holding any of the three keys, the rest inherited: [usage.ingest] (and its reruns), [usage.summaries],
+# [usage.equations], [usage.consolidate], [usage.triage] (discovery run, backlog and backfill triage),
+# [usage.ask_eval], [usage.experiment]. To take one run past the caps, add `--weekly-max 100` (and
+# `--five-hour-max 100`) to its command. Batch API routes read no subscription usage, so the caps do not apply.
+[usage]
+five_hour_max = 90         # wait for (scripts) or stop at (by hand) the 5-hour window at or over this percent
+weekly_max = 60            # stop at this percent, leaving the rest of the week for interactive use
+max_wait_hours = 6         # scripts only: stop instead of waiting longer than this for a 5-hour reset
+# [usage.triage]           # optional: a task's own caps, for example a lower weekly cap for discovery triage
+# weekly_max = 50
+
+# How much one start from the Claude app or a chat may take (`zotwise control start`). Each start of a model
+# action must give its size (papers, concepts, equations or candidates) and is refused over these. The defaults
+# are the auto run's batch sizes; raise one here to allow larger starts.
+[control]
+max_papers = 40            # ingest and reruns, and the auto run's --total for them
+max_concepts = 40          # summaries
+max_equations = 80         # equations fill
+max_candidates = 200       # discovery, backlog and backfill triage

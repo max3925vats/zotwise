@@ -1,0 +1,85 @@
+"""`discovery backlog rank`: enrich what `match` did not reach and score every
+backlog-only candidate with the current cold-start score, under the current model version and the weekly bar.
+
+The scorer is prefilter's, restricted to the backlog-only candidates (`only`), so the bar and its centering
+means are the weekly ones and the cuts that are on remove candidates as usual. A later model version (the library
+changed) makes `rank` rescore them; triage reads the newest scores. Rerunning scores nothing new.
+"""
+
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import AbstractSet, Any, Dict, List, Optional, Sequence
+
+from ...config import Config
+from ...net.http import JsonClient
+from ...related.embeddings import EmbedderFactory
+from ..prefilter import ScoreStats, score_candidates, summary_lines
+from ..store import alert_backlog_only
+
+
+@dataclass
+class RankReport:
+    stats: ScoreStats
+    candidates: int = 0               # backlog-only candidates
+    scored_now: int = 0
+    title_only: int = 0               # of those scored under the current version
+    above: Dict[str, str] = field(default_factory=dict)       # kind -> "n of m (share)"
+    deciles: List[float] = field(default_factory=list)        # 10th, 20th, ... 90th percentile scores
+    left: int = 0                     # scored under the current version, not in the library, not cut, not triaged
+    name: str = "backlog"             # the command, for the report's first line
+    # The backfill's counts per month of publication: month -> (candidates, scored, above the bar).
+    months: Dict[str, List[int]] = field(default_factory=dict)
+    scored_ids: List[int] = field(default_factory=list)       # scored under the current version, not cut
+    above_ids: List[int] = field(default_factory=list)
+
+
+def _decile_points(scores: List[float]) -> List[float]:
+    if not scores:
+        return []
+    s = sorted(scores)
+    return [s[min(len(s) - 1, int(round(q / 10 * (len(s) - 1))))] for q in range(1, 10)]
+
+
+def rank(conn: sqlite3.Connection, cfg: Config, items: Sequence[Dict[str, Any]], client: Optional[JsonClient],
+         now: datetime, factory: Optional[EmbedderFactory] = None, ours: Optional[AbstractSet[int]] = None,
+         name: str = "backlog") -> RankReport:
+    """Scores the backlog-only candidates (alert sightings; `ours` another set, the backfill's); `client` None
+    skips enrichment (`--no-enrich`)."""
+    ours = alert_backlog_only(conn) if ours is None else ours
+    stats = score_candidates(cfg, conn, items, client, now, factory, only=set(ours))
+    report = RankReport(stats, candidates=len(ours), scored_now=stats.scored, name=name)
+    if stats.bar is None:
+        return report
+    version = stats.bar.model_version
+    rows = conn.execute("SELECT s.cand_id, s.score, s.above_bar, c.title_only, c.in_library FROM scores s "
+                        "JOIN candidates c USING (cand_id) WHERE s.model_version = ?", (version,)).fetchall()
+    mine = [r for r in rows if int(r["cand_id"]) in ours and int(r["cand_id"]) not in stats.excluded]
+    report.title_only = sum(1 for r in mine if r["title_only"])
+    report.scored_ids = [int(r["cand_id"]) for r in mine]
+    report.above_ids = [int(r["cand_id"]) for r in mine if r["above_bar"]]
+    for kind, flag in (("title and abstract", 0), ("title only", 1)):
+        group = [r for r in mine if int(r["title_only"] or 0) == flag]
+        n = sum(1 for r in group if r["above_bar"])
+        report.above[kind] = f"{n} of {len(group)}" + (f" ({n / len(group):.0%})" if group else "")
+    report.deciles = _decile_points([float(r["score"]) for r in mine])
+    triaged = {int(r[0]) for r in conn.execute("SELECT DISTINCT cand_id FROM triage")}
+    report.left = sum(1 for r in mine if not r["in_library"] and int(r["cand_id"]) not in triaged)
+    return report
+
+
+def rank_lines(report: RankReport) -> List[str]:
+    lines = [f"{report.name} rank: {report.candidates} {report.name}-only candidates; scored now {report.scored_now}"]
+    lines += [f"  {line}" for line in summary_lines(report.stats)]
+    if report.stats.bar is not None:
+        lines.append(f"Under model {report.stats.bar.model_version}: title only {report.title_only}; above the cold "
+                     "bar: " + ", ".join(f"{k} {v}" for k, v in report.above.items()))
+        if report.deciles:
+            lines.append("Score deciles (10th to 90th): " + ", ".join(f"{x:.3f}" for x in report.deciles))
+        lines.append(f"Left to triage: {report.left}")
+    for month, (n, scored, above) in sorted(report.months.items()):
+        lines.append(f"  {month}: candidates {n}, scored {scored}, above the bar {above}")
+    return lines
+
+
+__all__ = ["RankReport", "rank", "rank_lines"]

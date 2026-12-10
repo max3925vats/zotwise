@@ -1,0 +1,187 @@
+"""`zotwise config set KEY VALUE`: change one value of config.toml in place.
+
+Only the key's own line (or lines, for a value over several) changes; every other line, comment and blank stays.
+A key the file lacks is added under its table, with the comment the template has for it. The new text must parse
+as TOML and load as a config before anything is written, and it is written only with --apply, after a copy of the
+old file is kept beside it as config.toml.bak-<UTC time>.
+
+Secrets and alerts addresses are never set here: a value typed on a command line is kept in the shell's history,
+so those are edited in config.toml by hand.
+"""
+
+import difflib
+import json
+import os
+import re
+import shutil
+import tempfile
+import tomllib
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+
+from ..cli_args import closest
+from ..config import KNOWN_KEYS, ConfigError, load_config
+from ..control.settings import CAP_KEYS as CONTROL_KEYS
+from ..discovery_schedule import KEYS as DISCOVERY_KEYS, too_close
+from ..usage_caps import CAP_KEYS as USAGE_KEYS, TASKS
+from ..weekly_settings import KEYS as WEEKLY_KEYS
+from .scan import scan, value_span
+from .show import ADDRESS_KEYS, ADDRESS_TABLES, SECRET_KEYS, hide_addresses
+
+__all__ = ["EditError", "Planned", "apply", "plan", "schedule_warning", "settable"]
+
+TABLES = {"weekly_run": WEEKLY_KEYS, "discovery_run": DISCOVERY_KEYS, "usage": USAGE_KEYS, "control": CONTROL_KEYS,
+          **{f"usage.{task}": USAGE_KEYS for task in TASKS}}
+
+
+class EditError(ValueError):
+    """A refused edit, in one line."""
+
+
+@dataclass(frozen=True)
+class Planned:
+    name: str
+    old: str
+    new: str
+    added: bool
+
+    def diff(self, path: Path) -> str:
+        """The unified diff, with secret values and addresses hidden."""
+        lines = difflib.unified_diff(self.old.splitlines(keepends=True), self.new.splitlines(keepends=True),
+                                     fromfile=str(path), tofile=f"{path} (new)")
+        return "".join(_hide(line) for line in lines)
+
+
+def _hide(line: str) -> str:
+    key = re.match(r"^([-+ ])\s*([A-Za-z0-9_]+)\s*=", line)
+    if key and key.group(2) in SECRET_KEYS:
+        return f"{key.group(1)}{key.group(2)} = <hidden>\n"
+    return str(hide_addresses(line))
+
+
+def settable() -> List[str]:
+    """Every key `config set` takes."""
+    top = [k for k in sorted(KNOWN_KEYS) if k not in TABLES and k not in ADDRESS_TABLES]
+    return top + [f"{t}.{k}" for t, keys in TABLES.items() for k in keys]
+
+
+def _check_name(name: str) -> None:
+    if name in SECRET_KEYS or name in ADDRESS_KEYS or name.split(".")[0] in ADDRESS_TABLES:
+        raise EditError(f"{name} is not set from a command line (it would stay in the shell's history); "
+                        "edit config.toml by hand")
+    known = settable()
+    if name not in known:
+        near = closest(name, known)
+        raise EditError(f"unknown key {name!r}" + (f"; did you mean {' or '.join(near)}?" if near else ""))
+
+
+def literal(value: str) -> str:
+    """The TOML for the value as typed: a number, true or false, an array or a quoted string is used as written;
+    anything else is taken as a string and quoted."""
+    if "\n" not in value:
+        try:
+            tomllib.loads(f"v = {value}")
+            return value.strip()
+        except tomllib.TOMLDecodeError:
+            pass
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _replace(lines: List[str], first: int, last: int, start_col: int, new_value: str) -> List[str]:
+    """The key's lines with the new value, its inline comment kept at its column."""
+    end, _, hash_col = value_span(lines, first, start_col)
+    head = lines[first][:start_col].rstrip() + " "
+    line = head + new_value
+    if hash_col >= 0:
+        comment = lines[end][hash_col:]
+        line = line.ljust(hash_col) if len(line) < hash_col else line + "  "
+        line += comment
+    return lines[:first] + [line] + lines[last + 1:]
+
+
+def _block(template: str, name: str, key: str, new_value: str) -> List[str]:
+    """The new key's line, with the comment lines the template has above it and its inline comment."""
+    t_lines = template.splitlines()
+    entry = scan(template).example(name)
+    if entry is None:
+        return [f"{key} = {new_value}"]
+    above = t_lines[entry.first - len(entry.above):entry.first]
+    line = f"{key} = {new_value}" + (f"  # {entry.inline}" if entry.inline else "")
+    return [*above, line]
+
+
+def plan(text: str, name: str, value: str, template: str) -> Planned:
+    """The file as it would be after the edit.
+
+    Raises:
+        EditError: An unknown or refused key.
+    """
+    _check_name(name)
+    table, _, key = name.rpartition(".")
+    new_value = literal(value)
+    lines = text.splitlines()
+    found = scan(text)
+    entry = found.active(name)
+    if entry is not None:
+        start = re.match(r"^\s*[A-Za-z0-9_]+\s*=", lines[entry.first])
+        assert start is not None   # scan matched this line as a key
+        new_lines = _replace(lines, entry.first, entry.last, start.end(), new_value)
+        return Planned(name, text, "\n".join(new_lines) + "\n", False)
+    block = _block(template, name, key, new_value)
+    headers = dict(found.headers)
+    if not table:
+        at = min(headers.values()) if headers else len(lines)
+        new_lines = lines[:at] + block + ([""] if at < len(lines) else []) + lines[at:]
+    elif table in headers:
+        inside = [e.last for e in found.entries if e.table == table and not e.commented]
+        at = (max(inside) if inside else headers[table]) + 1
+        new_lines = lines[:at] + block + lines[at:]
+    else:
+        new_lines = lines + ([""] if lines and lines[-1].strip() else []) + [f"[{table}]"] + block
+    return Planned(name, text, "\n".join(new_lines) + "\n", True)
+
+
+def validate(new: str, config_path: Path) -> Optional[str]:
+    """None when the new text parses and loads as a config, else why not. It is loaded from a temporary copy,
+    so nothing is written beside config.toml."""
+    try:
+        tomllib.loads(new)
+    except tomllib.TOMLDecodeError as exc:
+        return f"the new file would not be valid TOML: {exc}"
+    with tempfile.TemporaryDirectory(prefix="zotwise-config-") as folder:
+        probe = Path(folder) / "config.toml"
+        probe.write_text(new, encoding="utf-8")
+        try:
+            load_config(probe)
+        except ConfigError as exc:
+            return str(exc).replace(str(probe), config_path.name)
+    return None
+
+
+def schedule_warning(new: str) -> Optional[str]:
+    """The warning `zotwise doctor` gives when the weekly and discovery runs would start under 12 hours apart,
+    for the new text (None when they would not, or it does not load)."""
+    with tempfile.TemporaryDirectory(prefix="zotwise-config-") as folder:
+        probe = Path(folder) / "config.toml"
+        probe.write_text(new, encoding="utf-8")
+        try:
+            cfg = load_config(probe)
+        except ConfigError:
+            return None
+    return too_close(cfg.weekly_run, cfg.discovery_run)
+
+
+def apply(planned: Planned, config_path: Path, now: Optional[datetime] = None) -> Path:
+    """Keep a copy of the old file beside it, then write the new one in its place. Returns the copy's path.
+    A config.toml that is a link is written through to the file it points to."""
+    target = config_path.resolve()
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    backup = target.with_name(f"{target.name}.bak-{stamp}")
+    shutil.copy2(target, backup)
+    tmp = target.with_name(f".{target.name}.tmp")
+    tmp.write_text(planned.new, encoding="utf-8")
+    shutil.copymode(target, tmp)
+    os.replace(tmp, target)
+    return backup

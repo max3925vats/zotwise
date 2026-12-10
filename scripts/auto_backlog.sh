@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Unattended backlog or backfill triage.
+# scripts/auto_run.sh hands over to this script when its zotwise arguments are `discovery backlog triage ...` or
+# `discovery backfill triage ...`. Decisions read by scripts/auto_usage.py.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/auto_run.sh [options] [--] discovery backlog|backfill triage -r ROUTE [--from D] [--to D]
+                           [--fallback batch_api] [--usd-cap X]
+
+Triages the backlog (or backfill) one batch at a time until the window is done or a stop rule fires
+(starts model sessions; the Batch API route costs money). Never starts from 30 minutes before the weekly
+run's start ([weekly_run] in config.toml) to 12 hours after it. --limit and --dry-run are refused (use --check).
+
+Options [default]:
+  -H, --five-hour-max PCT   subscription: wait at or over this 5-hour percent [triage cap]
+  -W, --weekly-max PCT      subscription: stop at or over this weekly percent [triage cap]
+  -U, --usd-total X         batch_api (required): stop once the spend reaches X
+  --batch N                 candidates per run [200]
+  --total N                 stop after N triaged [unlimited]
+  --max-wait HOURS          subscription: stop instead of waiting longer for a reset [triage cap]
+  --check                   print the status, the usage now and what would run; run nothing
+  -q, --quiet               the result lines only (done:, stop:); passed on to zotwise
+  -v, --verbose             passed on to zotwise
+  -h, --help                this help
+
+Examples:
+  scripts/auto_run.sh --check discovery backlog triage -r subscription
+  scripts/auto_run.sh -U 20 discovery backfill triage -r batch_api
+
+Exit: 0 done, a total reached or weekly cap; 1 stopped; 2 bad arguments. Decisions go to <data_dir>/auto_run.log.
+EOF
+}
+
+ORIG_ARGS=("$@")
+# shellcheck source=scripts/output_flags.sh
+source "$(dirname "${BASH_SOURCE[0]}")/output_flags.sh"
+# Empty until given: the triage caps from config.toml fill them.
+FIVE_MAX=""
+WEEKLY_MAX=""
+MAX_WAIT=""
+BATCH=200
+TOTAL=""
+USD_TOTAL=""
+CHECK=0
+USAGE_GIVEN=0
+LV=()
+
+refuse() { echo "auto_run.sh: $*" >&2; echo "Run scripts/auto_run.sh --help for usage." >&2; exit 2; }
+is_number() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]]; }
+is_count() { [[ "$1" =~ ^[1-9][0-9]*$ ]]; }
+is_percent() { is_number "$1" && [[ "${1%%.*}" -le 100 ]]; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --five-hour-max|-H) [[ $# -ge 2 ]] || refuse "$1 needs a value"; WHY="$(suspicious_value "$1" "$2")"
+      [[ -z "$WHY" ]] || refuse "$WHY"; FIVE_MAX="$2"; USAGE_GIVEN=1; shift 2 ;;
+    --weekly-max|-W) [[ $# -ge 2 ]] || refuse "$1 needs a value"; WHY="$(suspicious_value "$1" "$2")"
+      [[ -z "$WHY" ]] || refuse "$WHY"; WEEKLY_MAX="$2"; USAGE_GIVEN=1; shift 2 ;;
+    --max-wait) [[ $# -ge 2 ]] || refuse "$1 needs a value"; MAX_WAIT="$2"; shift 2 ;;
+    --batch) [[ $# -ge 2 ]] || refuse "$1 needs a value"; BATCH="$2"; shift 2 ;;
+    --total) [[ $# -ge 2 ]] || refuse "$1 needs a value"; TOTAL="$2"; shift 2 ;;
+    --usd-total|-U) [[ $# -ge 2 ]] || refuse "$1 needs a value"; WHY="$(suspicious_value "$1" "$2")"
+      [[ -z "$WHY" ]] || refuse "$WHY"; USD_TOTAL="$2"; shift 2 ;;
+    --groups|--start) refuse "$1 is only for summaries" ;;
+    --check) CHECK=1; shift ;;
+    -q|--quiet|-v|--verbose) take_output_flag "$1"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; LV=("$@"); break ;;
+    -*) refuse "unknown option $1$(did_you_mean "$1" --five-hour-max --weekly-max --usd-total --batch --total --max-wait --check --quiet --verbose --help) (the script's options come before the zotwise arguments)" ;;
+    *) LV=("$@"); break ;;
+  esac
+done
+check_output_flags
+[[ $QUIET -eq 0 || $CHECK -eq 0 ]] || rerun_showing_last_line "${BASH_SOURCE[0]}" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+
+case "${LV[*]:0:3}" in
+  "discovery backlog triage") KIND=backlog ;;
+  "discovery backfill triage") KIND=backfill ;;
+  *) refuse "auto_backlog.sh runs only 'discovery backlog triage' or 'discovery backfill triage'" ;;
+esac
+[[ -z "$FIVE_MAX" ]] || is_percent "$FIVE_MAX" || refuse "--five-hour-max must be a percent from 0 to 100, got '$FIVE_MAX'"
+[[ -z "$WEEKLY_MAX" ]] || is_percent "$WEEKLY_MAX" || refuse "--weekly-max must be a percent from 0 to 100, got '$WEEKLY_MAX'"
+[[ -z "$MAX_WAIT" ]] || is_number "$MAX_WAIT" || refuse "--max-wait must be a number of hours, got '$MAX_WAIT'"
+is_count "$BATCH" || refuse "--batch must be a whole number of at least 1, got '$BATCH'"
+[[ -z "$TOTAL" ]] || is_count "$TOTAL" || refuse "--total must be a whole number of at least 1, got '$TOTAL'"
+[[ -z "$USD_TOTAL" ]] || is_number "$USD_TOTAL" || refuse "--usd-total must be a number of dollars, got '$USD_TOTAL'"
+ROUTE=""
+FALLBACK=0
+for ((i = 3; i < ${#LV[@]}; i++)); do
+  case "${LV[$i]}" in
+    --limit|--limit=*|-l|-l?*) refuse "do not pass --limit: the script sets it from --batch and --total" ;;
+    --dry-run|-n) refuse "do not pass --dry-run: use --check to see what would happen" ;;
+    --batch|--batch=*) refuse "do not pass --batch to zotwise here: give the script's --batch before 'discovery'" ;;
+    --route|-r) ROUTE="${LV[$((i + 1))]:-}" ;;
+    --route=*) ROUTE="${LV[$i]#--route=}" ;;
+    -r?*) ROUTE="${LV[$i]#-r}" ;;
+    --fallback|--fallback=*) FALLBACK=1 ;;
+    --usd-cap|--usd-cap=*) [[ -z "$USD_TOTAL" ]] || refuse "do not pass --usd-cap with --usd-total: the script sets it" ;;
+  esac
+done
+[[ "$ROUTE" == subscription || "$ROUTE" == batch_api ]] || refuse "--route subscription or --route batch_api is required"
+if [[ "$ROUTE" == batch_api ]]; then
+  [[ -n "$USD_TOTAL" ]] || refuse "--route batch_api needs --usd-total X (the spend across runs)"
+  [[ $USAGE_GIVEN -eq 0 ]] || refuse "--five-hour-max and --weekly-max read subscription usage; the Batch API does not use it"
+else
+  [[ -z "$USD_TOTAL" || $FALLBACK -eq 1 ]] || refuse "--usd-total with --route subscription needs --fallback batch_api"
+fi
+API=0
+[[ "$ROUTE" == batch_api || -n "$USD_TOTAL" ]] && API=1
+
+# macOS: keep the Mac from idle sleep for the whole run (a closed lid still sleeps it).
+if [[ $CHECK -eq 0 && -z "${AUTO_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
+  export AUTO_RUN_CAFFEINATED=1
+  exec caffeinate -i bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+fi
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HELPER=(uv run --project "$REPO" python "$REPO/scripts/auto_usage.py")
+if command -v zotwise >/dev/null; then ZOTWISE=(zotwise); else ZOTWISE=(uv run --project "$REPO" zotwise); fi
+if ! PARSED="$("${ZOTWISE[@]}" "${LV[@]}" --limit 1 --parse-only 2>&1)"; then
+  refuse "zotwise refuses these arguments: $(printf '%s' "$PARSED" | tail -n 1)"
+fi
+# The triage caps as defaults, each with its source; a flag given wins.
+CAPS_OUT="$("${HELPER[@]}" caps --task triage)" || refuse "cannot read the usage caps from config.toml"
+while IFS='=' read -r key value; do printf -v "TASKCAP_$key" '%s' "$value"; done <<< "$CAPS_OUT"
+FIVE_FROM="--five-hour-max" WEEKLY_FROM="--weekly-max" WAIT_FROM="--max-wait"
+[[ -n "$FIVE_MAX" ]] || { FIVE_MAX="$TASKCAP_five_hour_max"; FIVE_FROM="$TASKCAP_five_hour_source"; }
+[[ -n "$WEEKLY_MAX" ]] || { WEEKLY_MAX="$TASKCAP_weekly_max"; WEEKLY_FROM="$TASKCAP_weekly_source"; }
+[[ -n "$MAX_WAIT" ]] || { MAX_WAIT="$TASKCAP_max_wait_hours"; WAIT_FROM="$TASKCAP_max_wait_source"; }
+DATA_DIR="$("${HELPER[@]}" data-dir)"
+LOG="$DATA_DIR/auto_run.log"
+RUN_LOGS="$DATA_DIR/logs/runs"
+ESC=$'\x1b'
+plain() { printf '%s\n' "$1" | LC_ALL=C sed -E "s/${ESC}\[[0-9;?]*[A-Za-z]//g" | LC_ALL=C tr -d "$ESC"; }
+say() {
+  local line
+  line="$(plain "$(date '+%Y-%m-%d %H:%M:%S') $*")"
+  if to_terminal "$line"; then echo "$line"; fi
+  if [[ $CHECK -eq 0 ]]; then mkdir -p "$DATA_DIR"; echo "$line" >> "$LOG"; fi
+}
+# key=value lines from the helper into PREFIX_<key> variables.
+read_into() {
+  local prefix="$1" key value
+  shift
+  while IFS='=' read -r key value; do printf -v "${prefix}_$key" '%s' "$value"; done < <("${HELPER[@]}" "$@")
+}
+read_usage() {
+  READ_action="" READ_message="" READ_wait="" READ_reason=""
+  read_into READ decide --five-hour-max "$FIVE_MAX" --weekly-max "$WEEKLY_MAX" --max-wait "$MAX_WAIT"
+}
+SPENT=0
+cap_next() { CAP_action="" CAP_cap="" CAP_left=""; read_into CAP backlog-cap --total "$USD_TOTAL" --spent "$SPENT"; }
+
+# On the subscription route zotwise reads usage before each session start, so no session starts into a limit.
+THRESH=()
+[[ "$ROUTE" == subscription ]] && THRESH=(--five-hour-max "$FIVE_MAX" --weekly-max "$WEEKLY_MAX")
+WORKERS="$("${HELPER[@]}" workers "${LV[@]}")"
+WORKERS="${WORKERS#workers=}"
+
+if [[ $CHECK -eq 1 ]]; then
+  "${ZOTWISE[@]}" discovery "$KIND" status || true
+  if [[ "$ROUTE" == subscription ]]; then
+    echo "caps:          triage: 5-hour max ${FIVE_MAX}% (${FIVE_FROM}), weekly max ${WEEKLY_MAX}% (${WEEKLY_FROM}), max wait ${MAX_WAIT} h (${WAIT_FROM})"
+    echo "workers:       ${WORKERS} (sessions at once; zotwise starts none at 5-hour ${FIVE_MAX}% or weekly ${WEEKLY_MAX}%)"
+  fi
+  if [[ "$ROUTE" == subscription ]]; then read_usage; echo "usage:         ${READ_action}: ${READ_message}"; fi
+  if [[ $API -eq 1 ]]; then cap_next; echo "Batch API:     \$${USD_TOTAL} for this run of the script; next --usd-cap ${CAP_cap}"; fi
+  WIN_blocked=0 WIN_window="" WIN_ends=""
+  if [[ -n "${AUTO_RUN_NOW:-}" ]]; then read_into WIN --now "$AUTO_RUN_NOW" ingest-window; else read_into WIN ingest-window; fi
+  echo "kept free:     ${WIN_window} for the weekly run ($([[ "$WIN_blocked" -eq 1 ]] && echo "now, until ${WIN_ends}" || echo "not now"))"
+  echo "would run:     ${ZOTWISE[*]} ${LV[*]} --limit $(( TOTAL && TOTAL < BATCH ? TOTAL : BATCH ))${THRESH[*]+ ${THRESH[*]}}"
+  exit 0
+fi
+
+say "start: ${LV[*]} (batch ${BATCH}, total ${TOTAL:-unlimited}$([[ $API -eq 1 ]] && printf ', usd total %s' "$USD_TOTAL")$([[ $ROUTE == subscription ]] && printf ', 5-hour max %s%%, weekly max %s%%' "$FIVE_MAX" "$WEEKLY_MAX"))"
+DONE=0
+AFTER_LIMIT=0
+while true; do
+  if [[ -n "$TOTAL" && $DONE -ge $TOTAL ]]; then say "done: --total ${TOTAL} reached"; exit 0; fi
+  WIN_blocked=0 WIN_wait=0 WIN_window="" WIN_ends=""
+  # AUTO_RUN_NOW (Unix seconds) sets the clock for this check only (the tests).
+  if [[ -n "${AUTO_RUN_NOW:-}" ]]; then read_into WIN --now "$AUTO_RUN_NOW" ingest-window; else read_into WIN ingest-window; fi
+  if [[ "$WIN_blocked" -eq 1 ]]; then
+    say "wait ${WIN_wait} s: the weekly run's usage window (${WIN_window}) is kept free; it ends ${WIN_ends}"
+    sleep "$WIN_wait"
+    continue
+  fi
+  if [[ "$ROUTE" == subscription ]]; then
+    read_usage
+    if [[ $AFTER_LIMIT -eq 1 && "$READ_action" == run ]]; then
+      say "stop: zotwise stopped on a usage limit but the usage reading shows none (${READ_message}); not retrying"
+      exit 1
+    fi
+    case "$READ_action" in
+      stop) say "stop: ${READ_message}"; [[ "$READ_reason" == weekly ]] && exit 0; exit 1 ;;
+      wait) say "wait ${READ_wait} s: ${READ_message}"; sleep "$READ_wait"; continue ;;
+    esac
+  fi
+  AFTER_LIMIT=0
+  EXTRA=()
+  if [[ $API -eq 1 ]]; then
+    cap_next
+    if [[ "$CAP_action" == stop ]]; then say "done: --usd-total \$${USD_TOTAL} reached (\$${SPENT} spent)"; exit 0; fi
+    EXTRA=(--usd-cap "$CAP_cap")
+  fi
+  LIMIT=$BATCH
+  [[ -n "$TOTAL" && $(( TOTAL - DONE )) -lt $LIMIT ]] && LIMIT=$(( TOTAL - DONE ))
+  SINCE="$(date '+%s')"
+  say "batch: running ${LV[*]} ${EXTRA[*]+${EXTRA[*]}} --limit ${LIMIT}"
+  set +e
+  "${ZOTWISE[@]}" "${LV[@]}" ${EXTRA[@]+"${EXTRA[@]}"} --limit "$LIMIT" ${THRESH[@]+"${THRESH[@]}"} \
+    ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  CODE=$?
+  set -e
+  RES_found=0 RES_triaged=0 RES_usd_spent=0 RES_exit_reason="" RES_queue_left="" RES_window_status=""
+  read_into RES backlog-result --since "$((SINCE - 1))" --kind "$KIND"
+  if [[ "$RES_found" -ne 1 ]]; then
+    say "stop: zotwise exited ${CODE} with no ${KIND}-triage-result line; see the newest log in ${RUN_LOGS}"
+    exit 1
+  fi
+  DONE=$(( DONE + RES_triaged ))
+  SPENT="$(python3 -c "print(round($SPENT + $RES_usd_spent, 4))")"
+  say "batch result: exit ${CODE}, ${RES_exit_reason}: triaged ${RES_triaged} (${DONE} in all), \$${RES_usd_spent} (\$${SPENT} in all); queue left ${RES_queue_left}; window ${RES_window_status}"
+  case "$RES_exit_reason" in
+    done) say "done: the window is done"; exit 0 ;;
+    limit) ;;
+    cap)
+      if [[ "$RES_triaged" -eq 0 ]]; then say "stop: the cap left no room for one request; nothing triaged"; exit 1; fi ;;
+    usage_limit)
+      [[ "$ROUTE" == subscription ]] || { say "stop: a usage limit on the Batch API route"; exit 1; }
+      AFTER_LIMIT=1 ;;
+    *) say "stop: zotwise exited ${CODE} (${RES_exit_reason}); see the newest log in ${RUN_LOGS}"; exit 1 ;;
+  esac
+done

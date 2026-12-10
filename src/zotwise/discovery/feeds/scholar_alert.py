@@ -1,0 +1,151 @@
+"""The `scholar_alert` feed: the weekly alerts account, through the raw cache.
+
+Inside the feed: fetch the window's new messages (read-only IMAP), parse new or outdated ones, match listings
+with `match` NULL, then add one record per listing of a message in the window. A matched listing becomes its
+OpenAlex or Crossref record; an unmatched one (or one matching could not reach yet) becomes a title-only
+candidate with the snippet as stand-in abstract (`alert_snippet`). The sighting detail is the message's
+`msg_uid`, so the same paper in two alerts is one candidate with two sightings.
+
+Listings from messages up to LATE_DAYS before the window that were matched after their run (matching stopped
+on a budget or a block) and are not linked to a candidate yet are added too, so a late match is not lost. Older
+messages (a backlog cached with `alerts fetch --since`) are never matched or sighted here: they belong to the
+backlog, which keeps its ranked order instead of skipping the bar.
+
+The window is the run's (it already carries the overlap); the cache makes the overlap free.
+"""
+
+import sqlite3
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable, List, Optional, Tuple
+
+from ...config import account_tag
+from ..alerts.confidence import tiers_text
+from ..alerts.imap import fetch
+from ..alerts.match import IGNORED, MATCHED_KINDS, TitleRule, candidate_from_json
+from ..alerts.matching import MoreClients, match_listings
+from ..alerts.parse import parse_cached, split_author_line
+from ..store import ALERT_SNIPPET, BY_KEY, Candidate, title_key
+from .common import Clients, FeedResult, Window
+
+NAME = "scholar_alert"
+LATE_DAYS = 28
+OFF_LINE = "scholar_alert: off, scholar_imap_user not set"
+
+
+@dataclass(frozen=True)
+class AlertSource:
+    """Where the feed reads: the data folder (cache), the weekly account, and injectable IMAP access."""
+
+    data_dir: Path
+    user: str = field(repr=False)
+    connect: Optional[Callable[[], Any]] = None
+    password_reader: Optional[Callable[[str], str]] = None     # None: the Keychain
+    host: str = "imap.gmail.com"                               # [scholar_imap_hosts], Gmail when unnamed
+    mailboxes: Tuple[str, ...] = ()                            # [scholar_imap_mailboxes]
+    rule: TitleRule = TitleRule()                              # the Crossref title match's cut-offs
+    more: Optional[MoreClients] = None                         # the resolver's other services; None: off
+
+
+@dataclass
+class AlertStats:
+    messages: int = 0
+    unparsed: int = 0
+    listings: int = 0
+    doi_in_url: int = 0
+    crossref: int = 0
+    unmatched: int = 0
+    other: int = 0          # id_converted and page
+    ignored: int = 0
+    notes: List[str] = field(default_factory=list)
+    tiers: Counter = field(default_factory=Counter)     # this window's listings per confidence tier
+
+    def line(self) -> str:
+        return (f"Scholar Alerts: {self.messages} messages ({self.unparsed} unparsed), {self.listings} listings, "
+                f"matched doi_in_url {self.doi_in_url}, other identifiers {self.other}, crossref {self.crossref}, "
+                f"unmatched {self.unmatched}, ignored {self.ignored}; {tiers_text(self.tiers)}")
+
+
+def listing_candidate(row: sqlite3.Row) -> Candidate:
+    """The candidate a listing stands for: its matched record, else title, first author, year, venue, snippet."""
+    if row["match"] in MATCHED_KINDS and row["record"]:
+        return candidate_from_json(row["record"])
+    line = split_author_line(row["raw_authors_venue"] or "")
+    authors = ({"family": line.first_surname, "given": line.first_initials},) if line.first_surname else ()
+    snippet = (row["raw_snippet"] or "").strip() or None
+    return Candidate(title=row["raw_title"], authors=authors, year=line.year, venue=line.venue, abstract=snippet,
+                     abstract_source=ALERT_SNIPPET if snippet else None)
+
+
+def _floor(window: Window) -> date:
+    """The earliest message date the weekly feed matches or sights."""
+    return window.start - timedelta(days=LATE_DAYS)
+
+
+def _rows(conn: sqlite3.Connection, tag: str, window: Window) -> List[sqlite3.Row]:
+    return conn.execute(
+        "SELECT l.*, m.msg_uid AS message FROM alert_listings l JOIN alert_messages m USING (msg_uid) "
+        "WHERE m.account = ? AND m.status = 'parsed' AND ("
+        "(substr(m.alert_date, 1, 10) BETWEEN ? AND ?) "
+        "OR (substr(m.alert_date, 1, 10) BETWEEN ? AND ? AND l.cand_id IS NULL AND l.match IS NOT NULL)) "
+        "ORDER BY m.alert_date, l.msg_uid, l.idx",
+        (tag, window.start.isoformat(), window.end.isoformat(), _floor(window).isoformat(),
+         (window.start - timedelta(days=1)).isoformat())).fetchall()
+
+
+def scholar_alert_feed(window: Window, clients: Clients, conn: sqlite3.Connection, source: AlertSource,
+                       now: datetime, result: FeedResult, stats: AlertStats) -> None:
+    """Fills `result`; AlertAccessError and NetworkError propagate to the runner (the feed fails alone)."""
+    tag = account_tag(source.user)
+    fetched = fetch(conn, source.data_dir, source.user, window.start, window.end, now, source.connect,
+                    source.password_reader, host=source.host, mailboxes=source.mailboxes)
+    stats.notes.extend(f"scholar_alert: {w}" for w in fetched.warnings)
+    parse_cached(conn, source.data_dir, now)
+    matched = match_listings(conn, clients.crossref, clients.openalex, account=tag, since=_floor(window),
+                             rule=source.rule, more=source.more)
+    result.requests += matched.requests
+    if matched.stopped:
+        stats.notes.append(f"scholar_alert: matching stopped, the rest next run: {matched.stopped}")
+    stats.messages, stats.unparsed = (int(x or 0) for x in conn.execute(
+        "SELECT COUNT(*), SUM(status = 'unparsed') FROM alert_messages WHERE account = ? "
+        "AND substr(alert_date, 1, 10) BETWEEN ? AND ?",
+        (tag, window.start.isoformat(), window.end.isoformat())).fetchone())
+    for row in _rows(conn, tag, window):
+        stats.listings += 1
+        kind = row["match"]
+        if row["confidence"]:
+            stats.tiers[row["confidence"]] += 1
+        if kind == IGNORED:
+            stats.ignored += 1           # a patent, talk, thesis ...: never a candidate
+            continue
+        if kind in ("doi_in_url", "crossref"):
+            setattr(stats, kind, getattr(stats, kind) + 1)
+        elif kind in MATCHED_KINDS:
+            stats.other += 1
+        else:
+            stats.unmatched += 1
+        # Appended past FeedResult.add's DOI dedup: one sighting per alert message.
+        result.records.append((listing_candidate(row), row["message"]))
+
+
+def link_listings(conn: sqlite3.Connection) -> int:
+    """Every listing with `cand_id` NULL and `match` set (never `ignored`) gets the candidate with its DOI, else
+    its title key."""
+    linked = 0
+    for row in conn.execute("SELECT * FROM alert_listings WHERE cand_id IS NULL AND match IS NOT NULL "
+                            "AND match != ?", (IGNORED,)).fetchall():
+        hit = None
+        if row["doi"]:
+            hit = conn.execute("SELECT cand_id FROM candidates WHERE doi = ?", (row["doi"],)).fetchone()
+        if hit is None:
+            cand = listing_candidate(row)
+            key = title_key(cand.title, (cand.authors[0].get("family") if cand.authors else None))
+            hit = conn.execute(BY_KEY, (key,)).fetchone() if key else None
+        if hit is not None:
+            conn.execute("UPDATE alert_listings SET cand_id = ? WHERE msg_uid = ? AND idx = ?",
+                         (int(hit[0]), row["msg_uid"], row["idx"]))
+            linked += 1
+    conn.commit()
+    return linked

@@ -1,0 +1,120 @@
+# Automation
+
+Two scheduled runs keep the library current without you: the weekly run extracts and refreshes, the discovery run
+discovers. Both are launchd agents on macOS, both open Zotero if it is closed, and both stay inside the usage caps
+you set.
+
+## The weekly run
+
+`scripts/weekly_run.sh`, installed with `--install` for the day and time in `[weekly_run]` (the template says
+Tuesday 18:30, just after a weekly usage window resets).
+
+```mermaid
+flowchart TD
+    P[Preconditions:<br/>Claude Code logged in,<br/>Zotero answering,<br/>library lock free] --> I[Ingest<br/>up to max_papers]
+    I --> C{New concept names?}
+    C -->|yes| CO[Consolidate]
+    C -->|no| S
+    CO --> S{Summaries due?}
+    S -->|yes| SU[Summaries]
+    S -->|no| E
+    SU --> E{Equations due?}
+    E -->|yes| EQ[Equations fill]
+    E -->|no| K
+    EQ --> K[Integrity checks<br/>on the new papers]
+    K --> R[Render everything]
+    R --> N[Weekly note in the vault,<br/>macOS notification]
+```
+
+Each model step is skipped when its weekly cap is already reached, and a stopped model step skips the ones after
+it; the render runs whatever happened before it. The note, `Literature/Runs/Weekly run YYYY-MM-DD.md`, lists each
+step's status, the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
+and after, open Batch API batches and the logs' size.
+
+## The discovery run
+
+`scripts/discovery_run.sh`, installed for the day and time of `[discovery_run]` in `config.toml`. Left empty, each
+key follows the weekly run: two days before its day, at 06:00, which is Sunday 06:00 with the weekly run's
+defaults. The note then lands a couple of days before the weekly run, so what you save from it is ingested that
+week, and the two never overlap. Install it again after changing either key, or the weekly run's day while
+discovery follows it; `zotwise doctor` warns when an installed agent's time differs from the config, and when
+the two runs start under 12 hours apart. A run: preconditions, then `zotwise discovery run` (refresh the
+Zotero inventory, sync labels, fetch the feeds, score, triage, write the note), then a notification. See
+[Discovery](discovery.md).
+
+## Usage caps and waits
+
+A Claude subscription has a 5-hour window and a weekly allowance. Before starting each session, every model step
+reads your current usage from the last session's own report:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `five_hour_max` | 90 | At or over this percent of the 5-hour window, start no new session |
+| `weekly_max` | 60 | At or over this percent of the week, start no new session, leaving the rest for you |
+| `max_wait_hours` | 6 | Scripts only: the longest they wait for a 5-hour window to reset |
+
+Each task can have its own caps (`[usage.ingest]`, `[usage.summaries]`, `[usage.triage]` and so on). A command you
+type stops at a cap with exit code 3, after the sessions already running finish. The scripts instead wait for the
+5-hour window to reset (plus two minutes) and stop at the weekly cap. `-H` and `-W` override the caps for one run.
+
+```mermaid
+flowchart LR
+    U[Read usage] --> W{Weekly at cap?}
+    W -->|yes| STOP[Stop]
+    W -->|no| F{5-hour at cap?}
+    F -->|no| RUN[Start the next session]
+    F -->|yes, typed by hand| STOP
+    F -->|yes, a script| WAIT[Wait for the reset,<br/>up to max_wait_hours]
+    WAIT --> U
+    RUN --> U
+```
+
+`scripts/auto_run.sh` runs any model step in batches under these rules; `--check` shows the usage reading and what
+it would run.
+
+## Routes
+
+Every model step except consolidate and the ask evaluation has two routes:
+
+| Route | How it runs | Paid from |
+|---|---|---|
+| `subscription` (default) | Claude Code sessions (`claude -p`) | Your Claude subscription |
+| `batch_api` | One Anthropic Message Batches request per item, polled every 5 minutes | API credits, with the key in the macOS Keychain |
+
+A Batch API run is priced before it is sent and refused above `api_usd_cap_per_run` or a lower `--usd-total`.
+Each step can also send what a usage limit leaves over to the Batch API (`extract_fallback`, `summary_fallback`,
+`equations_fallback`, `triage_fallback`); only triage does by default. A step moves to `batch_api` only after a
+trial (`zotwise experiment ... --route batch_api`) shows the same quality as its sessions.
+
+## Parallel sessions
+
+`session_workers` (default 1) or `-w N` runs up to eight sessions at once for ingest, summaries, equations and
+triage. More workers finish sooner but use the 5-hour window as many times faster, with no gain in what the week
+allows. Usage is read before every start, and only the main process writes.
+
+## Locks
+
+Two lock files keep writers apart: `data/library.lock` for the library's stores, records and the vault's paper and
+concept folders, and `data/discovery.lock` for the candidates store and the Discovery folder. A run that needs both
+always takes the library lock first. Dry runs and status commands take none. A lock left by a process that has
+died is cleared, and every take and release is logged by month under `data/logs/lock_history/`.
+
+## Refusal fallback (opt-in)
+
+The model may decline some papers on safety grounds. By default nothing is sent anywhere else: the paper is listed as refused. Each step has a list of other models to try, empty by
+default:
+
+```toml
+extract_refusal_models = ["claude-opus-5:high"]   # example, off unless you set it
+```
+
+When set, ingest tries the listed models once a paper is held on its own model (the third refusal); summaries and
+equations at the first refusal; consolidate runs once more on each listed model. The fallback starts a new session
+naming the listed model, so the record says which model wrote it. `--no-fallback` turns it off for one run.
+
+## Logs
+
+Every command writes its full log to `data/logs/runs/<run id>.log`, and its default output ends with that path.
+`--quiet` (`-q`) prints only the start line, a live progress line and one result line; `--verbose` (`-v`) prints
+warnings and full lists. Session transcripts are kept per paper or batch and slimmed after their run has read them
+(tool results are replaced by their length); `zotwise logs status` shows sizes and what slimming would save.

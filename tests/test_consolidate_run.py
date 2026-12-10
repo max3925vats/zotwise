@@ -1,0 +1,299 @@
+"""`zotwise consolidate` with a fake session. The inputs, the refusals,
+the session faults (nothing applied), the apply step, and the pending list round trip (accept, reject,
+revert). No test runs claude."""
+
+import io
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict
+
+import pytest
+
+from zotwise.consolidate.apply import accept, reject, revert, review
+from zotwise.consolidate.inputs import INPUT_FILES, new_entries
+from zotwise.consolidate.run import LAST_RUN, last_run, run_consolidate
+from zotwise.consolidate.store import append_entries, read_entries, rejected_path, review_path, reverted_path
+from zotwise.ingest import extract as extract_mod
+from zotwise.ingest import state as st
+from zotwise.lock import LIBRARY_LOCK as LOCK_NAME
+
+from consolidate_fakes import FakeConsolidate, library
+
+PROPOSALS = """\
+- absorb_into: cluster size dependence of retention
+  absorb: [salt expulsion]
+  reason: same thing
+  evidence: [Fennimore 2001]
+  confidence: high
+- broader: salt mediated adsorption
+  narrower: [pore salt depletion]
+  reason: kinds of it
+  evidence: [Fennimore 2001]
+  confidence: medium
+- relate: [mean field theory, gradient lattice salt model]
+  reason: alike, distinct
+  evidence: [Fennimore 2001]
+  confidence: low
+- relate: [protein retention on resins, not a concept here]
+  reason: x
+  evidence: [Fennimore 2001]
+  confidence: high
+# not decided: none
+"""
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a test tried to run a subprocess: {args[:1]}")
+    monkeypatch.setattr(extract_mod.subprocess, "Popen", refuse)
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    return library(tmp_path)
+
+
+def _run(cfg, skill, fake=None, dry_run=False, verbose=True):
+    # --verbose by default here: these tests read the applied, pending and dropped lists.
+    out = io.StringIO()
+    code = run_consolidate(cfg, dry_run=dry_run, extractor=fake or FakeConsolidate(PROPOSALS), out=out,
+                           skill_dir=skill, verbose=verbose)
+    return code, out.getvalue()
+
+
+def _tree(root: Path) -> Dict[str, Any]:
+    # logs/runs/ left out: every run writes its log there, a dry run too.
+    return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else "dir") for p in sorted(root.rglob("*"))
+            if not p.relative_to(root).as_posix().startswith("logs/runs")}
+
+
+def test_default_output_counts_and_the_log_holds_the_lists(env):
+    # Sizes on one line, counts, the pointer to merges review; the lists only in the log.
+    cfg, z, skill = env
+    code, text = _run(cfg, skill, verbose=False)
+    assert code == 0 and "\nInputs: vocabulary.tsv " in text
+    assert "Pending in merges_review.yaml: 2 (zotwise merges review)" in text and "Dropped: 1\n" in text
+    assert "not in the vocabulary" not in text and "\n  absorb " not in text
+    log = next((cfg.data_dir / "logs" / "runs").glob("*-consolidate.log")).read_text()
+    assert "relate protein retention on resins / not a concept here: not in the vocabulary" in log
+    assert text.rstrip().splitlines()[-1].startswith("Log: ")
+
+
+def test_refuses_while_the_skill_is_absent(env, tmp_path):
+    cfg, z, skill = env
+    before = _tree(cfg.data_dir)
+    code, text = _run(cfg, tmp_path / "skill" / "missing")
+    assert code == 1 and "no SKILL.md" in text and "not pinned" in text
+    assert _tree(cfg.data_dir) == before
+
+
+def test_dry_run_prints_sizes_and_writes_nothing(env, tmp_path):
+    cfg, z, skill = env
+    before = _tree(cfg.data_dir)
+    fake = FakeConsolidate(PROPOSALS)
+    code, text = _run(cfg, tmp_path / "skill" / "missing", fake, dry_run=True)   # needs no skill
+    assert code == 0 and fake.calls == [] and "DRY RUN" in text
+    for name in INPUT_FILES:
+        assert name in text
+    assert "lines" in text and "tokens" in text
+    assert _tree(cfg.data_dir) == before
+
+
+def test_the_session_gets_the_inputs_the_skill_and_the_configured_model(env):
+    cfg, z, skill = env
+    fake = FakeConsolidate(PROPOSALS)
+    _run(cfg, skill, fake)
+    argv, cwd, seen = fake.calls[0], fake.cwds[0], fake.seen[0]
+    assert argv[2].startswith('/consolidate "inputs" out="proposals.yaml"')
+    assert argv[argv.index("--model") + 1] == cfg.consolidate_model == "claude-opus-5-5"
+    assert argv[argv.index("--effort") + 1] == cfg.consolidate_effort == "high"
+    assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
+    # Read, Write, and Bash pre-approved for five search commands only.
+    assert argv[argv.index("--tools") + 1] == "Read,Write,Bash"
+    allowed = argv[argv.index("--allowedTools") + 1:argv.index("--setting-sources")]
+    assert allowed == ["Bash(grep:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(cut:*)"]
+    assert set(seen) == set(INPUT_FILES)
+    vocab = seen["vocabulary.tsv"].splitlines()
+    assert vocab[0] == "canonical\taliases\tkinds\tpapers\tnew" and len(vocab) == 1 + 14   # 14 concepts
+    assert "salt expulsion\t\ttopics\t3\tnew" in vocab                          # first run: all new
+    assert "## salt expulsion\nNames: salt expulsion\n- K1 2001 | Title of K1 | topics |" \
+        in seen["dossier.md"]
+    assert seen["decisions.yaml"] == "[]\n" and seen["rejected.yaml"] == "[]\n"
+    assert seen["review.tsv"].startswith("left\tright\treason")
+    assert not cwd.exists()                                                        # temp folder gone
+
+
+def test_high_applies_medium_and_low_wait_and_bad_entries_drop(env):
+    cfg, z, skill = env
+    code, text = _run(cfg, skill)
+    assert code == 0
+    merges = read_entries(cfg.merges_path)
+    run_id = merges[0]["decided_by"].removeprefix("pass2-")
+    assert merges == [{"absorb_into": "cluster size dependence of retention",
+                       "absorb": ["salt expulsion"], "reason": "same thing", "evidence": ["Fennimore 2001"],
+                       "decided_by": f"pass2-{run_id}", "confidence": "high"}]
+    pending = read_entries(review_path(cfg))
+    assert [p["id"] for p in pending] == [f"{run_id}-1", f"{run_id}-2"]
+    assert pending[0]["broader"] == "salt mediated adsorption" and pending[0]["proposed_by"] == f"pass2-{run_id}"
+    assert "Proposals: 4: absorb 1 (high 1), broader 1 (medium 1), relate 2 (high 1, low 1)" in text
+    assert "Applied to concepts_merges.yaml: 1" in text and "Pending in merges_review.yaml: 2" in text
+    assert "Dropped: 1\n  relate protein retention on resins / not a concept here: not in the vocabulary" in text
+    assert "cost 0.5 USD" in text
+    logs = cfg.data_dir / "logs" / "consolidate"
+    assert (logs / f"{run_id}.log").exists() and (logs / f"{run_id}.proposals.yaml").read_text().endswith(PROPOSALS)
+    line = json.loads((cfg.data_dir / "run_log.jsonl").read_text().splitlines()[-1])
+    assert line["type"] == "consolidate" and line["applied"] == 1 and len(line["dropped"]) == 1
+    assert last_run(cfg) is not None and not (cfg.data_dir / LOCK_NAME).exists()
+
+
+@pytest.mark.parametrize("mode, code, why", [
+    ("limit", 2, "usage or rate limit"),
+    ("failed_reply", 1, "FAILED: vocabulary.tsv unreadable"),
+    ("mismatch", 1, "served by claude-sonnet-5-5"),
+    ("no_file", 1, "no part or proposals.yaml written"),
+])
+def test_a_session_that_did_not_end_ok_applies_nothing(env, mode, code, why):
+    # The limit writes no file here; a limit after parts were written applies them (test_consolidate_parts_run).
+    cfg, z, skill = env
+    got, text = _run(cfg, skill, FakeConsolidate(PROPOSALS, mode))
+    assert got == code and why in text
+    assert not cfg.merges_path.exists() and not review_path(cfg).exists() and last_run(cfg) is None
+
+
+@pytest.mark.parametrize("mode, advances", [("exit_error", False), ("refused", True)])
+def test_a_stop_after_proposals_yaml_was_written_applies_it(env, mode, advances):
+    # What was written before the stop is applied, on the
+    # model asked for; a refusal advances the last run, an error does not. Exit codes unchanged.
+    cfg, z, skill = env
+    got, text = _run(cfg, skill, FakeConsolidate(PROPOSALS, mode))
+    assert got == 1 and "Parts: 1 of 1 written; parts 1 of 1 applied" in text
+    assert len(read_entries(cfg.merges_path)) == 1 and (last_run(cfg) is not None) == advances
+
+
+def test_a_write_into_data_during_the_session_fails_the_run(env):
+    cfg, z, skill = env
+    code, text = _run(cfg, skill, FakeConsolidate(PROPOSALS, "stray", data_dir=cfg.data_dir))
+    assert code == 1 and "a protected path changed during the session: concepts_merges.yaml" in text
+    assert not review_path(cfg).exists() and last_run(cfg) is None
+
+
+def test_an_unparseable_file_fails_the_run_and_applies_nothing(env):
+    cfg, z, skill = env
+    code, text = _run(cfg, skill, FakeConsolidate("- absorb_into: [unclosed\n"))
+    assert code == 1 and "does not parse" in text and "nothing applied" in text
+    assert not cfg.merges_path.exists() and last_run(cfg) is None
+
+
+def test_takes_the_ingest_lock(env):
+    cfg, z, skill = env
+    (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run elsewhere\n")
+    fake = FakeConsolidate(PROPOSALS)
+    code, text = _run(cfg, skill, fake)
+    assert code == 1 and "holds" in text and fake.calls == []
+
+
+def test_new_flag_needs_no_decision_and_a_paper_after_the_last_run(env):
+    cfg, z, skill = env
+    _run(cfg, skill)                                    # first run: applies the absorb, records its time
+    fake = FakeConsolidate("[]\n")
+    _run(cfg, skill, fake)
+    vocab = fake.seen[0]["vocabulary.tsv"]
+    # Nothing arrived since the last run, so nothing is new; the decided entry would not be anyway.
+    assert all(not line.endswith("\tnew") for line in vocab.splitlines()[1:])
+    assert "decisions.yaml" in fake.seen[0] and "salt expulsion" in fake.seen[0]["decisions.yaml"]
+
+
+def test_new_entries_rule():
+    class Row:
+        def __init__(self, stem):
+            self.stem = stem
+    t0, t1, t2 = (datetime(2026, 10, d, tzinfo=timezone.utc) for d in (1, 2, 3))
+    entries = [{"canonical": "old"}, {"canonical": "fresh"}, {"canonical": "decided", "aliases": ["dec"]}]
+    rows = {"old": [Row("A")], "fresh": [Row("A"), Row("B")], "decided": [Row("B")]}
+    written = {"A": t0, "B": t2}
+    assert new_entries(entries, rows, written, {"dec"}, None) == {"old", "fresh"}
+    # fresh's first paper (A) predates the last run, so it is not new; only a first paper after counts.
+    assert new_entries(entries, rows, written, set(), t1) == {"decided"}
+
+
+def test_pending_round_trip_accept_reject_revert(env):
+    cfg, z, skill = env
+    _run(cfg, skill)
+    run_id = read_entries(cfg.merges_path)[0]["decided_by"].removeprefix("pass2-")
+    out = io.StringIO()
+    review(cfg, out)
+    assert f"{run_id}-1  broader  salt mediated adsorption broader than pore salt depletion  (medium)" \
+        in out.getvalue()
+    # Accept: into concepts_merges.yaml as a hand decision, gone from the pending list.
+    assert accept(cfg, [f"{run_id}-1"], io.StringIO()) == 0
+    merges = read_entries(cfg.merges_path)
+    assert merges[-1]["broader"] == "salt mediated adsorption" and merges[-1]["decided_by"] == "owner"
+    assert "id" not in merges[-1] and "proposed_by" not in merges[-1]
+    assert [p["id"] for p in read_entries(review_path(cfg))] == [f"{run_id}-2"]
+    # Reject: into merges_rejected.yaml, which the next run reads and never proposes again.
+    assert reject(cfg, [f"{run_id}-2", "nope"], io.StringIO()) == 1          # unknown id named, the rest done
+    assert read_entries(review_path(cfg)) == []
+    assert read_entries(rejected_path(cfg))[0]["relate"] == ["mean field theory", "gradient lattice salt model"]
+    again = FakeConsolidate("- relate: [gradient lattice salt model, mean field theory]\n  evidence: [Fennimore 2001]\n"
+                            "  confidence: high\n")
+    code, text = _run(cfg, skill, again)
+    assert "mean field theory" in again.seen[0]["rejected.yaml"]
+    assert "pair already decided in rejected.yaml" in text and len(read_entries(cfg.merges_path)) == 2
+    # Revert: the run's own entries leave, hand decisions stay; kept in merges_reverted.yaml.
+    out = io.StringIO()
+    assert revert(cfg, run_id, out) == 0
+    assert "1 from concepts_merges.yaml, 0 from merges_review.yaml" in out.getvalue()
+    assert [m["decided_by"] for m in read_entries(cfg.merges_path)] == ["owner"]
+    assert read_entries(reverted_path(cfg))[0]["absorb"] == ["salt expulsion"]
+    assert revert(cfg, run_id, io.StringIO()) == 1
+
+
+def test_revert_also_takes_the_run_pending_entries_out(env):
+    cfg, z, skill = env
+    _run(cfg, skill)
+    run_id = read_entries(cfg.merges_path)[0]["decided_by"].removeprefix("pass2-")
+    other = {"id": "OTHER-1", "proposed_by": "pass2-OTHER", "relate": ["a", "b"], "evidence": ["x"],
+             "confidence": "low"}
+    append_entries(review_path(cfg), [other])
+    pending_before = [e for e in read_entries(review_path(cfg)) if e["proposed_by"] == f"pass2-{run_id}"]
+    assert len(pending_before) == 2
+    out = io.StringIO()
+    assert revert(cfg, run_id, out) == 0
+    assert "1 from concepts_merges.yaml, 2 from merges_review.yaml" in out.getvalue()
+    assert read_entries(cfg.merges_path) == []
+    assert read_entries(review_path(cfg)) == [other]          # another run's pending entry stays
+    kept = read_entries(reverted_path(cfg))
+    assert [e.get("decided_by") or e.get("id") for e in kept] == [f"pass2-{run_id}", f"{run_id}-1", f"{run_id}-2"]
+    assert all("reverted_at" in e for e in kept)
+    assert revert(cfg, run_id, io.StringIO()) == 1
+
+
+def test_accept_rechecks_against_decisions_as_they_stand(env):
+    cfg, z, skill = env
+    _run(cfg, skill)
+    run_id = read_entries(cfg.merges_path)[0]["decided_by"].removeprefix("pass2-")
+    # The pair was decided by hand meanwhile, in a file an earlier version wrote, whose hand decisions name the
+    # owner by first name; the pending relate now repeats it.
+    with cfg.merges_path.open("a") as fh:
+        fh.write("- relate: [mean field theory, gradient lattice salt model]\n  decided_by: alex\n")
+    out = io.StringIO()
+    assert accept(cfg, [f"{run_id}-2"], out) == 1 and "Kept pending" in out.getvalue()
+    assert [p["id"] for p in read_entries(review_path(cfg))] == [f"{run_id}-1", f"{run_id}-2"]
+
+
+def test_last_run_is_recorded_in_state(env):
+    cfg, z, skill = env
+    _run(cfg, skill)
+    conn = st.connect(cfg.state_path)
+    assert st.get_meta(conn, LAST_RUN).endswith("+00:00")
+    conn.close()
+
+
+def test_dry_run_prints_what_one_batch_request_would_need(env):
+    """Consolidate runs on the subscription only; the dry run keeps the size measurement."""
+    cfg, z, skill = env
+    code, text = _run(cfg, skill, FakeConsolidate(PROPOSALS), dry_run=True)
+    assert code == 0 and "One Batch API request would hold: system about" in text and "subscription only" in text

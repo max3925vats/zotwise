@@ -1,0 +1,98 @@
+name: Bug report
+description: Something in zotwise is not working as expected.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. The sections below cover what would otherwise be asked in follow-ups.
+
+        **Security issues**: do not use this template. Use [private vulnerability reporting](https://github.com/max3925vats/zotwise/security/advisories/new) instead.
+
+        Please remove anything private from what you paste: paper titles, item keys, vault paths, email addresses.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug.
+      placeholder: zotwise ingest stopped after the first paper with ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran, and whether it was typed by hand or run by a scheduled script.
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: zotwise-version
+    attributes:
+      label: zotwise version or commit
+      placeholder: e.g. 0.1.0 or the commit hash
+    validations:
+      required: true
+
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      placeholder: e.g. 16.1
+    validations:
+      required: true
+
+  - type: input
+    id: zotero-version
+    attributes:
+      label: Zotero version
+      placeholder: e.g. 7.0.11
+    validations:
+      required: false
+
+  - type: input
+    id: claude-code-version
+    attributes:
+      label: Claude Code version
+      description: Run `claude --version`.
+    validations:
+      required: false
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: zotwise doctor
+      description: The output of `uv run zotwise doctor --offline`.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: |
+        The twenty or so lines around the failure from the run log (`data/logs/runs/<run id>.log`; the command's output ends with its path).
+        For long logs, attach a file instead.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Anything else?
+      description: Workarounds you tried, settings you changed from the defaults.
+    validations:
+      required: false

@@ -1,0 +1,228 @@
+"""Equations fill's opt-in refusal fallback, with fake sessions and a fake Batch client only.
+
+A refused session's equations go to the listed model one session (or request) per paper, in the same run; refused by
+every model: marked on each; equations marked on the run's model go straight on. No test runs claude."""
+
+import dataclasses
+import io
+import itertools
+import json
+import re
+import tempfile
+from pathlib import Path
+from typing import Dict, List, Set, Tuple
+
+import pytest
+
+from zotwise.batch_api import ApiRun
+from zotwise.equations.run import EXIT_LIMIT, EXIT_OK, FillOptions, run_fill
+from zotwise.equations.store import connect, mark_refused, read_current, read_refused
+from zotwise.ingest import extract as extract_mod
+
+from equations_fakes import EXTRACTED_AT, FakeRenderer, FakeTranscribe, add_item, dump, environment, equation, good, \
+    rows, write_record
+from skill_api_fakes import FakeSkillBatches, unpack
+
+MAIN = "claude-opus-5-5"
+OPUS5 = "claude-opus-5"
+SONNET = "claude-sonnet-5-5"
+A, B = "AAAA0001", "BBBB0002"
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a test tried to run a subprocess: {args[:1]}")
+    monkeypatch.setattr(extract_mod.subprocess, "Popen", refuse)
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    cfg, skill = environment(tmp_path)
+    write_record(cfg, A, [equation("(1)"), equation("(2)", "x = 1"), equation("(3)", page=4)])
+    write_record(cfg, B, [equation(None)])
+    for key in (A, B):
+        add_item(cfg, key)
+    return cfg, skill
+
+
+class ByModel:
+    """One fake session per call, served as the model asked. `refuse[model]`: item keys whose sessions it refuses."""
+
+    def __init__(self, data_dir: Path, refuse: Dict[str, Set[str]], modes: Dict[str, str] = None):
+        self.data_dir, self.refuse, self.modes = data_dir, refuse, modes or {}
+        self.calls: List[Tuple[str, str, List[str]]] = []
+
+    def __call__(self, argv, cwd, log_path):
+        model, effort = argv[argv.index("--model") + 1], argv[argv.index("--effort") + 1]
+        folder = Path(re.search(r'^/transcribe-equations "([^"]+)"', argv[2]).group(1))
+        folder = folder if folder.is_absolute() else cwd / folder
+        keys = sorted({r[0].split("#")[0] for r in rows(folder) if "#" in r[0]})     # ids are ITEMKEY#position
+        self.calls.append((model, effort, keys))
+        bad = bool(set(keys) & self.refuse.get(model, set()))
+        mode = self.modes.get(model, "refused" if bad else "ok")
+        return FakeTranscribe(mode, data_dir=self.data_dir, model=model)(argv, cwd, log_path)
+
+
+def _with(cfg, *models):
+    return dataclasses.replace(cfg, equations_refusal_models=tuple(models))
+
+
+def _run(cfg, skill, fake, api=None, **opts):
+    out = io.StringIO()
+    opts.setdefault("no_render", True)
+    code = run_fill(cfg, FillOptions(**opts), extractor=fake, out=out, skill_dir=skill, verbose=True,
+                    renderer=FakeRenderer(), api=api)
+    return code, out.getvalue()
+
+
+def _marks(cfg) -> Set[Tuple[str, str]]:
+    return {(m.item_key, m.model) for m in read_refused(cfg.equations_path)}
+
+
+def _stored_models(cfg) -> Dict[str, Tuple[str, str]]:
+    conn = connect(cfg.equations_path)
+    try:
+        return {f"{k}#{p}": (m, e) for k, p, m, e in conn.execute("SELECT item_key, position, model, effort FROM fills")}
+    finally:
+        conn.close()
+
+
+def _line(cfg):
+    return [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()
+            if json.loads(x)["type"] == "equations"][-1]
+
+
+def test_empty_list_is_todays_behaviour(env):
+    cfg, skill = env
+    fake = ByModel(cfg.data_dir, {MAIN: {A}})
+    code, text = _run(cfg, skill, fake)
+    assert code == EXIT_OK, text
+    assert [c[0] for c in fake.calls] == [MAIN]
+    assert "refusal fallback" not in text and "Refusal fallback: sent" not in text
+    assert _marks(cfg) == {(A, MAIN), (B, MAIN)}
+    assert "refusal_fallback" not in _line(cfg)
+
+
+def test_a_refused_session_goes_one_session_per_paper_and_is_stored_with_the_fallback_model(env):
+    cfg, skill = env
+    fake = ByModel(cfg.data_dir, {MAIN: {A}})
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, fake)
+    assert code == EXIT_OK, text
+    assert [(m, k) for m, e, k in fake.calls] == [(MAIN, [A, B]), (OPUS5, [A]), (OPUS5, [B])]
+    assert set(_stored_models(cfg).values()) == {(OPUS5, "high")} and len(_stored_models(cfg)) == 3
+    assert _marks(cfg) == set()
+    assert "Refusal fallback: sent 2 to claude-opus-5:high, 2 stored, 0 still refused" in text
+    line = _line(cfg)
+    assert line["refusal_fallback"] == [{"model": "claude-opus-5:high", "sent": 2, "ok": 2, "refused": 0}]
+    assert line["batches_ok"] == 0 and line["equations_ok"] == 3 and len(line["refused"]) == 1
+
+
+def test_refused_by_every_model_is_marked_on_each(env):
+    cfg, skill = env
+    fake = ByModel(cfg.data_dir, {MAIN: {A}, OPUS5: {A}, SONNET: {A}})
+    code, text = _run(_with(cfg, (OPUS5, "high"), (SONNET, "medium")), skill, fake)
+    assert code == EXIT_OK, text
+    assert [(m, k) for m, e, k in fake.calls] == [(MAIN, [A, B]), (OPUS5, [A]), (OPUS5, [B]), (SONNET, [A])]
+    assert _marks(cfg) == {(A, MAIN), (A, OPUS5), (A, SONNET)}
+
+
+def test_marked_equations_go_straight_to_the_first_model_they_are_not_marked_on(env):
+    cfg, skill = env
+    conn = connect(cfg.equations_path)
+    for model in (MAIN, OPUS5):
+        mark_refused(conn, [(B, 1, EXTRACTED_AT, "Unnumbered eq. 1")], model, "earlier")
+    conn.commit()
+    conn.close()
+    code, text = _run(cfg, skill, ByModel(cfg.data_dir, {}), dry_run=True)
+    assert "Skipped, refused on this model before: 1" in text
+    listed = _with(cfg, (OPUS5, "high"), (SONNET, "medium"))
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), dry_run=True)
+    assert "Marked refused on this model, going straight to the fallback: 1" in text
+    fake = ByModel(cfg.data_dir, {})
+    code, text = _run(listed, skill, fake)
+    assert code == EXIT_OK, text
+    assert [(m, k) for m, e, k in fake.calls] == [(MAIN, [A]), (SONNET, [B])]
+    assert _stored_models(cfg)[f"{B}#1"] == (SONNET, "medium")
+
+
+def test_no_fallback_turns_it_off_for_one_run(env):
+    cfg, skill = env
+    fake = ByModel(cfg.data_dir, {MAIN: {A}})
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, fake, no_fallback=True)
+    assert code == EXIT_OK and [c[0] for c in fake.calls] == [MAIN] and "refusal fallback" not in text
+
+
+def test_a_usage_limit_in_a_fallback_session_stops_as_today(env):
+    cfg, skill = env
+    fake = ByModel(cfg.data_dir, {MAIN: {A}}, {OPUS5: "limit"})
+    code, text = _run(_with(cfg, (OPUS5, "high"), (SONNET, "medium")), skill, fake)
+    assert code == EXIT_LIMIT, text
+    assert [c[0] for c in fake.calls] == [MAIN, OPUS5]
+
+
+# Batch API route.
+
+def _make(folder):
+    return dump([good(r) for r in rows(folder)])
+
+
+class ModelBatches(FakeSkillBatches):
+    """Replies as the model asked; `refuse[model]` the item keys that model refuses."""
+
+    def __init__(self, refuse: Dict[str, Set[str]]):
+        super().__init__(_make, MAIN, lambda f: "ok", ["ended"])
+        self.refuse = refuse
+
+    def results(self, batch_id):
+        for r in self.by_id[batch_id]:
+            with tempfile.TemporaryDirectory() as tmp:
+                unpack(r["params"], Path(tmp))
+                text = _make(Path(tmp))
+            model = r["params"]["model"]
+            refused = r["custom_id"].split("_")[0] in self.refuse.get(model, set())
+            yield {"custom_id": r["custom_id"], "result": {"type": "succeeded", "message": {
+                "model": model, "stop_reason": "refusal" if refused else "end_turn",
+                "stop_details": {"type": "refusal", "category": "bio"} if refused else None,
+                "content": [{"type": "text", "text": "" if refused else f"```yaml\n{text}```\n"}],
+                "usage": {"input_tokens": 2000, "cache_creation_input_tokens": 3000, "cache_read_input_tokens": 0,
+                          "output_tokens": 1500}}}}
+
+
+def _api(refuse, cap=50.0):
+    client = type("C", (), {})()
+    client.messages = type("M", (), {})()
+    client.messages.batches = ModelBatches(refuse)
+    tick = itertools.count(step=3600)
+    return client, ApiRun(cap=cap, max_wait_hours=6, client=client, sleep=lambda s: None,
+                          clock=lambda: float(next(tick)))
+
+
+def test_batch_api_sends_a_refused_paper_to_a_fallback_batch_in_the_same_run(env):
+    cfg, skill = env
+    client, api = _api({MAIN: {A}})
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, ByModel(cfg.data_dir, {}), api, route="batch_api")
+    assert code == EXIT_OK, text
+    created = client.messages.batches.created
+    assert [[(r["custom_id"], r["params"]["model"]) for r in b] for b in created] == \
+        [[(f"{A}_1", MAIN), (f"{B}_1", MAIN)], [(f"{A}_1", OPUS5)]]
+    assert _stored_models(cfg)[f"{A}#1"] == (OPUS5, "high") and _stored_models(cfg)[f"{B}#1"] == (MAIN, "high")
+    assert len(read_current(cfg.equations_path).rows) == 3
+    assert "Refusal fallback: sent 1 to claude-opus-5:high, 1 stored, 0 still refused" in text
+
+
+def test_the_cap_stops_a_fallback_batch_before_submitting(env, monkeypatch):
+    cfg, skill = env
+    from zotwise.equations import api_route as equations_api
+    real = equations_api.requests_for
+
+    def ten_dollars(*args, **kwargs):
+        requests, left = real(*args, **kwargs)
+        return [dataclasses.replace(r, ceiling_usd=10.0) for r in requests], left
+
+    monkeypatch.setattr(equations_api, "requests_for", ten_dollars)
+    client, api = _api({MAIN: {A}}, cap=25.0)
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, ByModel(cfg.data_dir, {}), api, route="batch_api")
+    assert code == EXIT_OK, text
+    assert [len(b) for b in client.messages.batches.created] == [2]
+    assert "0 fit, 1 wait for the next run" in text

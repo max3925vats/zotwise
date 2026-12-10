@@ -1,0 +1,1052 @@
+{
+  "source": {
+    "path": "data/tmp/20261013T000000Z/TEST0103.pdf",
+    "skill_version": "0.6.0",
+    "pages": 8,
+    "supporting_information": "none_referenced",
+    "model": "claude-opus-5-5",
+    "pdf_sha256": "fc17aadfef7d91761206f973586d5025ddc29e6a1e9a9b427a89250ebbb57bf4",
+    "item_key": "TEST0103",
+    "extracted_at": "2026-10-13T09:00:00Z"
+  },
+  "bib": {
+    "title": "Salt Expulsion at Small and Large Ligand Clusters",
+    "authors": [
+      "Odile Quillfeather",
+      "Bertram Haskovane",
+      "Inge M. Morrowcliff"
+    ],
+    "year": 2003,
+    "venue": "J. Invented Sep. Sci.",
+    "doi": "10.5555/test.0101",
+    "item_type": "research_article"
+  },
+  "core_finding": "A two-field theory of salt near ligand-coated resin surfaces shows that small proteins adsorb against a salt field that is perturbed but intact (Gaussian regime), whereas large proteins or dense ligand clusters expel salt from a thin layer, producing strong attraction and hysteresis; the crossover occurs on nanometer length scales (e.g., salt depletion around proteins of radius larger than about 1 nm, an instability of the salt-filled slit at L ≈ 3 nm, and barrierless association of ligand clusters for R ≳ 0.8 nm).",
+  "core_finding_conf": "explicit",
+  "background_motivation": "Salt-mediated interactions are accepted as central to protein retention on ligand-coated resins, but a quantitative picture is missing because retention of small proteins (probed by isocratic runs) and attraction between large coated surfaces (probed by force measurements) behave differently. Existing treatments cover one limit or the other, and a usable theory must cover both at once.",
+  "background_motivation_conf": "explicit",
+  "novelty": "The authors give a heuristic but qualitatively sound two-field theory (a slow salt field from a gradient lattice functional coupled self-consistently to Gaussian fast fluctuations) that covers both limits at once; it reduces to the Gaussian ion clearing model for small proteins and crosses over to salt expulsion when the coated surface extends past a nanometer, carrying over a treatment worked out for simple lattice fluids.",
+  "novelty_conf": "explicit",
+  "study_type": "theoretical",
+  "study_type_secondary": "computational",
+  "scale": "molecular",
+  "scale_evidence": "All applications concern salt structure and adsorption free energies around sub-nanometer to nanometer spheres, slit walls and ligand clusters; the crossover is stated to occur on nanometer length scales.",
+  "methods_summary": "The theory splits the mean salt field into a slow component φ_s(r), obtained from a gradient lattice free energy functional with a self-consistent unbalanced ligand attraction built from smoothed fields (eq 5), and fast fluctuations about it treated as a Gaussian random field with the constraint of zero salt inside the protein volume (eq 6). Adsorption free energies follow from Gaussian estimates of the probability of clearing ions from that volume (eqs 8-11). The long-range inputs u(φ) and k are fitted to the bulk salt density, its osmotic compressibility and a retention factor, smoothing uses a Gaussian weight, and the fluctuation covariance is built from a bulk ion pair correlation function. Equations are solved numerically by iterating between eq 6 and eq 5 on a grid until convergence, and applied to spherical proteins, two parallel pore walls, four parallel ligand clusters, and four clusters with polar outer halves.",
+  "methods_summary_conf": "explicit",
+  "experimental_conditions": "Calculations for a 1 M ammonium sulfate mobile phase at T = 298 K and 1 atm, with model parameters fitted to the bulk salt density, osmotic compressibility and a retention factor; no physical experiments were performed.",
+  "experimental_conditions_conf": "explicit",
+  "materials_systems": [
+    "phenyl agarose resin",
+    "spherical protein excluding salt from a volume of radius R",
+    "two infinite parallel pore walls excluding salt from z < 0 and z > L",
+    "four infinite parallel ligand clusters of radius R arranged on a square",
+    "four parallel ligand clusters with polar outer halves"
+  ],
+  "materials_systems_conf": "explicit",
+  "materials_systems_evidence": "Applications section: 'Adsorption of Spheres', 'Two Parallel Pore Walls', 'Ligand Clusters'; Figures 2-6.",
+  "key_parameters": [
+    {
+      "name": "ε",
+      "value": "1.9",
+      "units": "kBT",
+      "note": "contact energy per ligand site, fitted"
+    },
+    {
+      "name": "Λ",
+      "value": "0.42",
+      "units": "nm",
+      "note": "lattice spacing parameter, fitted"
+    }
+  ],
+  "key_parameters_conf": "explicit",
+  "key_parameters_evidence": "Applications section (p 2212); Theory section (p 2210); note 9 (p 2216); Figure 5 and 6 captions and Figures 3, 5, 6 labels (pp 2213-2214).",
+  "key_equations": [
+    {
+      "label": "eq 1",
+      "expression": "L_c \\approx \\frac{2\\kappa}{c_s |\\psi_b - \\psi_p|}",
+      "defines": "Continuum estimate of the critical pore width below which salt is expelled from a slit between two ligand-coated walls.",
+      "symbols": [
+        {
+          "symbol": "L_c",
+          "meaning": "critical width of a slit pore between two ligand-coated walls"
+        },
+        {
+          "symbol": "\\kappa",
+          "meaning": "excess interfacial free energy of the ligand layer per unit area"
+        },
+        {
+          "symbol": "c_s",
+          "meaning": "bulk salt concentration in the mobile phase"
+        },
+        {
+          "symbol": "\\psi_b",
+          "meaning": "chemical potential of salt in the bulk mobile phase"
+        },
+        {
+          "symbol": "\\psi_p",
+          "meaning": "chemical potential of salt inside the pore"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": "Sets the interfacial cost of two ligand layers (κ times wall area) against the chemical potential gain of salt that stays in the bulk, and solves for the width at which the two balance.",
+      "evidence_location": "Introduction, p 2210"
+    },
+    {
+      "label": "eq 2",
+      "expression": "G_0[\\phi] = \\int d\\mathbf{r} \\left[ u(\\phi(\\mathbf{r})) + \\frac{k}{2} |\\nabla \\phi(\\mathbf{r})|^2 \\right]",
+      "defines": "Coarse lattice free energy functional of the slowly varying salt field, with a local term u and a gradient penalty of stiffness k.",
+      "symbols": [
+        {
+          "symbol": "G_0",
+          "meaning": "coarse free energy functional"
+        },
+        {
+          "symbol": "\\phi(\\mathbf{r})",
+          "meaning": "slowly varying salt field at position r"
+        },
+        {
+          "symbol": "\\mathbf{r}",
+          "meaning": "position in the pore"
+        },
+        {
+          "symbol": "u",
+          "meaning": "local free energy density of the salt field"
+        },
+        {
+          "symbol": "k",
+          "meaning": "gradient stiffness"
+        },
+        {
+          "symbol": "\\nabla",
+          "meaning": "spatial gradient operator"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Theory, p 2210"
+    },
+    {
+      "label": "eq 3",
+      "expression": "u'(\\phi(\\mathbf{r})) - k \\nabla^2 \\phi(\\mathbf{r}) + 2 e \\tilde{\\phi}(\\mathbf{r}) = 0",
+      "defines": "Stationarity condition for the slow salt field, with a nonlocal ligand attraction written through the smoothed field.",
+      "symbols": [
+        {
+          "symbol": "u'",
+          "meaning": "derivative of the local free energy density"
+        },
+        {
+          "symbol": "\\phi(\\mathbf{r})",
+          "meaning": "slow salt field"
+        },
+        {
+          "symbol": "k",
+          "meaning": "gradient stiffness"
+        },
+        {
+          "symbol": "\\nabla^2",
+          "meaning": "Laplacian"
+        },
+        {
+          "symbol": "e",
+          "meaning": "ligand contact energy density"
+        },
+        {
+          "symbol": "\\tilde{\\phi}(\\mathbf{r})",
+          "meaning": "salt field smoothed over the ligand range"
+        },
+        {
+          "symbol": "\\mathbf{r}",
+          "meaning": "position"
+        }
+      ],
+      "derived_from": [
+        "eq 2"
+      ],
+      "derivation_note": "Taken from the functional derivative of eq 2 after the ligand attraction is split out of u and written as a smoothed nonlocal term, so the condition holds near the wall.",
+      "evidence_location": "Theory, p 2211"
+    },
+    {
+      "label": "eq 5",
+      "expression": "u'(\\phi_s(\\mathbf{r})) - k \\nabla^2 \\phi_s(\\mathbf{r}) + 2 e [\\tilde{\\phi}(\\mathbf{r}) - \\tilde{\\phi}_s(\\mathbf{r})] = 0",
+      "defines": "Equation for the slow component of the salt field, coupled to the full field through the difference of their smoothed values.",
+      "symbols": [
+        {
+          "symbol": "u'",
+          "meaning": "derivative of the local free energy density"
+        },
+        {
+          "symbol": "\\phi_s(\\mathbf{r})",
+          "meaning": "slow component of the salt field"
+        },
+        {
+          "symbol": "k",
+          "meaning": "gradient stiffness"
+        },
+        {
+          "symbol": "\\nabla^2",
+          "meaning": "Laplacian"
+        },
+        {
+          "symbol": "e",
+          "meaning": "ligand contact energy density"
+        },
+        {
+          "symbol": "\\tilde{\\phi}(\\mathbf{r})",
+          "meaning": "smoothed full salt field"
+        },
+        {
+          "symbol": "\\tilde{\\phi}_s(\\mathbf{r})",
+          "meaning": "smoothed slow salt field"
+        },
+        {
+          "symbol": "\\mathbf{r}",
+          "meaning": "position"
+        }
+      ],
+      "derived_from": [
+        "eq 3"
+      ],
+      "derivation_note": "Follows from eq 3 by keeping only the unbalanced part of the ligand attraction, which is the part that the fast fluctuations do not already carry.",
+      "evidence_location": "Theory, p 2211"
+    },
+    {
+      "label": "eq 6",
+      "expression": "\\phi(\\mathbf{r}) = \\phi_s(\\mathbf{r}) - \\int_p d\\mathbf{r}' \\, g(\\mathbf{r}') \\Gamma(\\mathbf{r}', \\mathbf{r})",
+      "defines": "Mean salt field with the constraint that no salt enters the protein volume p, written as a correction to the slow field.",
+      "symbols": [
+        {
+          "symbol": "\\phi(\\mathbf{r})",
+          "meaning": "mean salt field"
+        },
+        {
+          "symbol": "\\rho(\\mathbf{r})",
+          "meaning": "instantaneous salt density"
+        },
+        {
+          "symbol": "\\langle \\cdot \\rangle_p",
+          "meaning": "average with the protein volume emptied of salt"
+        },
+        {
+          "symbol": "p",
+          "meaning": "protein volume"
+        },
+        {
+          "symbol": "\\phi_s(\\mathbf{r})",
+          "meaning": "slow salt field"
+        },
+        {
+          "symbol": "g(\\mathbf{r}')",
+          "meaning": "multiplier that enforces the constraint"
+        },
+        {
+          "symbol": "\\Gamma(\\mathbf{r}, \\mathbf{r}')",
+          "meaning": "salt density covariance"
+        },
+        {
+          "symbol": "\\mathbf{r}, \\mathbf{r}'",
+          "meaning": "positions"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": "Obtained by treating the fast salt fluctuations as a Gaussian field and fixing its mean inside p to zero; the multiplier g is solved inside p and then extends the correction to the outside.",
+      "evidence_location": "Theory, p 2211"
+    },
+    {
+      "label": "eq 7",
+      "expression": "\\Gamma(\\mathbf{r}, \\mathbf{r}') = \\langle \\delta\\rho(\\mathbf{r}) \\delta\\rho(\\mathbf{r}') \\rangle_0",
+      "defines": "Covariance of the salt density fluctuations in the protein-free mobile phase.",
+      "symbols": [
+        {
+          "symbol": "\\Gamma(\\mathbf{r}, \\mathbf{r}')",
+          "meaning": "salt density covariance"
+        },
+        {
+          "symbol": "\\delta\\rho(\\mathbf{r})",
+          "meaning": "salt density fluctuation"
+        },
+        {
+          "symbol": "\\langle \\cdot \\rangle_0",
+          "meaning": "average without the protein"
+        },
+        {
+          "symbol": "\\mathbf{r}, \\mathbf{r}'",
+          "meaning": "positions"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Theory, p 2211"
+    },
+    {
+      "label": "eq 8",
+      "expression": "\\Delta G_p = -k_B T \\ln [Z_p(M) / Z_p(0)]",
+      "defines": "Adsorption free energy of a protein of volume p from the probability of clearing M salt ions from that volume.",
+      "symbols": [
+        {
+          "symbol": "\\Delta G_p",
+          "meaning": "adsorption free energy"
+        },
+        {
+          "symbol": "k_B",
+          "meaning": "Boltzmann constant"
+        },
+        {
+          "symbol": "T",
+          "meaning": "temperature"
+        },
+        {
+          "symbol": "Z_p(M)",
+          "meaning": "restricted partition function with M ions in p"
+        },
+        {
+          "symbol": "M",
+          "meaning": "number of ions in p"
+        },
+        {
+          "symbol": "p",
+          "meaning": "protein volume"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Theory, p 2211"
+    },
+    {
+      "label": "eq 9",
+      "expression": "Z_p(M) \\propto \\exp\\{-G_0[\\phi_s(\\mathbf{r};M)]/k_B T\\} \\exp\\{-[M - \\int_p d\\mathbf{r} \\, \\phi_s(\\mathbf{r};M)]^2 / 2\\tau_p\\}",
+      "defines": "Gaussian estimate of the restricted partition function combining the slow free energy with a fluctuation penalty for the ion count in p.",
+      "symbols": [
+        {
+          "symbol": "Z_p(M)",
+          "meaning": "restricted partition function"
+        },
+        {
+          "symbol": "G_0",
+          "meaning": "coarse free energy functional"
+        },
+        {
+          "symbol": "\\phi_s(\\mathbf{r};M)",
+          "meaning": "slow field with M ions in p"
+        },
+        {
+          "symbol": "k_B T",
+          "meaning": "thermal energy"
+        },
+        {
+          "symbol": "M",
+          "meaning": "number of ions in p"
+        },
+        {
+          "symbol": "\\int_p",
+          "meaning": "integral over the protein volume"
+        },
+        {
+          "symbol": "\\tau_p",
+          "meaning": "variance of the ion count in p"
+        },
+        {
+          "symbol": "p",
+          "meaning": "protein volume"
+        },
+        {
+          "symbol": "\\mathbf{r}",
+          "meaning": "position"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": "Written as a product of the slow field weight from eq 2 and a Gaussian factor for the ion count, which is the lowest order closure that keeps the count fluctuations finite near a wall.",
+      "evidence_location": "Theory, p 2211"
+    },
+    {
+      "label": "eq 10",
+      "expression": "\\tau_p = \\int_p d\\mathbf{r} \\int_p d\\mathbf{r}' \\, \\Gamma(\\mathbf{r}, \\mathbf{r}')",
+      "defines": "Variance of the number of salt ions inside the protein volume.",
+      "symbols": [
+        {
+          "symbol": "\\tau_p",
+          "meaning": "ion count variance in p"
+        },
+        {
+          "symbol": "\\int_p",
+          "meaning": "integral over p"
+        },
+        {
+          "symbol": "\\Gamma(\\mathbf{r}, \\mathbf{r}')",
+          "meaning": "salt density covariance"
+        },
+        {
+          "symbol": "p",
+          "meaning": "protein volume"
+        },
+        {
+          "symbol": "\\mathbf{r}, \\mathbf{r}'",
+          "meaning": "positions"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Theory, p 2211"
+    },
+    {
+      "label": "eq 11",
+      "expression": "\\phi(\\mathbf{r};M) = \\phi_s(\\mathbf{r};M) + \\frac{M - \\int_p d\\mathbf{r}' \\phi_s(\\mathbf{r}';M)}{\\tau_p} \\int_p d\\mathbf{r}'' \\, \\Gamma(\\mathbf{r}'', \\mathbf{r})",
+      "defines": "Mean salt field when M ions remain inside the protein volume, a linear response correction to the slow field.",
+      "symbols": [
+        {
+          "symbol": "\\phi(\\mathbf{r};M)",
+          "meaning": "mean salt field with M ions in p"
+        },
+        {
+          "symbol": "\\phi_s(\\mathbf{r};M)",
+          "meaning": "slow field with M ions in p"
+        },
+        {
+          "symbol": "\\int_p",
+          "meaning": "integral over p"
+        },
+        {
+          "symbol": "M",
+          "meaning": "number of ions in p"
+        },
+        {
+          "symbol": "p",
+          "meaning": "protein volume"
+        },
+        {
+          "symbol": "\\tau_p",
+          "meaning": "ion count variance in p"
+        },
+        {
+          "symbol": "\\Gamma(\\mathbf{r}'', \\mathbf{r})",
+          "meaning": "salt density covariance"
+        },
+        {
+          "symbol": "\\mathbf{r}, \\mathbf{r}', \\mathbf{r}''",
+          "meaning": "positions"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Theory, p 2211"
+    },
+    {
+      "label": "eq 12",
+      "expression": "u(\\phi) = k_B T \\phi \\ln[\\phi/(1 - v\\phi)] - e\\phi^2 - \\psi\\phi",
+      "defines": "Lattice gas form of the local free energy density of the salt field.",
+      "symbols": [
+        {
+          "symbol": "u(\\phi)",
+          "meaning": "local free energy density"
+        },
+        {
+          "symbol": "\\phi",
+          "meaning": "salt field"
+        },
+        {
+          "symbol": "k_B T",
+          "meaning": "thermal energy"
+        },
+        {
+          "symbol": "v",
+          "meaning": "excluded volume per ion"
+        },
+        {
+          "symbol": "e",
+          "meaning": "ligand contact energy density"
+        },
+        {
+          "symbol": "\\psi",
+          "meaning": "salt chemical potential"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Applications, p 2212"
+    },
+    {
+      "label": "eq 13",
+      "expression": "\\kappa = \\int_{\\phi_p}^{\\phi_b} d\\phi \\, \\sqrt{2 k u(\\phi)}",
+      "defines": "Excess interfacial free energy of the ligand layer from the gradient theory profile between pore and bulk salt fields.",
+      "symbols": [
+        {
+          "symbol": "\\kappa",
+          "meaning": "interfacial free energy"
+        },
+        {
+          "symbol": "\\phi_p",
+          "meaning": "salt field in the pore"
+        },
+        {
+          "symbol": "\\phi_b",
+          "meaning": "salt field in the bulk"
+        },
+        {
+          "symbol": "\\phi",
+          "meaning": "salt field"
+        },
+        {
+          "symbol": "k",
+          "meaning": "gradient stiffness"
+        },
+        {
+          "symbol": "u",
+          "meaning": "local free energy density"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Applications, p 2212"
+    },
+    {
+      "label": "eq 14",
+      "expression": "\\tilde{\\phi}(\\mathbf{r}) = (2\\pi\\ell^2)^{-3/2} \\int d\\mathbf{r}' \\, \\phi(\\mathbf{r}') \\exp(-|\\mathbf{r} - \\mathbf{r}'|^2 / 2\\ell^2)",
+      "defines": "Gaussian smoothing of the salt field over the ligand range.",
+      "symbols": [
+        {
+          "symbol": "\\tilde{\\phi}(\\mathbf{r})",
+          "meaning": "smoothed salt field"
+        },
+        {
+          "symbol": "\\phi(\\mathbf{r}')",
+          "meaning": "salt field"
+        },
+        {
+          "symbol": "\\ell",
+          "meaning": "ligand interaction range"
+        },
+        {
+          "symbol": "\\mathbf{r}, \\mathbf{r}'",
+          "meaning": "positions"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Applications, p 2212"
+    },
+    {
+      "label": "eq 15",
+      "expression": "\\Gamma(\\mathbf{r}, \\mathbf{r}') = \\phi_s(\\mathbf{r}) \\delta(\\mathbf{r} - \\mathbf{r}') + \\phi_s(\\mathbf{r}) \\phi_s(\\mathbf{r}') q(|\\mathbf{r} - \\mathbf{r}'|)",
+      "defines": "Covariance of salt fluctuations near the wall built from the local slow field and the bulk ion pair correlation function.",
+      "symbols": [
+        {
+          "symbol": "\\Gamma(\\mathbf{r}, \\mathbf{r}')",
+          "meaning": "salt density covariance"
+        },
+        {
+          "symbol": "\\phi_s(\\mathbf{r})",
+          "meaning": "slow salt field"
+        },
+        {
+          "symbol": "\\delta",
+          "meaning": "Dirac delta"
+        },
+        {
+          "symbol": "q(|\\mathbf{r} - \\mathbf{r}'|)",
+          "meaning": "bulk ion pair correlation function"
+        },
+        {
+          "symbol": "\\mathbf{r}, \\mathbf{r}'",
+          "meaning": "positions"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Applications, p 2212"
+    },
+    {
+      "label": "eq 16",
+      "expression": "\\eta(\\mathbf{r}) = -2 e c_b \\int d\\mathbf{r}' \\, \\beta(\\mathbf{r}') (2\\pi\\ell^2)^{-3/2} \\exp(-|\\mathbf{r} - \\mathbf{r}'|^2 / 2\\ell^2)",
+      "defines": "Extra field felt by salt from a polar coating on part of each ligand cluster, written as a smoothed indicator of the coated region.",
+      "symbols": [
+        {
+          "symbol": "\\eta(\\mathbf{r})",
+          "meaning": "extra field from the polar coating"
+        },
+        {
+          "symbol": "e",
+          "meaning": "ligand contact energy density"
+        },
+        {
+          "symbol": "c_b",
+          "meaning": "bulk salt concentration"
+        },
+        {
+          "symbol": "\\beta(\\mathbf{r}')",
+          "meaning": "indicator of the polar coating"
+        },
+        {
+          "symbol": "\\ell",
+          "meaning": "ligand interaction range"
+        },
+        {
+          "symbol": "\\mathbf{r}, \\mathbf{r}'",
+          "meaning": "positions"
+        }
+      ],
+      "derived_from": [],
+      "derivation_note": null,
+      "evidence_location": "Applications, Ligand Clusters, p 2214"
+    }
+  ],
+  "statistical_methods": null,
+  "statistical_methods_conf": "absent",
+  "quantitative_results": [
+    {
+      "claim": "Continuum estimate of the critical slit width for salt expulsion between two ligand-coated walls",
+      "value": "Lc ≈ 40 nm",
+      "units": "nm",
+      "conditions": "1 M ammonium sulfate at 298 K, eq 1",
+      "evidence_location": "Introduction, p 2210",
+      "evidence_quote": "For a 1 M salt mobile phase at room temperature, eq 1 places Lc near 40 nm."
+    },
+    {
+      "claim": "Protein radius above which the salt field next to the surface falls below half its bulk value in the full theory",
+      "value": "R ≈ 1.2",
+      "units": "nm",
+      "conditions": "spherical protein, full theory, 1 M salt",
+      "evidence_location": "Applications, Adsorption of Spheres, p 2212; Figure 2",
+      "evidence_quote": "Once the radius passes about 1.2 nm the salt field at contact drops below half of its bulk value, and the depleted shell then widens with R."
+    },
+    {
+      "claim": "Crossover radius at which the adsorption free energy per area turns from volume-like to area-like scaling",
+      "value": "R ≈ 0.9 nm",
+      "units": "nm",
+      "conditions": "spherical protein, full theory, 1 M salt",
+      "evidence_location": "Applications, Adsorption of Spheres, p 2212; Figure 2",
+      "evidence_quote": "Below a radius near 0.9 nm the free energy grows with volume; above it the growth follows the area, and the crossover is smooth rather than sharp."
+    },
+    {
+      "claim": "Radius at which the Gaussian model alone departs from the full theory by more than 10%",
+      "value": "R ≈ 0.6",
+      "units": "nm",
+      "conditions": "spherical protein",
+      "evidence_location": "Applications, Adsorption of Spheres, p 2212; Figure 2",
+      "evidence_quote": "The Gaussian model by itself tracks the full result to within 10% only up to R near 0.6 nm."
+    },
+    {
+      "claim": "Width of the depleted salt layer at the largest radius",
+      "value": "0.5 nm to 0.7 nm",
+      "units": "nm",
+      "conditions": "spherical protein with R = 9 nm, full theory, profile read at half the bulk value",
+      "evidence_location": "Applications, Adsorption of Spheres, p 2213; Figure 3",
+      "evidence_quote": "For the largest sphere the depleted layer is 0.5 to 0.7 nm wide, close to the width found next to a flat wall."
+    },
+    {
+      "claim": "Number of ligand sites in contact at the crossover",
+      "value": "about 24",
+      "units": "ligand sites",
+      "conditions": "crossover radius at the ligand density used",
+      "evidence_location": "Applications, Adsorption of Spheres, p 2213",
+      "evidence_quote": "At the crossover radius roughly two dozen ligand sites touch the protein, which is the size of a typical binding footprint."
+    },
+    {
+      "claim": "Slit width at which the salt-filled state becomes unstable between two ligand-coated walls",
+      "value": "L ≈ 3 nm",
+      "units": "nm",
+      "conditions": "two infinite parallel walls, 1 M salt, full theory",
+      "evidence_location": "Applications, Two Parallel Pore Walls, p 2213; Figure 4",
+      "evidence_quote": "The salt-filled slit loses stability at a width near 3 nm, well below the continuum estimate."
+    },
+    {
+      "claim": "Cluster radius above which four ligand clusters attract without a barrier",
+      "value": "R ≳ 0.8 nm",
+      "units": "nm",
+      "conditions": "four parallel ligand clusters",
+      "evidence_location": "Applications, Ligand Clusters, p 2214; Figure 5",
+      "evidence_quote": "For R of about 0.8 nm and above, the four clusters attract with no barrier between them."
+    },
+    {
+      "claim": "Barrier height to cluster association at the smallest radius studied",
+      "value": "≈ 3 kBT",
+      "units": "nm",
+      "conditions": "four parallel ligand clusters, R = 0.5 nm, full theory",
+      "evidence_location": "Applications, Ligand Clusters, p 2214; Figure 5",
+      "evidence_quote": "At the smallest radius a barrier of about 3 kBT separates the associated and dispersed states, and it shrinks quickly as R grows past 0.6 nm."
+    },
+    {
+      "claim": "Separation at which the salt between the clusters is expelled for the largest radius",
+      "value": "D ≈ 0.4 nm",
+      "units": "nm",
+      "conditions": "four parallel ligand clusters",
+      "evidence_location": "Applications, Ligand Clusters, p 2214; Figure 5",
+      "evidence_quote": "For the largest clusters the salt between them is expelled once their separation falls to about 0.4 nm."
+    },
+    {
+      "claim": "Shift of the expulsion separation when the outer half of each cluster carries a polar coating",
+      "value": "to 0.15 nm",
+      "units": "nm",
+      "conditions": "four clusters with polar outer halves, R = 0.8 nm",
+      "evidence_location": "Applications, Ligand Clusters, p 2215",
+      "evidence_quote": "A polar coating on the outer half pushes the expulsion separation down to about 0.15 nm, so the coated clusters stay apart."
+    },
+    {
+      "claim": "Sensitivity of the fitted contact energy to a change in the retention factor used in the fit",
+      "value": "4%",
+      "units": "percent change in K",
+      "conditions": "change in fit target of 10%",
+      "evidence_location": "Applications, p 2212",
+      "evidence_quote": "Refitting with a retention factor 10% higher moves the contact energy by about 4%, which leaves every crossover radius reported here within the plotted line widths and does not change any conclusion drawn from them."
+    }
+  ],
+  "exhibits": [
+    {
+      "kind": "figure",
+      "label": "Figure 2",
+      "shows": "Salt concentration profile near the resin surface against distance (nm)",
+      "finding": "Salt is depleted within 0.6 nm of the ligand layer",
+      "evidence_location": "p. 4, Results"
+    },
+    {
+      "kind": "table",
+      "label": "Table 1",
+      "shows": "Lattice parameters for each protein",
+      "finding": null,
+      "evidence_location": "p. 3, Methods"
+    },
+    {
+      "kind": "figure",
+      "label": "Figure 1",
+      "shows": "Pore geometry and protein placement",
+      "finding": null,
+      "evidence_location": "p. 2, Methods"
+    }
+  ],
+  "assumptions": [
+    "The main effect of a protein is to exclude salt from its volume; protein-salt attractions are weak enough to be added later as a correction to the field and are neglected in the base theory.",
+    "Fast salt fluctuations obey Gaussian statistics on length scales shorter than the ligand range.",
+    "The slow salt field varies little over the ligand range, so a gradient expansion is adequate.",
+    "The bulk ion pair correlation function, smoothed at short range, describes salt correlations next to the wall as well, scaled by the local slow field.",
+    "A lattice gas equation of state with fitted parameters describes the salt field at 1 M.",
+    "Proteins and ligand clusters are rigid and do not change shape.",
+    "Mean field coupling between the slow field and the smoothed fast field captures the unbalanced attraction near walls.",
+    "Polar coating of the clusters can be modelled as an extra field on salt within a shell of fixed width, without explicit ions in the coating."
+  ],
+  "assumptions_conf": "explicit",
+  "limitations": [
+    "The method is heuristic and described as qualitatively sound, rather than a rigorous treatment of salt near ligand layers.",
+    "Gaussian statistics underestimate the cost of very large ion count fluctuations, so barriers may be too low.",
+    "Parameters are fitted to one salt at one concentration, and transfer to other salts or concentrations is not tested here.",
+    "Ion specific effects and electrostatics are left out, so the results apply to strongly screened phases.",
+    "Proteins are treated as rigid excluded volumes with no surface chemistry, and ligand clusters as smooth cylinders, so no claim is made about real binding footprints, flexible ligands or proteins that unfold on the surface at high salt."
+  ],
+  "limitations_conf": "explicit",
+  "open_questions": [
+    "The role of salt expulsion and salt dynamics in the slow steps of protein binding to ligand clusters, which the static theory leaves open.",
+    "How ion specific effects and long-range electrostatics shift the crossover radius at lower salt concentrations."
+  ],
+  "open_questions_conf": "inferred",
+  "what_would_falsify": "Simulations or measurements showing that salt density next to nanometer-scale and larger ligand-coated surfaces stays at its bulk value, or that retention per unit area stays constant from sub-nanometer to large proteins with no crossover, would contradict the central claim of the theory.",
+  "actionable_insights": "Adsorption free energies should not be scaled with contact area using a single constant across protein sizes, because the cost per area changes near one nanometer. Ligand cluster size near 0.8 nm marks where association loses its barrier, so ligand densities that create clusters above that size may bind more strongly than a simple site count suggests. A small polar fraction in the coating can keep clusters apart, which gives a lever for tuning selectivity in resin design.",
+  "comparison_to_prior": "Earlier treatments of salt expulsion next to large ligand-coated surfaces (refs 8a to 8f) described the large surface limit only and did not connect it to the retention of small proteins, while Gaussian models of ion clearing (ref 4) captured the small protein limit only. Treatments that scale the adsorption free energy with contact area (ref 24) predict a constant cost per area that the present results contradict below about one nanometer. The present theory joins both limits in one self-consistent scheme: it reproduces the Gaussian model for small radii, agrees with lattice simulation data at small R (ref 37), and gives salt expulsion for large radii. For clusters, it contradicts earlier views of size-independent attraction (refs 34 to 36), predicting a barrier for small clusters that vanishes near R ≈ 0.8 nm, consistent with slow association seen in column studies (refs 16, 38) and with simulations of expulsion between clusters (ref 40). The continuum estimate of the critical slit width (about 40 nm) is shown to overstate the width at which the salt-filled slit becomes unstable (about 3 nm), because the continuum treatment omits the gradient cost and the fluctuation term. The polar coating case has no earlier counterpart in the cited work and shows that a modest polar fraction moves the expulsion separation down to about 0.15 nm.",
+  "comparison_to_prior_conf": "explicit",
+  "key_citations": [
+    {
+      "ref_marker": "21",
+      "reference_string": "Brightwater, O. P.; Linsel, T. A.; Ravensgard, M. J. Invented Sep. Sci. 1998, 81, 4400.",
+      "reference_string_normalized": null,
+      "relation": "method_borrowed",
+      "citing_sentence": "This split of the salt field into a slow part and a fast Gaussian part follows the treatment worked out for simple lattice fluids, which we carry over here to salt next to a ligand layer.",
+      "quote_repaired": false,
+      "context": "Supplies the slow plus fast field split on which the whole theory rests, carried over from simple lattice fluids."
+    },
+    {
+      "ref_marker": "4",
+      "reference_string": "Hembree-Sollis, K.; Dunmarrow, P. Invented Sep. Sci. 1996, 100, 2817.",
+      "reference_string_normalized": null,
+      "relation": "method_borrowed",
+      "citing_sentence": "For small proteins we use the Gaussian model of salt fluctuations, which gives the probability of clearing a small volume of ions to good accuracy.",
+      "quote_repaired": false,
+      "context": "Gaussian model of ion count fluctuations used for the small length scale part."
+    },
+    {
+      "ref_marker": "5",
+      "reference_string": "Ulverston, B. Test Phys. Chem. 1995, 99, 2893.",
+      "reference_string_normalized": null,
+      "relation": "method_borrowed",
+      "citing_sentence": "The covariance follows the form given earlier.",
+      "quote_repaired": false,
+      "context": "Form of the salt density covariance adopted in eqs 7 and 15."
+    },
+    {
+      "ref_marker": "6",
+      "reference_string": "Kettleworth, A.; Hembree-Sollis, K.; Dunmarrow, P.; Ulverston, B. Proc. Invented Acad. Sci. 1996, 93, 8951; Example Chem. Rev. 1997, 2, 14.",
+      "reference_string_normalized": null,
+      "relation": "claim_support",
+      "citing_sentence": "Retention of small proteins tracks the probability of clearing ions from their volume, as earlier work on model solutes showed.",
+      "quote_repaired": false,
+      "context": "Supports the use of ion clearing probabilities for small proteins and gives the earlier model solute results that the small R limit reproduces."
+    },
+    {
+      "ref_marker": "37",
+      "reference_string": "Pemberthy, S.; Ostrander-Vale, L. J. Test Sep. 1997, 107, 6421.",
+      "reference_string_normalized": null,
+      "relation": "benchmark",
+      "citing_sentence": "Our results for spheres agree with lattice simulation data at small R.",
+      "quote_repaired": false,
+      "context": "Lattice simulation data used as the benchmark for the small radius part of Figure 2."
+    },
+    {
+      "ref_marker": "3",
+      "reference_string": "Fenwright, H. C. J. Invented Soln. 1973, 2, 141.",
+      "reference_string_normalized": "Fenwright, H. C. J. Invented Soln. 1973, 2, 141.",
+      "relation": "direct_comparison",
+      "citing_sentence": "An early argument held that salt is pushed away from large ligand-coated surfaces.",
+      "quote_repaired": false,
+      "context": "Earlier qualitative argument for salt expulsion near large surfaces, compared with the present quantitative result."
+    },
+    {
+      "ref_marker": "8",
+      "reference_string": "(a) Corbeline, J. N.; Halvorsen-Pike, R. Example Sep. Rev. 1988, 12, 411. (b) Wexley, D. A.; Tamberlane, P. J. Test Sep. 1990, 33, 120. (c) Morrowby, S.; Quintrell, F. Invented Biophys. 1992, 57, 98. (d) Ashgrove, L.; Pemberthy, S. J. Invented Sep. Sci. 1994, 10, 2264. (e) Ostrander-Vale, L.; Kettleworth, A.; Dunmarrow, P. Example Chem. Rev. 1995, 4, 77. (f) Brightwater, O. P. Test Phys. Chem. 1996, 100, 999.",
+      "reference_string_normalized": null,
+      "relation": "direct_comparison",
+      "citing_sentence": "Several earlier treatments of salt expulsion near large surfaces exist, but none of them couples the large surface behaviour to the small protein limit in a single consistent theory.",
+      "quote_repaired": false,
+      "context": "Group of earlier large surface treatments that the present theory is set against, each lacking the small protein limit."
+    },
+    {
+      "ref_marker": "20",
+      "reference_string": "Tamberlane, P.; Wexley, D. A. Invented Biophys. 1997, 74, 3112.",
+      "reference_string_normalized": null,
+      "relation": "claim_support",
+      "citing_sentence": "Measured retention of model proteins on coated walls supports a salt depleted layer of a few tenths of a nanometer near the surface.",
+      "quote_repaired": false,
+      "context": "Experimental support for a thin depleted layer next to the wall."
+    },
+    {
+      "ref_marker": "24",
+      "reference_string": "(a) Quintrell, F.; Morrowby, S. J. Test Sep. 1993, 22, 50. (b) Halvorsen-Pike, R.; Corbeline, J. N. Example Sep. Rev. 1994, 13, 2. (c) Ashgrove, L. Invented Biophys. 1995, 68, 17. (d) Kettleworth, A.; Fenwright, H. C. J. Invented Sep. Sci. 1996, 12, 300.",
+      "reference_string_normalized": null,
+      "relation": "contradicted",
+      "citing_sentence": "Treatments that scale the adsorption free energy with contact area alone predict a constant per area cost, which our results show fails below about one nanometer.",
+      "quote_repaired": false,
+      "context": "Area-only scaling treatments whose constant per area cost the present results contradict at small radius."
+    },
+    {
+      "ref_marker": "28",
+      "reference_string": "Ravensgard, M. J.; Linsel, T. A. J. Test Sep. 1995, 102, 4711; Test Phys. Chem. 1996, 5, 2.",
+      "reference_string_normalized": null,
+      "relation": "method_borrowed",
+      "citing_sentence": "The lattice gas form of u follows the earlier choice.",
+      "quote_repaired": false,
+      "context": "Lattice gas form of the local free energy density used in eq 12, carried over from earlier work on salt near interfaces."
+    },
+    {
+      "ref_marker": "10",
+      "reference_string": "Dunmarrow, P.; Ulverston, B. Invented Biophys. 1994, 66, 14.",
+      "reference_string_normalized": null,
+      "relation": "method_borrowed",
+      "citing_sentence": "The ion pair correlation function of the bulk mobile phase is taken from the earlier measurement, smoothed at short range.",
+      "quote_repaired": false,
+      "context": "Bulk ion pair correlation function used to build the covariance."
+    },
+    {
+      "ref_marker": "33",
+      "reference_string": "Wexley, D. A. Example Sep. Rev. 1992, 11, 82.",
+      "reference_string_normalized": null,
+      "relation": "value_adopted",
+      "citing_sentence": "The excluded volume per ion and the ligand range are taken from the earlier fit.",
+      "quote_repaired": false,
+      "context": "Source of the excluded volume per ion and the ligand range values used in the fit."
+    },
+    {
+      "ref_marker": "34",
+      "reference_string": "Corbeline, J. N. J. Test Sep. 1991, 95, 112.",
+      "reference_string_normalized": null,
+      "relation": "contradicted",
+      "citing_sentence": "Earlier views that clusters always attract through the salt, whatever their size, do not hold for the small clusters studied here.",
+      "quote_repaired": false,
+      "context": "Earlier view of size-independent cluster attraction, contradicted for small clusters."
+    },
+    {
+      "ref_marker": "35",
+      "reference_string": "Halvorsen-Pike, R.; Quintrell, F.; Ashgrove, L. Invented Biophys. 1993, 64, 1170.",
+      "reference_string_normalized": null,
+      "relation": "contradicted",
+      "citing_sentence": "Earlier views that clusters always attract through the salt, whatever their size, do not hold for the small clusters studied here.",
+      "quote_repaired": false,
+      "context": "Earlier view of size-independent cluster attraction, contradicted for small clusters."
+    },
+    {
+      "ref_marker": "36",
+      "reference_string": "Morrowby, S.; Tamberlane, P.; Pemberthy, S.; Brightwater, O. P. Example Chem. Rev. 1996, 3, 31.",
+      "reference_string_normalized": null,
+      "relation": "contradicted",
+      "citing_sentence": "Earlier views that clusters always attract through the salt, whatever their size, do not hold for the small clusters studied here.",
+      "quote_repaired": false,
+      "context": "Earlier view of size-independent cluster attraction, contradicted for small clusters."
+    },
+    {
+      "ref_marker": "16",
+      "reference_string": "Fenwright, H. C. Invented Biophys. 1990, 59, 1.",
+      "reference_string_normalized": null,
+      "relation": "claim_support",
+      "citing_sentence": "Slow association of ligand clusters seen in earlier column studies fits a barrier that disappears only once the clusters pass a critical size.",
+      "quote_repaired": false,
+      "context": "Column studies consistent with a size dependent barrier."
+    },
+    {
+      "ref_marker": "38",
+      "reference_string": "Ostrander-Vale, L. J. Invented Sep. Sci. 1998, 14, 51.",
+      "reference_string_normalized": null,
+      "relation": "claim_support",
+      "citing_sentence": "Slow association of ligand clusters seen in earlier column studies fits a barrier that disappears only once the clusters pass a critical size.",
+      "quote_repaired": false,
+      "context": "Column studies consistent with a size dependent barrier."
+    },
+    {
+      "ref_marker": "40",
+      "reference_string": "Linsel, T. A.; Kettleworth, A. Test Phys. Chem. 1998, 102, 6.",
+      "reference_string_normalized": null,
+      "relation": "claim_support",
+      "citing_sentence": "Simulations of model ligand clusters also show salt expulsion between them at separations below half a nanometer.",
+      "quote_repaired": false,
+      "context": "Simulation support for salt expulsion between clusters at short separation."
+    },
+    {
+      "ref_marker": "41",
+      "reference_string": "Quintrell, F.; Ravensgard, M. J. Test Phys. Chem. 1998, 102, 88.",
+      "reference_string_normalized": null,
+      "relation": "claim_support",
+      "citing_sentence": "The role of salt expulsion in the slow steps of protein binding to ligand clusters remains open, though recent simulations point in the same direction as the present results for the largest clusters and the polar coated case.",
+      "quote_repaired": false,
+      "context": "Simulation work pointing the same way as the present results on expulsion in binding kinetics."
+    }
+  ],
+  "concepts": {
+    "methods": [
+      {
+        "name": "gradient lattice salt model",
+        "used_as": "theory for the slowly varying salt field near large clusters"
+      },
+      {
+        "name": "two field salt theory",
+        "used_as": "small length scale salt model coupled to the slow field"
+      },
+      {
+        "name": "mean field theory",
+        "used_as": "approximation used to close the coupled salt equations"
+      },
+      {
+        "name": "lattice gas equation of state",
+        "used_as": "equation of state with fitted parameters ε and Λ"
+      }
+    ],
+    "materials": [
+      {
+        "name": "phenyl agarose resin",
+        "used_as": "resin whose ligand clusters set the salt field"
+      }
+    ],
+    "targets": [
+      {
+        "name": "model protein sphere",
+        "used_as": "model solute whose adsorption free energy is computed against radius"
+      },
+      {
+        "name": "parallel ligand coated pore walls",
+        "used_as": "model surfaces whose spacing drives salt expulsion"
+      },
+      {
+        "name": "ligand cluster",
+        "used_as": "group of ligand sites treated as one binding patch"
+      }
+    ],
+    "topics": [
+      {
+        "name": "salt mediated adsorption",
+        "used_as": "phenomenon explained by crossover between cluster sizes"
+      },
+      {
+        "name": "salt expulsion",
+        "used_as": "salt leaving the space between walls below a critical spacing"
+      },
+      {
+        "name": "adsorption free energy",
+        "used_as": "quantity computed per unit area against protein size"
+      },
+      {
+        "name": "cluster size dependence of retention",
+        "used_as": "central result, crossover near one nanometer"
+      },
+      {
+        "name": "pore salt depletion",
+        "used_as": "mechanism for salt leaving the pore"
+      },
+      {
+        "name": "protein retention on resins",
+        "used_as": "context for the retention argument"
+      }
+    ]
+  },
+  "hygiene": {
+    "software_code": null,
+    "funding": "Example Research Council (EX0101 and EX0102)",
+    "conflicts_of_interest": null,
+    "data_availability": null
+  },
+  "quality": {
+    "overall_confidence": "high",
+    "pages_unverified": null,
+    "flag_for_review": true,
+    "flag_reasons": [
+      "Recorded Lc ≈ 40 nm (p 2210) is not reproduced by eq 1 with the note 9 inputs, which give a different value; see source_issues."
+    ],
+    "unextractable": [
+      {
+        "what": "ΔG versus R curves (full theory, Gaussian model, continuum estimate, lattice simulation points) read only from the plot",
+        "where": "Figure 2",
+        "reason": "figure_only"
+      },
+      {
+        "what": "Salt field profiles around spheres of four radii, values readable only from the plot",
+        "where": "Figure 3",
+        "reason": "figure_only"
+      },
+      {
+        "what": "Grand free energy of the slit against width for the filled and expelled branches, shown only as curves",
+        "where": "Figure 4",
+        "reason": "figure_only"
+      },
+      {
+        "what": "Free energy of four clusters against separation for four radii, barrier heights read from curves",
+        "where": "Figure 5",
+        "reason": "figure_only"
+      },
+      {
+        "what": "Free energy curves for clusters with polar outer halves, shown only as plotted lines",
+        "where": "Figure 6",
+        "reason": "figure_only"
+      },
+      {
+        "what": "Intermediate steps of the Gaussian closure between eqs 6 and 9, summarized",
+        "where": "Theory, p 2211",
+        "reason": "deliberately_summarized"
+      },
+      {
+        "what": "Numerical grid spacing and convergence settings described in the notes, summarized rather than transcribed",
+        "where": "Notes 27 and 29",
+        "reason": "deliberately_summarized"
+      },
+      {
+        "what": "Fit details for the bulk ion pair correlation function, summarized only",
+        "where": "Notes 30 and 31",
+        "reason": "deliberately_summarized"
+      }
+    ],
+    "source_issues": [
+      {
+        "what": "Lc ≈ 40 nm is stated to follow from eq 1 with the salt properties, but eq 1 with the note 9 inputs (κ, cs and ψb − ψp) gives a value several times larger, so the stated value and the formula disagree.",
+        "where": "Introduction, p 2210 (eq 1 and text); note 9, p 2216",
+        "reason": "arithmetic_mismatch",
+        "ruled_out": "Re-read eq 1 and note 9 on the page; applied eq 1 exactly as printed with 2κ in the numerator and the absolute chemical potential difference in the denominator; checked the units of cs and of the chemical potential difference; the mismatch stays, so it is recorded as printed and not corrected."
+      },
+      {
+        "what": "The ligand range ℓ is given as 0.3 nm in Theory, but the fit relation after eq 13 gives ℓ ≈ 0.35 nm.",
+        "where": "Theory, p 2210; Applications after eq 13, p 2212",
+        "reason": "internal_inconsistency",
+        "ruled_out": "Checked both pages for a second definition of ℓ or a rounding note; none found. Both values are kept as printed in key_parameters, each with its own location, and neither is corrected."
+      }
+    ],
+    "notes": "Theoretical feature article with numerical solutions; quantitative results are model predictions read from the text, and figure-only values are listed as unextractable. One arithmetic mismatch and one internal inconsistency are recorded in source_issues and left as printed in the record; no other issues were found while reading those data."
+  }
+}

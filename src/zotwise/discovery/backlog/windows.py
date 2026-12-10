@@ -1,0 +1,266 @@
+"""Backlog triage windows, queues and batches in the store.
+
+A window has a source. An `alerts` window is a range of alert dates: a candidate is in it when it is alert
+backlog-only and at least one of its backlog sightings comes from a message whose `alert_date` falls in it. A
+`backfill` window is a range of publication months: a candidate is in it when it is backfill-only and at least one
+of its backfill sightings comes from a run of a month in it (the month in the run id). The same dates under the
+two sources are two windows. Each distinct (from, to) is one `backlog_windows`
+row; running the same window again continues it. Windows may overlap: a candidate triaged in one is skipped in the
+others (it has a triage row under the current prompt hash).
+
+Dates: `YYYY-MM` or `YYYY-MM-DD`, inclusive; `--from YYYY-MM` is the month's first day, `--to YYYY-MM` its last.
+An open end (`--from` alone, or neither) is stored as 9999-12-31, so the window is the same row tomorrow; no
+alert is dated after today, so it means "to today".
+"""
+
+import json
+import re
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import AbstractSet, Any, List, Optional, Sequence, Set, Tuple
+
+from ..store import BACKFILL_MONTH, alert_backlog_only, backfill_only
+from ..triage.store import FAILS_TO_GIVE_UP
+from .harvest import month_bounds
+
+OPEN, STOPPED, CHECKING, DONE = "open", "stopped", "checking", "done"
+ALERTS, BACKFILL = "alerts", "backfill"          # a window's source (store schema 6)
+RANKED, CHECK = "ranked", "check"
+EARLIEST, LATEST = "0001-01-01", "9999-12-31"
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_MONTH = re.compile(r"^\d{4}-\d{2}$")
+
+
+class WindowError(ValueError):
+    """A --from or --to that is not a date, or a window whose start is after its end."""
+
+
+def _day(text: str, end: bool) -> str:
+    if _MONTH.match(text):
+        try:
+            first, last = month_bounds(text)
+        except ValueError:
+            raise WindowError(f"not a month: {text}") from None
+        return (last if end else first).isoformat()
+    if _DAY.match(text):
+        try:
+            return date.fromisoformat(text).isoformat()
+        except ValueError:
+            raise WindowError(f"not a date: {text}") from None
+    raise WindowError(f"dates are YYYY-MM or YYYY-MM-DD, not {text!r}")
+
+
+def normalize(date_from: Optional[str], date_to: Optional[str]) -> Tuple[str, str]:
+    """(from, to) as stored: inclusive ISO days, open ends as EARLIEST and LATEST."""
+    lo = _day(date_from, False) if date_from else EARLIEST
+    hi = _day(date_to, True) if date_to else LATEST
+    if lo > hi:
+        raise WindowError(f"--from {date_from} is after --to {date_to}")
+    return lo, hi
+
+
+@dataclass
+class Window:
+    window_id: int
+    date_from: str
+    date_to: str
+    status: str
+    stop_score: Optional[float] = None
+    check_seed: Optional[int] = None
+    recall: List[float] = field(default_factory=list)
+    source: str = ALERTS
+
+    @property
+    def command(self) -> str:
+        """The command that owns the window, for messages: `backlog` or `backfill`."""
+        return "backfill" if self.source == BACKFILL else "backlog"
+
+    @property
+    def label(self) -> str:
+        lo = "start" if self.date_from == EARLIEST else self.date_from
+        hi = "today" if self.date_to == LATEST else self.date_to
+        return f"{lo} to {hi}"
+
+
+def _window(row: sqlite3.Row) -> Window:
+    return Window(int(row["window_id"]), row["date_from"], row["date_to"], row["status"], row["stop_score"],
+                  row["check_seed"], json.loads(row["recall"] or "[]"),
+                  row["source"] if "source" in row.keys() else ALERTS)
+
+
+def _has_source(conn: sqlite3.Connection) -> bool:
+    """False on a store before schema 6 opened read-only (status): every window there is an alert window."""
+    return any(r[1] == "source" for r in conn.execute("PRAGMA table_info(backlog_windows)"))
+
+
+def open_window(conn: sqlite3.Connection, lo: str, hi: str, now: datetime, source: str = ALERTS) -> Window:
+    """The window's row for this source, created on its first run."""
+    conn.execute("INSERT OR IGNORE INTO backlog_windows (date_from, date_to, status, recall, created_at, source) "
+                 "VALUES (?, ?, ?, '[]', ?, ?)", (lo, hi, OPEN, now.isoformat(), source))
+    conn.commit()
+    return _window(conn.execute("SELECT * FROM backlog_windows WHERE date_from = ? AND date_to = ? AND source = ?",
+                                (lo, hi, source)).fetchone())
+
+
+def windows(conn: sqlite3.Connection, source: Optional[str] = None) -> List[Window]:
+    """Every window, or those of one source, oldest first."""
+    if source is None or not _has_source(conn):
+        if source not in (None, ALERTS):
+            return []
+        return [_window(r) for r in conn.execute("SELECT * FROM backlog_windows ORDER BY window_id")]
+    return [_window(r) for r in conn.execute("SELECT * FROM backlog_windows WHERE source = ? ORDER BY window_id",
+                                             (source,))]
+
+
+def save_window(conn: sqlite3.Connection, w: Window) -> None:
+    conn.execute("UPDATE backlog_windows SET status = ?, stop_score = ?, check_seed = ?, recall = ? "
+                 "WHERE window_id = ?", (w.status, w.stop_score, w.check_seed, json.dumps(w.recall), w.window_id))
+    conn.commit()
+
+
+def members(conn: sqlite3.Connection, w: Window) -> Set[int]:
+    """Alerts: alert backlog-only candidates with a backlog sighting from a message dated in the window.
+    Backfill: backfill-only candidates with a backfill sighting from a month in the window."""
+    if w.source == BACKFILL:
+        rows = conn.execute(
+            f"SELECT DISTINCT g.cand_id FROM sightings g JOIN runs r ON r.run_id = g.run_id WHERE r.kind = 'backfill' "
+            f"AND {BACKFILL_MONTH} BETWEEN ? AND ?", (w.date_from[:7], w.date_to[:7]))
+        return {int(r[0]) for r in rows} & backfill_only(conn)
+    rows = conn.execute(
+        "SELECT DISTINCT g.cand_id FROM sightings g JOIN runs r ON r.run_id = g.run_id "
+        "JOIN alert_messages m ON m.msg_uid = g.detail WHERE g.feed = 'scholar_alert' "
+        "AND r.kind = 'backlog' AND substr(m.alert_date, 1, 10) BETWEEN ? AND ?",
+        (w.date_from, w.date_to))
+    return {int(r[0]) for r in rows} & alert_backlog_only(conn)
+
+
+def _in_open_batches(conn: sqlite3.Connection) -> Set[int]:
+    return {int(r[0]) for r in conn.execute(
+        "SELECT m.cand_id FROM backlog_members m JOIN backlog_batches b USING (batch_no) WHERE b.done_at IS NULL")}
+
+
+def queue(conn: sqlite3.Connection, w: Window, version: str, phash: str, skip: AbstractSet[int]) -> List[sqlite3.Row]:
+    """The window's candidates still to triage, highest score first (the bar is not applied): scored under
+    `version`, not in the library, not removed by a cut (`skip`), no triage row under `phash`, not failed twice
+    under it, and not in a batch still open."""
+    ids = members(conn, w) - set(skip) - _in_open_batches(conn)
+    rows = conn.execute(
+        "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) WHERE s.model_version = ? "
+        "AND c.in_library = 0 "
+        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id AND t.prompt_hash = ?) "
+        "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
+        "AND f.fails >= ?) ORDER BY s.score DESC, c.cand_id", (version, phash, phash, FAILS_TO_GIVE_UP)).fetchall()
+    return [r for r in rows if int(r["cand_id"]) in ids]
+
+
+@dataclass
+class Batch:
+    batch_no: int
+    window_id: int
+    kind: str
+    size: int
+    route: str
+    done: bool
+
+
+def open_batch(conn: sqlite3.Connection, w: Window) -> Optional[Batch]:
+    """The window's batch begun and not finished (a stop or a crash), if any."""
+    row = conn.execute("SELECT * FROM backlog_batches WHERE window_id = ? AND done_at IS NULL ORDER BY batch_no "
+                       "LIMIT 1", (w.window_id,)).fetchone()
+    if row is None:
+        return None
+    return Batch(int(row["batch_no"]), w.window_id, row["kind"], int(row["size"]), row["route"] or "", False)
+
+
+def new_batch(conn: sqlite3.Connection, w: Window, kind: str, rows: Sequence[Any], run_id: str, phash: str,
+              version: str, route: str, now: datetime) -> Batch:
+    scores = [float(r["score"]) for r in rows if r["score"] is not None]
+    cur = conn.execute(
+        "INSERT INTO backlog_batches (window_id, kind, run_id, prompt_hash, model_version, size, score_hi, score_lo, "
+        "route, usd, started_at) VALUES (?,?,?,?,?,?,?,?,?,0,?)",
+        (w.window_id, kind, run_id, phash, version, len(rows), max(scores, default=None), min(scores, default=None),
+         route, now.isoformat()))
+    batch_no = int(cur.lastrowid or 0)
+    conn.executemany("INSERT INTO backlog_members (batch_no, cand_id, rank) VALUES (?,?,?)",
+                     [(batch_no, int(r["cand_id"]), i) for i, r in enumerate(rows)])
+    conn.commit()
+    return Batch(batch_no, w.window_id, kind, len(rows), route, False)
+
+
+def member_ids(conn: sqlite3.Connection, batch_no: int) -> List[int]:
+    return [int(r[0]) for r in conn.execute("SELECT cand_id FROM backlog_members WHERE batch_no = ? ORDER BY rank",
+                                            (batch_no,))]
+
+
+def still_to_triage(conn: sqlite3.Connection, batch_no: int, version: str, phash: str) -> List[sqlite3.Row]:
+    """The batch's members with no triage row under `phash` and not failed twice, in rank order."""
+    rows = conn.execute(
+        "SELECT c.*, s.score, s.above_bar FROM backlog_members m JOIN candidates c USING (cand_id) "
+        "LEFT JOIN scores s ON s.cand_id = c.cand_id AND s.model_version = ? WHERE m.batch_no = ? "
+        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id AND t.prompt_hash = ?) "
+        "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
+        "AND f.fails >= ?) ORDER BY m.rank", (version, batch_no, phash, phash, FAILS_TO_GIVE_UP)).fetchall()
+    return list(rows)
+
+
+def verdict_counts(conn: sqlite3.Connection, cand_ids: Sequence[int], phash: str) -> Tuple[int, int, int, int]:
+    """(close, adjacent, not, not judged) of these candidates under `phash`."""
+    got = {int(r[0]): r[1] for r in conn.execute(
+        f"SELECT cand_id, verdict FROM triage WHERE prompt_hash = ? AND cand_id IN ({','.join('?' * len(cand_ids))})",
+        (phash, *cand_ids))} if cand_ids else {}
+    close = sum(1 for v in got.values() if v == "close")
+    adjacent = sum(1 for v in got.values() if v == "adjacent")
+    return close, adjacent, sum(1 for v in got.values() if v == "not"), len(cand_ids) - len(got)
+
+
+def finish_batch(conn: sqlite3.Connection, b: Batch, phash: str, usd: float, now: datetime,
+                 share: Optional[float], upper: Optional[float]) -> Tuple[int, int, int, int]:
+    counts = verdict_counts(conn, member_ids(conn, b.batch_no), phash)
+    conn.execute("UPDATE backlog_batches SET close = ?, adjacent = ?, not_ = ?, failed = ?, share = ?, wilson_upper = ?, "
+                 "usd = usd + ?, done_at = ? WHERE batch_no = ?", (*counts, share, upper, usd, now.isoformat(),
+                                                                   b.batch_no))
+    conn.commit()
+    return counts
+
+
+def add_spend(conn: sqlite3.Connection, batch_no: int, usd: float) -> None:
+    conn.execute("UPDATE backlog_batches SET usd = usd + ? WHERE batch_no = ?", (usd, batch_no))
+    conn.commit()
+
+
+def ranked_history(conn: sqlite3.Connection, w: Window) -> List[Tuple[int, int]]:
+    """(close + adjacent, judged) per finished ranked batch of the window, in order."""
+    rows = conn.execute("SELECT close, adjacent, not_ FROM backlog_batches WHERE window_id = ? AND kind = ? "
+                        "AND done_at IS NOT NULL ORDER BY batch_no", (w.window_id, RANKED)).fetchall()
+    return [(int(r[0]) + int(r[1]), int(r[0]) + int(r[1]) + int(r[2])) for r in rows]
+
+
+def spend(conn: sqlite3.Connection, source: str) -> float:
+    """Batch API spend over every window of this source."""
+    if not _has_source(conn):
+        return sum(float(r["usd"] or 0) for r in batches(conn)) if source == ALERTS else 0.0
+    row = conn.execute("SELECT SUM(b.usd) FROM backlog_batches b JOIN backlog_windows w USING (window_id) "
+                       "WHERE w.source = ?", (source,)).fetchone()
+    return float(row[0] or 0)
+
+
+def batches(conn: sqlite3.Connection, window_id: Optional[int] = None) -> List[sqlite3.Row]:
+    if window_id is None:
+        return conn.execute("SELECT * FROM backlog_batches ORDER BY batch_no").fetchall()
+    return conn.execute("SELECT * FROM backlog_batches WHERE window_id = ? ORDER BY batch_no", (window_id,)).fetchall()
+
+
+def state(conn: sqlite3.Connection, key: str) -> Any:
+    row = conn.execute("SELECT value FROM backlog_state WHERE key = ?", (key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def set_state(conn: sqlite3.Connection, key: str, value: Any) -> None:
+    conn.execute("INSERT OR REPLACE INTO backlog_state (key, value) VALUES (?, ?)", (key, json.dumps(value)))
+    conn.commit()
+
+
+__all__ = ["ALERTS", "BACKFILL", "CHECK", "CHECKING", "DONE", "OPEN", "RANKED", "STOPPED", "Batch", "Window", "WindowError", "batches",
+           "finish_batch", "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
+           "ranked_history", "save_window", "spend", "still_to_triage", "verdict_counts", "windows"]

@@ -1,0 +1,33 @@
+/* Obsidian CSS snippet for rendered extraction notes.
+ *
+ * Install: copy to <vault>/.obsidian/snippets/, then enable it under
+ * Settings > Appearance > CSS snippets.
+ *
+ * 1. Reading view: wide display math scrolls inside its own box instead of
+ *    dragging the whole note sideways. Obsidian already does this in the
+ *    editor (.markdown-source-view .math-block > mjx-container) but not in
+ *    reading view.
+ * 2. Visible scrollbars on the boxes that can scroll sideways (display math
+ *    and callout bodies, which Obsidian already sets to overflow-x: auto), so
+ *    off-screen content has a cue. macOS overlay scrollbars are hidden until
+ *    you scroll; styling the scrollbar keeps a thin one on screen.
+ */
+
+.markdown-rendered .math-block > mjx-container,
+.markdown-rendered mjx-container[display="true"] {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.markdown-rendered .math-block > mjx-container::-webkit-scrollbar,
+.markdown-rendered mjx-container[display="true"]::-webkit-scrollbar,
+.markdown-rendered .callout-content::-webkit-scrollbar {
+  height: 6px;
+}
+
+.markdown-rendered .math-block > mjx-container::-webkit-scrollbar-thumb,
+.markdown-rendered mjx-container[display="true"]::-webkit-scrollbar-thumb,
+.markdown-rendered .callout-content::-webkit-scrollbar-thumb {
+  background: var(--background-modifier-border);
+  border-radius: 3px;
+}

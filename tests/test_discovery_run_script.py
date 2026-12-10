@@ -1,0 +1,267 @@
+"""scripts/discovery_run.sh end to end with fakes only, and scripts/discovery_report.py's
+notification text as unit tests. On PATH: a fake `zotwise` (only `discovery run`, which records a `runs` row as
+the real one does), and the weekly run's fakes for `claude`, `curl`, `open`, `osascript`, `launchctl` and `sleep`.
+HOME, the config and data are under tmp_path, so nothing here touches data/, ~/Library, launchd or a model.
+"""
+
+import importlib.util
+import json
+import os
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pytest
+
+from zotwise.config import REPO_ROOT
+from zotwise.legacy_names import OLD_AGENT_LABELS
+
+from test_weekly_run import FAKES, REAL_POPEN
+
+SCRIPT = REPO_ROOT / "scripts" / "discovery_run.sh"
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+_spec = importlib.util.spec_from_file_location("discovery_report", REPO_ROOT / "scripts" / "discovery_report.py")
+dr = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(dr)
+
+FAKE_ZOTWISE = r"""#!/usr/bin/env bash
+# Fake zotwise: `discovery run [--dry-run]` only. A real run exits $FAKE_DIR/run_code (0) and, when
+# $FAKE_DIR/run_counts exists, records a `runs` row of kind run with those counts, as sunday.py does.
+set -euo pipefail
+echo "$*" >> "$FAKE_DIR/calls"
+[[ "$1 $2" == "discovery run" ]] || { echo "fake zotwise: unexpected $*" >&2; exit 9; }
+[[ "${3:-}" == "--dry-run" ]] && exit 0
+code=$(cat "$FAKE_DIR/run_code" 2>/dev/null || echo 0)
+if [[ -f "$FAKE_DIR/run_counts" ]]; then
+python3 - "$FAKE_DATA/discovery/discovery.sqlite" "$FAKE_DIR/run_counts" "$(cat "$FAKE_DIR/run_outcome" 2>/dev/null || echo ok)" <<'EOF'
+import datetime, os, sqlite3, sys
+os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)
+c = sqlite3.connect(sys.argv[1])
+c.execute('CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, kind TEXT, start TEXT, "end" TEXT, outcome TEXT, counts TEXT)')
+c.execute("INSERT INTO runs VALUES (?,?,?,?,?,?)", ("discovery-1", "run",
+          datetime.datetime.now(datetime.timezone.utc).isoformat(), "", sys.argv[3], open(sys.argv[2]).read()))
+c.commit()
+EOF
+fi
+exit "$code"
+"""
+
+COUNTS = {"note": {"name": "2026-11-22 Discovery", "file": "Literature/Discovery/2026-11-22 Discovery.md",
+                   "close": 5, "adjacent": 12, "preprint": 3, "could_not_triage": 1},
+          "past_notes": {"moved": 2, "notes_changed": ["x"], "missing": []},
+          "triage": {"code": 0, "stopped": ""}}
+SUCCESS = ("Discovery: 2026-11-22 Discovery: close 5, adjacent 12, preprints 3, could not triage 1, "
+           "added to library 2")
+
+
+OLD_LABEL = OLD_AGENT_LABELS.get("com.zotwise.discovery")
+# The bootout of the agent from before the rename, when this copy still knows one.
+OLD_BOOTOUT = [f"bootout gui/{os.getuid()}/{OLD_LABEL}"] if OLD_LABEL else []
+needs_old = pytest.mark.skipif(not OLD_LABEL, reason="no name from before the rename")
+
+
+@pytest.fixture()
+def fake(tmp_path):
+    bin_dir, fake_dir, data, home = (tmp_path / x for x in ("bin", "fake", "data", "home"))
+    for d in (bin_dir, fake_dir, data, home):
+        d.mkdir(parents=True)
+    for name, body in {**FAKES, "zotwise": FAKE_ZOTWISE}.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    (fake_dir / "zotero_up").touch()
+    config = tmp_path / "config.toml"
+    config.write_text(f'vault_root = "{tmp_path / "vault"}"\ndata_dir = "{data}"\n'
+                      'zotero_api = "http://zotero.test/api/users/0"\n')
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake_dir), "FAKE_DATA": str(data),
+           "AUTO_RUN_CONFIG": str(config), "DISCOVERY_RUN_CAFFEINATED": "1", "HOME": str(home)}
+    return {"dir": fake_dir, "data": data, "home": home, "env": env}
+
+
+def _run(fake, *args: str) -> Dict[str, Any]:
+    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT, text=True)
+    out, _ = proc.communicate(timeout=300)
+
+    def read(name: str) -> List[str]:
+        path = fake["dir"] / name
+        return path.read_text().splitlines() if path.exists() else []
+    return {"code": proc.returncode, "out": out, "calls": read("calls"), "sleeps": read("sleeps"),
+            "open": read("open"), "osascript": read("osascript"), "launchctl": read("launchctl"),
+            "model": read("claude_model")}
+
+
+def _counts(fake, counts=COUNTS, code=0, outcome="ok") -> None:
+    (fake["dir"] / "run_counts").write_text(json.dumps(counts))
+    (fake["dir"] / "run_code").write_text(str(code))
+    (fake["dir"] / "run_outcome").write_text(outcome)
+
+
+def test_a_finished_run_notifies_the_note_and_its_counts(fake):
+    _counts(fake)
+    r = _run(fake)
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery run"] and r["model"] == []
+    assert len(r["osascript"]) == 1 and SUCCESS in r["osascript"][0] and "Literature vault" in r["osascript"][0]
+    assert "\u2014" not in r["out"] + r["osascript"][0]
+
+
+def test_a_failed_run_says_why_and_still_names_the_note(fake):
+    _counts(fake, {**COUNTS, "triage": {"code": 3, "stopped": "usage or rate limit at batch 4: resets 9pm"}}, code=3)
+    r = _run(fake)
+    assert r["code"] == 1
+    assert ("Discovery run failed: triage stopped: usage or rate limit at batch 4: resets 9pm (2026-11-22 Discovery: "
+            "close 5") in r["osascript"][0]
+
+
+def test_a_run_that_stopped_before_recording_says_why_from_its_exit_code(fake):
+    (fake["dir"] / "run_code").write_text("4")
+    r = _run(fake)
+    assert r["code"] == 1 and "Discovery run failed: the library or discovery lock was still held after 2 hours" in r["osascript"][0]
+
+
+def test_the_script_does_not_wait_for_the_lock_itself(fake):
+    (fake["data"] / "ingest.lock").write_text(f"pid {os.getpid()} ingest\n")
+    _counts(fake)
+    r = _run(fake)
+    assert r["code"] == 0 and r["sleeps"] == [] and r["calls"] == ["discovery run"]
+
+
+def test_zotero_down_then_up_after_opening_it(fake):
+    (fake["dir"] / "zotero_up").unlink()
+    (fake["dir"] / "zotero_starts").touch()
+    _counts(fake)
+    r = _run(fake)
+    assert r["code"] == 0 and r["open"] == ["-a Zotero"] and r["calls"] == ["discovery run"]
+
+
+def test_zotero_never_up_stops_with_a_notification(fake):
+    (fake["dir"] / "zotero_up").unlink()
+    r = _run(fake)
+    assert r["code"] == 1 and r["calls"] == [] and r["open"] == ["-a Zotero"]
+    assert sum(int(s) for s in r["sleeps"]) == 120
+    assert "Discovery run stopped: Zotero not running" in r["osascript"][0]
+
+
+def test_claude_logged_out_stops_before_anything(fake):
+    (fake["dir"] / "logged_out").touch()
+    r = _run(fake)
+    assert r["code"] == 1 and r["calls"] == [] and "claude is not logged in" in r["osascript"][0]
+
+
+def test_dry_run_checks_the_preconditions_and_runs_the_dry_run_without_a_notification(fake):
+    (fake["dir"] / "zotero_up").unlink()
+    (fake["dir"] / "zotero_starts").touch()
+    r = _run(fake, "--dry-run")
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery run --dry-run"] and r["open"] == ["-a Zotero"]
+    assert r["osascript"] == [] and r["launchctl"] == [] and "preconditions: ok" in r["out"]
+    # The triage caps and the reading now.
+    assert "triage caps: 5-hour max 90% (built-in), weekly max 60% (built-in), max wait 6 h (built-in)" in r["out"]
+    assert "on the subscription route triage would run" in r["out"]
+
+
+def test_dry_run_with_a_failed_precondition_sends_no_notification(fake):
+    (fake["dir"] / "logged_out").touch()
+    r = _run(fake, "--dry-run")
+    assert r["code"] == 1 and r["calls"] == [] and r["osascript"] == []
+
+
+def test_install_writes_the_sunday_plist_and_uninstall_removes_it(fake):
+    plist = fake["home"] / "Library" / "LaunchAgents" / "com.zotwise.discovery.plist"
+    for _ in range(2):
+        r = _run(fake, "--install")
+        assert r["code"] == 0, r["out"]
+    got = plistlib.loads(plist.read_bytes())
+    assert got["Label"] == "com.zotwise.discovery"
+    assert got["StartCalendarInterval"] == {"Weekday": 0, "Hour": 6, "Minute": 0}
+    assert got["ProgramArguments"] == ["/bin/bash", str(SCRIPT)] and got["WorkingDirectory"] == str(REPO_ROOT)
+    log = str(fake["data"] / "logs" / "runs" / "discovery_launchd.log")
+    assert got["StandardOutPath"] == log and got["StandardErrorPath"] == log and got["RunAtLoad"] is False
+    assert str(Path(fake["env"]["PATH"].split(":")[0])) in got["EnvironmentVariables"]["PATH"].split(":")
+    uid = os.getuid()
+    assert r["launchctl"] == [*OLD_BOOTOUT, f"bootout gui/{uid}/com.zotwise.discovery",
+                              f"bootstrap gui/{uid} {plist}"] * 2
+    assert r["calls"] == [] and r["osascript"] == []
+    assert "every Sunday at 06:00 (follows the weekly run)" in r["out"]
+    r = _run(fake, "--uninstall")
+    assert r["code"] == 0 and not plist.exists()
+    assert _run(fake, "--uninstall")["code"] == 0
+
+
+@needs_old
+def test_install_removes_the_agent_from_before_the_rename(fake):
+    agents = fake["home"] / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True, exist_ok=True)
+    old = agents / f"{OLD_LABEL}.plist"
+    old.write_text("old")
+    r = _run(fake, "--install")
+    assert r["code"] == 0, r["out"]
+    assert not old.exists() and (agents / "com.zotwise.discovery.plist").exists()
+    assert f"removed the old agent {old}" in r["out"]
+    old.write_text("old")
+    assert _run(fake, "--uninstall")["code"] == 0 and not old.exists()
+
+
+def test_install_takes_the_configured_day_and_time(fake):
+    # A weekly run moved to Friday moves a following discovery run to Wednesday; a set time is used as given.
+    config = Path(fake["env"]["AUTO_RUN_CONFIG"])
+    config.write_text(config.read_text() + '\n[weekly_run]\nweekday = "Friday"\n\n[discovery_run]\ntime = "07:15"\n')
+    r = _run(fake, "--install")
+    assert r["code"] == 0, r["out"]
+    plist = fake["home"] / "Library" / "LaunchAgents" / "com.zotwise.discovery.plist"
+    assert plistlib.loads(plist.read_bytes())["StartCalendarInterval"] == {"Weekday": 3, "Hour": 7, "Minute": 15}
+    assert "every Wednesday at 07:15 (set in config.toml)" in r["out"]
+
+
+def test_dry_run_names_the_schedule_and_its_source(fake):
+    r = _run(fake, "--dry-run")
+    assert "schedule: every Sunday at 06:00 (follows the weekly run; not installed)" in r["out"]
+
+
+@pytest.mark.parametrize("args", [["--bogus"], ["--dry-run", "--install"]])
+def test_bad_arguments(fake, args):
+    r = _run(fake, *args)
+    assert r["code"] == 2 and r["calls"] == []
+
+
+# discovery_report.py, as units
+
+def test_notification_texts():
+    assert dr.notification({"outcome": "ok", "counts": COUNTS}, 0) == {"outcome": "ok", "notification": SUCCESS}
+    feeds = dr.notification({"outcome": "failed: journal", "counts": COUNTS}, 1)
+    assert feeds["outcome"] == "failed" and feeds["notification"].startswith("Discovery run failed: feeds failed: journal")
+    assert dr.notification(None, 2)["notification"] == ("Discovery run failed: claude is not logged in, Zotero did not "
+                                                        "answer, or the API key failed")
+    assert "exited 9; see its run log" in dr.notification(None, 9)["notification"]
+
+
+def test_latest_run_takes_only_a_run_started_since(tmp_path):
+    from zotwise.discovery.store import open_store, store_path
+    conn = open_store(store_path(tmp_path))
+    conn.execute("INSERT INTO runs (run_id, kind, start, outcome, counts) VALUES ('old', 'run', "
+                 "'2026-11-15T06:00:00+00:00', 'ok', '{}')")
+    conn.execute("INSERT INTO runs (run_id, kind, start, outcome, counts) VALUES ('dry', 'dry_run', "
+                 "'2026-11-22T06:01:00+00:00', 'ok', '{}')")
+    conn.commit()
+    assert dr.latest_run(tmp_path, "2026-11-22T06:00:00+00:00") is None
+    conn.execute("INSERT INTO runs (run_id, kind, start, outcome, counts) VALUES ('new', 'run', "
+                 "'2026-11-22T06:00:05+00:00', 'ok', '{\"note\": {}}')")
+    conn.commit()
+    conn.close()
+    assert dr.latest_run(tmp_path, "2026-11-22T06:00:00+00:00")["run_id"] == "new"
+
+
+def test_quiet_passes_down_and_prints_only_the_end(fake):
+    _counts(fake)
+    r = _run(fake, "-q")
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery run --quiet"]
+    own = [x for x in r["out"].splitlines() if x[:2] == "20"]
+    assert len(own) == 1 and " end: " in own[0]
+
+
+def test_quiet_and_verbose_are_refused(fake):
+    r = _run(fake, "-q", "-v")
+    assert r["code"] == 2 and "cannot be used together" in r["out"] and r["calls"] == []

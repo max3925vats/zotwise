@@ -1,0 +1,102 @@
+"""`discovery labels sync`, on a store under tmp_path with direct rows. No network."""
+
+import io
+from datetime import timedelta
+
+from zotwise.discovery import command, sunday
+from zotwise.discovery.labels import sync_labels
+
+from sunday_fakes import NOW, add, config, item, labels, show, store
+
+
+def test_a_shown_candidate_whose_doi_is_in_zotero_is_positive(tmp_path):
+    conn = store(config(tmp_path))
+    cid = add(conn, "Paper on HIC", doi="10.9/a")
+    show(conn, cid, days_ago=3)
+    stats = sync_labels(conn, [item("Paper on HIC", doi="10.9/A")], NOW)
+    assert labels(conn) == {cid: ("pos", 1.0, "zotero_save")}
+    assert [r["cand_id"] for r in stats.new_positive] == [cid]
+    assert "Labels: pos zotero_save 1" in stats.lines()[0] and "https://doi.org/10.9/a" in stats.lines()[2]
+
+
+def test_title_and_first_author_match_counts_only_for_an_item_added_after_first_shown(tmp_path):
+    conn = store(config(tmp_path))
+    later = add(conn, "Saved after it was shown", doi=None)
+    older = add(conn, "Already had one like it", doi=None)
+    show(conn, later, days_ago=10)
+    show(conn, older, days_ago=10)
+    sync_labels(conn, [item("Saved after it was shown", added_days_ago=2),
+                       item("Already had one like it", added_days_ago=30)], NOW)
+    got = labels(conn)
+    assert got[later] == ("pos", 1.0, "zotero_save") and older not in got
+
+
+def test_every_candidate_in_the_library_when_found_is_positive(tmp_path):
+    conn = store(config(tmp_path))
+    cid = add(conn, "In the library already", doi="10.9/lib", verdict=None)
+    sync_labels(conn, [item("In the library already", doi="10.9/lib", added_days_ago=400)], NOW)
+    assert labels(conn) == {cid: ("pos", 1.0, "zotero_save")}
+
+
+def test_unsaved_after_28_days_is_a_half_weight_negative(tmp_path):
+    conn = store(config(tmp_path))
+    old = add(conn, "Old close one", doi="10.9/o")
+    young = add(conn, "Young adjacent one", doi="10.9/y", verdict="adjacent")
+    pre = add(conn, "Old preprint", doi="10.9/p", preprint=True)
+    stuck = add(conn, "Could not triage it", doi="10.9/c", verdict=None)
+    show(conn, old, days_ago=28)
+    show(conn, young, days_ago=27, section="adjacent")
+    show(conn, pre, days_ago=40, section="preprint")
+    show(conn, stuck, days_ago=40, section="could_not_triage")
+    stats = sync_labels(conn, [], NOW)
+    assert labels(conn) == {old: ("neg", 0.5, "unsaved"), pre: ("neg", 0.5, "unsaved")}
+    assert stats.new_negative == 2 and stats.new_positive == []
+
+
+def test_a_save_turns_an_earlier_negative_positive_and_a_positive_stays(tmp_path):
+    conn = store(config(tmp_path))
+    cid = add(conn, "Saved late", doi="10.9/late")
+    show(conn, cid, days_ago=35)
+    sync_labels(conn, [], NOW - timedelta(days=1))
+    assert labels(conn)[cid] == ("neg", 0.5, "unsaved")
+    stats = sync_labels(conn, [item("Saved late", doi="10.9/late")], NOW)
+    assert labels(conn)[cid] == ("pos", 1.0, "zotero_save") and stats.flipped == 1
+    # Removed from Zotero later: the positive stays, and no new positive is counted.
+    stats = sync_labels(conn, [], NOW + timedelta(days=7))
+    assert labels(conn)[cid] == ("pos", 1.0, "zotero_save") and stats.new_positive == []
+
+
+def test_triaged_not_and_never_shown_are_never_labels(tmp_path):
+    conn = store(config(tmp_path))
+    add(conn, "Triaged not", doi="10.9/n", verdict="not")
+    add(conn, "Close but never shown", doi="10.9/u")
+    sync_labels(conn, [], NOW + timedelta(days=90))
+    assert labels(conn) == {}
+
+
+def test_labels_sync_command_refreshes_the_inventory_and_reports(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    cid = add(conn, "Paper on HIC", doi="10.9/a")
+    show(conn, cid, days_ago=3)
+    conn.close()
+    cfg.zotero_out_dir.mkdir(parents=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}')
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(sunday, "refresh_inventory", lambda c, fetch=None: [item("Paper on HIC", doi="10.9/a")])
+    out = io.StringIO()
+    assert command.discovery_main(["labels", "sync"], out) == 0
+    assert "Labels: pos zotero_save 1" in out.getvalue() and "positive 1" in out.getvalue()
+    out = io.StringIO()
+    assert command.discovery_main(["labels"], out) == 2
+
+
+def test_labels_sync_stops_when_zotero_does_not_answer(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    cfg.zotero_out_dir.mkdir(parents=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}')
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    out = io.StringIO()
+    # No zotero_api in this config: nothing is read and nothing written.
+    assert command.discovery_main(["labels", "sync"], out) == sunday.EXIT_ZOTERO
+    assert "zotero_api" in out.getvalue()

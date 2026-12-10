@@ -1,0 +1,124 @@
+"""The arguments of `zotwise discovery`: one subcommand parser per action, each with only the options it reads.
+
+Every option is defined once, on a parser that is never used to parse; each action's parser takes the ones it
+reads. The top parser holds every option's default, so each action's code sees the same names it always did.
+"""
+
+import argparse
+from datetime import date
+from typing import Dict, List, Optional, Sequence
+
+from ..cli_args import Parser
+from ..run_options import add_session_options
+from .alerts.command import REFRESH_FIXTURES
+from .alerts.command import add_arguments as alerts_arguments
+from .backfill import WHATS as BACKFILL_WHATS
+from .backlog.command import WHATS as BACKLOG_WHATS
+from .backlog.command import add_arguments as backlog_arguments
+from .feeds import BUILT
+from .refresh import REFRESHABLE
+from .title_refresh import TITLES
+from .triage import add_arguments as triage_arguments
+
+ALERTS_WHATS = ("fetch", "parse", "match", "match-sample", "rematch", "review-sheet", "sample-score", "status", "fixture",
+                "mailboxes", "confidence")
+SESSION = ("workers", "five_hour_max", "weekly_max")
+TRIAGE = ("batch", "limit", "route")
+WINDOW = ("date_from", "date_to", "usd_cap", "fallback", "redo_month", "no_enrich")
+
+# action: (one line on what it does, (what choices or None), the options it reads (by dest), up to two examples)
+ACTIONS: Dict[str, tuple] = {
+    "status": ("library abstracts, vectors and candidates, read only", None, (), ["discovery status"]),
+    "run": ("the discovery run: fetch the feeds, store and score candidates, triage, write the note (starts model "
+            "sessions)", None, ("dry_run", "plan", "feeds", "since", *SESSION),
+            ["discovery run --plan", "discovery run -n --feeds journal,author"]),
+    "library-abstracts": ("OpenAlex abstracts for library papers without one (network)", None, (),
+                          ["discovery library-abstracts"]),
+    "vectors": ("embed the library vectors that are missing", None, (), ["discovery vectors"]),
+    "score": ("enrich, embed and score every unscored candidate (network)", None, ("no_enrich", "report"),
+              ["discovery score --no-enrich --report"]),
+    "topics": ("the topic list with its counts (network with --recompute)", None, ("recompute",),
+               ["discovery topics"]),
+    "cuts": ("what each staged cut removes from the stored candidates, read only", None, (), ["discovery cuts -v"]),
+    "enrich": ("look a stored field up again", None, ("refresh",),
+               ["discovery enrich --refresh titles", "discovery enrich --refresh language"]),
+    "triage": ("judge the due candidates against the library (starts model sessions)", None,
+               (*TRIAGE, *SESSION), ["discovery triage -l 50", "discovery triage -r batch_api"]),
+    "triage-trial": ("the same candidates judged by several configurations (starts model sessions)", None,
+                     (*TRIAGE, "configs", "sample", "score", "ticked", *SESSION),
+                     ["discovery triage-trial --score", "discovery triage-trial --configs claude-opus-5:medium"]),
+    "labels": ("refresh the inventory and write the labels", ("sync",), (), ["discovery labels sync"]),
+    "alerts": ("Scholar Alerts: fetch, parse and match the listings", ALERTS_WHATS,
+               ("since", "limit", "account", "until", "reparse", "msg_uid", "n", "apply", "partial", "redo", "override",
+                "rematch_status", "sample", "exclude", "out", "seed", "files", "refresh", "fill", "dry_run"),
+               ["discovery alerts status", "discovery alerts confidence --dry-run"]),
+    "backlog": ("the alert backlog: harvest, match, link, rank, triage (starts model sessions), notes",
+                tuple(BACKLOG_WHATS), ("max_mb", "limit", *WINDOW, "batch", "route", *SESSION),
+                ["discovery backlog status", "discovery backlog triage -r batch_api --usd-cap 20"]),
+    "backfill": ("past months from the feeds: harvest, rank, triage (starts model sessions), notes",
+                 tuple(BACKFILL_WHATS), ("feeds", "limit", *WINDOW, "batch", "route", *SESSION),
+                 ["discovery backfill status", "discovery backfill harvest --from 2026-01 --to 2026-06"]),
+    "fit": ("a manual learned fit and its report", None, ("no_enrich",), ["discovery fit --no-enrich"]),
+    "feeds": ("yield per feed and source, and pruning proposals, read only", None, (), ["discovery feeds"]),
+    "preprints": ("published versions of stored preprints: the one-time catch-up (network)", ("published",),
+                  ("dry_run", "limit", "rematch_status"),
+                  ["discovery preprints published --status", "discovery preprints published --limit 300"]),
+}
+
+
+def _all_options() -> argparse.ArgumentParser:
+    """Every discovery option, defined once."""
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--dry-run", action="store_true", help="fetch and store, triage nothing")
+    p.add_argument("--plan", action="store_true", help="list the requests, send none")
+    p.add_argument("--feeds", help=f"comma-separated, of {', '.join(BUILT)}")
+    p.add_argument("--since", type=date.fromisoformat, help="first day, YYYY-MM-DD")
+    p.add_argument("--no-enrich", action="store_true", help="no OpenAlex enrichment first")
+    p.add_argument("--report", action="store_true", help="bars, percentiles and shares per feed")
+    p.add_argument("--refresh", nargs="?", const=REFRESH_FIXTURES, choices=(*REFRESHABLE, TITLES, REFRESH_FIXTURES),
+                   help="enrich: the field to look up again (titles: local); alerts fixture: every fixture again")
+    p.add_argument("--recompute", action="store_true", help="recompute the list now (network)")
+    triage_arguments(p)
+    alerts_arguments(p)
+    backlog_arguments(p)
+    # --workers and the usage caps for triage on the subscription route (weekly, backlog, backfill, the run).
+    add_session_options(p)
+    return p
+
+
+def build() -> Parser:
+    every = _all_options()
+    by_dest = {a.dest: a for a in every._actions}
+    parser = Parser(prog="zotwise discovery", description="discovery of new papers; one subcommand per step")
+    # Each action's code reads the same names as before: every option's default is the top parser's.
+    parser.set_defaults(**{a.dest: a.default for a in every._actions}, what=None, parse_only=False)
+    sub = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
+    for name, (line, whats, dests, examples) in ACTIONS.items():
+        p = sub.add_parser(name, help=line, description=line,
+                           epilog="examples:\n" + "\n".join(f"  zotwise {e}" for e in examples[:2]),
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+        if whats:
+            p.add_argument("what", nargs="?", choices=whats, metavar="|".join(whats))
+        for dest in dests:
+            # Shared with the defining parser, as argparse's own `parents` shares them.
+            p._add_action(by_dest[dest])
+        # scripts/auto_run.sh and auto_backlog.sh check a batch's arguments this way before running it.
+        p.add_argument("--parse-only", action="store_true", help=argparse.SUPPRESS)
+    return parser
+
+
+def parse(argv: Sequence[str]) -> argparse.Namespace:
+    parser = build()
+    args = parser.parse_args(list(argv))
+    # Only `alerts sample-score` takes file names; anything else left over is a mistake, not a file.
+    if getattr(args, "files", None) and not (args.action == "alerts" and args.what == "sample-score"):
+        parser.error(f"unrecognized arguments: {' '.join(args.files)}")
+    return args
+
+
+def subcommands() -> List[str]:
+    return list(ACTIONS)
+
+
+def what_choices(action: str) -> Optional[Sequence[str]]:
+    return ACTIONS[action][1]

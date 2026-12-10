@@ -1,0 +1,271 @@
+"""`discovery backlog triage`: one date window, in ranked batches,
+with the stopping rule and the recall check. The weekly triage runner (`triage.run.triage`) does the work, one
+batch at a time, with the batch's candidates as its rows; there is no second runner.
+
+Per invocation: the route is explicit (`subscription` or `batch_api`); a subscription usage limit stops the run
+(exit 3) unless `--fallback batch_api`, which sends the rest to the Batch API within the cap. One `Spend` of
+`--usd-cap` (default `api_usd_cap_per_run`) is shared by every Batch API batch of the invocation; when a batch does
+not fit what is left, the run stops there with one line and the queue waits (the queue is the store). A batch begun
+and not finished (a stop or a crash) is finished first on the next run.
+
+Queue: the window's candidates (windows.queue), highest score first; the bar is not applied. After each ranked
+batch the rule (stop.py) reads the window's last two ranked batches pooled; when it fires, the stop point is the
+score of the last ranked candidate, and a uniform sample of 300 below it is triaged as check batches. Recall at
+0.90 or more ends the window; under it ranked batches resume and the rule and check repeat with a new sample.
+
+`discovery backfill triage` is this runner over a backfill window; only its window's
+membership, its messages and its result line's prefix differ.
+"""
+
+import dataclasses
+import json
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Callable, List, Optional, Sequence, TextIO, Tuple
+
+from ...config import Config
+from ...console import alert, say
+from ...ingest.extract import Extractor, run_claude
+from ..triage.apirun import Spend
+from ..triage.batch import BatchRoute
+from ..triage.context import Context
+from ..triage.prices import CACHE_WRITE_MULTIPLIER_1H, UnknownModel, cost
+from ..triage.run import BATCH_API, EXIT_LIMIT, EXIT_OK, EXIT_STOP, Totals, TriageOptions, triage
+from ..triage.store import FAILS_TO_GIVE_UP
+from . import stop
+from .windows import (BACKFILL, CHECK, CHECKING, DONE, OPEN, RANKED, STOPPED, Batch, Window, add_spend, finish_batch,
+                      new_batch, open_batch, queue, ranked_history, save_window, set_state, state, still_to_triage,
+                      verdict_counts)
+
+RESULT_PREFIX = "backlog-triage-result: "
+BACKFILL_RESULT_PREFIX = "backfill-triage-result: "      # the same fields
+DEFAULT_BATCH = 200
+SESSION_BATCH = 25          # candidates per subscription session inside a ranked batch, as weekly
+
+
+@dataclass(frozen=True)
+class BacklogOptions:
+    route: str
+    batch: int = DEFAULT_BATCH
+    limit: Optional[int] = None
+    usd_cap: float = 25.0
+    fallback: bool = False
+
+
+@dataclass
+class Outcome:
+    window: Window
+    route: str
+    triaged: int = 0
+    usd: float = 0.0
+    exit_reason: str = "done"
+    code: int = EXIT_OK
+    queue_left: int = 0
+    batches: List[str] = field(default_factory=list)
+
+    def result_line(self) -> str:
+        data = {"window_id": self.window.window_id, "route": self.route, "triaged": self.triaged,
+                "usd_spent": round(self.usd, 4), "queue_left": self.queue_left, "window_status": self.window.status,
+                "exit_reason": self.exit_reason}
+        prefix = BACKFILL_RESULT_PREFIX if self.window.source == BACKFILL else RESULT_PREFIX
+        return prefix + json.dumps(data, sort_keys=True)
+
+
+def _usd(cfg: Config, t: Totals) -> float:
+    try:
+        return cost(cfg.triage_model, t.usage[BATCH_API].as_dict(), write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
+    except UnknownModel:
+        return 0.0
+
+
+def _rows_for(conn: sqlite3.Connection, ids: Sequence[int], version: str, phash: str) -> List[sqlite3.Row]:
+    """The candidates among `ids` still to triage (no triage row, not failed twice), with their scores."""
+    if not ids:
+        return []
+    rows = conn.execute(
+        f"SELECT c.*, s.score, s.above_bar FROM candidates c LEFT JOIN scores s ON s.cand_id = c.cand_id "
+        f"AND s.model_version = ? WHERE c.cand_id IN ({','.join('?' * len(ids))}) "
+        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id AND t.prompt_hash = ?) "
+        "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
+        "AND f.fails >= ?) AND NOT EXISTS (SELECT 1 FROM backlog_members m WHERE m.cand_id = c.cand_id) "
+        "ORDER BY s.score DESC, c.cand_id", (version, *ids, phash, phash, FAILS_TO_GIVE_UP)).fetchall()
+    return list(rows)
+
+
+class Runner:
+    """One invocation over one window (module docstring)."""
+
+    def __init__(self, ctx: Context, cfg: Config, w: Window, opts: BacklogOptions, run_id: str,
+                 out: Optional[TextIO], extractor: Extractor = run_claude, client_factory: Optional[Any] = None,
+                 route_factory: Callable[[Any], BatchRoute] = BatchRoute,
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
+        self.ctx, self.conn, self.w, self.opts = ctx, ctx.conn, w, opts
+        # The route's own fallback rule for this invocation, and its cap.
+        self.cfg = dataclasses.replace(cfg, triage_fallback=BATCH_API if opts.fallback else "none",
+                                       api_usd_cap_per_run=opts.usd_cap)
+        self.run_id, self.out = run_id, out
+        self.extractor, self.client_factory, self.route_factory, self.now = extractor, client_factory, route_factory, now
+        self.spend = Spend(opts.usd_cap)
+        self.version, self.phash = ctx.bar.model_version, ctx.phash
+        self.o = Outcome(w, opts.route)
+
+    # The queue below the current point, for counts and the check sample.
+    def _queue(self) -> List[sqlite3.Row]:
+        return queue(self.conn, self.w, self.version, self.phash, self.ctx.skip)
+
+    def run(self) -> Outcome:
+        while self._step():
+            pass
+        unfinished = open_batch(self.conn, self.w)
+        self.o.queue_left = len(self._queue()) + (
+            len(still_to_triage(self.conn, unfinished.batch_no, self.version, self.phash)) if unfinished else 0)
+        return self.o
+
+    def _left(self) -> Optional[int]:
+        return None if self.opts.limit is None else self.opts.limit - self.o.triaged
+
+    def _step(self) -> bool:
+        """One batch (or one state change). False when the invocation ends; `self.o` says why."""
+        if self.w.status == DONE:
+            self.o.exit_reason = "done"
+            return False
+        left = self._left()
+        if left is not None and left <= 0:
+            self.o.exit_reason = "limit"
+            return False
+        b = open_batch(self.conn, self.w)
+        if b is None:
+            b = self._next_batch(left)
+            if b is None:
+                return self.w.status != DONE or self._done()
+        return self._run_batch(b)
+
+    def _done(self) -> bool:
+        self.o.exit_reason = "done"
+        return False
+
+    def _size(self, left: Optional[int]) -> int:
+        return self.opts.batch if left is None else max(1, min(self.opts.batch, left))
+
+    def _next_batch(self, left: Optional[int]) -> Optional[Batch]:
+        """The next ranked or check batch; None after a state change (window done, check evaluated)."""
+        stamp = self.now()
+        if self.w.status == OPEN:
+            q = self._queue()
+            if not q:
+                self.w.status = DONE
+                save_window(self.conn, self.w)
+                say(f"{self.w.command} triage: window {self.w.label} has no candidate left to triage; done", self.out)
+                return None
+            return new_batch(self.conn, self.w, RANKED, q[:self._size(left)], self.run_id, self.phash, self.version,
+                             self.opts.route, stamp)
+        check = state(self.conn, self._check_key()) or {}
+        rows = _rows_for(self.conn, check.get("ids", []), self.version, self.phash)
+        if rows:
+            self.w.status = CHECKING
+            save_window(self.conn, self.w)
+            return new_batch(self.conn, self.w, CHECK, rows[:self._size(left)], self.run_id, self.phash, self.version,
+                             self.opts.route, stamp)
+        self._evaluate(check)
+        return None
+
+    def _check_key(self) -> str:
+        return f"check:{self.w.window_id}:{len(self.w.recall) + 1}"
+
+    def _evaluate(self, check: dict) -> None:
+        """Every sampled candidate is judged (or failed): estimate recall, end the window or resume ranking."""
+        close, adjacent, not_, _ = verdict_counts(self.conn, check.get("ids", []), self.phash)
+        found = sum(h for h, _ in ranked_history(self.conn, self.w))
+        est = stop.recall(found, close + adjacent, close + adjacent + not_, int(check.get("below", 0)))
+        value = 1.0 if est is None else est
+        self.w.recall.append(round(value, 4))
+        self.w.status = DONE if value >= stop.RECALL_TARGET else OPEN
+        save_window(self.conn, self.w)
+        say(f"Recall check {len(self.w.recall)}: found above {found}, sample {close + adjacent} of "
+            f"{close + adjacent + not_} relevant, below the stop point {check.get('below', 0)}: estimated recall "
+            f"{value:.3f}; " + ("window done" if self.w.status == DONE else "ranked triage resumes"), self.out)
+
+    def _triage(self, rows: Sequence[Any]) -> Totals:
+        return triage(self.ctx, self.cfg, self.run_id, TriageOptions(self.opts.route, SESSION_BATCH, None, head_as_item=True), self.out,
+                      self.extractor, self.client_factory, self.route_factory, rows=rows, spend=self.spend)
+
+    def _run_batch(self, b: Batch) -> bool:
+        """Triages what is left of the batch (twice at most, for members that failed once), then finishes it."""
+        usd = 0.0
+        for _ in range(2):
+            rows = still_to_triage(self.conn, b.batch_no, self.version, self.phash)
+            if not rows:
+                break
+            t = self._triage(rows)
+            spent = _usd(self.cfg, t)
+            usd += spent
+            self.o.usd += spent
+            self.o.triaged += sum(t.by_route.values())
+            if not self._clean(t, b, usd):
+                return False
+        self._finish(b, usd)
+        return True
+
+    def _clean(self, t: Totals, b: Batch, usd: float) -> bool:
+        """False (with the reason set) when the batch could not be finished this run."""
+        if t.code == EXIT_OK and not t.stopped and not t.left_out:
+            return True
+        add_spend(self.conn, b.batch_no, usd)
+        if t.code == EXIT_LIMIT:
+            self.o.exit_reason, self.o.code = "usage_limit", EXIT_LIMIT
+        elif t.left_out and t.code == EXIT_OK and not t.stopped:
+            left = len(self._queue()) + len(still_to_triage(self.conn, b.batch_no, self.version, self.phash))
+            alert(f"{self.w.command} triage: the ${self.opts.usd_cap:.2f} cap is reached, {left} left in this window; run again",
+                  self.out)
+            self.o.exit_reason = "cap"
+        else:
+            self.o.exit_reason, self.o.code = "error", t.code or EXIT_STOP
+            if t.stopped:
+                alert(f"{self.w.command} triage stopped: {t.stopped}", self.out)
+        return False
+
+    def _finish(self, b: Batch, usd: float) -> None:
+        share = upper = None
+        if b.kind == RANKED:
+            ids = [int(r[0]) for r in self.conn.execute("SELECT cand_id FROM backlog_members WHERE batch_no = ?",
+                                                        (b.batch_no,))]
+            c, a, n, _ = verdict_counts(self.conn, ids, self.phash)
+            history = ranked_history(self.conn, self.w) + [(c + a, c + a + n)]
+            _, _, share, upper = stop.pooled(history)
+        counts = finish_batch(self.conn, b, self.phash, usd, self.now(), share, upper)
+        row = self.conn.execute("SELECT score_hi, score_lo FROM backlog_batches WHERE batch_no = ?",
+                                (b.batch_no,)).fetchone()
+        self.o.batches.append(batch_line(b, counts, row["score_hi"], row["score_lo"], share, upper, usd))
+        say(self.o.batches[-1], self.out)
+        if b.kind == RANKED and stop.rule_fires(ranked_history(self.conn, self.w)):
+            self._stop_here(row["score_lo"])
+        elif b.kind == CHECK:
+            check = state(self.conn, self._check_key()) or {}
+            if not _rows_for(self.conn, check.get("ids", []), self.version, self.phash):
+                self._evaluate(check)       # the sample is complete: no --limit may end the run before this
+
+    def _stop_here(self, score_lo: Optional[float]) -> None:
+        """The rule fired: record the stop point and draw the check sample from the queue below it."""
+        q = self._queue()
+        k = len(self.w.recall) + 1
+        seed = self.w.window_id * 1000 + k
+        sample = stop.draw_sample([int(r["cand_id"]) for r in q], seed)
+        set_state(self.conn, self._check_key(), {"ids": sample, "below": len(q), "seed": seed})
+        self.w.stop_score, self.w.check_seed, self.w.status = score_lo, seed, STOPPED
+        save_window(self.conn, self.w)
+        say(f"Stopping rule: upper bound below {stop.STOP_BELOW:.0%} over the last {stop.POOLED} ranked batches; stop "
+            f"point score {score_lo if score_lo is not None else '-'}; check sample {len(sample)} of {len(q)} below it "
+            f"(seed {seed})", self.out)
+
+
+def batch_line(b: Batch, counts: Tuple[int, int, int, int], hi: Optional[float], lo: Optional[float],
+               share: Optional[float], upper: Optional[float], usd: float) -> str:
+    close, adjacent, not_, failed = counts
+    scores = f"scores {hi:.3f} to {lo:.3f}" if hi is not None and lo is not None else "scores -"
+    rule = f"; pooled share {share:.3f}, upper {upper:.4f}" if share is not None and upper is not None else ""
+    return (f"batch {b.batch_no} ({b.kind}, {b.size}): {scores}; close {close}, adjacent {adjacent}, not {not_}, "
+            f"not judged {failed}{rule}; route {b.route}, ${usd:.2f}")
+
+
+__all__ = ["BACKFILL_RESULT_PREFIX", "DEFAULT_BATCH", "RESULT_PREFIX", "BacklogOptions", "Outcome", "Runner", "batch_line"]

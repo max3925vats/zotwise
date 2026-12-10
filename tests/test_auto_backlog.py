@@ -1,0 +1,259 @@
+"""Unattended backlog triage: the helper's backlog
+readings (scripts/auto_usage.py) and scripts/auto_run.sh handing `discovery backlog triage` to
+scripts/auto_backlog.sh, end to end on a fake zotwise."""
+
+import importlib.util
+import json
+import re
+import os
+import subprocess
+from pathlib import Path
+from datetime import datetime
+from typing import Any, Dict, List
+
+import pytest
+
+from zotwise.config import REPO_ROOT
+
+REAL_POPEN = subprocess.Popen
+SCRIPT = REPO_ROOT / "scripts" / "auto_run.sh"
+_spec = importlib.util.spec_from_file_location("auto_usage", REPO_ROOT / "scripts" / "auto_usage.py")
+au = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(au)
+PREFIX = "backlog-triage-result: "
+
+
+def _result(**kw: Any) -> str:
+    base = {"window_id": 1, "route": "subscription", "triaged": 200, "usd_spent": 0.0, "queue_left": 100,
+            "window_status": "open", "exit_reason": "limit"}
+    base.update(kw)
+    return PREFIX + json.dumps(base)
+
+
+# The helper.
+
+def test_backlog_result_reads_the_newest_log_since(tmp_path):
+    runs = tmp_path / "logs" / "runs"
+    runs.mkdir(parents=True)
+    old = runs / "1-discovery-backlog-triage.log"
+    old.write_text(_result(triaged=5) + "\n")
+    os.utime(old, (100, 100))
+    assert au.backlog_result(runs, 200) == {"found": 0}
+    new = runs / "2-discovery-backlog-triage.log"
+    new.write_text("noise\n" + _result(triaged=7, usd_spent=1.25, exit_reason="cap") + "\nLog: x\n")
+    got = au.backlog_result(runs, 200)
+    assert got["found"] == 1 and got["triaged"] == 7 and got["usd_spent"] == 1.25 and got["exit_reason"] == "cap"
+    (runs / "3-discovery-ingest.log").write_text(_result(triaged=99) + "\n")      # another command: ignored
+    assert au.backlog_result(runs, 200)["triaged"] == 7
+
+
+def test_backlog_cap():
+    assert au.backlog_cap(25, 50, 0) == {"action": "run", "cap": 25, "left": 50}
+    assert au.backlog_cap(25, 50, 40) == {"action": "run", "cap": 10, "left": 10}
+    assert au.backlog_cap(25, 50, 50)["action"] == "stop"
+    assert au.backlog_cap(25, 50, 51.5)["action"] == "stop"
+
+
+def test_usd_cap_per_run_from_config(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text("api_usd_cap_per_run = 12.5\n")
+    assert au.usd_cap_per_run(cfg) == 12.5
+    cfg.write_text("")
+    assert au.usd_cap_per_run(cfg) == 25.0
+
+
+def _ts(y, m, d, h, mi=0):
+    return datetime(y, m, d, h, mi).timestamp()
+
+
+@pytest.mark.parametrize("when,blocked,wait", [
+    ((2026, 11, 24, 17, 59), 0, 0),                  # Tuesday before 18:00
+    ((2026, 11, 24, 18, 0), 1, 12 * 3600 + 1800),    # Tuesday 18:00, 30 minutes before the default 18:30
+    ((2026, 11, 25, 6, 0), 1, 30 * 60),              # Wednesday 06:00
+    ((2026, 11, 25, 6, 30), 0, 0),                   # Wednesday 06:30, 12 hours after the start
+    ((2026, 11, 26, 20, 0), 0, 0),                   # Thursday evening
+])
+def test_ingest_window(when, blocked, wait):
+    got = au.ingest_window(_ts(*when), (1, 18, 30))
+    assert got["blocked"] == blocked and abs(got["wait"] - wait) <= 1
+    assert got["window"] == "18:00 Tuesday to 06:30 Wednesday"
+
+
+def test_the_window_follows_the_weekly_run_and_wraps_round_the_week(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[weekly_run]\nweekday = "Sunday"\ntime = "23:50"\n')
+    start = au.weekly_start(cfg)
+    assert start == (6, 23, 50)
+    # 2026-11-30 is a Monday: 01:00 is inside the window that began at 23:20 Sunday.
+    got = au.ingest_window(_ts(2026, 11, 30, 1, 0), start)
+    assert got["blocked"] == 1 and got["window"] == "23:20 Sunday to 11:50 Monday" and got["ends"] == "Monday 11:50"
+    assert abs(got["wait"] - (10 * 3600 + 50 * 60)) <= 1
+    cfg.write_text("")
+    assert au.weekly_start(cfg) == (1, 18, 30)
+
+
+# The script, on a fake zotwise.
+
+FAKE_ZOTWISE = r"""#!/usr/bin/env bash
+for a in "$@"; do [[ "$a" == --parse-only ]] && { echo "$*" >> "$FAKE_DIR/parsed"; exit 0; }; done
+if [[ "$1 $3" == "discovery status" ]]; then echo "discovery $2 status (fake)"; exit 0; fi
+echo "$*" >> "$FAKE_DIR/calls"
+n=$(wc -l < "$FAKE_DIR/calls" | tr -d ' ')
+read -r code reason triaged usd < <(sed -n "${n}p" "$FAKE_DIR/plan")
+mkdir -p "$FAKE_DATA/logs/runs"
+log="$FAKE_DATA/logs/runs/2026112${n}T000000Z-discovery-$2-triage.log"
+line=$(printf "$2"'-triage-result: {"exit_reason": "%s", "queue_left": 10, "route": "x", "triaged": %s, "usd_spent": %s, "window_id": 1, "window_status": "open"}' "$reason" "$triaged" "$usd")
+echo "$line" | tee "$log"
+echo "Log: $log"
+exit "$code"
+"""
+FAKE_SLEEP = r"""#!/usr/bin/env bash
+echo "$1" >> "$FAKE_DIR/sleeps"
+"""
+
+
+@pytest.fixture()
+def fake(tmp_path):
+    bin_dir, fake_dir, data = tmp_path / "bin", tmp_path / "fake", tmp_path / "data"
+    for d in (bin_dir, fake_dir, data / "logs"):
+        d.mkdir(parents=True)
+    for name, body in (("zotwise", FAKE_ZOTWISE), ("sleep", FAKE_SLEEP)):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    config = tmp_path / "config.toml"
+    config.write_text(f'data_dir = "{data}"\napi_usd_cap_per_run = 25\n')
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake_dir),
+           "FAKE_DATA": str(data), "AUTO_RUN_CONFIG": str(config), "AUTO_RUN_CAFFEINATED": "1",
+           "AUTO_RUN_NOW": str(_ts(2026, 11, 26, 10))}         # a Thursday: outside the ingest window
+    return {"dir": fake_dir, "data": data, "env": env}
+
+
+def _script(fake, plan: List[str], *args: str, env: Dict[str, str] = None) -> Dict[str, Any]:
+    (fake["dir"] / "plan").write_text("".join(p + "\n" for p in plan))
+    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env={**fake["env"], **(env or {})}, stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT, text=True)
+    out, _ = proc.communicate(timeout=120)
+
+    def read(name: str) -> List[str]:
+        return (fake["dir"] / name).read_text().splitlines() if (fake["dir"] / name).exists() else []
+    calls = read("calls")
+    return {"code": proc.returncode, "out": out, "calls": [_unthreshold(c) for c in calls], "raw_calls": calls,
+            "sleeps": read("sleeps"),
+            "log": (fake["data"] / "auto_run.log").read_text() if (fake["data"] / "auto_run.log").exists() else ""}
+
+
+@pytest.mark.parametrize("args,msg", [
+    (["discovery", "backlog", "triage"], "--route subscription or --route batch_api is required"),
+    (["discovery", "backlog", "triage", "--route", "subscription", "--limit", "5"], "do not pass --limit"),
+    (["discovery", "backlog", "triage", "--route", "subscription", "--dry-run"], "do not pass --dry-run"),
+    (["discovery", "backlog", "triage", "--route", "batch_api"], "--route batch_api needs --usd-total"),
+    (["--weekly-max", "50", "--usd-total", "9", "discovery", "backlog", "triage", "--route", "batch_api"],
+     "the Batch API does not use it"),
+    (["--usd-total", "9", "discovery", "backlog", "triage", "--route", "subscription"],
+     "--usd-total with --route subscription needs --fallback batch_api"),
+])
+def test_arguments_are_refused_before_anything_runs(fake, args, msg):
+    r = _script(fake, [], *args)
+    assert r["code"] == 2 and msg in r["out"] and r["calls"] == []
+
+
+def test_batch_api_runs_until_the_usd_total_and_passes_the_cap(fake):
+    plan = ["0 limit 200 20", "0 limit 200 20", "0 limit 200 9.5", "0 limit 10 0.5"]
+    r = _script(fake, plan, "--usd-total", "50", "discovery", "backlog", "triage", "--route", "batch_api",
+                "--from", "2025-01")
+    assert r["code"] == 0, r["out"]
+    # Each run gets min(the per-run cap from config, what is left of --usd-total).
+    caps = [float(c.split("--usd-cap ")[1].split()[0]) for c in r["calls"]]
+    assert caps == [25, 25, 10, 0.5] and all("--limit 200" in c for c in r["calls"])
+    assert "done: --usd-total $50 reached ($50.0 spent)" in r["log"]
+
+
+def test_subscription_stops_when_the_window_is_done_and_respects_total(fake):
+    r = _script(fake, ["0 limit 200 0", "0 done 50 0"], "discovery", "backlog", "triage", "--route", "subscription")
+    assert r["code"] == 0 and len(r["calls"]) == 2 and "done: the window is done" in r["log"]
+    r = _script(fake, ["0 limit 100 0"] * 5, "--batch", "100", "--total", "250", "discovery", "backlog", "triage",
+                "--route", "subscription")
+    assert r["code"] == 0 and "done: --total 250 reached" in r["log"]
+    assert [c.split("--limit ")[1] for c in r["calls"][-3:]] == ["100", "100", "50"]
+
+
+def test_an_error_stops_and_the_ingest_window_waits(fake):
+    r = _script(fake, ["1 error 0 0"], "discovery", "backlog", "triage", "--route", "subscription")
+    assert r["code"] == 1 and "stop: zotwise exited 1 (error)" in r["log"]
+    tuesday = str(_ts(2026, 11, 24, 20))
+    # In the ingest window: it waits (fake sleep returns at once, the clock stays): stop the loop with --total
+    # by letting the fake clock move only through the env is not possible, so check one wait is logged.
+    proc = REAL_POPEN(["bash", str(SCRIPT), "discovery", "backlog", "triage", "--route", "subscription"],
+                      env={**fake["env"], "AUTO_RUN_NOW": tuesday}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                      text=True)
+    try:
+        proc.communicate(timeout=8)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+    sleeps = (fake["dir"] / "sleeps").read_text().splitlines()
+    assert sleeps and int(sleeps[0]) == 10 * 3600 + 1800
+    assert "the weekly run's usage window (18:00 Tuesday to 06:30 Wednesday) is kept free; it ends Wednesday 06:30" in (
+        fake["data"] / "auto_run.log").read_text()
+
+
+def test_check_prints_status_and_runs_nothing(fake):
+    r = _script(fake, [], "--check", "--usd-total", "30", "discovery", "backlog", "triage", "--route", "batch_api")
+    assert r["code"] == 0 and r["calls"] == []
+    assert "discovery backlog status (fake)" in r["out"] and "next --usd-cap 25" in r["out"]
+    assert "would run:" in r["out"] and "--limit 200" in r["out"]
+    assert "kept free:     18:00 Tuesday to 06:30 Wednesday for the weekly run (not now)" in r["out"]
+
+
+# Backfill triage: the same script and options.
+
+def test_backfill_result_reads_its_own_prefix_and_logs(tmp_path):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "1-discovery-backlog-triage.log").write_text(PREFIX + '{"triaged": 3}\n')
+    assert au.backlog_result(runs, 0, "backfill") == {"found": 0}
+    (runs / "2-discovery-backfill-triage.log").write_text('backfill-triage-result: {"triaged": 9}\n')
+    assert au.backlog_result(runs, 0, "backfill")["triaged"] == 9
+    assert au.backlog_result(runs, 0)["triaged"] == 3
+
+
+def test_backfill_triage_runs_under_the_same_rules(fake):
+    plan = ["0 limit 200 20", "0 limit 200 20", "0 limit 200 9.5", "0 limit 10 0.5"]
+    r = _script(fake, plan, "--usd-total", "50", "discovery", "backfill", "triage", "--route", "batch_api",
+                "--from", "2024-03", "--to", "2024-05")
+    assert r["code"] == 0, r["out"]
+    assert all(c.startswith("discovery backfill triage") for c in r["calls"])
+    caps = [float(c.split("--usd-cap ")[1].split()[0]) for c in r["calls"]]
+    assert caps == [25, 25, 10, 0.5]
+    assert "done: --usd-total $50 reached ($50.0 spent)" in r["log"]
+
+
+def test_backfill_check_and_refusals(fake):
+    r = _script(fake, [], "--check", "--usd-total", "30", "discovery", "backfill", "triage", "--route", "batch_api")
+    assert r["code"] == 0 and r["calls"] == [] and "discovery backfill status (fake)" in r["out"]
+    r = _script(fake, [], "discovery", "backfill", "triage")
+    assert r["code"] == 2 and "--route subscription or --route batch_api is required" in r["out"]
+    r = _script(fake, [], "discovery", "backfill", "harvest", "--from", "2024-03")
+    assert r["code"] == 2 and "runs only 'discovery backlog triage' or 'discovery backfill triage'" in r["out"]
+
+
+THRESHOLDS = re.compile(r" --five-hour-max \S+ --weekly-max \S+$")
+
+
+def _unthreshold(call: str) -> str:
+    """Every zotwise call ends with the usage thresholds passed down; the older tests compare the rest."""
+    return THRESHOLDS.sub("", call)
+
+
+def test_the_triage_caps_are_the_defaults_and_check_names_them(fake):
+    # [usage.triage] over [usage] over built-in; a flag wins.
+    cfg = Path(fake["env"]["AUTO_RUN_CONFIG"])
+    cfg.write_text(cfg.read_text() + "[usage]\nmax_wait_hours = 3\n[usage.triage]\nweekly_max = 45\n")
+    args = ("discovery", "backlog", "triage", "--route", "subscription")
+    r = _script(fake, [], "--check", *args)
+    assert r["code"] == 0
+    assert ("caps:          triage: 5-hour max 90% (built-in), weekly max 45% ([usage.triage]), max wait 3 h "
+            "([usage])") in r["out"]
+    assert "--five-hour-max 90 --weekly-max 45" in r["out"]
+    r = _script(fake, [], "--check", "--weekly-max", "52", *args)
+    assert "weekly max 52% (--weekly-max)" in r["out"] and "--weekly-max 52" in r["out"]

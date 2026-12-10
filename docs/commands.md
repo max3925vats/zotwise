@@ -1,0 +1,133 @@
+# Commands
+
+`zotwise --help` lists the commands and `zotwise COMMAND --help` explains each, with examples. Run them as
+`uv run zotwise ...` from the checkout, or plain `zotwise` with the environment active.
+
+Commands marked **model** start Claude Code sessions on your subscription (or, on the `batch_api` route, API
+requests that cost money). Every one of them has a dry run (`-n`) that shows what it would do and starts nothing.
+
+## Every command
+
+| Flag | Meaning |
+|---|---|
+| `-v`, `--verbose` | Warnings and full lists |
+| `-q`, `--quiet` | Only the start line of model work, a live progress line and one result line |
+| `-h`, `--help` | The command's help, with examples |
+
+Every run writes its full log to `data/logs/runs/<run id>.log` whatever the verbosity, and the default output ends
+with that path.
+
+## Short flags
+
+One meaning everywhere, in `zotwise` and the scripts:
+
+| Short | Long | Short | Long |
+|---|---|---|---|
+| `-n` | `--dry-run` | `-k` | `--items` (and `--keys`) |
+| `-N` | `--name` | `-c` | `--collection` |
+| `-m` | `--model` | `-s` | `--skill-dir` |
+| `-e` | `--effort` | `-i` | `--input` |
+| `-r` | `--route` | `-H` | `--five-hour-max` |
+| `-w` | `--workers` (1 to 8) | `-W` | `--weekly-max` |
+| `-l` | `--limit` | `-U` | `--usd-total` |
+
+## Library
+
+| Command | What it does | |
+|---|---|---|
+| `zotwise ingest` | Extract the papers due, then references, embeddings and render | **model** |
+| `zotwise ingest -n` | The queue and the holds | |
+| `zotwise ingest status` | Skill versions, failures, refusals, holds, model and metadata mismatches | |
+| `zotwise ingest release KEY` | Clear a false wrong-PDF hold for the paper's current PDF | |
+| `zotwise ingest --refused` | Try refused papers again (on a fallback model, or a new one with `-m`) | **model** |
+| `zotwise ingest rerun` | Extract papers again, for example `--extracted-with MODEL` | **model** |
+| `zotwise all` | Index, corpus database, notes and concept pages from the newest record per paper | |
+| `zotwise index`, `render`, `hubs` | One rendering pass alone; `hubs -n` shows what would change | |
+| `zotwise zotero inventory` | A read-only report of the library | |
+| `zotwise check` | Integrity checks of changed records against their PDFs; `--suspects` lists papers to look at | |
+| `zotwise check calibrate` | Measure the check thresholds on your library | |
+| `zotwise refs resolve` | Resolve references through OpenAlex and Crossref (network) | |
+| `zotwise refs status` | Reference coverage and the citation graph | |
+| `zotwise db build`, `db status` | Build the corpus database, or see its state | |
+| `zotwise related compare` | Compare the embedding models side by side | |
+
+## Concepts and equations
+
+| Command | What it does | |
+|---|---|---|
+| `zotwise consolidate` | Decide which concept names are the same, broader or related | **model** |
+| `zotwise merges review` | The pending merges, with reasons and evidence | |
+| `zotwise merges accept ID ...`, `reject ID ...` | Decide pending merges | |
+| `zotwise merges revert RUN_ID` | Take one run's merges back out | |
+| `zotwise summaries` | Concept summaries and explainers that are due | **model** |
+| `zotwise summaries status` | Coverage and what is due | |
+| `zotwise equations fill` | Transcribe empty equations from page images | **model** |
+| `zotwise equations status` | Empty equations and stored answers | |
+
+## Ask
+
+| Command | What it does | |
+|---|---|---|
+| `zotwise mcp` | The ask tool server, started by the Claude app | |
+| `zotwise mcp --print-config` | The block to paste into the Claude app's MCP settings | |
+| `zotwise ask eval -N NAME` | Ask the evaluation questions headless | **model** |
+| `zotwise ask eval report -N NAME` | The code checks of a finished evaluation | |
+
+## Discovery
+
+| Command | What it does | |
+|---|---|---|
+| `zotwise discovery status` | Library vectors, candidates, the score in use | |
+| `zotwise discovery run` | The discovery run: feeds, score, triage, note | **model** |
+| `zotwise discovery run --plan` | The requests a run would make; sends none | |
+| `zotwise discovery run -n` | Fetch, store and score; triage nothing, write no note (network) | |
+| `zotwise discovery triage` | Triage the due candidates | **model** |
+| `zotwise discovery cuts` | What each staged cut removes | |
+| `zotwise discovery labels sync` | Labels from your saves and calibration ticks | |
+| `zotwise discovery fit` | A manual learned fit and its report | |
+| `zotwise discovery feeds` | Yield per feed and pruning proposals | |
+| `zotwise discovery topics` | The topic list and its counts | |
+| `zotwise discovery alerts ...` | Scholar Alerts: fetch, parse, match, rematch, confidence, status | |
+| `zotwise discovery preprints published` | One-time catch-up: stored preprints looked up for a published version (network) | |
+| `zotwise discovery backlog ...` | One-time catch-up on old Scholar Alerts (still in development) | |
+| `zotwise discovery backfill ...` | Past months of the feeds: harvest, rank, triage (**model**), notes, status | |
+
+## Control and settings
+
+| Command | What it does | |
+|---|---|---|
+| `zotwise mcp --control` | The control tool server for a chat: status, holds, jobs and dry runs; never starts a run | |
+| `zotwise mcp --print-config --control` | Its block for the Claude app's MCP settings | |
+| `zotwise control status`, `holds`, `jobs`, `log JOB` | What is running, waiting and held, and the control jobs | |
+| `zotwise control actions`, `help [ACTION]` | Every action the app can start, and what each does | |
+| `zotwise control report weekly`, `report discovery` | The latest weekly or discovery note | |
+| `zotwise control start ACTION` | What an action would run; `--yes` runs it, as a job when it is long | |
+| `zotwise control stop JOB` | Stop a running job | |
+| `zotwise config show` | Every setting, with its comment and doctor's verdict | |
+| `zotwise config set KEY VALUE` | The change to one setting; `--apply` writes it | |
+| `zotwise config init` | Start `config.toml` from the template | |
+
+See [Control from chat and the terminal](control.md).
+
+## Housekeeping
+
+| Command | What it does | |
+|---|---|---|
+| `zotwise doctor` | Is this install ready: one line per check | |
+| `zotwise doctor --offline` | The same, without Zotero | |
+| `zotwise logs status` | Log sizes, and what slimming transcripts would save | |
+| `zotwise logs slim` | What slimming would do; `--apply` rewrites transcripts in place | |
+| `zotwise experiment ...` | Repeated runs apart from the library, to compare skills, models, inputs and routes | **model** |
+
+## Scripts
+
+| Script | What it does |
+|---|---|
+| `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now, `--install` and `--uninstall` the schedule |
+| `scripts/discovery_run.sh` | The discovery run; `-n` dry run, `--install` and `--uninstall` the schedule |
+| `scripts/auto_run.sh` | Any model step in batches within the usage caps; `--check` shows the reading and the plan |
+
+## Exit codes
+
+0 finished; 1 stopped; 2 a usage error, or Zotero or Claude Code unreachable; 3 a usage cap reached; 4 the
+integrity-check thresholds are not set.

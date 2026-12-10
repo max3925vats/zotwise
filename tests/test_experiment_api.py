@@ -1,0 +1,276 @@
+"""The API route: `zotwise experiment api` with a fake Batch client.
+No test reaches the network or reads the Keychain."""
+
+import base64
+import io
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import pytest
+from pypdf import PdfWriter
+
+from zotwise.ingest import page_choice as api_pages
+from zotwise.experiment.api import ApiOptions, run_api
+from zotwise.ingest.page_choice import choose_pages, has_caption, subset_pdf
+from zotwise.experiment.api_reply import first_object
+from zotwise.ingest import extract as extract_mod
+from zotwise.ingest.driver import Options, run_ingest
+from zotwise.ingest.skill import SKILL_DIR
+from zotwise.refs.run import Clients
+from zotwise.session_tmp import session_tmp
+
+from ingest_fakes import FIXTURE_060, MODEL, FakeExtractor, FakeZotero, config
+from refs_fakes import FakeCrossref, FakeOpenAlex
+from test_experiment_inputs import _add_markdown
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a test tried to run a subprocess: {args[:1]}")
+    monkeypatch.setattr(extract_mod.subprocess, "Popen", refuse)
+
+
+def _pdf(pages: int) -> bytes:
+    w = PdfWriter()
+    for _ in range(pages):
+        w.add_blank_page(100, 100)
+    buf = io.BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    z = FakeZotero(tmp_path / "Zotero" / "storage")
+    (tmp_path / "vault").mkdir()
+    z.item("K1", pdf=_pdf(3))
+    z.item("K2", pdf=_pdf(2))
+    cfg = config(tmp_path)
+    assert run_ingest(cfg, Options(limit=2), fetch=z, extractor=FakeExtractor(), out=io.StringIO(),
+                      refs_clients=Clients(FakeCrossref(), FakeOpenAlex())) == 0
+    _add_markdown(cfg, "K1", None, tmp_path)
+    _add_markdown(cfg, "K2", None, tmp_path)
+    lab = tmp_path / "md-paper-extract"
+    lab.mkdir()
+    text = (SKILL_DIR / "SKILL.md").read_text().replace("name: paper-extract\n", "name: md-paper-extract\n", 1)
+    (lab / "SKILL.md").write_text(text.replace('"skill_version": "0.6.1"', '"skill_version": "0.1.0"'))
+    return tmp_path, cfg, lab
+
+
+def _reply(params: Dict[str, Any], behaviour: str = "ok") -> Dict[str, Any]:
+    """What the model replies to one request: the fixture with the invocation's key and hash."""
+    line = params["messages"][0]["content"][-1]["text"]
+    key = re.search(r"item_key=(\S+)", line).group(1)
+    record = json.loads(FIXTURE_060.read_text())
+    record["source"]["item_key"] = key
+    record["source"]["pdf_sha256"] = "0" * 64 if behaviour == "wrong_sha" else re.search(r"pdf_sha256=(\S+)", line).group(1)
+    stop = {"refusal": "refusal", "max_tokens": "max_tokens"}.get(behaviour, "end_turn")
+    return {"model": MODEL, "stop_reason": stop,
+            "stop_details": {"type": "refusal", "category": "cyber"} if behaviour == "refusal" else None,
+            "content": [{"type": "thinking", "thinking": ""},
+                        {"type": "text", "text": "Here it is:\n" + json.dumps(record)}],
+            "usage": {"input_tokens": 1000, "cache_creation_input_tokens": 5000, "cache_read_input_tokens": 0,
+                      "output_tokens": 20000}}
+
+
+class FakeBatches:
+    def __init__(self, behaviour: Dict[str, str], status: List[str]):
+        self.behaviour, self.status = behaviour, status
+        self.created: List[List[Dict[str, Any]]] = []
+        self.by_id: Dict[str, List[Dict[str, Any]]] = {}
+
+    def create(self, requests):
+        self.created.append(requests)
+        bid = f"msgbatch_{len(self.created)}"
+        self.by_id[bid] = requests
+        return {"id": bid}
+
+    def retrieve(self, batch_id):
+        return {"processing_status": self.status.pop(0) if len(self.status) > 1 else self.status[0]}
+
+    def results(self, batch_id):
+        for r in self.by_id[batch_id]:
+            how = self.behaviour.get(r["custom_id"], "ok")
+            if how == "errored":
+                yield {"custom_id": r["custom_id"], "result": {"type": "errored"}}
+            else:
+                yield {"custom_id": r["custom_id"], "result": {"type": "succeeded", "message": _reply(r["params"], how)}}
+
+
+class FakeStream:
+    def __init__(self, message):
+        self.message = message
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get_final_message(self):
+        return self.message
+
+
+class FakeMessages:
+    def __init__(self, batches: FakeBatches):
+        self.batches = batches
+        self.streamed: List[Dict[str, Any]] = []
+
+    def stream(self, **params):
+        self.streamed.append(params)
+        return FakeStream(_reply(params))
+
+
+class FakeClient:
+    def __init__(self, behaviour: Optional[Dict[str, str]] = None, status: Optional[List[str]] = None):
+        self.messages = FakeMessages(FakeBatches(behaviour or {}, status or ["ended"]))
+
+
+class NoClient:
+    def __getattr__(self, name):
+        raise AssertionError("a dry run reached the client")
+
+
+def _api(cfg, client, **kw):
+    out = io.StringIO()
+    clock = kw.pop("clock", None)
+    code = run_api(cfg, ApiOptions(name="alt", **kw), client=client, sleep=lambda s: None, clock=clock, out=out)
+    return code, out.getvalue()
+
+
+def _manifest(cfg) -> List[Dict]:
+    return [json.loads(x) for x in (cfg.data_dir / "experiments" / "alt" / "manifest.jsonl").read_text().splitlines()]
+
+
+def test_dry_run_estimates_and_sends_nothing(env):
+    tmp, cfg, lab = env
+    code, text = _api(cfg, NoClient(), input="md", items=["K1", "K2"], skill_dir=lab, dry_run=True)
+    assert code == 0 and "DRY RUN: nothing sent" in text and "2 requests to send" in text
+    assert "a PDF page at 2500 tokens" in text and "api-md_claude-opus-5-5_high_" in text
+    assert not (cfg.data_dir / "experiments" / "alt").exists()
+
+
+def test_pdf_batch_request_shape_and_result(env):
+    tmp, cfg, lab = env
+    client = FakeClient()
+    code, text = _api(cfg, client, input="pdf", items=["K1"])
+    assert code == 0, text
+    [requests] = client.messages.batches.created
+    p = requests[0]["params"]
+    assert requests[0]["custom_id"] == "K1" and p["max_tokens"] == 64000 and p["thinking"] == {"type": "adaptive"}
+    assert p["output_config"] == {"effort": "high"} and "tools" not in p and "fallbacks" not in p
+    assert p["system"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+    assert p["system"][0]["text"].startswith("There are no tools.") and "name: paper-extract" not in p["system"][0]["text"]
+    doc, line = p["messages"][0]["content"]
+    assert doc["type"] == "document" and base64.standard_b64decode(doc["source"]["data"]).startswith(b"%PDF")
+    assert line["text"].startswith('/paper-extract "K1.pdf" model_id=') and "out=" not in line["text"]
+    assert "pages=3" in line["text"]
+    m = _manifest(cfg)[0]
+    assert m["outcome"] == "ok" and m["route"] == "batch" and m["batch_id"] == "msgbatch_1"
+    assert m["arm"].startswith("api_claude-opus-5-5_high_") and m["cost_usd"] > 0 and m["turns"] == 1
+    root = cfg.data_dir / "experiments" / "alt" / m["arm"]
+    assert (root / "K1.1.json").exists() and json.loads((root / "K1.1.log").read_text())["usage"]
+    assert not (session_tmp(cfg.data_dir) / "experiments" / "alt").exists()
+
+
+def test_refusal_max_tokens_and_wrong_hash(env):
+    tmp, cfg, lab = env
+    client = FakeClient({"K1": "refusal", "K2": "wrong_sha"})
+    _api(cfg, client, input="md", items=["K1", "K2"], skill_dir=lab)
+    lines = {m["item_key"]: m for m in _manifest(cfg)}
+    assert lines["K1"]["outcome"] == "refused" and lines["K1"]["reason"] == "refusal (cyber)"
+    assert lines["K2"]["outcome"] == "failed" and "pdf_sha256" in lines["K2"]["reason"]
+    content = client.messages.batches.created[0][0]["params"]["messages"][0]["content"]
+    assert content[0]["type"] == "text" and content[0]["text"].startswith('---\nzotero_key: "K1"')
+    assert content[1]["text"].startswith('/md-paper-extract "K1.md" model_id=')
+
+
+def test_a_batch_left_open_is_resumed_not_resubmitted(env):
+    tmp, cfg, lab = env
+    ticks = iter(range(0, 10**9, 25 * 3600))
+    client = FakeClient(status=["in_progress"])
+    code, text = _api(cfg, client, input="pdf", items=["K1"], clock=lambda: next(ticks))
+    assert "has not ended" in text and not (cfg.data_dir / "experiments" / "alt" / "manifest.jsonl").exists()
+    client.messages.batches.status = ["ended"]
+    code, text = _api(cfg, client, input="pdf", items=["K1"])
+    assert "in a submitted batch" in text and "resuming batch msgbatch_1" in text
+    assert len(client.messages.batches.created) == 1 and _manifest(cfg)[0]["outcome"] == "ok"
+    code, text = _api(cfg, client, input="pdf", items=["K1"])
+    assert "already done" in text and len(client.messages.batches.created) == 1
+
+
+def test_the_cap_holds_by_the_ceiling(env):
+    tmp, cfg, lab = env
+    client = FakeClient()
+    code, text = _api(cfg, client, input="pdf", items=["K1", "K2"], usd_total=0.01)
+    assert "0 of 2 requests fit" in text and client.messages.batches.created == []
+
+
+def test_direct_is_one_paper_streamed(env):
+    tmp, cfg, lab = env
+    client = FakeClient()
+    code, text = _api(cfg, client, input="pdf", items=["K1", "K2"], direct=True)
+    assert code == 1 and "one-paper trial" in text and client.messages.streamed == []
+    code, text = _api(cfg, client, input="pdf", items=["K1"], direct=True)
+    assert code == 0 and len(client.messages.streamed) == 1 and _manifest(cfg)[0]["route"] == "direct"
+
+
+def test_mixed_leaves_out_an_unreadable_text_layer(env):
+    tmp, cfg, lab = env
+    mixed = tmp / "paper-extract-mixed"
+    mixed.mkdir()
+    (mixed / "SKILL.md").write_text((lab / "SKILL.md").read_text().replace("md-paper-extract", "paper-extract-mixed"))
+    code, text = _api(cfg, NoClient(), input="mixed", items=["K1"], skill_dir=mixed, dry_run=True)
+    assert "K1 (unreadable, 0 of 3 pages (0%))" in text      # blank pages: no text layer at all
+
+
+class _Page:
+    def __init__(self, text):
+        self.text = text
+
+    def extract_text(self):
+        return self.text
+
+
+class _Reader:
+    def __init__(self, texts):
+        self.pages = [_Page(t) for t in texts]
+
+
+PROSE = "word " * 60
+
+
+def test_caption_rule():
+    assert has_caption("Some text\nFig. 3. Breakthrough curves") and has_caption("TABLE IV\nParameters")
+    assert has_caption("Figure 12: x") and has_caption("Scheme 1 The route")
+    assert not has_caption("as shown in Fig. 3, the curve") and not has_caption("Figures are below")
+
+
+def test_page_choice_rules(monkeypatch):
+    def fake(texts):
+        monkeypatch.setattr(api_pages, "PdfReader", lambda _: _Reader(texts))
+        return choose_pages(b"", 200, 0.05)
+    c = fake([PROSE, PROSE + "\nFig. 1 A", PROSE, PROSE + "\nTable 2 B", PROSE])
+    assert c.pages == (2, 4) and c.left_out is None
+    c = fake([PROSE + "\nFig. 1", PROSE + "\nFig. 2", PROSE + "\nTable 1", PROSE])
+    assert c.left_out == "over_60" and c.share == 0.75
+    assert fake(["x", "y", PROSE]).left_out == "unreadable"
+
+
+def test_subset_keeps_only_the_chosen_pages():
+    from pypdf import PdfReader
+    assert len(PdfReader(io.BytesIO(subset_pdf(_pdf(5), (2, 4)))).pages) == 2
+
+
+def test_first_object_skips_prose():
+    assert first_object('Sure.\n{"a": {"b": 1}} trailing') == {"a": {"b": 1}}
+    assert first_object("no json {here") is None
+
+
+def test_unknown_model_sends_nothing(env):
+    tmp, cfg, lab = env
+    code, text = _api(cfg, NoClient(), input="pdf", items=["K1"], model="claude-unknown-1")
+    assert code == 1 and "no price" in text

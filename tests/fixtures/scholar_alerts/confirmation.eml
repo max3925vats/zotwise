@@ -1,0 +1,15 @@
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@google.com header.d=google.com
+From: Google Scholar Alerts <scholaralerts-noreply@google.com>
+To: alerts@example.org
+Subject: Google Scholar Alert - confirm your alert
+Date: Wed, 26 May 2021 09:00:00 +0000
+Message-ID: <confirmation@example.org>
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<!doctype html><html><head><meta charset=3D"utf-8"></head><body><div style=3D=
+"font-family:arial"><p>Please click the link below to confirm your Google Sch=
+olar alert.</p><a href=3D"https://scholar.google.com/scholar_alerts?view_op=
+=3Dverify">Confirm</a></div></body></html>

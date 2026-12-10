@@ -1,0 +1,391 @@
+#!/usr/bin/env bash
+# The weekly run: preconditions, ingest, summaries and the equations fill through
+# scripts/auto_run.sh,
+# consolidate when due, one render, then a vault note and a macOS notification. Started by a launchd agent
+# (--install). Decisions, readings and the note are in scripts/weekly_report.py (run with `uv run python`), so
+# they are unit-tested in Python, as auto_run.sh's are in auto_usage.py.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/weekly_run.sh (--now | -n | --install | --uninstall) [-q | -v]
+
+The weekly run: preconditions, ingest, consolidate, summaries and equations when due (starts model
+sessions), the check, one render, then a note in runs_dir and a notification.
+
+  --now            run once now, in the foreground (what the launchd agent runs)
+  -n, --dry-run    print what each step would do; run nothing, write nothing
+  --install        write and load the launchd agent from [weekly_run] in config.toml
+  --uninstall      unload the agent and remove its plist
+  -q, --quiet      the result lines only; passed on to every zotwise run
+  -v, --verbose    passed on to every zotwise run
+  -h, --help       this help
+
+Examples:
+  scripts/weekly_run.sh -n
+  scripts/weekly_run.sh --now -q
+
+Exit: 0 completed; 1 stopped at a step; 2 bad arguments. Lines go to <data_dir>/weekly_run.log.
+EOF
+}
+
+# shellcheck source=scripts/output_flags.sh
+source "$(dirname "${BASH_SOURCE[0]}")/output_flags.sh"
+MODE=""
+for arg in "$@"; do
+  take_output_flag "$arg" && continue
+  [[ -z "$MODE" ]] || { usage >&2; exit 2; }
+  case "$arg" in
+    --now) MODE=now ;;
+    --dry-run|-n) MODE=dry ;;
+    --install) MODE=install ;;
+    --uninstall) MODE=uninstall ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "weekly_run.sh: unknown option $arg$(did_you_mean "$arg" --now --dry-run --install --uninstall --quiet --verbose --help)" >&2
+       exit 2 ;;
+  esac
+done
+[[ -n "$MODE" ]] || { usage >&2; exit 2; }
+check_output_flags
+[[ $QUIET -eq 0 || $MODE != dry ]] || rerun_showing_last_line "${BASH_SOURCE[0]}" "$@"
+
+# macOS: keep the Mac from idle sleep for the whole run, waits included (as auto_run.sh does).
+if [[ $MODE == now && -z "${WEEKLY_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
+  export WEEKLY_RUN_CAFFEINATED=1 AUTO_RUN_CAFFEINATED=1
+  exec caffeinate -i "$0" "$@"
+fi
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HELPER=(uv run --project "$REPO" python "$REPO/scripts/weekly_report.py")
+USAGE_HELPER=(uv run --project "$REPO" python "$REPO/scripts/auto_usage.py")
+AUTO_RUN=(bash "$REPO/scripts/auto_run.sh")
+# A zotwise on PATH (an activated venv, or a test's fake) is used as is; otherwise the project's.
+if command -v zotwise >/dev/null; then ZOTWISE=(zotwise); else ZOTWISE=(uv run --project "$REPO" zotwise); fi
+LABEL="com.zotwise.weekly"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+# The agent from before the rename: install replaces it and uninstall removes it too, so two never run.
+OLD_LABEL=""
+OLD_PLIST="$HOME/Library/LaunchAgents/$OLD_LABEL.plist"
+remove_old_agent() {
+  [[ -n "$OLD_LABEL" ]] || return 0
+  launchctl bootout "gui/$UID/$OLD_LABEL" >/dev/null 2>&1 || true
+  if [[ -f "$OLD_PLIST" ]]; then rm "$OLD_PLIST"; echo "removed the old agent $OLD_PLIST"; fi
+}
+LOCK_WAIT=7200          # wait up to 2 hours for the library lock
+LOCK_POLL=60
+
+# Reads a helper's key=value lines into <prefix><key> variables.
+read_into() {
+  local prefix="$1" key value; shift
+  while IFS='=' read -r key value; do printf -v "$prefix$key" '%s' "$value"; done < <("$@")
+}
+
+S_data_dir=""
+read_into S_ "${HELPER[@]}" settings
+[[ -n "$S_data_dir" ]] || { echo "weekly_run.sh: cannot read the settings from config.toml" >&2; exit 1; }
+DATA_DIR="$S_data_dir"
+
+if [[ $MODE == install ]]; then
+  UV_BIN="$(command -v uv || true)"
+  CLAUDE_BIN="$(command -v claude || true)"
+  [[ -n "$UV_BIN" ]] || { echo "weekly_run.sh: uv is not on PATH; install it first" >&2; exit 1; }
+  [[ -n "$CLAUDE_BIN" ]] || { echo "weekly_run.sh: claude is not on PATH; install Claude Code first" >&2; exit 1; }
+  # launchd starts agents with a bare PATH: give it the folders of uv and claude, then the usual ones.
+  AGENT_PATH="$(dirname "$UV_BIN"):$(dirname "$CLAUDE_BIN"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  AGENT_PATH="$(printf '%s' "$AGENT_PATH" | tr ':' '\n' | awk '!seen[$0]++' | paste -sd: -)"
+  mkdir -p "$(dirname "$PLIST")" "$DATA_DIR/logs"
+  "${HELPER[@]}" plist --repo "$REPO" --path "$AGENT_PATH" > "$PLIST.tmp"
+  mv "$PLIST.tmp" "$PLIST"
+  # Idempotent: an agent already loaded is unloaded first, so the new schedule takes effect.
+  remove_old_agent
+  launchctl bootout "gui/$UID/$LABEL" >/dev/null 2>&1 || true
+  launchctl bootstrap "gui/$UID" "$PLIST"
+  echo "installed $PLIST: every $S_weekday at $S_time; launchd output in $DATA_DIR/logs/weekly_launchd.log"
+  exit 0
+fi
+if [[ $MODE == uninstall ]]; then
+  launchctl bootout "gui/$UID/$LABEL" >/dev/null 2>&1 || true
+  remove_old_agent
+  if [[ -f "$PLIST" ]]; then rm "$PLIST"; echo "removed $PLIST"; else echo "not installed: no $PLIST"; fi
+  exit 0
+fi
+
+LOG="$DATA_DIR/weekly_run.log"
+AUTO_LOG="$DATA_DIR/auto_run.log"
+ZOTERO_URL="$S_zotero_api/items/top?format=json&limit=1"
+STATE=""
+
+say() {
+  local line
+  line="$(date '+%Y-%m-%d %H:%M:%S') $*"
+  if to_terminal "$line"; then echo "$line"; fi
+  if [[ $MODE == now ]]; then mkdir -p "$DATA_DIR"; echo "$line" >> "$LOG"; fi
+}
+
+# Records a step's result for the report: status ok, skipped or stopped, and why.
+record() {
+  local step="$1" status="$2" why="${3:-}"
+  printf 'step_%s=%s\nwhy_%s=%s\n' "$step" "$status" "$step" "${why//$'\n'/ }" >> "$STATE"
+  say "$step: $status${why:+ ($why)}"
+}
+
+# The library lock, the one every step of this run takes: free, held, or
+# stale (its process is gone; zotwise removes a stale lock itself, so the run need not wait for one). A live
+# ingest.lock from a run started before the two locks counts as held. Sets L_state, L_holder and
+# L_name. Plain bash, as it is polled.
+lock_state() {
+  L_holder="" L_state=free L_name="library lock"
+  local f
+  for f in library.lock ingest.lock; do
+    [[ -f "$DATA_DIR/$f" ]] || continue
+    L_holder="$(head -n 1 "$DATA_DIR/$f" 2>/dev/null || true)"
+    if [[ "$L_holder" =~ ^pid\ ([0-9]+)\  ]] && ! kill -0 "${BASH_REMATCH[1]}" 2>/dev/null; then
+      L_state=stale
+      continue
+    fi
+    L_state=held
+    [[ $f == ingest.lock ]] && L_name="old ingest lock"
+    return 0
+  done
+  return 0
+}
+
+# A step on the subscription route runs within the usage caps; one whose route
+# key is batch_api runs within api_usd_cap_per_run instead (auto_run.sh refuses the usage caps there).
+# Each step passes its own task's caps ($2: ingest, summaries or equations), not one pair for the whole run.
+caps_for() {
+  local five weekly wait
+  five="S_${2}_five" weekly="S_${2}_weekly" wait="S_${2}_wait"
+  if [[ "$1" == batch_api ]]; then CAPS=(--usd-total "$S_api_usd_cap"); else
+    CAPS=(--five-hour-max "${!five}" --weekly-max "${!weekly}" --max-wait "${!wait}"); fi
+}
+# One step's caps and their sources, as the dry run prints them.
+caps_line() {
+  local f="S_${1}_five" ff="S_${1}_five_from" w="S_${1}_weekly" wf="S_${1}_weekly_from" m="S_${1}_wait" mf="S_${1}_wait_from"
+  echo "5-hour max ${!f}% (${!ff}), weekly max ${!w}% (${!wf}), max wait ${!m} h (${!mf})"
+}
+# Before consolidate, its own caps ([usage.consolidate]) through auto_usage.py decide, as auto_run.sh
+# reads them: 5-hour at or over its cap waits until the reset plus 2 minutes (no lock is held while waiting), at most
+# max_wait_hours in all, then reads again; weekly at or over its cap, or a wait past the max, skips it. Sets
+# CW_WHY when consolidate is skipped. $1 dry: say what would happen, never sleep.
+consolidate_usage() {
+  CW_WHY="" CW_PLAN="under its caps"
+  local waited=0 left
+  while :; do
+    left="$(awk -v h="$S_consolidate_wait" -v w="$waited" 'BEGIN { x = h - w / 3600; print (x < 0 ? 0 : x) }')"
+    D_action="" D_reason="" D_wait=0 D_message=""
+    read_into D_ "${USAGE_HELPER[@]}" decide --five-hour-max "$S_consolidate_five" \
+      --weekly-max "$S_consolidate_weekly" --max-wait "$left"
+    case "$D_action" in
+      run) return 0 ;;
+      wait)
+        if [[ "${1:-}" == dry ]]; then CW_PLAN="wait ${D_wait} s (${D_message}), then run"; return 0; fi
+        say "consolidate: wait ${D_wait} s: ${D_message}"
+        sleep "$D_wait"
+        waited=$(( waited + D_wait )) ;;
+      *)
+        if [[ "$D_reason" == max_wait ]]; then CW_WHY="usage: ${D_message} (max_wait_hours of [usage.consolidate])"
+        else CW_WHY="usage: ${D_message}"; fi
+        CW_PLAN="skip ($CW_WHY)"
+        return 0 ;;
+    esac
+  done
+}
+
+S_extract_route="${S_extract_route:-subscription}" S_summary_route="${S_summary_route:-subscription}"
+S_equations_route="${S_equations_route:-subscription}"
+
+# zotero_up, claude_check and zotero_ensure (Zotero opened once, up to 2 minutes), shared with discovery_run.sh.
+# shellcheck source=scripts/preconditions.sh
+source "$REPO/scripts/preconditions.sh"
+
+if [[ $MODE == dry ]]; then
+  lock_state
+  read_into U_ "${HELPER[@]}" usage
+  read_into G_ "${HELPER[@]}" gates
+  echo "DRY RUN: nothing runs and nothing is written."
+  echo "schedule:      every $S_weekday at $S_time ($([[ -f "$PLIST" ]] && echo installed || echo not installed))"
+  echo "usage now:     5-hour ${U_five}%, weekly ${U_weekly}%"
+  # One line when every step runs under the same caps, as they do unless config.toml sets a step's own.
+  if [[ "$(caps_line ingest)" == "$(caps_line consolidate)" && "$(caps_line ingest)" == "$(caps_line summaries)" \
+        && "$(caps_line ingest)" == "$(caps_line equations)" ]]; then
+    echo "caps:          every step: $(caps_line ingest)"
+  else
+    for step in ingest consolidate summaries equations; do printf 'caps %-12s %s\n' "$step:" "$(caps_line "$step")"; done
+  fi
+  echo "library lock:  $L_state${L_holder:+ ($L_holder)}$([[ $L_state == held ]] && echo "; would wait up to 2 h")"
+  if WHY="$(claude_check)"; then echo "claude:        logged in"; else echo "claude:        $WHY; would stop"; fi
+  if zotero_up; then echo "Zotero:        up"; else echo "Zotero:        not answering; would open Zotero and wait up to 2 minutes"; fi
+  caps_for "$S_extract_route" ingest
+  echo "ingest:        would run auto_run.sh ${CAPS[*]} --total $S_max_papers ingest (route $S_extract_route)"
+  consolidate_usage dry
+  echo "consolidate:   $G_consolidate_new new concept names${G_consolidate_new_error:+ (cannot read: $G_consolidate_new_error)}; would $([[ $G_consolidate_new -gt 0 ]] && echo "run zotwise consolidate" || echo skip) (read again after ingest); usage now: $CW_PLAN"
+  echo "summaries:     $G_summaries_due concepts due${G_summaries_due_error:+ (cannot read: $G_summaries_due_error)}; would $([[ $G_summaries_due -gt 0 ]] && echo "run auto_run.sh ... --batch 40 summaries --no-render" || echo skip) (read again after consolidate)"
+  echo "equations:     $G_equations_due null equations due${G_equations_due_error:+ (cannot read: $G_equations_due_error)}; would $([[ $G_equations_due -gt 0 ]] && echo "run auto_run.sh ... --batch 80 equations fill --no-render" || echo skip)"
+  echo "fallback:      ingest $S_fallback_ingest; consolidate $S_fallback_consolidate; summaries $S_fallback_summaries; equations $S_fallback_equations (refusal fallback lists)"
+  read_into K_ "${HELPER[@]}" check-gate --since "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  echo "check:         $([[ $K_configured -eq 1 ]] && echo "would run zotwise check --items <this run's new extractions>" || echo "skipped: the check thresholds are not set yet")"
+  echo "render:        would run zotwise all"
+  echo "report:        would write the note in runs_dir and a notification"
+  exit 0
+fi
+
+mkdir -p "$DATA_DIR"
+STATE="$(mktemp "${TMPDIR:-/tmp}/weekly_run_state.XXXXXX")"
+trap 'rm -f "$STATE"' EXIT
+STARTED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+echo "started=$STARTED" >> "$STATE"
+read_into U_ "${HELPER[@]}" usage
+printf 'usage_before_five=%s\nusage_before_weekly=%s\n' "$U_five" "$U_weekly" >> "$STATE"
+say "start: weekly run (max papers ${S_max_papers}; caps per step: ingest $(caps_line ingest); consolidate $(caps_line consolidate); summaries $(caps_line summaries); equations $(caps_line equations)); usage 5-hour ${U_five}%, weekly ${U_weekly}%"
+
+# Step 1: preconditions. A failed one ends the run with the note and the notification.
+PRE_WHY=""
+WAITED=0
+while :; do
+  lock_state
+  [[ $L_state == held ]] || break
+  if [[ $WAITED -ge $LOCK_WAIT ]]; then PRE_WHY="$L_name still held after 2 hours ($L_holder)"; break; fi
+  say "wait: the $L_name is held ($L_holder); waited $(( WAITED / 60 )) of 120 minutes"
+  sleep "$LOCK_POLL"
+  WAITED=$(( WAITED + LOCK_POLL ))
+done
+if [[ -z "$PRE_WHY" ]]; then
+  PRE_WHY="$(claude_check)" && PRE_WHY=""
+fi
+if [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
+  PRE_WHY="$ZOTERO_WHY"
+fi
+MODEL_STOP=0
+if [[ -n "$PRE_WHY" ]]; then
+  record preconditions stopped "$PRE_WHY"
+  MODEL_STOP=1
+else
+  record preconditions ok
+fi
+
+auto_lines() { if [[ -f "$AUTO_LOG" ]]; then wc -l < "$AUTO_LOG" | tr -d ' '; else echo 0; fi; }
+skip_reason() { if [[ -n "$PRE_WHY" ]]; then echo "a precondition failed"; else echo "an earlier step stopped"; fi; }
+
+# Step 2: ingest, within the caps of auto_run.sh.
+if [[ $MODEL_STOP -eq 1 ]]; then
+  record ingest skipped "$(skip_reason)"
+else
+  FROM="$(auto_lines)"
+  set +e
+  caps_for "$S_extract_route" ingest
+  "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --total "$S_max_papers" ingest
+  CODE=$?
+  set -e
+  read_into R_ "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
+  record ingest "$R_status" "$R_why"
+  [[ $R_status == stopped ]] && MODEL_STOP=1
+fi
+
+# Steps 3 and 4 run only when due, and are skipped when the weekly cap is already reached.
+gate() {   # $1 the gate's count, $2 its read error, $3 what none means, $4 the step (its weekly cap); sets GATE_WHY
+  GATE_WHY=""
+  if [[ $MODEL_STOP -eq 1 ]]; then GATE_WHY="$(skip_reason)"; return; fi
+  if [[ -n "$2" ]]; then GATE_WHY="cannot tell whether it is due: $2"; return; fi
+  if [[ "$1" -eq 0 ]]; then GATE_WHY="$3"; return; fi
+  read_into U_ "${HELPER[@]}" usage --task "$4"
+  if [[ "$U_weekly_cap" -eq 1 ]]; then GATE_WHY="$U_message"; fi
+}
+
+G_consolidate_new=0 G_consolidate_new_error="" G_summaries_due=0 G_summaries_due_error="" G_equations_due=0
+G_equations_due_error=""
+[[ $MODEL_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
+gate "$G_consolidate_new" "$G_consolidate_new_error" "no new concept names" consolidate
+if [[ -z "$GATE_WHY" ]]; then
+  consolidate_usage
+  GATE_WHY="$CW_WHY"
+fi
+if [[ -n "$GATE_WHY" ]]; then
+  record consolidate skipped "$GATE_WHY"
+else
+  say "consolidate: $G_consolidate_new new concept names; running zotwise consolidate"
+  set +e
+  "${ZOTWISE[@]}" consolidate ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  CODE=$?
+  set -e
+  read_into R_ "${HELPER[@]}" code-step --step consolidate --code "$CODE" --since "$STARTED"
+  record consolidate "$R_status" "$R_why"
+  # partial: some parts applied, not all; it stops the model steps as stopped does.
+  [[ $R_status == stopped || $R_status == partial ]] && MODEL_STOP=1
+  # Applied merges change what is due: read the summaries gate again.
+  [[ $MODEL_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
+fi
+
+gate "$G_summaries_due" "$G_summaries_due_error" "nothing due" summaries
+if [[ -n "$GATE_WHY" ]]; then
+  record summaries skipped "$GATE_WHY"
+else
+  FROM="$(auto_lines)"
+  set +e
+  caps_for "$S_summary_route" summaries
+  "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 40 summaries --no-render
+  CODE=$?
+  set -e
+  read_into R_ "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
+  record summaries "$R_status" "$R_why"
+  [[ $R_status == stopped ]] && MODEL_STOP=1
+fi
+
+# Step 5: fill null equations from page images when any is due.
+gate "$G_equations_due" "$G_equations_due_error" "nothing due" equations
+if [[ -n "$GATE_WHY" ]]; then
+  record equations skipped "$GATE_WHY"
+else
+  FROM="$(auto_lines)"
+  set +e
+  caps_for "$S_equations_route" equations
+  "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 80 equations fill --no-render
+  CODE=$?
+  set -e
+  read_into R_ "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
+  record equations "$R_status" "$R_why"
+fi
+
+# Step 5b: check the week's new extractions. Code only, no model; skipped until the
+# check thresholds are set, and when a precondition failed (as the render is).
+K_configured=0 K_keys=""
+read_into K_ "${HELPER[@]}" check-gate --since "$STARTED"
+if [[ -n "$PRE_WHY" ]]; then
+  record check skipped "a precondition failed"
+elif [[ $K_configured -ne 1 ]]; then
+  record check skipped "the check thresholds are not set yet"
+elif [[ -z "$K_keys" ]]; then
+  record check skipped "no new extractions"
+else
+  set +e
+  # shellcheck disable=SC2086  # the keys are one word each
+  "${ZOTWISE[@]}" check --items $K_keys ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  CODE=$?
+  set -e
+  read_into R_ "${HELPER[@]}" code-step --step check --code "$CODE"
+  record check "$R_status" "$R_why"
+fi
+
+# Step 6: render once, whatever stopped before, unless a precondition failed.
+if [[ -n "$PRE_WHY" ]]; then
+  record render skipped "a precondition failed"
+else
+  set +e
+  "${ZOTWISE[@]}" all ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  CODE=$?
+  set -e
+  read_into R_ "${HELPER[@]}" code-step --step all --code "$CODE"
+  record render "$R_status" "$R_why"
+fi
+
+# Step 7: the note and the notification, whatever happened.
+read_into N_ "${HELPER[@]}" report --state "$STATE"
+say "note: $N_note"
+say "notification: $N_notification"
+TEXT="${N_notification//\\/}"
+TEXT="${TEXT//\"/\'}"
+osascript -e "display notification \"$TEXT\" with title \"Literature vault\"" >/dev/null 2>&1 \
+  || say "the notification could not be shown (osascript failed); the note has the detail"
+say "end: $N_outcome"
+[[ $N_outcome == completed ]] && exit 0
+exit 1

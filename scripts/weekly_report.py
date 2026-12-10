@@ -1,0 +1,383 @@
+"""Decisions and readings for scripts/weekly_run.sh, so they are unit-tested in Python.
+
+    uv run python scripts/weekly_report.py settings
+    uv run python scripts/weekly_report.py usage
+    uv run python scripts/weekly_report.py gates
+    uv run python scripts/weekly_report.py auto-step --code N --from-line N
+    uv run python scripts/weekly_report.py code-step --step NAME --code N [--since ISO]
+    uv run python scripts/weekly_report.py plist --repo DIR --path DIRS
+    uv run python scripts/weekly_report.py check-gate --since ISO
+    uv run python scripts/weekly_report.py report --state FILE
+
+Every command prints shell-readable `key=value` lines, except `plist`, which prints the launchd plist. Only
+`report` writes: the run note in the vault (`runs_dir`) and one `weekly` line in run_log.jsonl. The config is
+config.toml at the repo root, or the file AUTO_RUN_CONFIG names (the tests' temp one), as in auto_usage.py.
+`gates` reads the library through zotwise; WEEKLY_RUN_FACTS names a JSON file to read instead (the tests,
+whose temp library is not built).
+"""
+
+import argparse
+import json
+import os
+import plistlib
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import auto_usage  # noqa: E402  (a sibling script, not a package)
+import weekly_note  # noqa: E402
+
+from zotwise.config import REPO_ROOT, Config, ConfigError, load_config  # noqa: E402
+from zotwise.usage_caps import caps_for  # noqa: E402
+
+LABEL = "com.zotwise.weekly"
+# Zotero's local API, when config.toml names none (config.example.toml's value).
+ZOTERO_API = "http://localhost:23119/api/users/0"
+# auto_run.sh's own decision lines that end a step, after the timestamp.
+WEEKLY_CAP = "stop: weekly cap reached"
+
+
+def config() -> Config:
+    return load_config(Path(os.environ.get("AUTO_RUN_CONFIG") or REPO_ROOT / "config.toml"))
+
+
+def settings(cfg: Config) -> Dict[str, Any]:
+    w = cfg.weekly_run
+    return {"weekday": w.weekday, "weekday_number": w.weekday_number, "hour": w.hour, "minute": w.minute,
+            "time": w.time, **step_caps(cfg), "max_papers": w.max_papers, "data_dir": cfg.data_dir,
+            "zotero_api": (cfg.zotero_api or ZOTERO_API).rstrip("/"),
+            # Each step follows its route key; a batch_api step is capped by
+            # api_usd_cap_per_run instead of the usage thresholds.
+            "extract_route": cfg.extract_route, "summary_route": cfg.summary_route,
+            "equations_route": cfg.equations_route, "api_usd_cap": f"{cfg.api_usd_cap_per_run:g}",
+            # Each step's refusal fallback list, as its dry run says it ("off" while empty).
+            **{f"fallback_{step}": _fallback(models) for step, models in (
+                ("ingest", cfg.extract_refusal_models), ("consolidate", cfg.consolidate_refusal_models),
+                ("summaries", cfg.summary_refusal_models), ("equations", cfg.equations_refusal_models))}}
+
+
+# The weekly run's model steps, each run within its own task's caps.
+CAP_STEPS = ("ingest", "consolidate", "summaries", "equations")
+
+
+def step_caps(cfg: Config) -> Dict[str, str]:
+    """Each step's caps and where each came from, as `<step>_five`, `<step>_five_from`, `<step>_weekly`, ...,
+    `<step>_wait` (hours) and `<step>_wait_from`."""
+    out: Dict[str, str] = {}
+    for step in CAP_STEPS:
+        c = caps_for(cfg, step)
+        out.update({f"{step}_five": f"{c.five_hour_max:g}", f"{step}_five_from": c.five_hour_source,
+                    f"{step}_weekly": f"{c.weekly_max:g}", f"{step}_weekly_from": c.weekly_source,
+                    f"{step}_wait": f"{c.max_wait_hours:g}", f"{step}_wait_from": c.max_wait_source})
+    return out
+
+
+def _fallback(models: Sequence[Any]) -> str:
+    return ", ".join(f"{m}:{e}" for m, e in models) or "off"
+
+
+def usage(data_dir: Path, weekly_max: float, now: float) -> Dict[str, Any]:
+    """Both windows' percent, and whether the weekly cap is reached (auto_run.sh's own rule)."""
+    r = auto_usage.reading(data_dir, now)
+    d = auto_usage.decide(r, 100.0, weekly_max, 1e9, now)
+    return {"five": r["five_hour"]["pct"], "weekly": r["seven_day"]["pct"],
+            "weekly_cap": 1 if d["reason"] == "weekly" else 0,
+            "message": d["message"] if d["reason"] == "weekly" else ""}
+
+
+def _consolidate_new(cfg: Config) -> int:
+    """Concept names flagged `new` in consolidate's vocabulary: no merge decision names them, and their first
+    paper arrived after the last consolidate run (from the inputs `--dry-run` builds)."""
+    from zotwise.consolidate.inputs import VOCABULARY, build_inputs
+    from zotwise.consolidate.run import last_run
+    with tempfile.TemporaryDirectory(prefix="zotwise-weekly-") as tmp:
+        build_inputs(cfg, Path(tmp), last_run(cfg))
+        rows = (Path(tmp) / VOCABULARY).read_text(encoding="utf-8").splitlines()[1:]
+    return sum(1 for row in rows if row.split("\t")[-1] == "new")
+
+
+def _summaries_due(cfg: Config) -> int:
+    """Concepts a plain `zotwise summaries` run would take: due, less those refused on summary_model, plus those
+    going straight to the refusal fallback (none while summary_refusal_models is empty)."""
+    from zotwise.summaries.run import SummaryOptions, _plan
+    plan = _plan(cfg, SummaryOptions())
+    return len(plan[2]) + len(plan[5])
+
+
+def _equations_due(cfg: Config) -> int:
+    """Null equations a plain `zotwise equations fill` run would take: due, less those refused on equations_model."""
+    from zotwise.equations.due import plan
+    from zotwise.equations.run import split_direct
+    p = plan(cfg, cfg.equations_model)
+    # Equations going straight to the refusal fallback are due too (none while the list is empty).
+    return len(p.due) + len(split_direct(cfg, p, cfg.equations_refusal_models)[0])
+
+
+def gates(cfg: Config) -> Dict[str, Any]:
+    """consolidate_new, summaries_due and equations_due, with `*_error` when one cannot be read (its step is then
+    skipped)."""
+    override = os.environ.get("WEEKLY_RUN_FACTS")
+    if override:
+        facts = json.loads(Path(override).read_text())
+        return {"consolidate_new": facts.get("consolidate_new", 0), "summaries_due": facts.get("summaries_due", 0),
+                "equations_due": facts.get("equations_due", 0)}
+    out: Dict[str, Any] = {}
+    for key, read in (("consolidate_new", _consolidate_new), ("summaries_due", _summaries_due),
+                      ("equations_due", _equations_due)):
+        try:
+            out[key] = read(cfg)
+        except Exception as exc:  # noqa: BLE001  any library error skips the step and says why; never a crash
+            out[key], out[f"{key}_error"] = 0, f"{type(exc).__name__}: {exc}"
+    return out
+
+
+def refused(cfg: Config, run_ids: Sequence[str]) -> Dict[str, Any]:
+    """Concepts marked refused by this run's summaries runs, and `summaries status`'s lines for them, retry
+    command included."""
+    override = os.environ.get("WEEKLY_RUN_FACTS")
+    if override:
+        facts = json.loads(Path(override).read_text())
+        return {"count": facts.get("concepts_refused", 0), "lines": facts.get("refused_lines", [])}
+    if not run_ids:
+        return {"count": 0, "lines": []}
+    from zotwise.summaries.library import library_moves, load_library
+    from zotwise.summaries.refused import marks_in_library, status_lines
+    from zotwise.summaries.store import read_current
+    try:
+        lib = load_library(cfg)
+        moves = library_moves(read_current(cfg.summaries_path).written_from(), lib)
+        marks = [m for m in marks_in_library(cfg.summaries_path, lib, moves) if m.run_id in set(run_ids)]
+    except Exception as exc:  # noqa: BLE001  the note says it could not read them, and still gets written
+        return {"count": 0, "lines": [f"could not read the refused concepts ({exc}); run `uv run zotwise summaries status`"]}
+    return {"count": len({m.concept_key for m in marks}), "lines": status_lines(marks) if marks else []}
+
+
+def _message(line: str) -> str:
+    """An auto_run.log line without its `YYYY-MM-DD HH:MM:SS ` stamp."""
+    parts = line.split(" ", 2)
+    return parts[2] if len(parts) == 3 else line
+
+
+def auto_step(log_lines: Sequence[str], code: int) -> Dict[str, str]:
+    """One auto_run.sh step's result from its exit code and the auto_run.log lines it wrote:
+    exit 0 is done, or stopped when it reached the weekly cap; any other exit stopped, why from its last stop
+    line."""
+    said = [_message(x) for x in log_lines if x.strip()]
+    stops = [x for x in said if x.startswith("stop: ")]
+    if code == 0:
+        cap = [x for x in stops if x.startswith(WEEKLY_CAP)]
+        if cap:
+            return {"status": "stopped", "why": cap[-1][len("stop: "):]}
+        done = [x for x in said if x.startswith("done: ")]
+        return {"status": "ok", "why": done[-1][len("done: "):] if done else ""}
+    if code == 2:
+        return {"status": "stopped", "why": "auto_run.sh refused its arguments (exit 2)"}
+    return {"status": "stopped", "why": stops[-1][len("stop: "):] if stops else f"auto_run.sh exited {code}"}
+
+
+def code_step(step: str, code: int) -> Dict[str, str]:
+    """A step run as one zotwise command (consolidate, render), by its exit code."""
+    if code == 0:
+        return {"status": "ok", "why": ""}
+    why = {3: "stopped on a usage limit", 4: "refused: the check thresholds are not set",
+           2: "claude is not logged in or not found (log in: run claude, then /login)"}.get(
+        code, f"exited {code}; see its run log")
+    return {"status": "stopped", "why": f"zotwise {step} {why}"}
+
+
+def consolidate_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
+    """code_step for consolidate, and `partial` when its run since `since` applied some parts but not all:
+    `parts 4 of 10 applied; part 5 refused`, with the session's
+    reason. A partial step stops the later model steps as a stopped one does."""
+    step = code_step("consolidate", code)
+    runs = [e for e in weekly_note.read_lines(cfg.data_dir / "run_log.jsonl")
+            if e.get("type") == "consolidate" and str(e.get("started") or "") >= since]
+    if not runs:
+        return step
+    line = runs[-1]
+    total, applied = weekly_note._int(line.get("parts_total")), weekly_note._int(line.get("parts_applied"))
+    if not (0 < applied < total):
+        return step
+    reason = line.get("reason")
+    return {"status": "partial", "why": f"{line.get('parts')}" + (f" ({reason})" if reason else "")}
+
+
+def check_gate(cfg: Config, since: str) -> Dict[str, Any]:
+    """Step 5b: whether the check thresholds are set, and this run's new extractions (kept
+    JSONs: ok or model mismatch), from the paper lines of the ingest runs started since the weekly run began."""
+    lines = weekly_note.read_lines(cfg.data_dir / "run_log.jsonl")
+    runs = {e.get("run_id") for e in lines if e.get("type") == "run" and str(e.get("started") or "") >= since}
+    keys = [str(e.get("item_key")) for e in lines if e.get("type") == "paper" and e.get("run_id") in runs
+            and e.get("outcome") in ("ok", "model_mismatch")]
+    return {"configured": int(cfg.checks_configured), "keys": " ".join(dict.fromkeys(keys))}
+
+
+def plist(cfg: Config, repo: Path, path: str) -> bytes:
+    """The launchd agent: the schedule from [weekly_run], the repo as working directory, PATH so `uv` and
+    `claude` resolve, stdout and stderr to <data_dir>/logs/weekly_launchd.log."""
+    w = cfg.weekly_run
+    log = str(cfg.data_dir / "logs" / "weekly_launchd.log")
+    return plistlib.dumps({
+        "Label": LABEL,
+        "ProgramArguments": ["/bin/bash", str(repo / "scripts" / "weekly_run.sh"), "--now"],
+        "WorkingDirectory": str(repo),
+        "EnvironmentVariables": {"PATH": path},
+        "StartCalendarInterval": {"Weekday": w.weekday_number, "Hour": w.hour, "Minute": w.minute},
+        "StandardOutPath": log, "StandardErrorPath": log,
+        "RunAtLoad": False,
+    })
+
+
+def read_state(path: Path) -> Dict[str, str]:
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            out[key] = value        # the last value of a key wins: a step can be recorded again
+    return out
+
+
+def _float(value: Optional[str]) -> Optional[float]:
+    try:
+        return float(value) if value not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def run_logs(data_dir: Path, since_epoch: float) -> List[str]:
+    """The zotwise run logs written during this run."""
+    runs = data_dir / "logs" / "runs"
+    if not runs.is_dir():
+        return []
+    return sorted(str(p) for p in runs.glob("*.log") if p.stat().st_mtime >= since_epoch)
+
+
+def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
+    """Writes the note and the `weekly` line; returns the note's path and the notification line."""
+    started = state["started"]
+    ended = datetime.fromtimestamp(now).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
+    ended_utc = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    steps = {name: {"status": state[f"step_{name}"], "why": state.get(f"why_{name}", "")}
+             for name in weekly_note.STEPS if f"step_{name}" in state}
+    week = weekly_note.week_of(weekly_note.read_lines(cfg.data_dir / "run_log.jsonl"), started)
+    ref = refused(cfg, week.summaries_run_ids)
+    links = weekly_note.note_names(cfg.vault_root / cfg.layout.paper_dir, week.ok)
+    before = {"five": _float(state.get("usage_before_five")), "weekly": _float(state.get("usage_before_weekly"))}
+    u = usage(cfg.data_dir, caps_for(cfg, "ingest").weekly_max, now)
+    after = {"five": u["five"], "weekly": u["weekly"]}
+    start_epoch = datetime.fromisoformat(started.replace("Z", "+00:00")).timestamp()
+    logs = [str(cfg.data_dir / "weekly_run.log"), str(cfg.data_dir / "auto_run.log"),
+            *run_logs(cfg.data_dir, start_epoch)]
+    date = datetime.fromtimestamp(start_epoch).astimezone().strftime("%Y-%m-%d")
+    note = cfg.vault_root / cfg.runs_dir / f"Weekly run {date}.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    # Machine-written: the same day run twice replaces its note.
+    note.write_text(weekly_note.note_text(started, ended_utc, steps, week, links, ref["lines"], before, after,
+                                          logs, waiting_lines(cfg, now), open_batch_lines(cfg),
+                                          bool(cfg.extract_refusal_models), logs_line(cfg)), encoding="utf-8")
+    line = weekly_note.weekly_line(started, ended_utc, steps, week, ref["count"], before, after, str(note))
+    with (cfg.data_dir / "run_log.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(line) + "\n")
+    out = weekly_note.outcome(steps)
+    return {"note": str(note), "outcome": str(out["outcome"]), "ended": ended,
+            "notification": weekly_note.notification(week, ref["count"], out)}
+
+
+def logs_line(cfg: Config) -> str:
+    """The logs' size and whether transcripts wait to be slimmed; a failure to read them never stops the note."""
+    from zotwise.logs.inventory import weekly_line
+    try:
+        return weekly_line(cfg.data_dir)
+    except OSError as exc:
+        return f"Logs: size unknown ({type(exc).__name__}: {exc})."
+
+
+def open_batch_lines(cfg: Config) -> List[str]:
+    """Batch API batches still open (collected by the next run of their kind), one line each."""
+    from zotwise.batch_api import BatchStore
+    lines = []
+    for kind in ("ingest", "summaries", "equations", "consolidate"):
+        for b in BatchStore(cfg.data_dir, kind).pending():
+            lines.append(f"- {kind}: batch {b['batch_id']}, {len(b.get('items', {}))} requests, submitted "
+                         f"{b.get('submitted_at', '')}; the next {kind} run collects it")
+    return lines
+
+
+def waiting_lines(cfg: Config, now: float) -> List[str]:
+    """Discovery saves still without a PDF, from the store and the inventory ingest
+    just wrote. Never stops the report: unreadable means none listed."""
+    from zotwise.discovery.waiting import waiting_for_pdf
+    from zotwise.discovery.waiting import waiting_lines as lines_for
+    try:
+        items = json.loads((cfg.zotero_out_dir / "inventory.json").read_text(encoding="utf-8"))["items"]
+    except (OSError, KeyError, ValueError):
+        return []
+    today = datetime.fromtimestamp(now).astimezone().date()
+    return lines_for(waiting_for_pdf(cfg.data_dir, items, today))
+
+
+def _print(pairs: Dict[str, Any]) -> None:
+    for key, value in pairs.items():
+        # One line per value, so the shell can read each with a plain `while read`.
+        sys.stdout.write(f"{key}={str(value).replace(chr(10), ' ')}\n")
+
+
+def main(argv: List[str]) -> int:
+    parser = argparse.ArgumentParser(prog="weekly_report.py")
+    parser.add_argument("--now", type=float, help="Unix seconds (tests)")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    for name in ("settings", "gates"):
+        sub.add_parser(name)
+    u = sub.add_parser("usage")
+    u.add_argument("--task", choices=CAP_STEPS, default="ingest", help="whose weekly cap decides weekly_cap")
+    a = sub.add_parser("auto-step")
+    a.add_argument("--code", type=int, required=True)
+    a.add_argument("--from-line", type=int, required=True, help="auto_run.log lines before the step")
+    c = sub.add_parser("code-step")
+    c.add_argument("--step", required=True)
+    c.add_argument("--code", type=int, required=True)
+    c.add_argument("--since", help="the weekly run's start, ISO UTC: consolidate reads its parts from run_log.jsonl")
+    p = sub.add_parser("plist")
+    p.add_argument("--repo", type=Path, required=True)
+    p.add_argument("--path", required=True, help="PATH for the agent")
+    g = sub.add_parser("check-gate")
+    g.add_argument("--since", required=True, help="the weekly run's start, ISO UTC")
+    r = sub.add_parser("report")
+    r.add_argument("--state", type=Path, required=True)
+    args = parser.parse_args(argv)
+    if args.cmd == "code-step" and not (args.step == "consolidate" and args.since):
+        _print(code_step(args.step, args.code))
+        return 0
+    try:
+        cfg = config()
+    except ConfigError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    now = args.now if args.now is not None else time.time()
+    if args.cmd == "settings":
+        _print(settings(cfg))
+    elif args.cmd == "usage":
+        _print(usage(cfg.data_dir, caps_for(cfg, args.task).weekly_max, now))
+    elif args.cmd == "gates":
+        _print(gates(cfg))
+    elif args.cmd == "auto-step":
+        log = cfg.data_dir / "auto_run.log"
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
+        _print(auto_step(lines[args.from_line:], args.code))
+    elif args.cmd == "check-gate":
+        _print(check_gate(cfg, args.since))
+    elif args.cmd == "code-step":
+        _print(consolidate_step(cfg, args.code, args.since))
+    elif args.cmd == "plist":
+        sys.stdout.write(plist(cfg, args.repo, args.path).decode("utf-8"))
+    else:
+        _print(report(cfg, read_state(args.state), now))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

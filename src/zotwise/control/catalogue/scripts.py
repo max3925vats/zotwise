@@ -1,0 +1,132 @@
+"""The scripts: unattended batches (auto_run.sh, and auto_backlog.sh through it), the weekly run, the Sunday
+discovery run and the alert rematch pass."""
+
+from typing import List, Tuple
+
+from ..model import Action, Group, dry, p
+from ..params import Param
+from .common import EFFORT, FIVE_HOUR, MODEL, ROUTE, USD, WEEKLY
+
+GROUPS = [
+    Group("scheduled", "Scheduled and unattended runs",
+          "The runs that look after themselves: the weekly run and the discovery run, "
+          "each started by a macOS schedule, and the auto run, which repeats one kind of model work in batches "
+          "within your usage caps until nothing is left. Each has a check that only says what it would do."),
+]
+
+AUTO = "scripts/auto_run.sh"
+TOTAL_HELP = "Stop after this many {what} in all (required; at most the [control] {cap})."
+
+
+def _script_params(cap: str, what: str) -> Tuple[Param, ...]:
+    return (p("total", "int", TOTAL_HELP.format(what=what, cap=cap), "--total", minimum=1, cap=cap),
+            p("batch", "int", f"{what.capitalize()} per batch.", "--batch", minimum=1, maximum=200),
+            p("max_wait", "float", "Stop instead of waiting longer than this many hours for a reset.",
+              "--max-wait", minimum=0, maximum=24), FIVE_HOUR, WEEKLY, USD)
+
+
+def _auto(name: str, tail: Tuple[str, ...], cap: str, what: str, task: str, line: str, help: str,
+          extra: Tuple[Param, ...] = (), tail_extra: Tuple[Param, ...] = ()) -> List[Action]:
+    act = Action(name=f"auto_run.{name}", group="scheduled", kind="write", program=AUTO, tail=("--", *tail),
+                 params=(*_script_params(cap, what), *extra), tail_params=(*tail_extra, MODEL, EFFORT, ROUTE),
+                 locks="library", model_task=task, long=True, paid="route", line=line, help=help)
+    check = dry(act, flag="--check", keep=("batch", "total", *(q.name for q in (*extra, *tail_extra)), "route"),
+                note="This is the check: it prints the caps, the usage now and what would run, and runs nothing.")
+    return [act, check]
+
+
+_EXTRACTED = p("extracted_with", "model", "The model whose extractions are redone.", "--extracted-with",
+               required=True)
+_COLLECTION = p("collection", "text", "Only items in this Zotero collection.", "--collection")
+_GROUPS = (p("groups", "path", "One run per concept group in this file.", "--groups"),
+           p("start", "int", "With groups: begin at this group.", "--start", minimum=1, maximum=10000))
+
+SCRIPTS: List[Action] = [
+    *_auto("ingest", ("ingest",), "max_papers", "papers", "ingest", "Extract the papers due, in batches",
+           "Runs ingest again and again in batches, waiting out the 5-hour usage window and stopping at the "
+           "weekly cap, until nothing is due or the total is reached. Can run for many hours; each batch is an "
+           "ordinary ingest.", tail_extra=(_COLLECTION,)),
+    *_auto("rerun_older", ("ingest", "rerun", "--older-only"), "max_papers", "papers", "ingest",
+           "Rerun the papers made with an older skill, in batches",
+           "Extracts again, batch after batch within the usage caps, every paper whose newest extraction was made "
+           "with an older skill. Older records are kept. Can run for many hours."),
+    *_auto("rerun_model", ("ingest", "rerun"), "max_papers", "papers", "ingest",
+           "Rerun the papers made with one model, in batches",
+           "Extracts again, batch after batch within the usage caps, every paper whose newest extraction was made "
+           "with the named model. Older records are kept.", tail_extra=(_EXTRACTED,)),
+    *_auto("summaries", ("summaries",), "max_concepts", "concepts", "summaries",
+           "Write the due concept summaries, in batches",
+           "Runs summaries batch after batch within the usage caps until no concept is due or the total is "
+           "reached, re-rendering the hubs after each. Can run for many hours.", extra=_GROUPS),
+    *_auto("equations", ("equations", "fill"), "max_equations", "equations", "equations",
+           "Transcribe the empty equations, in batches",
+           "Runs the equations fill batch after batch within the usage caps until none is due or the total is "
+           "reached. Can run for many hours."),
+]
+for _src in ("backlog", "backfill"):
+    SCRIPTS += _auto(f"{_src}_triage", ("discovery", _src, "triage"), "max_candidates", "candidates", "triage",
+                     f"Triage the {_src}, batch after batch",
+                     f"Triages the {_src} one ranked batch after another until it is done or a stop rule fires "
+                     f"(the usage caps on the subscription, the spend on the Batch API). Never starts between "
+                     f"Tuesday 18:00 and Wednesday 06:00, the weekly run's slot. Can run for days.",
+                     tail_extra=(p("fallback", "enum", "At a usage limit, go on through the Batch API (costs "
+                                   "money; app only).", "--fallback", choices=("batch_api",)),
+                                 p("usd_cap", "float", "Batch API: spend at most this per run.", "--usd-cap",
+                                   minimum=0.01, maximum=500),
+                                 p("date_from", "month_or_date", "The first date.", "--from"),
+                                 p("date_to", "month_or_date", "The last date.", "--to")))
+
+_WEEKLY = "scripts/weekly_run.sh"
+_SUNDAY = "scripts/discovery_run.sh"
+_SCHEDULE_WARNING = ("This changes your Mac's launchd schedule for {what}. Uninstalling stops the scheduled runs "
+                     "until it is installed again; installing again undoes it.")
+SCRIPTS += [
+    Action(name="weekly_run.now", group="scheduled", kind="write", program=_WEEKLY, fixed=("--now",),
+           locks="both", long=True, paid="config", line="The weekly run, now",
+           help="Runs the weekly run once now: preconditions, ingest, consolidate, summaries and equations when "
+                "due (model sessions), the checks, one render, then a note in the vault and a notification. This "
+                "is what the Tuesday schedule runs; it usually takes several hours."),
+    Action(name="weekly_run.dry_run", group="scheduled", kind="read", program=_WEEKLY, fixed=("--dry-run",),
+           long=True, line="What the weekly run would do",
+           help="Prints what each step of the weekly run would do, running nothing and writing nothing. Opens "
+                "Zotero if it is closed, as the real run does. Takes a minute or two."),
+    Action(name="weekly_run.install", group="scheduled", kind="write", program=_WEEKLY, fixed=("--install",),
+           line="Install the weekly schedule",
+           help="Writes and loads the macOS launchd agent that starts the weekly run, at the day and time in the "
+                "[weekly_run] table of config.toml. Installing again replaces it.",
+           warning=_SCHEDULE_WARNING.format(what="the weekly run")),
+    Action(name="weekly_run.uninstall", group="scheduled", kind="write", program=_WEEKLY, fixed=("--uninstall",),
+           line="Remove the weekly schedule",
+           help="Unloads the launchd agent of the weekly run and removes its file, so no weekly run starts by "
+                "itself. Install it again to bring the schedule back.", warning=_SCHEDULE_WARNING.format(what="the weekly run")),
+    Action(name="discovery_run.now", group="scheduled", kind="write", program=_SUNDAY, locks="both", long=True,
+           network=True, model_task="triage", paid="config", line="The discovery run, now",
+           help="Runs the discovery run once now: preconditions, the discovery run (feeds, scoring, "
+                "triage in model sessions, the note), then a notification. Takes about an hour."),
+    Action(name="discovery_run.dry_run", group="scheduled", kind="read", program=_SUNDAY, fixed=("--dry-run",),
+           long=True, network=True, line="The discovery run's preconditions and a discovery dry run",
+           help="Checks the preconditions and runs the discovery dry run: the feeds are fetched and scored but "
+                "nothing is triaged or stored. Uses the network for several minutes."),
+    Action(name="discovery_run.install", group="scheduled", kind="write", program=_SUNDAY, fixed=("--install",),
+           line="Install the discovery schedule",
+           help="Writes and loads the launchd agent that starts the discovery run at the day and time in the "
+                "[discovery_run] table of config.toml; empty keys follow the weekly run (two days before it, at "
+                "06:00). Installing again replaces it, and is needed after either changes.",
+           warning=_SCHEDULE_WARNING.format(what="the discovery run")),
+    Action(name="discovery_run.uninstall", group="scheduled", kind="write", program=_SUNDAY,
+           fixed=("--uninstall",), line="Remove the discovery schedule",
+           help="Unloads the launchd agent of the discovery run and removes its file. Install it again to bring the schedule back.",
+           warning=_SCHEDULE_WARNING.format(what="the discovery run")),
+    Action(name="rematch_run.now", group="scheduled", kind="write", program="scripts/rematch_run.sh",
+           locks="discovery", long=True, network=True,
+           params=(p("days", "int", "Give up after this many days.", "--days", minimum=1, maximum=30),
+                   p("wait_minutes", "int", "Minutes between a stopped pass and the next.", "--wait-minutes",
+                     minimum=1, maximum=1440)),
+           line="The alert rematch pass, until it completes",
+           help="Runs the alert rematch again and again until every listing is resolved into the rematch cache, "
+                "keeping the Mac awake. Uses the network and can take days; it writes only the rematch cache, "
+                "which you apply afterwards."),
+    Action(name="rematch_run.check", group="scheduled", kind="read", program="scripts/rematch_run.sh",
+           fixed=("--check",), line="How far the rematch pass is and what would run",
+           help="Prints how far the rematch pass is and what the script would run. It runs nothing."),
+]

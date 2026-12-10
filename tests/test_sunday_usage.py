@@ -1,0 +1,205 @@
+"""The Sunday run's triage within [usage.triage].
+
+Fake usage logs and a fake triage step or fake sessions; nothing starts `claude` or reaches the network.
+"""
+
+import importlib.util
+import io
+import json
+import os
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from zotwise import sessions
+from zotwise.config import REPO_ROOT
+from zotwise.discovery import sunday_usage
+from zotwise.discovery.note import footer_lines
+from zotwise.discovery.store import Candidate, open_store, store_path, upsert
+from zotwise.discovery.sunday_usage import sunday_triage
+from zotwise.discovery.triage.command import triage_step_why
+from zotwise.discovery.triage.inputs import due_rows
+from zotwise.discovery.triage.run import TriageOptions
+from zotwise.discovery.triage.store import ensure_tables
+from zotwise.ingest import extract as extract_mod
+from zotwise.usage_caps import parse_usage
+
+from triage_fakes import NOW, VERSION, FakeClient, FakeTriage, add_candidates, give_options, make_config, skill, \
+    write_hubs
+
+_spec = importlib.util.spec_from_file_location("discovery_report", REPO_ROOT / "scripts" / "discovery_report.py")
+report = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(report)
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a test tried to run a subprocess: {args[:1]}")
+    monkeypatch.setattr(extract_mod.subprocess, "Popen", refuse)
+    yield
+    sessions.configure(sessions.Settings())
+
+
+def usage_log(data_dir: Path, five: float, week: float, name: str = "usage.log", five_in: int = 3600) -> None:
+    resets = int(time.time())
+    (data_dir / "logs").mkdir(parents=True, exist_ok=True)
+    path = data_dir / "logs" / name
+    path.write_text(json.dumps({"type": "rate_limit_event", "rate_limit_info": {
+        "status": "allowed", "unifiedWindows": {"five_hour": {"utilization": five, "resetsAt": resets + five_in},
+                                                "seven_day": {"utilization": week, "resetsAt": resets + 86400}}}})
+                    + "\n")
+
+
+class Step:
+    """A fake triage step: records calls; each call runs `effects[i]` (a usage change) and returns `results[i]`."""
+
+    def __init__(self, results, effects=()):
+        self.results, self.effects, self.calls = list(results), list(effects), []
+
+    def __call__(self, cfg, conn, items, run_id, opts, out, extractor, client_factory, version=None):
+        self.calls.append(opts)
+        if self.effects:
+            self.effects.pop(0)()
+        return self.results.pop(0)
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    c = make_config(tmp_path)
+    sessions.configure(sessions.settings_for(c, "triage"))
+    return c
+
+
+def _sunday(cfg, monkeypatch, step, sleeps=None):
+    monkeypatch.setattr(sunday_usage, "triage_step_why", step)
+    out = io.StringIO()
+    res = sunday_triage(cfg, None, [], "sun1", out, sleep=(sleeps.append if sleeps is not None else None))
+    return res, out.getvalue()
+
+
+def test_at_the_weekly_cap_triage_is_skipped_with_the_note_line(cfg, monkeypatch):
+    usage_log(cfg.data_dir, 0.2, 0.62)
+    step = Step([])
+    res, text = _sunday(cfg, monkeypatch, step)
+    assert step.calls == [] and res.code == 0 and res.stopped == ""
+    assert res.skipped == "Triage skipped: weekly usage 62% (cap 60%); the candidates wait for the next discovery run"
+    assert res.skipped in text
+
+
+def test_the_weekly_cap_reached_during_triage_stops_it_with_no_fallback(cfg, monkeypatch):
+    usage_log(cfg.data_dir, 0.2, 0.3)
+    step = Step([(3, "usage threshold: weekly cap reached (weekly 61% >= 60%)")],
+                [lambda: usage_log(cfg.data_dir, 0.2, 0.61)])
+    res, _ = _sunday(cfg, monkeypatch, step)
+    assert len(step.calls) == 1 and step.calls[0].cap_fallback is False
+    assert res.code == 0 and "weekly usage 61% (cap 60%)" in res.skipped
+
+
+def test_at_the_five_hour_cap_the_run_waits_then_goes_on(cfg, monkeypatch):
+    usage_log(cfg.data_dir, 0.95, 0.2)
+    sleeps = []
+    step = Step([(0, "")])
+    monkeypatch.setattr(sunday_usage, "triage_step_why", step)
+    out = io.StringIO()
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        usage_log(cfg.data_dir, 0.05, 0.2, name="after.log")      # the window has reset
+        stamp = time.time() + 10           # newer than the first log, so it is the reading
+        os.utime(cfg.data_dir / "logs" / "after.log", (stamp, stamp))
+    res = sunday_triage(cfg, None, [], "sun1", out, sleep=sleep)
+    assert res.code == 0 and res.skipped == "" and len(step.calls) == 1
+    assert len(sleeps) == 1 and 3600 <= sleeps[0] <= 3800
+    assert "5-hour 95% >= 90%, sleeping until" in out.getvalue()
+
+
+def test_a_wait_over_the_max_skips_triage_with_the_reason(cfg, monkeypatch):
+    cfg = replace(cfg, usage=parse_usage({"usage": {"triage": {"max_wait_hours": 0.5}}}, Path("c.toml")))
+    usage_log(cfg.data_dir, 0.95, 0.2)
+    step = Step([])
+    res, _ = _sunday(cfg, monkeypatch, step, sleeps=[])
+    assert step.calls == []
+    assert res.skipped.startswith("Triage skipped: 5-hour usage 95% (cap 90%), its reset 1.0 h away, over "
+                                  "max_wait_hours 0.5; the candidates wait for the next discovery run")
+
+
+def test_the_batch_api_route_reads_no_usage(cfg, monkeypatch):
+    usage_log(cfg.data_dir, 0.99, 0.99)
+    step = Step([(0, "")])
+    res, _ = _sunday(replace(cfg, triage_mode="batch_api"), monkeypatch, step)
+    assert len(step.calls) == 1 and res.skipped == ""
+
+
+# The triage step itself: a cap stop sends nothing to the Batch API on Sunday; a real usage limit still does.
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    c = make_config(tmp_path)
+    write_hubs(c)
+    give_options(monkeypatch)
+    return c, skill(tmp_path)
+
+
+def _step(cfg, skill_dir, fake, client, cap_fallback):
+    conn = open_store(store_path(cfg.data_dir))
+    try:
+        out = io.StringIO()
+        code, stopped = triage_step_why(cfg, conn, [], "sun1", TriageOptions(cap_fallback=cap_fallback), out, fake,
+                                        lambda: client, skill_dir)
+        return code, stopped, out.getvalue()
+    finally:
+        conn.close()
+
+
+def test_a_cap_stop_on_sunday_sends_nothing_to_the_batch_api(env):
+    cfg, skill_dir = env
+    add_candidates(cfg, 3)
+    usage_log(cfg.data_dir, 0.2, 0.7)
+    sessions.configure(sessions.settings_for(cfg, "triage"))
+    fake, client = FakeTriage(), FakeClient(polls_before_end=0)
+    code, stopped, text = _step(replace(cfg, triage_fallback="batch_api"), skill_dir, fake, client, False)
+    assert code == 3 and fake.calls == [] and client.created == []
+    assert stopped.startswith("usage threshold") and "a stop at a usage cap sends nothing to the Batch API" in text
+
+
+def test_a_real_usage_limit_on_sunday_still_falls_back(env):
+    cfg, skill_dir = env
+    add_candidates(cfg, 30)
+    usage_log(cfg.data_dir, 0.2, 0.3)
+    sessions.configure(sessions.settings_for(cfg, "triage"))
+    client = FakeClient(polls_before_end=0)
+    code, _, text = _step(replace(cfg, triage_fallback="batch_api"), skill_dir, FakeTriage(modes=["ok", "limit"]),
+                          client, False)
+    assert code == 0 and len(client.created) == 1, text
+
+
+# Skipped candidates stay due next Sunday.
+
+def test_a_candidate_sighted_this_week_and_not_triaged_is_due_next_week(env):
+    cfg, _ = env
+    ids = add_candidates(cfg, 2)                  # sighted by run0 this week; triage skipped
+    conn = open_store(store_path(cfg.data_dir))
+    ensure_tables(conn)                           # the triage tables, as a run that triaged before has them
+    try:
+        # Next week's run sights something else; neither of this week's is seen again.
+        upsert(conn, Candidate(title="Another paper", doi="10.9/other"), "journal", "0021-9673", "run1", NOW)
+        conn.execute("INSERT INTO runs (run_id, kind, start) VALUES ('run0', 'run', ?), ('run1', 'run', ?)",
+                     (NOW.isoformat(), NOW.isoformat()))
+        conn.commit()
+        due = [int(r["cand_id"]) for r in due_rows(conn, VERSION, "phash-next-week", set())]
+    finally:
+        conn.close()
+    assert set(ids) <= set(due)
+
+
+# The note and the notification
+
+def test_the_note_footer_and_the_notification_say_triage_was_skipped():
+    line = "Triage skipped: weekly usage 62% (cap 60%); the candidates wait for the next discovery run"
+    counts = {"triage": {"code": 0, "stopped": "", "skipped": line}, "note": {"name": "Discovery 2026-12-06"}}
+    assert f"{line}." in footer_lines(counts, 0, 0)
+    said = report.notification({"counts": counts, "outcome": "ok"}, 0)
+    assert said["outcome"] == "ok" and said["notification"].endswith(f"; {line}")

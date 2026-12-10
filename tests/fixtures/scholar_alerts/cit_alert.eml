@@ -1,0 +1,64 @@
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@google.com header.d=google.com
+From: Google Scholar Alerts <scholaralerts-noreply@google.com>
+To: alerts@example.org
+Subject: Cora Vance - new citations
+Date: Fri, 01 Oct 2021 08:00:00 +0000
+Message-ID: <cit_alert@example.org>
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<!doctype html><html><head><meta charset=3D"utf-8"></head><body><div style=3D=
+"font-family:arial"><h3 style=3D"font-weight:normal;margin:0;font-size:17px;l=
+ine-height:20px;"><a href=3D"https://scholar.google.com/scholar_url?url=3Dhtt=
+ps%3A%2F%2Fwww.sciencedirect.com%2Fscience%2Farticle%2Fpii%2FS037673882199999=
+9&amp;hl=3Den&amp;sa=3DX&amp;d=3D0000&amp;ei=3DXXXX&amp;scisig=3DXXXX&amp;oi=
+=3Dscholaralrt&amp;hist=3DXXXX&amp;html=3D&amp;folt=3Dcit" class=3D"gse_alrt_=
+title" style=3D"font-size:17px;color:#1a0dab;line-height:22px">Citing work on=
+ imaginary membranes</a></h3><div style=3D"color:#006621;line-height:18px">P =
+Sorrel, L Ng - Journal of Membrane Science, 2021</div><div class=3D"gse_alrt_=
+sni" style=3D"line-height:17px">As shown by Vance =E2=80=A6</div><div style=
+=3D"width:auto"><table cellpadding=3D"0" cellspacing=3D"0" border=3D"0"><tbod=
+y><tr><td style=3D"padding-right:4px"><a href=3D"https://scholar.google.com/c=
+itations?update_op=3Demail_library_add&amp;info=3DXXXX&amp;citsig=3DXXXX" sty=
+le=3D"text-decoration:none"><span>Save</span></a></td><td><a href=3D"https://=
+twitter.com/intent/tweet?text=3Dx"><span>Twitter</span></a></td></tr></tbody>=
+</table></div><br><h3 style=3D"font-weight:normal;margin:0;font-size:17px;lin=
+e-height:20px;"><span style=3D"font-size:11px;font-weight:bold;color:#1a0dab;=
+vertical-align:2px">[CITATION]</span> An uncited book chapter on fictional fi=
+ltration</h3><div style=3D"color:#006621;line-height:18px">D Emberly - 2020</=
+div><div class=3D"gse_alrt_sni" style=3D"line-height:17px"></div><div style=
+=3D"width:auto"><table cellpadding=3D"0" cellspacing=3D"0" border=3D"0"><tbod=
+y><tr><td style=3D"padding-right:4px"><a href=3D"https://scholar.google.com/c=
+itations?update_op=3Demail_library_add&amp;info=3DXXXX&amp;citsig=3DXXXX" sty=
+le=3D"text-decoration:none"><span>Save</span></a></td><td><a href=3D"https://=
+twitter.com/intent/tweet?text=3Dx"><span>Twitter</span></a></td></tr></tbody>=
+</table></div><br><h3 style=3D"font-weight:normal;margin:0;font-size:17px;lin=
+e-height:20px;"><a href=3D"https://scholar.google.com/scholar_url?url=3Dhttps=
+%3A%2F%2Fexample.org%2Fpaper%2F123&amp;hl=3Den&amp;sa=3DX&amp;d=3D0000&amp;ei=
+=3DXXXX&amp;scisig=3DXXXX&amp;oi=3Dscholaralrt&amp;hist=3DXXXX&amp;html=3D&am=
+p;folt=3Dcit" class=3D"gse_alrt_title" style=3D"font-size:17px;color:#1a0dab;=
+line-height:22px">A truncated author line example</a></h3><div style=3D"color=
+:#006621;line-height:18px">E Tamsin, F Ulric, G Vex, H Wold =E2=80=A6</div><d=
+iv class=3D"gse_alrt_sni" style=3D"line-height:17px">Fragment of an abstract =
+=E2=80=A6</div><div style=3D"width:auto"><table cellpadding=3D"0" cellspacing=
+=3D"0" border=3D"0"><tbody><tr><td style=3D"padding-right:4px"><a href=3D"htt=
+ps://scholar.google.com/citations?update_op=3Demail_library_add&amp;info=3DXX=
+XX&amp;citsig=3DXXXX" style=3D"text-decoration:none"><span>Save</span></a></t=
+d><td><a href=3D"https://twitter.com/intent/tweet?text=3Dx"><span>Twitter</sp=
+an></a></td></tr></tbody></table></div><br><h3 style=3D"font-weight:normal;ma=
+rgin:0;font-size:17px;line-height:20px;"><a href=3D"https://scholar.google.co=
+m/scholar_url?url=3Dhttps%3A%2F%2Fonlinelibrary.wiley.com%2Fdoi%2Fabs%2F10.10=
+02%2Fprot.99999&amp;hl=3Den&amp;sa=3DX&amp;d=3D0000&amp;ei=3DXXXX&amp;scisig=
+=3DXXXX&amp;oi=3Dscholaralrt&amp;hist=3DXXXX&amp;html=3D&amp;folt=3Dcit" clas=
+s=3D"gse_alrt_title" style=3D"font-size:17px;color:#1a0dab;line-height:22px">=
+A truncated venue example</a></h3><div style=3D"color:#006621;line-height:18p=
+x">T Park, H Woo, J Yang - Proteins: Structure, Function, and =E2=80=A6, 2021=
+</div><div class=3D"gse_alrt_sni" style=3D"line-height:17px">We built =E2=80=
+=A6</div><div style=3D"width:auto"><table cellpadding=3D"0" cellspacing=3D"0"=
+ border=3D"0"><tbody><tr><td style=3D"padding-right:4px"><a href=3D"https://s=
+cholar.google.com/citations?update_op=3Demail_library_add&amp;info=3DXXXX&amp=
+;citsig=3DXXXX" style=3D"text-decoration:none"><span>Save</span></a></td><td>=
+<a href=3D"https://twitter.com/intent/tweet?text=3Dx"><span>Twitter</span></a=
+></td></tr></tbody></table></div><br></div></body></html>
