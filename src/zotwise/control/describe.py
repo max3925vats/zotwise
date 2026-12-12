@@ -72,6 +72,15 @@ DESCRIBE: Dict[str, str] = {
     "discovery.candidates": "Every candidate paper in discovery.sqlite, triaged or not.",
     "discovery.waiting_for_triage_about": "Candidates scored above the bar, outside the library, with no triage "
                                           "verdict yet; about, since the run also applies its window and limits.",
+    "discovery.held_for_explore": "Papers an old look-back pulled in, held out of weekly triage and notes until a "
+                                  "later weekly sighting releases them.",
+    "discovery.no_identifier": "Candidates outside the library with no DOI, arXiv, PubMed or PMC ID, or ISBN: what "
+                               "the no_identifier cut removes (whether or not it is on).",
+    "discovery.ticked_added": "Papers ticked in Discovery notes and added to Zotero so far.",
+    "discovery.ticked_already": "Papers ticked in Discovery notes that were in Zotero already, so not added.",
+    "discovery.reference_papers": "Library papers in the discovery_reference_collections, which discovery ignores; "
+                                  "null when none are named or the Zotero snapshot cannot say.",
+    "discovery.add_collection": "The Zotero collection ticked papers go to (discovery_add_collection); empty is off.",
     "holds.holds": "Papers not extracted that are held now, each with its kind, reason, the action that "
                    "clears it and its title from the Zotero inventory (null when the inventory lacks it).",
     "holds.refusals_ever": "Every refusal count at the current skill version, one row per paper and model. "

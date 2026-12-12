@@ -33,7 +33,7 @@ from ..console import examples, run_console, run_id_for, verbose_now
 from ..lock import LIBRARY, LOCK_WAIT_SECONDS, LockHeld, locks
 from ..refs.command import retracted_line, short, signal_line, snapshot_items
 from ..refs.run import retracted_for, signal_for
-from ..run_options import add_fallback_option, add_model_options, add_route_options, add_session_options, \
+from ..run_options import with_poll, add_fallback_option, add_model_options, add_route_options, add_session_options, \
     route_options, session_options
 from ..render.corpus import newest_per_key, parse_version
 from . import orphans
@@ -257,7 +257,7 @@ def _ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
         parser.error("--refused takes no --collection: it runs the refused papers, wherever they are")
     if parse_only:
         return 0
-    return run_ingest(cfg, Options(limit=args.limit, items=args.items, dry_run=args.dry_run, model=args.model,
+    return run_ingest(with_poll(cfg, args), Options(limit=args.limit, items=args.items, dry_run=args.dry_run, model=args.model,
                                    effort=args.effort, collections=args.collection, refused=args.refused,
                                    **session_options(args), **route_options(args), no_fallback=args.no_fallback), out=out)
 
@@ -288,13 +288,13 @@ def _rerun(cfg: Config, argv: List[str], out: TextIO, parse_only: bool = False) 
             parser.error("--limit and --dry-run go with --older-only or --extracted-with")
         if parse_only:
             return 0
-        return run_ingest(cfg, Options(limit=len(args.keys), rerun=args.keys, model=args.model,
+        return run_ingest(with_poll(cfg, args), Options(limit=len(args.keys), rerun=args.keys, model=args.model,
                                        effort=args.effort, **session_options(args), **route_options(args), no_fallback=args.no_fallback), out=out)
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
     if parse_only:
         return 0
-    return run_ingest(cfg, Options(limit=args.limit, rerun=args.keys, older_only=True, dry_run=args.dry_run,
+    return run_ingest(with_poll(cfg, args), Options(limit=args.limit, rerun=args.keys, older_only=True, dry_run=args.dry_run,
                                    model=args.model, effort=args.effort, **session_options(args), **route_options(args), no_fallback=args.no_fallback), out=out)
 
 
@@ -314,7 +314,7 @@ def _extracted_with(cfg: Config, parser: argparse.ArgumentParser, args: argparse
                      "name another with --model")
     if parse_only:
         return 0
-    return run_ingest(cfg, Options(limit=args.limit, extracted_with=args.extracted_with, dry_run=args.dry_run,
+    return run_ingest(with_poll(cfg, args), Options(limit=args.limit, extracted_with=args.extracted_with, dry_run=args.dry_run,
                                    model=args.model, effort=args.effort, **session_options(args), **route_options(args), no_fallback=args.no_fallback), out=out)
 
 

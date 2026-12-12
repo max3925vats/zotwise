@@ -34,7 +34,8 @@ IMAP_HOSTS = ("imap.gmail.com", "imap.mail.me.com")
 DISCOVERY_FEEDS = ("journal", "topic", "author", "europepmc", "preprint", "scholar_alert", "citation", "s2_similar",
                    "keyword", "s2_recs")
 # The staged cuts, each built off and switched on by naming it in `discovery_cuts`.
-DISCOVERY_CUTS = ("types", "retired", "primary_topic", "centered", "language", "notices", "retracted")
+DISCOVERY_CUTS = ("types", "retired", "primary_topic", "centered", "language", "notices", "retracted",
+                  "no_identifier")
 # Whether a learned score may replace the cold one, and which learned model.
 DISCOVERY_LEARNED = ("auto", "off")
 DISCOVERY_LEARNED_MODELS = ("logistic", "boosted")
@@ -65,8 +66,12 @@ KNOWN_KEYS = frozenset({
     # Secrets, never printed; then the feeds a run uses and the window overlap.
     "openalex_api_key", "s2_api_key", "discovery_feeds", "discovery_overlap_days", "discovery_cuts",
     "discovery_learned", "discovery_learned_model",
+    # Library collections discovery ignores (learning only), the bulk-import warning, the note's passed-over
+    # section, and the collection ticked papers are added to.
+    "discovery_reference_collections", "discovery_bulk_import_warn", "discovery_note_top_not",
+    "discovery_add_collection",
     "discovery_dir", "triage_mode", "triage_fallback", "triage_model", "triage_effort", "api_usd_cap_per_run",
-    "anthropic_key_expires", "triage_refusal_models", "topic_exclude",
+    "anthropic_key_expires", "triage_refusal_models", "topic_exclude", "triage_interests_file",
     # The monthly recheck of preprints for a published version.
     "preprint_recheck_days", "preprint_recheck_per_run", "preprint_recheck_years",
     # The Scholar Alerts accounts (addresses, never printed).
@@ -183,6 +188,7 @@ class Config:
     session_workers: int = rk.DEFAULT_SESSION_WORKERS
     session_timeout_minutes: float = rk.DEFAULT_SESSION_TIMEOUT_MINUTES
     api_batch_max_wait_hours: float = rk.DEFAULT_API_BATCH_MAX_WAIT_HOURS
+    api_batch_poll_minutes: int = rk.DEFAULT_API_BATCH_POLL_MINUTES
     check_workers: int = rk.DEFAULT_CHECK_WORKERS
     # False slims every session transcript once its run has read it (logs.slim); True keeps them whole.
     keep_full_transcripts: bool = False
@@ -243,6 +249,16 @@ class Config:
     discovery_overlap_days: int = 7
     # The staged cuts that are on (each is built off).
     discovery_cuts: Tuple[str, ...] = ()
+    # Zotero collections whose papers discovery ignores: no seed, no score input, no example, no save label; they
+    # still count as in the library. A collection covers its sub-collections.
+    discovery_reference_collections: Tuple[str, ...] = ()
+    # A day with more than this many library items added outside the Reference collections gets a line in the
+    # weekly note's footer; 0 turns it off.
+    discovery_bulk_import_warn: int = 50
+    # The weekly note's collapsed list of the highest-scored papers triage called not; 0 hides it.
+    discovery_note_top_not: int = 20
+    # The Zotero collection that papers ticked in a discovery note are added to; empty turns adding off.
+    discovery_add_collection: str = "zotwise discovery"
     # The Sunday run looks again for a published version of preprints last looked up this many days ago, at most
     # this many a run, and none posted more than this many years ago.
     preprint_recheck_days: int = 30
@@ -260,6 +276,8 @@ class Config:
     triage_fallback: str = "batch_api"
     triage_model: str = DEFAULT_TRIAGE_MODEL
     triage_effort: str = DEFAULT_TRIAGE_EFFORT
+    # A versioned interests file a triage trial arm judges against in place of the hubs; None: not set.
+    triage_interests_file: Optional[Path] = None
     # (model, effort) pairs tried in order for candidates the main model refuses alone.
     triage_refusal_models: Tuple[Tuple[str, str], ...] = tuple(
         (m, e) for m, _, e in (x.rpartition(":") for x in DEFAULT_TRIAGE_REFUSAL_MODELS))
@@ -473,6 +491,10 @@ def _settings(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
                 discovery_feeds=_feeds(raw, path),
                 discovery_overlap_days=_int(raw, "discovery_overlap_days", path, 7, minimum=0),
                 discovery_cuts=_cuts(raw, path), discovery_dir=discovery_dir,
+                discovery_reference_collections=_strings(raw, "discovery_reference_collections", path, ()),
+                discovery_bulk_import_warn=_int(raw, "discovery_bulk_import_warn", path, 50, minimum=0),
+                discovery_note_top_not=_int(raw, "discovery_note_top_not", path, 20, minimum=0),
+                discovery_add_collection=_optional_text(raw, "discovery_add_collection", path, "zotwise discovery"),
                 preprint_recheck_days=_int(raw, "preprint_recheck_days", path, 30),
                 preprint_recheck_per_run=_int(raw, "preprint_recheck_per_run", path, 500, minimum=0),
                 preprint_recheck_years=_int(raw, "preprint_recheck_years", path, 3),
@@ -560,6 +582,14 @@ def _imap_mailboxes(raw: Dict[str, Any], path: Path, known: set) -> Tuple[Tuple[
     return tuple(out)
 
 
+def _optional_text(raw: Dict[str, Any], key: str, path: Path, default: str) -> str:
+    """A string that may be empty (empty turns its feature off); surrounding spaces dropped."""
+    value = raw.get(key, default)
+    if not isinstance(value, str):
+        raise ConfigError(f"{path}: {key} must be a string")
+    return value.strip()
+
+
 def _text(raw: Dict[str, Any], key: str, path: Path, default: str) -> str:
     value = raw.get(key, default)
     if not isinstance(value, str) or not value.strip():
@@ -611,7 +641,16 @@ def _triage(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
                 triage_effort=_choice(raw, "triage_effort", path, EFFORTS, DEFAULT_TRIAGE_EFFORT),
                 triage_refusal_models=_model_efforts(raw, "triage_refusal_models", path,
                                                      DEFAULT_TRIAGE_REFUSAL_MODELS),
-                api_usd_cap_per_run=float(cap), anthropic_key_expires=_date(raw, "anthropic_key_expires", path))
+                api_usd_cap_per_run=float(cap), anthropic_key_expires=_date(raw, "anthropic_key_expires", path),
+                triage_interests_file=_optional_path(raw, "triage_interests_file", path))
+
+
+def _optional_path(raw: Dict[str, Any], key: str, path: Path) -> Optional[Path]:
+    """A path key: empty or absent is None (not set)."""
+    value = raw.get(key, "")
+    if not isinstance(value, str):
+        raise ConfigError(f"{path}: {key} must be a string")
+    return _path(value.strip(), path) if value.strip() else None
 
 
 def _model_efforts(raw: Dict[str, Any], key: str, path: Path,

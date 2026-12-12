@@ -1,7 +1,7 @@
 """Backlog notes by hub: `<vault_root>/<discovery_dir>/Backlog/<hub>.md`.
 
-After each `backlog triage` run (and by `discovery backlog notes`), every backlog close or adjacent verdict not yet
-in a backlog note is added to the note of its first hub (no hub: `Other.md`), under a heading per alert year (the
+After each `backlog triage` run (and by `discovery backlog notes`), every backlog read verdict (or close, before
+paper-triage 0.3.0) not yet in a backlog note is added to the note of its first hub (no hub: `Other.md`), under a heading per alert year (the
 newest alert that sighted it), newest year first, then by score. Items are the Sunday note's lines
 (note.item_lines), `Found by: scholar_alert (backlog)`, a preprint marked as not peer reviewed; no boxes. Each
 listed item gets a `shown` row (section `backlog`), so saves and the 28-day unsaved negative count as weekly ones
@@ -37,6 +37,7 @@ from ..feeds import BUILT
 from ..library_preprints import write_backlog_note
 from ..note import Item, _item, hub_linker, item_lines, write_atomic
 from ..pastnotes import ADDED_HEADING
+from ..labels import READ_LIKE_SQL
 from .calibrate import NOTE_PREFIX
 from .windows import ALERTS, BACKFILL
 
@@ -54,7 +55,7 @@ SELECT c.*, t.verdict, t.reason, t.hubs,
         JOIN scores s ON s.cand_id = m2.cand_id AND s.model_version = b2.model_version
         WHERE m2.cand_id = c.cand_id ORDER BY b2.batch_no DESC LIMIT 1) AS score
 FROM candidates c JOIN triage t USING (cand_id)
-WHERE c.in_library = 0 AND t.verdict IN ('close', 'adjacent')
+WHERE c.in_library = 0 AND t.verdict IN """ + READ_LIKE_SQL + """
   AND t.time = (SELECT MAX(t2.time) FROM triage t2 WHERE t2.cand_id = c.cand_id)
   AND EXISTS (SELECT 1 FROM backlog_members m JOIN backlog_batches b USING (batch_no)
               JOIN backlog_windows w USING (window_id) WHERE m.cand_id = c.cand_id AND w.source = ?)
@@ -74,10 +75,10 @@ class Kind(NamedTuple):
 
 KINDS = {
     ALERTS: Kind("Backlog", SECTION, "discovery-backlog", "Backlog",
-                 "Papers from the Scholar Alerts backlog that triage called close or adjacent, by the year of the "
+                 "Papers from the Scholar Alerts backlog that triage called read, by the year of the "
                  "alert that found them."),
     BACKFILL: Kind("Backfill", "backfill", "discovery-backfill", "Backfill",
-                   "Papers from the backfill of past months that triage called close or adjacent, by year of "
+                   "Papers from the backfill of past months that triage called read, by year of "
                    "publication."),
 }
 
@@ -166,7 +167,7 @@ def notes_folder(cfg: Config, source: str = ALERTS) -> Path:
 
 
 def write_backlog_notes(cfg: Config, conn: sqlite3.Connection, now: datetime, source: str = ALERTS) -> str:
-    """Adds every new close or adjacent verdict of this source's windows to its hub's note; returns one summary line
+    """Adds every new read verdict of this source's windows to its hub's note; returns one summary line
     (empty when nothing was new)."""
     kind = KINDS[source]
     day = now.astimezone().date().isoformat()

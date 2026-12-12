@@ -3,6 +3,7 @@ hubs, the skill and its prompt hash, and the few-shot pools. Built once per run,
 with its examples and hub options; a batch's hubs.tsv is the union of its records' options.
 """
 
+import hashlib
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,14 +14,32 @@ from ...experiment.plan import skill_hash
 from ..bars import Bar, active_model, bar_by_version, current_bar
 from ..cuts import alerts_feed_on, CENTERED, excluded
 from ..features import sighting_feeds
-from .examples import Examples, load_examples
-from .inputs import Hub, batch_hubs, hubs_tsv, load_hubs, paper_hubs, prompt_hash, record
+from .examples import Examples, Extra, load_examples
+from .inputs import Hub, batch_hubs, hubs_tsv, load_hubs, paper_hubs, prompt_hash, record, two_verdicts
 from .store import ensure_tables, in_pending
 from .subscription import skill_missing, skill_version
 
 
 class TriageError(Exception):
     """Triage cannot start: no bar yet, no hub summaries, the skill not pinned."""
+
+
+@dataclass(frozen=True)
+class Interests:
+    """An interests file a trial arm judges against in place of the hubs: its name, text and content hash."""
+
+    name: str
+    text: str
+    sha256: str
+    path: Path
+
+    def changed(self) -> bool:
+        """The file on disk no longer has the content this run started with (or is gone)."""
+        try:
+            now = self.path.read_bytes()
+        except OSError:
+            return True
+        return hashlib.sha256(now).hexdigest() != self.sha256
 
 
 @dataclass
@@ -35,16 +54,30 @@ class Context:
     skill_version: str
     phash: str
     examples: Examples
+    interests: Optional[Interests] = None       # set: no hubs.tsv and no hub options are sent
 
     def records(self, rows: Sequence[sqlite3.Row]) -> List[Dict[str, Any]]:
         ids = [int(r["cand_id"]) for r in rows]
         feeds = sighting_feeds(self.conn, ids)
         got = self.examples.for_rows(rows)
-        return [record(r, feeds.get(int(r["cand_id"]), set()), *got[int(r["cand_id"])]) for r in rows]
+        # A skill that gives read or not also reads the no-identifier flag; older ones are sent what they knew.
+        flag = two_verdicts(self.skill_version)
+        out = []
+        for r in rows:
+            examples, options = got[int(r["cand_id"])]
+            out.append(record(r, feeds.get(int(r["cand_id"]), set()), examples,
+                              None if self.interests is not None else options, flag))
+        return out
 
-    def hubs_text(self, records: Sequence[Dict[str, Any]]) -> str:
-        """The batch's hubs.tsv: the union of its records' hub options."""
+    def hubs_text(self, records: Sequence[Dict[str, Any]]) -> Optional[str]:
+        """The batch's hubs.tsv: the union of its records' hub options; None when judged against interests."""
+        if self.interests is not None:
+            return None
         return hubs_tsv(batch_hubs(self.hubs, records))
+
+    @property
+    def interests_text(self) -> Optional[str]:
+        return None if self.interests is None else self.interests.text
 
     def options_for(self, cand_ids: Sequence[int]) -> Dict[int, AbstractSet[str]]:
         """Hub options of stored candidates, worked out again (to check a resumed batch's replies)."""
@@ -62,7 +95,8 @@ class Context:
 
 
 def load_context(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], skill_dir: Path,
-                 purpose: str = "triage", learned: bool = False, version: Optional[str] = None) -> Context:
+                 purpose: str = "triage", learned: bool = False, version: Optional[str] = None,
+                 extra: Optional[Extra] = None, interests: Optional[Interests] = None) -> Context:
     """Raises TriageError when triage cannot start. `learned`: the weekly triage, which follows the score in use
     (a learned one when one is); backlog, backfill and the trial keep the cold bar."""
     missing = skill_missing(skill_dir)
@@ -80,6 +114,7 @@ def load_context(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str
         raise TriageError(f"no hub summaries in {cfg.summaries_path}: triage names hubs from them")
     removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude), alerts_feed_on(cfg))
     skip = set(removal.union(cfg.discovery_cuts)) | in_pending(conn, purpose)
-    shash = skill_hash(skill_dir)
+    shash, version_ = skill_hash(skill_dir), skill_version(skill_dir)
     return Context(cfg, conn, bar, skip, hubs, skill_dir, (skill_dir / "SKILL.md").read_text(encoding="utf-8"),
-                   skill_version(skill_dir), prompt_hash(shash), load_examples(cfg, conn, items, bar, paper_hubs(hubs)))
+                   version_, prompt_hash(shash, version_),
+                   load_examples(cfg, conn, items, bar, paper_hubs(hubs), extra), interests)

@@ -66,7 +66,7 @@ def read_data(conn: Any, sample: str, members: Sequence[Any], skill: str = "") -
     keep = set(ids)
     got: Dict[Config4, Dict[int, Tuple[Optional[str], str]]] = {}
     for r in conn.execute("SELECT model, effort, route, skill_version, cand_id, verdict, reason FROM trial_verdicts "
-                          "WHERE sample = ?", (sample,)):
+                          "WHERE sample = ? AND variant = ''", (sample,)):
         if int(r[4]) in keep:
             got.setdefault((r[0], r[1], r[2], r[3]), {})[int(r[4])] = (r[5], r[6] or "")
     verdicts = {c: got[c] for c in _order(list(got), skill)}

@@ -12,7 +12,8 @@ Usage: scripts/auto_run.sh [options] [--] ZOTWISE ARGUMENTS
 
 Runs zotwise ingest, summaries or equations fill in batches within the usage caps, waiting out the
 5-hour window, until nothing is left (starts model sessions). The script adds --limit; --dry-run is
-refused (use --check). discovery backlog|backfill triage runs under scripts/auto_backlog.sh.
+refused (use --check). discovery backlog|backfill triage and a trial arm (discovery triage-trial --variant V)
+run under scripts/auto_backlog.sh.
 
 Options [default]:
   -H, --five-hour-max PCT   wait at or over this 5-hour percent [the task's cap]

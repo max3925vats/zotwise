@@ -11,7 +11,8 @@ Tuesday 18:30, just after a weekly usage window resets).
 
 ```mermaid
 flowchart TD
-    P[Preconditions:<br/>Claude Code logged in,<br/>Zotero answering,<br/>library lock free] --> I[Ingest<br/>up to max_papers]
+    P[Preconditions:<br/>Claude Code logged in,<br/>Zotero answering,<br/>library lock free] --> T[Add ticked<br/>discovery papers]
+    T --> I[Ingest<br/>up to max_papers]
     I --> C{New concept names?}
     C -->|yes| CO[Consolidate]
     C -->|no| S
@@ -39,7 +40,8 @@ defaults. The note then lands a couple of days before the weekly run, so what yo
 week, and the two never overlap. Install it again after changing either key, or the weekly run's day while
 discovery follows it; `zotwise doctor` warns when an installed agent's time differs from the config, and when
 the two runs start under 12 hours apart. A run: preconditions, then `zotwise discovery run` (refresh the
-Zotero inventory, sync labels, fetch the feeds, score, triage, write the note), then a notification. See
+Zotero inventory, add the papers ticked in Discovery notes, sync labels, fetch the feeds, score, triage, write the
+note), then a notification. See
 [Discovery](discovery.md).
 
 ## Usage caps and waits

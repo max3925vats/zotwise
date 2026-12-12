@@ -210,8 +210,9 @@ def groups_main(path: Path, args: argparse.Namespace) -> int:
 BACKLOG_PREFIX = "backlog-triage-result: "
 BACKLOG_LOG = "discovery-backlog-triage"
 # `discovery backfill triage` writes the same line under its own prefix, in its own run logs.
-PREFIXES = {"backlog": BACKLOG_PREFIX, "backfill": "backfill-triage-result: "}
-LOGS = {"backlog": BACKLOG_LOG, "backfill": "discovery-backfill-triage"}
+# A trial arm (`discovery triage-trial --variant V`) writes the same fields under its own prefix.
+PREFIXES = {"backlog": BACKLOG_PREFIX, "backfill": "backfill-triage-result: ", "trial": "trial-triage-result: "}
+LOGS = {"backlog": BACKLOG_LOG, "backfill": "discovery-backfill-triage", "trial": "discovery-triage-trial"}
 DEFAULT_USD_CAP = 25.0
 
 

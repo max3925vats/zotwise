@@ -307,7 +307,8 @@ def apply(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: dateti
         if _judged(conn, cid):
             report.kept.append(cid)
             continue
-        for table in ("scores", "backlog_members", "triage_failures", "trial_samples", "trial_verdicts"):
+        for table in ("scores", "backlog_members", "triage_failures", "trial_samples", "trial_verdicts",
+                      "reading_ticks"):
             if conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
                 conn.execute(f"DELETE FROM {table} WHERE cand_id = ?", (cid,))
         conn.execute("DELETE FROM candidates WHERE cand_id = ?", (cid,))

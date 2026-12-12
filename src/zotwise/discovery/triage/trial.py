@@ -24,7 +24,6 @@ from .apikey import KeyFailure
 from .apirun import Spend, api_round, now_iso, resume
 from .batch import BatchRoute
 from .context import Context
-from .sample import Member
 from .store import BatchRecord, CacheStats, Usage, add_trial_usage, write_trial
 from .subscription import AUTH, OK, USAGE_LIMIT, run_batch
 
@@ -49,12 +48,14 @@ class TrialTotals:
     stopped: str = ""
     code: int = EXIT_OK
     judged: Dict[Tuple[str, str], int] = field(default_factory=dict)
+    sent: int = 0                  # candidates given a verdict or a final could-not-triage this run
+    left: int = 0                  # still to judge after this run (an arm's run)
 
 
-def _done(conn: Any, sample: str, model: str, effort: str, route: str, skill: str) -> set:
+def _done(conn: Any, sample: str, model: str, effort: str, route: str, skill: str, variant: str = "") -> set:
     return {int(r[0]) for r in conn.execute("SELECT cand_id FROM trial_verdicts WHERE sample = ? AND model = ? AND "
-                                            "effort = ? AND route = ? AND skill_version = ?",
-                                            (sample, model, effort, route, skill))}
+                                            "effort = ? AND route = ? AND skill_version = ? AND variant = ?",
+                                            (sample, model, effort, route, skill, variant))}
 
 
 def _rows(conn: Any, ids: Sequence[int]) -> List[Any]:
@@ -66,19 +67,26 @@ def _rows(conn: Any, ids: Sequence[int]) -> List[Any]:
 
 
 def _subscription(ctx: Context, sample: str, model: str, effort: str, rows: Sequence[Any], run_id: str,
-                  batch: int, extractor: Extractor, t: TrialTotals, out: Optional[TextIO]) -> None:
+                  batch: int, extractor: Extractor, t: TrialTotals, out: Optional[TextIO], variant: str = "") -> None:
     queue: Deque[Any] = deque(rows)
     tries: Dict[int, int] = {}
     n = 0
+    tag = (ctx.interests.name, ctx.interests.sha256) if ctx.interests is not None else None
     while queue:
+        if ctx.interests is not None and ctx.interests.changed():
+            # Every verdict of an arm must come from one version of the file.
+            t.stopped = f"{ctx.interests.path} changed during the run; make a new version file and start the arm again"
+            t.code = EXIT_STOP
+            alert(f"Stopped: {t.stopped}", out)
+            return
         group = [queue.popleft() for _ in range(min(batch, len(queue)))]
         n += 1
-        label = f"{run_id}-{model}-{effort}-{n}"
+        label = f"{run_id}-{variant + '-' if variant else ''}{model}-{effort}-{n}"
         recs = ctx.records(group)
         res = run_batch(ctx.cfg, recs, ctx.hubs_text(recs), ctx.options(recs), label, model, effort, extractor,
-                        ctx.skill_dir)
+                        ctx.skill_dir, interests=ctx.interests_text)
         add_trial_usage(ctx.conn, sample, model, effort, "subscription", ctx.skill_version, run_id, 1, len(group),
-                        res.usage, res.seconds)
+                        res.usage, res.seconds, variant=variant, interests=tag)
         if res.outcome in (USAGE_LIMIT, AUTH):
             t.stopped = f"{'usage limit' if res.outcome == USAGE_LIMIT else 'not logged in'} at {model}:{effort} " \
                         f"batch {n}: {res.limit_text}"
@@ -93,7 +101,8 @@ def _subscription(ctx: Context, sample: str, model: str, effort: str, rows: Sequ
             tries[c] = tries.get(c, 0) + 1
             (retry if tries[c] < 2 else lost).append(c)
         write_trial(ctx.conn, sample, model, effort, "subscription", ctx.skill_version, verdicts, lost, label,
-                    now_iso())
+                    now_iso(), variant=variant)
+        t.sent += len(verdicts) + len(lost)
         by_id = {int(r["cand_id"]): r for r in group}
         queue.extend(by_id[c] for c in retry)
         item(f"{model}:{effort} batch {n}: {res.outcome}, {len(verdicts)} verdicts"
@@ -124,22 +133,25 @@ def _store_api(ctx: Context, sample: str, model: str, effort: str, skill: str, r
                     len(res.checked.verdicts) + len(res.failed), res.usage, seconds, res.cache)
 
 
-def run_trial(ctx: Context, sample: str, members: Sequence[Member], configs: Sequence[Tuple[str, str]], route: str,
+def run_trial(ctx: Context, sample: str, members: Sequence[Any], configs: Sequence[Tuple[str, str]], route: str,
               limit: Optional[int], run_id: str, extractor: Extractor, batch: int,
-              api_factory: Callable[[], BatchRoute], out: Optional[TextIO]) -> TrialTotals:
+              api_factory: Callable[[], BatchRoute], out: Optional[TextIO], variant: str = "") -> TrialTotals:
+    """`variant` (an arm of the redesign test): its verdicts are kept apart under that name, and `limit` counts
+    the papers still to judge, so a run in a series of runs always moves on; otherwise `limit` takes the first N
+    of the sample."""
     t = TrialTotals()
     try:
-        _run(ctx, sample, members, configs, route, limit, run_id, extractor, batch, api_factory, t, out)
+        _run(ctx, sample, members, configs, route, limit, run_id, extractor, batch, api_factory, t, out, variant)
     except KeyFailure as exc:
         t.stopped, t.code = str(exc), EXIT_LOGIN
         alert(str(exc), out)
     return t
 
 
-def _run(ctx: Context, sample: str, members: Sequence[Member], configs: Sequence[Tuple[str, str]], route: str,
+def _run(ctx: Context, sample: str, members: Sequence[Any], configs: Sequence[Tuple[str, str]], route: str,
          limit: Optional[int], run_id: str, extractor: Extractor, batch: int, api_factory: Callable[[], BatchRoute],
-         t: TrialTotals, out: Optional[TextIO]) -> None:
-    take = [m.cand_id for m in members][:limit] if limit else [m.cand_id for m in members]
+         t: TrialTotals, out: Optional[TextIO], variant: str = "") -> None:
+    take = [m.cand_id for m in members][:limit] if limit and not variant else [m.cand_id for m in members]
     spend = Spend(ctx.cfg.api_usd_cap_per_run)
     api: Optional[BatchRoute] = None
     if route == "batch_api":
@@ -149,26 +161,29 @@ def _run(ctx: Context, sample: str, members: Sequence[Member], configs: Sequence
                 _store_api(ctx, rec.sample, rec.model, rec.effort, rec.skill_version, rec.run_id, rec.batch_id,
                            res, 0.0)
     for model, effort in configs:
-        todo = [c for c in take if c not in _done(ctx.conn, sample, model, effort, route, ctx.skill_version)]
-        say(f"{model}:{effort} on {route}, skill {ctx.skill_version}: {len(take) - len(todo)} of {len(take)} already "
-            f"judged, {len(todo)} to go", out)
-        rows = _rows(ctx.conn, todo)
+        todo = [c for c in take if c not in _done(ctx.conn, sample, model, effort, route, ctx.skill_version, variant)]
+        say(f"{model}:{effort} on {route}, skill {ctx.skill_version}{f', arm {variant}' if variant else ''}: "
+            f"{len(take) - len(todo)} of {len(take)} already judged, {len(todo)} to go"
+            + (f", this run at most {limit}" if variant and limit and limit < len(todo) else ""), out)
+        rows = _rows(ctx.conn, todo[:limit] if variant and limit else todo)
         if rows and route == "subscription":
-            _subscription(ctx, sample, model, effort, rows, run_id, batch, extractor, t, out)
+            _subscription(ctx, sample, model, effort, rows, run_id, batch, extractor, t, out, variant)
         elif rows and api is not None:
             _api(ctx, sample, model, effort, rows, run_id, api, spend, t, out)
-        t.judged[(model, effort)] = len(_done(ctx.conn, sample, model, effort, route, ctx.skill_version) & set(take))
+        done = _done(ctx.conn, sample, model, effort, route, ctx.skill_version, variant) & set(take)
+        t.judged[(model, effort)] = len(done)
+        t.left += len(take) - len(done)
         if t.stopped:
             break
 
 
 def usage_of(conn: Any, sample: str) -> Dict[Tuple[str, str, str, str], Dict[str, Any]]:
-    """(model, effort, route, skill version) -> summed sessions, candidates, tokens, seconds and cache counts over every run."""
+    """A configuration trial's (an arm's rows are its own) (model, effort, route, skill version) -> summed sessions, candidates, tokens, seconds and cache counts over every run."""
     out: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
     for r in conn.execute("SELECT model, effort, route, SUM(sessions), SUM(candidates), SUM(input_tokens), "
                           "SUM(cache_creation_input_tokens), SUM(cache_read_input_tokens), SUM(output_tokens), "
                           "SUM(seconds), SUM(requests), SUM(requests_cache_read), skill_version FROM trial_usage "
-                          "WHERE sample = ? GROUP BY model, effort, route, skill_version", (sample,)):
+                          "WHERE sample = ? AND variant = '' GROUP BY model, effort, route, skill_version", (sample,)):
         u = Usage(int(r[5] or 0), int(r[6] or 0), int(r[7] or 0), int(r[8] or 0))
         out[(r[0], r[1], r[2], r[12])] = {"sessions": int(r[3] or 0), "candidates": int(r[4] or 0), "usage": u,
                                           "seconds": float(r[9] or 0.0),

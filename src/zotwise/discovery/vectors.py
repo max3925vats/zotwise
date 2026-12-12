@@ -20,6 +20,7 @@ from ..config import Config
 from ..related import cache
 from ..related.embeddings import CANDIDATES, EmbedderFactory, cache_revision, load_embedder
 from ..related.step import EmbedStats, embed_profiles
+from .reference import learning
 from .store import BUSY_TIMEOUT_S, normalize_doi, store_path
 
 logger = logging.getLogger(__name__)
@@ -94,7 +95,11 @@ def paper_texts(items: Sequence[Dict[str, Any]], oa_abstracts: Mapping[str, str]
 
 
 def library_texts(cfg: Config, items: Sequence[Dict[str, Any]]) -> List[PaperText]:
-    return paper_texts(items, openalex_abstracts(cfg.data_dir, items), separator_for(cfg.embedding_model))
+    """The library papers discovery scores against: every item but the Reference ones (reference.py), so they
+    stay out of the library vectors, the bar's calibration and the triage examples. A change to that set changes
+    the vector keys, so the cold version, and the next run scores again."""
+    kept = learning(items)
+    return paper_texts(kept, openalex_abstracts(cfg.data_dir, kept), separator_for(cfg.embedding_model))
 
 
 def _profiles(texts: Sequence[PaperText]) -> Dict[str, str]:

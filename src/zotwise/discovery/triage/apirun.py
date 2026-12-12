@@ -10,8 +10,9 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
 from ...console import alert, say
+from ...batch_api import minutes
 from .batch import ApiResult, BatchRoute, Estimate
-from .inputs import Hub, aliased, aliases, api_message
+from .inputs import Hub, aliased, aliases, api_message, output_schema, verdicts_for
 from .prices import min_cacheable
 from ...batch_intent import ABANDONED, HELD, SUBMITTED, decision_line, deferred_signals, new_intent_id, \
     parse_time, reconcile
@@ -94,12 +95,14 @@ def api_round(route: BatchRoute, conn: Any, template: BatchRecord, system: List[
                      aliases={alias_of[c]: c for c in sent})
     record_intent(conn, intent, now_iso())
     with deferred_signals():
-        batch_id = route.submit(template.model, template.effort, system, messages[:k])
+        batch_id = route.submit(template.model, template.effort, system, messages[:k],
+                                output_schema(verdicts_for(template.skill_version)))
         rnd.record = replace(intent, batch_id=batch_id)
         settle_intent(conn, intent.batch_id, batch_id, now_iso())
     spend.committed += rnd.estimate.ceiling_usd
     rnd.submitted = k
-    say(f"Batch API: submitted {k} requests, batch {batch_id}; polling every 5 minutes for up to 24 hours", out)
+    say(f"Batch API: submitted {k} requests, batch {batch_id}; polling every {minutes(route.poll_minutes)} for up "
+        "to 24 hours", out)
     rnd.ended = route.wait(batch_id)
     if not rnd.ended:
         alert(f"Batch API: batch {batch_id} has not ended; the next run resumes it by id", out)

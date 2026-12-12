@@ -15,7 +15,7 @@ subscription route are as before.
 
 Cost: every request is priced before anything is sent (no network) and the run keeps within `api_usd_cap_per_run`, or
 `--usd-total` when lower, by the ceiling; papers that do not fit wait for the next run. Locks: the library lock is held
-to queue and to record the batch in `data/ingest_batches.jsonl`, released while polling (every 5 minutes for up to
+to queue and to record the batch in `data/ingest_batches.jsonl`, released while polling (every `api_batch_poll_minutes` for up to
 `api_batch_max_wait_hours`), and taken again, waiting, to write the records; the run's usual finish (references,
 database, render) follows under it. A batch still open is collected by the next run, and its papers are skipped by
 every run meanwhile, on both routes (`in a submitted batch`).
@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from ..batch_api import ApiRun, BatchStore, Reply, Request, api_run, collect, fit, wait, with_total
+from ..batch_api import ApiRun, BatchStore, Reply, Request, api_run, collect, fit, minutes, wait, with_total
 from ..batch_intent import UNRECONCILED
 from ..config import Config
 from ..console import Console, examples, item
@@ -201,7 +201,8 @@ def extract_api(conn: Any, queue: List[Candidate], ctx: Context, report: RunRepo
             else:
                 report.api_more_batches.append(batch_id)
             report.api_ceiling += sum(r.ceiling_usd for r in fits)
-            con.line(f"Batch API: submitted {len(fits)} requests, batch {batch_id}; polling every 5 minutes for up to "
+            con.line(f"Batch API: submitted {len(fits)} requests, batch {batch_id}; polling every "
+                     f"{minutes(api.poll_minutes)} for up to "
                      f"{api.max_wait_hours:g} hours, the library lock released meanwhile")
         ended = _wait_all(store, client, api, held, con)
         for b in ended:
@@ -221,7 +222,8 @@ def _wait_all(store: BatchStore, client: Any, api: ApiRun, held: Optional[Held],
     if held is not None:
         held.release()
     # No `finally`: a Ctrl-C or a signal while polling ends the run at once, without waiting for the lock again.
-    ended = [b for b in pending if wait(client, b["batch_id"], api.sleep, api.clock, api.max_wait_hours)]
+    ended = [b for b in pending if wait(client, b["batch_id"], api.sleep, api.clock, api.max_wait_hours,
+                                        api.poll_minutes)]
     if held is not None:
         con.line("Batch API: taking the library lock again to write the records")
         held.take(wait=LOCK_WAIT_SECONDS)

@@ -396,7 +396,57 @@
    "set": false,
    "value": null,
    "template_value": 6,
-   "comment": "how long a Batch API run polls (every 5 minutes); a batch still open",
+   "comment": "how long a Batch API run polls (every api_batch_poll_minutes); a batch still open then is collected by the next run",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "api_batch_poll_minutes",
+   "set": false,
+   "value": null,
+   "template_value": 5,
+   "comment": "how often a Batch API run asks whether its batch has ended (at least 1); --poll-minutes sets it for one run",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_reference_collections",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "Zotero collections whose papers are for learning only (a collection covers its sub-collections). They are ingested for the vault and ask as usual, and still count as in the library, but discovery ignores them: never a seed, never in the score's library vectors or the bar, never a triage example, never a save label. Default: none.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_bulk_import_warn",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "A weekly note's footer warns about a day in its window with more than this many library items added outside the Reference collections (a bulk import that may be for learning only). 0 turns it off. Default: 50.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_note_top_not",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "The weekly note's collapsed section of the highest-scored papers triage called not. 0 hides it. Default: 20.",
+   "placeholder": false,
+   "verdict": "default",
+   "settable": true
+  },
+  {
+   "key": "discovery_add_collection",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "The Zotero collection papers ticked in a discovery note are added to (created when missing). Needs local writes in Zotero and the local API key in the Keychain (`zotwise doctor` says how). Empty turns adding off. Default: \"zotwise discovery\".",
    "placeholder": false,
    "verdict": "default",
    "settable": true

@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from ..net.http import JsonClient, NetworkError
 from .labels import NEG, POS, POS_WEIGHT, SAVE
 from .library_oa import _due
+from .reference import learning
 from .store import normalize_doi
 
 S2_GRAPH = "https://api.semanticscholar.org/graph/v1"
@@ -74,7 +75,8 @@ def seeds(conn: Optional[sqlite3.Connection], items: Sequence[Dict[str, Any]], n
     positive = list(dict.fromkeys(d for d in (normalize_doi(s) for s in saves) if d))[:n]
     from_saves = len(positive)
     # Newest added first; an item with no date sorts last. Ties keep the inventory order.
-    library = sorted(items, key=lambda i: str(i.get("date_added") or ""), reverse=True)
+    # A Reference paper (reference.py) is never a positive.
+    library = sorted(learning(items), key=lambda i: str(i.get("date_added") or ""), reverse=True)
     for item in library:
         if len(positive) >= n:
             break

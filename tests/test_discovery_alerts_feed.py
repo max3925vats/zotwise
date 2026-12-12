@@ -131,8 +131,12 @@ def _scored(conn, title, feed, run_id, above):
 def test_weekly_alert_items_skip_the_bar_but_not_backlog_cuts_or_library(tmp_path):
     conn = open_store(store_path(tmp_path))
     ensure_tables(conn)
-    for run_id, kind in (("r-week", "run"), ("r-dry", "dry_run"), ("r-back", "backlog")):
-        conn.execute("INSERT INTO runs (run_id, kind) VALUES (?, ?)", (run_id, kind))
+    conn.execute("UPDATE store_state SET value = '2026-12-12T00:00:00+00:00' WHERE key = 'dry_run_cutover'")
+    for run_id, kind, start in (("r-week", "run", "2026-12-13T06:00:00+00:00"),
+                                ("r-dry", "dry_run", "2026-12-01T06:00:00+00:00"),
+                                ("r-dry-new", "dry_run", "2026-12-13T06:00:00+00:00"),
+                                ("r-back", "backlog", "2026-12-13T06:00:00+00:00")):
+        conn.execute("INSERT INTO runs (run_id, kind, start) VALUES (?, ?, ?)", (run_id, kind, start))
     above = _scored(conn, "Above the bar", "journal", "r-week", True)
     weekly = _scored(conn, "Weekly alert below", "scholar_alert", "r-week", False)
     dry = _scored(conn, "Dry run alert below", "scholar_alert", "r-dry", False)
@@ -140,11 +144,14 @@ def test_weekly_alert_items_skip_the_bar_but_not_backlog_cuts_or_library(tmp_pat
     cut = _scored(conn, "Cut alert below", "scholar_alert", "r-week", False)
     owned = _scored(conn, "Library alert below", "scholar_alert", "r-week", False)
     plain = _scored(conn, "Plain below", "journal", "r-week", False)
+    # A dry run after the cutover makes nothing due, an alert item or one above the bar.
+    dry_new = _scored(conn, "New dry run alert below", "scholar_alert", "r-dry-new", False)
+    dry_new_above = _scored(conn, "New dry run above", "journal", "r-dry-new", True)
     conn.execute("UPDATE candidates SET in_library = 1 WHERE cand_id = ?", (owned,))
     conn.commit()
     due = {int(r["cand_id"]) for r in due_rows(conn, "m1", "p1", {cut})}
     assert due == {above, weekly, dry}
-    assert backlog not in due and plain not in due
+    assert backlog not in due and plain not in due and dry_new not in due and dry_new_above not in due
 
 
 def test_a_snippet_goes_to_triage_as_a_labelled_partial():

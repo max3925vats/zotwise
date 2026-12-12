@@ -105,7 +105,8 @@ def score_candidates(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict
     version = stats.bar.model_version
     if client is not None:
         with stage("enrichment (OpenAlex)"):
-            stats.enrich = enrich(client, conn, version, library_openalex_ids(conn, items), now, skip)
+            stats.enrich = enrich(client, conn, version, library_openalex_ids(conn, items), now, skip,
+                                  live=only is None)
         if after_enrich is not None:
             stats.notes.extend(after_enrich(conn, removal.union(on)))
             weekly_skip = not_weekly(conn)

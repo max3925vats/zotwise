@@ -195,3 +195,13 @@ def test_a_discovery_day_too_near_the_weekly_run_warns_and_empty_follows_it(file
     assert "warning: the discovery run (Wednesday 06:00) starts 11 h 30 min from the weekly run" in out
     code, out = _run(["set", "discovery_run.weekday", ""], files)
     assert code == 0 and "warning" not in out
+
+
+def test_an_indented_comment_line_carries_on_the_key_above():
+    from zotwise.config_file.scan import scan
+    text = ("a = 1    # first half\n"
+            "         # second half\n"
+            "b = 2    # b's own\n")
+    got = scan(text)
+    assert got.example("a").comment == "first half second half"
+    assert got.example("b").comment == "b's own"

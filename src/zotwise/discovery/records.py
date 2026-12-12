@@ -19,7 +19,7 @@ CROSSREF, OPENALEX, EUROPEPMC, SEMANTICSCHOLAR = "crossref", "openalex", "europe
 # The OpenAlex fields a work candidate needs (the author and topic feeds, alert matching); referenced works give
 # library_cites.
 OPENALEX_SELECT = ("id,doi,title,abstract_inverted_index,primary_location,publication_year,publication_date,"
-                   "authorships,type,referenced_works,primary_topic,language,is_retracted")
+                   "authorships,type,referenced_works,primary_topic,language,is_retracted,ids")
 # A candidate's `retracted` flag: NULL unknown, then these. It only goes up (store.upsert).
 NOT_RETRACTED, RETRACTED, WITHDRAWN = 0, 1, 2
 # Crossref update types that mean the paper is gone: Crossref's own and those of the Retraction Watch data it
@@ -41,6 +41,9 @@ _MATH = re.compile(r"<((?:mml:)?math)\b[^>]*>.*?</\1\s*>", re.IGNORECASE | re.DO
 _BETWEEN_TAGS = re.compile(r">\s+<")
 TITLE_ROUNDS = 3          # decode-and-drop rounds at most
 _PREPRINT_TYPES = frozenset({"posted-content", "preprint"})
+_PMID_URL = re.compile(r"(\d+)/?$")
+_PMCID = re.compile(r"(PMC\d+)", re.IGNORECASE)
+_ARXIV_ID = re.compile(r"(\d{4}\.\d{4,5})(?:v\d+)?$")
 # bioRxiv and medRxiv, ChemRxiv, arXiv: a Semantic Scholar record with one of these DOIs is a preprint.
 S2_PREPRINT_PREFIXES = ("10.1101/", "10.26434/", "10.48550/")
 
@@ -126,6 +129,42 @@ def openalex_retracted(work: Mapping[str, Any]) -> Optional[int]:
     return None if not isinstance(value, bool) else RETRACTED if value else NOT_RETRACTED
 
 
+def _text_id(value: Any) -> Optional[str]:
+    """A plain identifier value (a number or a non-empty string) as text; None otherwise."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def pmid_of(value: Any) -> Optional[str]:
+    """A PubMed ID from a bare number or a pubmed URL (OpenAlex gives URLs)."""
+    text = _text_id(value)
+    m = _PMID_URL.search(text) if text else None
+    return m.group(1) if m else None
+
+
+def pmcid_of(value: Any) -> Optional[str]:
+    """A PMC ID (PMC123) from a bare ID, a bare number or a PMC URL."""
+    text = _text_id(value)
+    if not text:
+        return None
+    m = _PMCID.search(text)
+    if m:
+        return m.group(1).upper()
+    # OpenAlex's PMC URL ends in the bare number (.../pmc/articles/2731826).
+    m = _PMID_URL.search(text) if text.isdigit() or "/pmc/" in text.lower() else None
+    return f"PMC{m.group(1)}" if m else None
+
+
+def arxiv_of(value: Any) -> Optional[str]:
+    """A new-style arXiv ID (2401.01234, version dropped) from a bare ID or an arxiv.org URL."""
+    text = _text_id(value)
+    m = _ARXIV_ID.search(text.rstrip("/").removesuffix(".pdf")) if text else None
+    return m.group(1) if m else None
+
+
 def from_crossref(item: Mapping[str, Any], is_preprint: Optional[bool] = None) -> Optional[Candidate]:
     """A Crossref `/works` item; None for an item with no title (nothing to judge it by)."""
     title = title_text(_first(item.get("title")))
@@ -143,7 +182,7 @@ def from_crossref(item: Mapping[str, Any], is_preprint: Optional[bool] = None) -
                      issns=tuple(item.get("ISSN") or ()), year=year, pub_date=pub_date, authors=authors,
                      work_type=work_type,
                      is_preprint=is_preprint if is_preprint is not None else work_type in _PREPRINT_TYPES,
-                     retracted=crossref_retracted(item))
+                     retracted=crossref_retracted(item), isbn=_first(item.get("ISBN")))
 
 
 def _split_name(display: str) -> Dict[str, Optional[str]]:
@@ -181,6 +220,8 @@ def from_openalex(work: Mapping[str, Any]) -> Optional[Candidate]:
     year = work.get("publication_year")
     # Present only when the request selected it; an empty list is a known "cites nothing".
     refs = work.get("referenced_works")
+    raw_ids = work.get("ids")
+    ids: Mapping[str, Any] = raw_ids if isinstance(raw_ids, dict) else {}
     referenced = tuple(r for r in (short_openalex_id(w) for w in refs) if r) if isinstance(refs, list) else None
     return Candidate(title=title, doi=normalize_doi(work.get("doi")),
                      openalex_id=short_openalex_id(work.get("id")), abstract=abstract,
@@ -189,7 +230,8 @@ def from_openalex(work: Mapping[str, Any]) -> Optional[Candidate]:
                      pub_date=work.get("publication_date"), authors=authors, work_type=work_type,
                      is_preprint=work_type in _PREPRINT_TYPES, referenced_works=referenced,
                      primary_topic=short_openalex_id((work.get("primary_topic") or {}).get("id")),
-                     language=language_code(work.get("language")), retracted=openalex_retracted(work))
+                     language=language_code(work.get("language")), retracted=openalex_retracted(work),
+                     pmid=pmid_of(ids.get("pmid")), pmcid=pmcid_of(ids.get("pmcid")))
 
 
 def from_europepmc(result: Mapping[str, Any]) -> Optional[Candidate]:
@@ -217,7 +259,7 @@ def from_europepmc(result: Mapping[str, Any]) -> Optional[Candidate]:
                      work_type="preprint" if is_preprint else europepmc_type(pub_types),
                      is_preprint=is_preprint,
                      retracted=RETRACTED if any(str(t).strip().lower() == EUROPEPMC_RETRACTED for t in pub_types)
-                     else NOT_RETRACTED)
+                     else NOT_RETRACTED, pmid=pmid_of(result.get("pmid")), pmcid=pmcid_of(result.get("pmcid")))
 
 
 def from_semanticscholar(paper: Mapping[str, Any]) -> Optional[Candidate]:
@@ -246,4 +288,6 @@ def from_semanticscholar(paper: Mapping[str, Any]) -> Optional[Candidate]:
     return Candidate(title=title, doi=doi, abstract=abstract or None,
                      abstract_source=SEMANTICSCHOLAR if abstract else None, venue=venue,
                      year=year if isinstance(year, int) else None, pub_date=paper.get("publicationDate") or None,
-                     authors=authors, work_type=s2_type(paper.get("publicationTypes")), is_preprint=is_preprint)
+                     authors=authors, work_type=s2_type(paper.get("publicationTypes")), is_preprint=is_preprint,
+                     arxiv_id=arxiv_of(ext.get("ArXiv")), pmid=pmid_of(ext.get("PubMed")),
+                     pmcid=pmcid_of(ext.get("PubMedCentral")))

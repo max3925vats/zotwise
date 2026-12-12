@@ -25,7 +25,7 @@ from ..cli_args import Parser
 from ..config import EFFORTS, Config, ConfigError, load_config
 from ..console import run_console, run_id_for
 from ..ingest.input_modes import INPUT_MODES, PDF
-from ..run_options import add_session_options, session_options
+from ..run_options import add_poll_option, add_session_options, session_options, with_poll
 from .consolidate import ConsolidateOptions, report_only, run_consolidate_experiment
 from .api import ApiOptions, run_api
 from .report import run_report
@@ -66,6 +66,7 @@ def experiment_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     api.add_argument("--model", help="the arm's model (default: model in config.toml)")
     api.add_argument("--effort", choices=EFFORTS, help="the arm's effort (default: effort in config.toml)")
     api.add_argument("--usd-total", type=float, help="spend at most this, when below api_usd_cap_per_run")
+    add_poll_option(api)
     api.add_argument("--direct", action="store_true", help="one paper, sent on its own (not the Batch API)")
     api.add_argument("--dry-run", action="store_true", help="print the plan and the estimate; send nothing")
     report = sub.add_parser("report", help="write <data_dir>/experiments/<NAME>/report.md")
@@ -107,6 +108,7 @@ def experiment_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     except ConfigError as exc:
         logger.error("%s", exc)
         return 1
+    cfg = with_poll(cfg, args)
     # Every run's full log in <data_dir>/logs/runs/.
     with run_console(cfg.data_dir, run_id_for(f"experiment-{args.action}"), out):
         return _dispatch(parser, args, cfg, out)
@@ -117,6 +119,7 @@ def _route_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--route", choices=("subscription", "batch_api"), default="subscription",
                         help="batch_api: an api- arm on the Batch API (costs money; try --dry-run first)")
     parser.add_argument("--usd-total", type=float, help="batch_api: spend at most this, when below api_usd_cap_per_run")
+    add_poll_option(parser)
     parser.add_argument("--dry-run", action="store_true", help="batch_api: price the requests; send nothing")
 
 

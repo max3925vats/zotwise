@@ -216,6 +216,7 @@ if [[ $MODE == dry ]]; then
   echo "library lock:  $L_state${L_holder:+ ($L_holder)}$([[ $L_state == held ]] && echo "; would wait up to 2 h")"
   if WHY="$(claude_check)"; then echo "claude:        logged in"; else echo "claude:        $WHY; would stop"; fi
   if zotero_up; then echo "Zotero:        up"; else echo "Zotero:        not answering; would open Zotero and wait up to 2 minutes"; fi
+  echo "add ticked:    would run zotwise discovery add-ticked (papers ticked in the Discovery notes go to Zotero)"
   caps_for "$S_extract_route" ingest
   echo "ingest:        would run auto_run.sh ${CAPS[*]} --total $S_max_papers ingest (route $S_extract_route)"
   consolidate_usage dry
@@ -262,6 +263,16 @@ if [[ -n "$PRE_WHY" ]]; then
   MODEL_STOP=1
 else
   record preconditions ok
+fi
+
+# Papers ticked in the Discovery notes go to Zotero first, so this week's ingest sees them. Zotero answers once the
+# preconditions pass; a failure here stops nothing (the ticks wait for the next run).
+if [[ -z "$PRE_WHY" ]]; then
+  set +e
+  "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  CODE=$?
+  set -e
+  say "add ticked: zotwise discovery add-ticked exited $CODE"
 fi
 
 auto_lines() { if [[ -f "$AUTO_LOG" ]]; then wc -l < "$AUTO_LOG" | tr -d ' '; else echo 0; fi; }

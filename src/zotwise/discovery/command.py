@@ -20,6 +20,7 @@
   Sunday note; sunday.py.
 - `labels sync`: refresh the inventory and write the labels; sunday.py.
 - `triage`, `triage-trial`: triage/command.py.
+- `ticks import`: ticks.py.
 - `alerts fetch|parse|match|match-sample|rematch|sample-score|status|fixture`: alerts/command.py. They need no Zotero snapshot.
 - `fit [--no-enrich]`: a manual learned fit and its report, under the library and discovery locks; fit/command.py.
 - `feeds`: yield per feed and source, and pruning proposals; reads only; pruning.py.
@@ -38,6 +39,7 @@ from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, S
 from . import args as discovery_args
 from .. import sessions
 from ..config import Config, ConfigError, load_config
+from ..run_options import with_poll
 from ..console import alert, is_verbose, run_console, run_id_for, say
 from ..ingest.extract import Extractor, run_claude
 from ..lock import BOTH, DISCOVERY, LOCK_WAIT_SECONDS, LockHeld, locks, run_locked
@@ -49,16 +51,24 @@ from .alerts.match import TitleRule
 from .alerts.matching import more_clients
 from .backlog.command import Deps as BacklogDeps
 from .backlog.command import backlog_command
+from .ticks import ticks_command
+from .adds import add_counts
+from .adds.run import Deps as AddDeps
+from .adds.run import add_ticked_command, ticks_step
 from .backfill import backfill_command
+from .bulk import bulk_import_lines, snapshot_collection_names
 from .backfill.command import candidate_counts as backfill_counts
 from .alerts.command import alerts_command
 from .alerts.command import status_line as alerts_status_line
 from .cutreport import centered_effect, cuts_lines
 from .preprints import finder_for, look_up, new_due, recheck_due
+from .progress import Ticker
 from .preprints_command import preprints_command
 from .cuts import alerts_feed_on, BY_STORED, CENTERED, excluded, on_line
 from .feeds import AlertSource, Clients
 from .library_oa import abstracts_due, ids_due, lookup
+from .lookback import status_line as lookback_status
+from .reference import CollectionError, from_inventory, reference_line
 from .lists import ListError, lists_dir, load_lists
 from .plan import plan
 from .bars import current_bar
@@ -158,6 +168,15 @@ def backfill_status_line(conn: Optional[sqlite3.Connection]) -> str:
     return f"Backfill candidates (not in the weekly run): {n}, scored {scored}, triaged {triaged}"
 
 
+def _adds_line(cfg: Config, conn: Optional[sqlite3.Connection]) -> str:
+    """The tick step's setting and what it has done."""
+    if not cfg.discovery_add_collection:
+        return "Ticked papers: off (discovery_add_collection is empty)"
+    done = add_counts(conn) if conn is not None else {}
+    return (f'Ticked papers: added to "{cfg.discovery_add_collection}"; {done.get("added", 0)} added so far, '
+            f'{done.get("already", 0)} were in Zotero already')
+
+
 def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[date] = None) -> List[str]:
     texts: List[PaperText] = library_texts(cfg, items)
     with_abstract = [t for t in texts if t.title_abstract]
@@ -176,6 +195,10 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
     conn = open_store_readonly(store_path(cfg.data_dir))
     try:
         lines.append(f"Candidates in the store: {candidate_count(conn)}")
+        if conn is not None:
+            lines.append(lookback_status(conn))
+        lines.append(reference_line(cfg, items))
+        lines.append(_adds_line(cfg, conn))
         lines.extend(_candidate_lines(conn, cfg))
         lines.append(alerts_status_line(cfg, conn))
         lines.append(backlog_status_line(conn))
@@ -346,6 +369,8 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
         clients = Clients(crossref_client(cfg.crossref_mailto), openalex_client(cfg.openalex_api_key),
                           europepmc_client(), s2_client(cfg.s2_api_key))
         window = window_for(conn, now.date(), cfg.discovery_overlap_days, args.since)
+        bulk = bulk_import_lines(items, snapshot_collection_names(cfg.zotero_out_dir / "inventory.json"),
+                                 now.date(), cfg.discovery_bulk_import_warn)
 
         learned: Dict[str, Any] = {}
         published: Dict[str, Any] = {}
@@ -371,7 +396,7 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
             code = dry_run(conn, clients, lists, feeds, items, window, args.run_id, now,
                            lambda: budget_line(cfg.openalex_api_key), out, scorer, cfg.discovery_cuts,
                            exclude=frozenset(cfg.topic_exclude), alerts=_alert_source(cfg),
-                           s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg))
+                           s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg), bulk=bulk)
             if published:
                 sunday.record_counts(conn, args.run_id, {"preprints": published})
             return code
@@ -379,7 +404,7 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
         code = dry_run(conn, clients, lists, feeds, items, window, args.run_id, now,
                        lambda: budget_line(cfg.openalex_api_key), out, scorer, cfg.discovery_cuts, kind=RUN,
                        exclude=frozenset(cfg.topic_exclude), alerts=_alert_source(cfg),
-                       s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg))
+                       s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg), bulk=bulk)
         # The score in use and the pruning proposals, for the note's footer.
         proposals = proposal_count(conn)
         say(f"Feed pruning: {proposals} proposals (discovery feeds)", out)
@@ -401,7 +426,10 @@ def _preprint_step(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[s
     in the Sunday run (`recheck`), the monthly recheck. Their counts go into `counts` for the run's row."""
     finder = finder_for(cfg)
     stamp = lambda: datetime.now(timezone.utc)      # noqa: E731
-    new = look_up(conn, finder, new_due(conn, run_id, skip), items, stamp)
+    due = new_due(conn, run_id, skip)
+    ticker = Ticker("preprints", "looked up", len(due))
+    new = look_up(conn, finder, due, items, stamp, tick=ticker.tick)
+    say(ticker.done_line())
     counts["new"] = new.counts()
     lines = new.lines("Preprints first seen this run")
     if not recheck:
@@ -410,7 +438,9 @@ def _preprint_step(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[s
         return lines + ["Preprint recheck skipped: the lookup above stopped early"]
     rows = recheck_due(conn, now, cfg.preprint_recheck_days, cfg.preprint_recheck_years, cfg.preprint_recheck_per_run,
                        skip)
-    again = look_up(conn, finder, rows, items, stamp)
+    ticker = Ticker("preprint recheck", "looked up", len(rows))
+    again = look_up(conn, finder, rows, items, stamp, tick=ticker.tick)
+    say(ticker.done_line())
     counts["recheck"] = again.counts()
     return lines + again.lines(f"Preprints rechecked (last looked up over {cfg.preprint_recheck_days} days ago)")
 
@@ -426,6 +456,8 @@ def _real_run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Names
             except sunday.InventoryError as exc:
                 alert(str(exc), out)
                 return sunday.EXIT_ZOTERO
+            # Ticked papers first: what is added is in Zotero before anything else reads the library.
+            ticks_step(cfg, items, out, add_deps())
             return _run(cfg, items, args, out, factory, extractor, client_factory)
     except LockHeld as exc:
         alert(str(exc), out)
@@ -478,11 +510,19 @@ def _parse(argv: List[str]) -> argparse.Namespace:
 
 
 def _inventory(cfg: Config) -> Optional[List[Dict[str, Any]]]:
+    """The snapshot's items, the Reference ones flagged (reference.py); None, with one error line, when it cannot be
+    read or a Reference collection name is unknown or ambiguous."""
     path = cfg.zotero_out_dir / "inventory.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8"))["items"]
-    except (OSError, KeyError, json.JSONDecodeError) as exc:
+        inventory = json.loads(path.read_text(encoding="utf-8"))
+        inventory["items"]
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
         logger.error("Zotero snapshot unreadable, run `zotwise zotero inventory` first: %s", exc)
+        return None
+    try:
+        return from_inventory(cfg.discovery_reference_collections, inventory)
+    except CollectionError as exc:
+        logger.error("discovery_reference_collections: %s", exc)
         return None
 
 
@@ -503,6 +543,11 @@ def _unlocked_writer(cfg: Config, items: Sequence[Dict[str, Any]], args: argpars
     return bodies.get(args.action)
 
 
+def add_deps() -> AddDeps:
+    """What the tick step reaches outside with; tests replace it."""
+    return AddDeps()
+
+
 def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optional[EmbedderFactory] = None,
                    extractor: Extractor = run_claude, client_factory: Optional[Any] = None) -> int:
     """`factory` None loads the real embedding model, `extractor` runs `claude`, `client_factory` None reads the
@@ -517,11 +562,20 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
     except ConfigError as exc:
         logger.error("%s", exc)
         return 1
+    cfg = with_poll(cfg, args)
     sessions.configure(sessions.settings_for(cfg, "triage", args.workers, args.five_hour_max, args.weekly_max))
     if args.action == "alerts":
         return _alerts(cfg, args, out)
     if args.action == "feeds":
         return _feeds(cfg, out or sys.stdout)
+    if args.action == "ticks":
+        args.run_id = run_id_for("discovery-ticks")
+        with run_console(cfg.data_dir, args.run_id, out) as con:
+            return ticks_command(cfg.data_dir, args, args.run_id, con.out)
+    if args.action == "add-ticked":
+        args.run_id = run_id_for("discovery-add-ticked")
+        with run_console(cfg.data_dir, args.run_id, out) as con:
+            return add_ticked_command(cfg, args.dry_run, args.run_id, con.out, add_deps())
     items = _inventory(cfg)
     if items is None:
         return 1

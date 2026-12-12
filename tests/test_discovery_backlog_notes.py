@@ -30,8 +30,8 @@ def test_note_names():
 def test_notes_group_by_first_hub_newest_year_first_and_never_twice(env):  # noqa: F811
     ids = _seed(env, 6, months=("2024-05-01", "2026-03-10", "2025-07-07"))
     hic, ads = HUBS[0][0], HUBS[1][0]
-    calls = {ids[0]: ("close", (hic,)), ids[1]: ("adjacent", (hic, ads)), ids[2]: ("close", (ads,)),
-             ids[4]: ("close", ())}
+    calls = {ids[0]: ("read", (hic,)), ids[1]: ("read", (hic, ads)), ids[2]: ("read", (ads,)),
+             ids[4]: ("read", ())}
     code, text, res = _run(["--route", "subscription"], FakeTriage(write=_writer(calls)))
     assert code == 0, text
     assert "Backlog notes: 4 new items in 3 notes" in text
@@ -56,7 +56,7 @@ def test_notes_group_by_first_hub_newest_year_first_and_never_twice(env):  # noq
 def test_a_saved_paper_moves_and_the_move_survives_new_items(env):  # noqa: F811
     ids = _seed(env, 4, months=("2026-03-10",))
     hic = HUBS[0][0]
-    _run(["--route", "subscription", "--to", "2026-03-10"], FakeTriage(write=_writer({ids[0]: ("close", (hic,))})))
+    _run(["--route", "subscription", "--to", "2026-03-10"], FakeTriage(write=_writer({ids[0]: ("read", (hic,))})))
     conn = open_store(store_path(env.data_dir))
     conn.execute("INSERT INTO labels (cand_id, label, weight, source, time) VALUES (?, 'pos', 1, 'zotero_save', 't')",
                  (ids[0],))
@@ -77,7 +77,7 @@ def test_a_saved_paper_moves_and_the_move_survives_new_items(env):  # noqa: F811
 def test_a_hand_written_line_survives_a_later_run_that_adds_items(env):  # noqa: F811
     ids = _seed(env, 4, months=("2026-03-10",))
     hic = HUBS[0][0]
-    _run(["--route", "subscription", "--to", "2026-03-10"], FakeTriage(write=_writer({ids[0]: ("close", (hic,))})))
+    _run(["--route", "subscription", "--to", "2026-03-10"], FakeTriage(write=_writer({ids[0]: ("read", (hic,))})))
     path = env.vault_root / env.discovery_dir / "Backlog" / f"{hic}.md"
     before = path.read_text()
     mine = ["My note: read the methods first.", "- [x] asked a colleague about this one"]

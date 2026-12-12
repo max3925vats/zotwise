@@ -25,7 +25,7 @@ REFUSAL_KEYS = ("extract_refusal_models", "summary_refusal_models", "equations_r
 # The steps whose refusal holds or marks are per model, not per model and effort.
 PER_MODEL_KEYS = ("extract_refusal_models", "summary_refusal_models", "equations_refusal_models")
 KEYS = frozenset({*ROUTE_KEYS, *FALLBACK_KEYS, *RETIRED_KEYS, *REFUSAL_KEYS, "session_workers",
-                  "session_timeout_minutes", "api_batch_max_wait_hours", "check_workers"})
+                  "session_timeout_minutes", "api_batch_max_wait_hours", "api_batch_poll_minutes", "check_workers"})
 
 class RunKeyError(ValueError):
     """A Runs key with a bad value; config.load_config raises it as a ConfigError."""
@@ -34,6 +34,8 @@ class RunKeyError(ValueError):
 DEFAULT_SESSION_WORKERS = 1
 DEFAULT_SESSION_TIMEOUT_MINUTES = 45.0
 DEFAULT_API_BATCH_MAX_WAIT_HOURS = 6.0
+# How often a Batch API run asks whether its batch has ended.
+DEFAULT_API_BATCH_POLL_MINUTES = 5
 DEFAULT_CHECK_WORKERS = 0          # 0: the core count minus 1, at least 1
 
 
@@ -107,5 +109,6 @@ def run_keys(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
     out["session_timeout_minutes"] = _positive(raw, "session_timeout_minutes", path, DEFAULT_SESSION_TIMEOUT_MINUTES)
     out["api_batch_max_wait_hours"] = _positive(raw, "api_batch_max_wait_hours", path,
                                                 DEFAULT_API_BATCH_MAX_WAIT_HOURS)
+    out["api_batch_poll_minutes"] = _int(raw, "api_batch_poll_minutes", path, DEFAULT_API_BATCH_POLL_MINUTES, 1)
     out["check_workers"] = _int(raw, "check_workers", path, DEFAULT_CHECK_WORKERS, 0)
     return out

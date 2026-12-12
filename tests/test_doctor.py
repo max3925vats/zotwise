@@ -17,7 +17,7 @@ from zotwise.experiment.plan import skill_hash
 ADDRESS = "alerts@example.com"
 
 
-def probes(tmp_path, keychain=True, claude=True, zotero=True, alive=True, macos=True):
+def probes(tmp_path, keychain=True, claude=True, zotero=True, alive=True, macos=True, writes="yes"):
     def run(cmd):
         if list(cmd[:3]) == ["claude", "auth", "status"]:
             return (0, '{"loggedIn": true, "authMethod": "claude.ai"}') if claude else (1, "")
@@ -27,7 +27,7 @@ def probes(tmp_path, keychain=True, claude=True, zotero=True, alive=True, macos=
             return (0 if keychain else 44), ""
         raise AssertionError(f"unexpected command {cmd}")
     return c.Probes(run=run, http_ok=lambda url: zotero, which=lambda name: "/bin/claude" if claude else None,
-                    alive=lambda pid: alive, home=tmp_path / "home", is_macos=macos)
+                    alive=lambda pid: alive, home=tmp_path / "home", is_macos=macos, local_writes=lambda: writes)
 
 
 def write_config(tmp_path, extra=""):
@@ -243,3 +243,42 @@ def test_two_starts_under_12_hours_apart_warn(tmp_path):
     assert len(close) == 1 and close[0].status == c.WARN
     assert "Wednesday 02:00" in close[0].detail and "Tuesday 18:30" in close[0].detail
     assert "Sunday 06:00" in close[0].detail
+
+
+# The collection ticked papers are added to.
+
+def _inventory_with(tmp_path, collections):
+    data = tmp_path / "data" / "zotero"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "inventory.json").write_text(json.dumps({"items": [], "collections": collections}))
+
+
+def _add_checks(tmp_path, extra, writes="yes", keychain=True):
+    from zotwise.config import load_config
+    from zotwise.doctor import discovery_checks as dc
+    cfg = load_config(write_config(tmp_path, extra))
+    return dc.add_collection(cfg, probes(tmp_path, keychain=keychain, writes=writes), offline=False)
+
+
+def test_add_collection_off_and_ok(tmp_path):
+    found = _add_checks(tmp_path, 'discovery_add_collection = ""\n')
+    assert [(x.status, x.name) for x in found] == [("ok", "add ticked")]
+    found = _add_checks(tmp_path, "")
+    assert [(x.status, x.detail) for x in found] == [("ok", "Zotero takes local writes and the key is stored")]
+
+
+def test_add_collection_inside_reference_or_outside_scope_warns(tmp_path):
+    _inventory_with(tmp_path, [{"key": "REF", "name": "Learning", "parent_key": None},
+                               {"key": "ADD", "name": "zotwise discovery", "parent_key": "REF"},
+                               {"key": "WORK", "name": "Work", "parent_key": None}])
+    found = _add_checks(tmp_path, 'discovery_reference_collections = ["Learning"]\nscope_collections = ["Work"]\n')
+    details = [x.detail for x in found if x.status == "warn"]
+    assert any("inside a Reference collection" in d for d in details)
+    assert any("not inside scope_collections" in d for d in details)
+
+
+def test_local_writes_unavailable_or_no_key_warns(tmp_path):
+    assert _add_checks(tmp_path, "", writes="no")[-1].status == "warn"
+    assert "not answer" in _add_checks(tmp_path, "", writes="down")[-1].detail
+    nokey = _add_checks(tmp_path, "", keychain=False)[-1]
+    assert nokey.status == "warn" and nokey.fix == "zotwise zotero authorize"

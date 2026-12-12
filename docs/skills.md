@@ -9,7 +9,7 @@ session exactly what to read, what to write and in what format. Eight ship with 
 | `consolidate` | 0.2.1 | Decides which concept names are the same concept, which is a kind of which, and which only look alike | `zotwise consolidate` |
 | `summarize-concepts` | 0.1.1 | Writes a cited library summary and a labelled background explainer for each of a batch of concepts | `zotwise summaries` |
 | `transcribe-equations` | 0.1.0 | Transcribes equations an extraction left empty from images of their PDF pages into LaTeX | `zotwise equations fill` |
-| `paper-triage` | 0.2.1 | Judges a batch of new papers against your library: close, adjacent or not, with a reason and the concept pages it bears on | `zotwise discovery run` |
+| `paper-triage` | 0.3.0 | Judges a batch of new papers against your library: read or not, with a reason and the concept pages it bears on | `zotwise discovery run` |
 | `ask-library` | 0.1.3 | Answers questions about your library through the `zotwise mcp` tools, citing every claim | You, in the Claude app |
 | `md-paper-extract` | 0.1.0, **experimental** | Extracts a paper from its Docling Markdown instead of the PDF | `zotwise ingest` with `extract_input = "md"` |
 | `paper-extract-mixed` | 0.1.0, **experimental** | Extracts from the Markdown plus a PDF of only the figure and table pages | `zotwise ingest` with `extract_input = "mixed"` |

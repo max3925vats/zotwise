@@ -6,8 +6,8 @@ enrichment), the kept types asked for when the `types` cut is on, as the topic f
 (recent_seeds.py): library items added in the last 90 days with a DOI, each by its OpenAlex ID from the library
 lookup. A seed whose ID is due is looked up first through that same lookup, so a paper added this
 week is not skipped only because no `discovery library-abstracts` ran since; a seed still without one is skipped
-and counted, and asked again after RETRY_NONE_SEED_DAYS rather than RETRY_NONE_DAYS while it is a seed. Seeds are grouped by their `since` (2 years back on a seed's first ok run, its last ok run less the
-overlap after that). The sighting detail is the seed DOI each record cites, read from its `referenced_works`,
+and counted, and asked again after RETRY_NONE_SEED_DAYS rather than RETRY_NONE_DAYS while it is a seed. Seeds are grouped by their
+`since` (the run's window start on a seed's first ok run, its last ok run less the overlap after that). The sighting detail is the seed DOI each record cites, read from its `referenced_works`,
 one sighting per seed it cites; a work that lists none of its request's seeds (a merged or renumbered seed
 record, a cut-short reference list) gets the detail UNATTRIBUTED and is counted. A seed's `findpapers_seeds` row is written once its chunk's pages all
 succeeded. BudgetExhausted stops the feed for the run, as for the topic feed.
@@ -16,7 +16,7 @@ succeeded. BudgetExhausted stops the feed for the run, as for the topic feed.
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from ...net.http import BudgetExhausted
 from ...net.services import OPENALEX_API
@@ -37,7 +37,7 @@ class CitationStats:
     """What the feed did, for its report lines and `runs.counts`."""
 
     seeds: int = 0
-    first_run: int = 0          # seeds on their first ok run (2 years back)
+    first_run: int = 0          # seeds on their first ok run (from the window start)
     no_id: int = 0              # seeds OpenAlex has no ID for: skipped
     looked_up: int = 0          # seed DOIs asked of the library lookup this run
     returned: int = 0           # citing works returned
@@ -69,7 +69,9 @@ def seed_ids(clients: Clients, conn: sqlite3.Connection, seeds: Sequence[Seed], 
 
 
 def citation_feed(clients: Clients, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: datetime,
-                  overlap_days: int, result: FeedResult, stats: CitationStats, types_cut: bool = False) -> None:
+                  overlap_days: int, result: FeedResult, stats: CitationStats, types_cut: bool = False,
+                  window_start: Optional[date] = None) -> None:
+    """`window_start`: the run's; a seed's first request starts there (today when not given)."""
     today = now.date()
     seeds = recent_seeds(items, today)
     stats.seeds = len(seeds)
@@ -83,7 +85,8 @@ def citation_feed(clients: Clients, conn: sqlite3.Connection, items: Sequence[Di
             stats.no_id += 1
             continue
         stats.first_run += seed.doi not in previous
-        groups.setdefault(citation_since(previous.get(seed.doi), today, overlap_days), []).append(seed)
+        groups.setdefault(citation_since(previous.get(seed.doi), window_start or today, overlap_days),
+                          []).append(seed)
     types = f",{OPENALEX_TYPE_FILTER}" if types_cut else ""
     for since in sorted(groups):
         group = groups[since]

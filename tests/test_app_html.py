@@ -137,6 +137,12 @@ def test_merges_come_medium_first_and_can_be_filtered(script: str) -> None:
     assert "S.mergeFilter" in script and "rank(a) - rank(b)" in script
 
 
+def test_an_emptied_merge_filter_falls_back_to_all(script: str) -> None:
+    # Accepting the last low merge must not leave the medium ones hidden behind an empty Low view.
+    assert 'if (S.mergeFilter && !all.some((e) => e.confidence === S.mergeFilter)) S.mergeFilter = "";' in script
+    assert "CONF.every((c) => count(c)) || S.mergeFilter ?" in script
+
+
 def test_schedule_times_are_written_only_when_they_changed(script: str) -> None:
     # Saving an unchanged day and time leaves config.toml as it is, for both runs.
     body = script[script.index("const saveKeys = async"):]

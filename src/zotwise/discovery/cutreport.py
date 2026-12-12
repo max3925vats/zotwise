@@ -20,11 +20,13 @@ import numpy as np
 from ..config import DISCOVERY_CUTS, Config
 from ..console import verbose_now
 from ..related import cache
-from .cuts import alerts_feed_on, BY_STORED, CENTERED, LANGUAGE, NOTICES, PRIMARY_TOPIC, Removal, removal_sets
+from .cuts import alerts_feed_on, BY_STORED, CENTERED, LANGUAGE, NO_IDENTIFIER, NOTICES, PRIMARY_TOPIC, Removal, \
+    removal_sets
 from .notpaper import REASONS
 from .bars import NOT_LEARNED, Bar, candidate_vectors, compute_bar, stored_bar
 from .features import a_scores, candidate_text
 from .score import cold_version, keys_hash
+from .store import IDENTIFIERS_FROM, state_value
 from .vectors import cached_vectors, library_matrices, separator_for
 
 TOP = 20
@@ -134,6 +136,17 @@ def _section(conn: sqlite3.Connection, name: str, on: bool, ids: Set[int], score
     return lines
 
 
+def _before_identifiers(conn: sqlite3.Connection, ids: Set[int]) -> int:
+    """How many of `ids` were first seen before the store kept identifiers other than the DOI."""
+    since = state_value(conn, IDENTIFIERS_FROM)
+    if not ids:
+        return 0
+    if since is None:
+        return len(ids)
+    rows = conn.execute("SELECT cand_id FROM candidates WHERE julianday(first_seen) < julianday(?)", (since,))
+    return sum(1 for r in rows if int(r[0]) in ids)
+
+
 def _no_language(conn: sqlite3.Connection) -> int:
     """Candidates not in the library with no language stored, which the language cut keeps. In a store from
     before the column existed (opened read-only) every candidate has none."""
@@ -168,6 +181,11 @@ def cuts_lines(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, 
         if name == PRIMARY_TOPIC and removal.unknown_primary:
             head = (f"; {len(removal.unknown_primary)} candidates seen only by the topic feed have no primary topic "
                     "stored yet (unknown, not removed)")
+        if name == NO_IDENTIFIER:
+            older = _before_identifiers(conn, removal.removed.get(name, set()))
+            if older:
+                head = (f"; {older} of them were first seen before identifiers other than the DOI were kept "
+                        "(a later sighting may bring one)")
         if name == LANGUAGE:
             missing = _no_language(conn)
             if missing:

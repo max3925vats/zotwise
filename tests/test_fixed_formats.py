@@ -127,3 +127,35 @@ def test_mcp_server_prints_nothing_of_its_own_on_stdout():
     text = (REPO_ROOT / "src" / "zotwise" / "ask" / "command.py").read_text()
     calls = re.findall(r"print\(|sys\.stdout\.write", text)
     assert len(calls) == 1      # the --print-config block only
+
+
+# Discovery notes: the past-notes updater and the tick reader find items by these lines, the app by the headings.
+
+def test_discovery_note_headings_and_passed_over_callout_are_fixed():
+    from zotwise.discovery import note
+    from zotwise.discovery.pastnotes import ADDED_HEADING, QUOTE
+    assert dict(note.TITLES) == {"read": "Read", "preprint": "Preprints (not peer reviewed)",
+                                 "scholar_alert": "From your Scholar Alerts", "could_not_triage": "Could not triage"}
+    assert note.TOP_NOT_TITLE == "Highest-scored papers triage passed over" and ADDED_HEADING == "## Added to library"
+    item = note.Item(7, "T", "J", 2026, "Lee", True, "10.9/x", "Off topic", "not", (), ("journal",), False, 0.5)
+    lines = note.passed_over_lines([item], lambda h: h)
+    assert lines[:3] == ["## Highest-scored papers triage passed over", "",
+                         "> [!note]- 1 paper triage judged not worth reading, highest score first"]
+    assert all(line.startswith(QUOTE) for line in lines[2:-1]) and lines[-1] == ""
+
+
+# The discovery run's live progress lines: the app's job view and anyone tailing the log read them.
+
+def test_discovery_progress_lines_are_fixed():
+    from zotwise.discovery.progress import Ticker, feed_line, step_line
+    assert feed_line("journal", 1234, 120, 56, 42) == "journal feed done: 1,234 items, 120 new, 56 requests, 42 s"
+    assert (step_line("preprints", {"crossref": 2310, "arxiv": 24}, 7500)
+            == "preprints done in 2 h 5 min; requests arxiv 24, crossref 2,310")
+    clock = [0.0]
+    ticker = Ticker("preprints", "looked up", 4800, clock=lambda: clock[0],
+                    reading=lambda: {"crossref": int(clock[0]), "arxiv": 24, "biorxiv": 310})
+    ticker.before = {}
+    clock[0] = 2310.0
+    assert (ticker.line(1200, 37, clock[0])
+            == "preprints 1,200 of 4,800 looked up, 37 found; requests arxiv 24, biorxiv 310, crossref 2,310; "
+               "about 2 h left")

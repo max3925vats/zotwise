@@ -124,14 +124,15 @@ def _store(conn: sqlite3.Connection, dois: Sequence[str], works: Dict[str, Dict[
 
 
 def fetch_batches(client: JsonClient, dois: Sequence[str], select: str, label: str, stats: BatchStats,
-                  on_batch: Callable[[List[str], Dict[str, Dict[str, Any]]], None]) -> BatchStats:
+                  on_batch: Callable[[List[str], Dict[str, Dict[str, Any]]], None],
+                  tick: Optional[Callable[[int, int], None]] = None) -> BatchStats:
     """Look the DOIs up in batches and hand each answered batch (its DOIs, DOI -> work) to `on_batch`.
     Stops at once when the OpenAlex budget runs low, and after STOP_AFTER_FAILURES outages in a row; any
     other failure skips its batch, which stays due. The OpenAlex key travels in a header, never the URL."""
     stats.due = len(dois)
     together = [d for d in dois if not _alone(d)]
     groups = [together[i:i + BATCH] for i in range(0, len(together), BATCH)] + [[d] for d in dois if _alone(d)]
-    consecutive = 0
+    consecutive = found = 0
     for group in tracked(groups, label):
         try:
             works = _fetch(client, group, stats, select)
@@ -150,6 +151,9 @@ def fetch_batches(client: JsonClient, dois: Sequence[str], select: str, label: s
         consecutive = 0
         on_batch(group, works)
         stats.done += len(group)
+        found += len(works)
+        if tick is not None:
+            tick(stats.done, found)
     return stats
 
 

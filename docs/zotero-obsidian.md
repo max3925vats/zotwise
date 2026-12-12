@@ -2,8 +2,10 @@
 
 ## Zotero stays yours
 
-zotwise never writes to Zotero. It reads items, collections and attachments through Zotero's local API, and reads
-PDFs from copies. Keep organizing your library as you always have: add papers, sort them into collections, tag an
+zotwise reads items, collections and attachments through Zotero's local API, and reads PDFs from copies. The one
+thing it writes is new items for the papers you tick in a weekly Discovery note, into one collection of their own;
+it never changes or deletes anything in Zotero
+([Ticking papers into Zotero](how-it-works/discovery.md#ticking-papers-into-zotero)). Keep organizing your library as you always have: add papers, sort them into collections, tag an
 item `extract` to make an otherwise ineligible type eligible. The next ingest picks up what changed.
 
 A few things help:

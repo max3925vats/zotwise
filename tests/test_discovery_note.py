@@ -17,6 +17,11 @@ def _write(cfg, conn, triaged=5):
     return write_note(cfg, conn, "discovery-20261122T060000Z", DAY, COUNTS, triaged)
 
 
+def _main(text):
+    """The note above the passed-over section."""
+    return text.split("## Highest-scored papers triage passed over", 1)[0]
+
+
 def _sections(text):
     return [line for line in text.splitlines() if line.startswith("## ")]
 
@@ -27,19 +32,19 @@ def test_item_format_byte_for_byte(tmp_path):
     cid = add(conn, "Paper on HIC", doi="10.9/p0", feeds=("topic", "journal"),
               reason="HIC resin screening; matches the HIC hub")
     text = _write(cfg, conn).path.read_text()
-    assert (f"- **Paper on HIC** (J Chromatogr A, 2026). Lee et al. [doi.org/10.9/p0](https://doi.org/10.9/p0) "
+    assert (f"- [ ] **Paper on HIC** (J Chromatogr A, 2026). Lee et al. [doi.org/10.9/p0](https://doi.org/10.9/p0) "
             f"<!-- cand_id: {cid} -->\n"
             f"  Why: HIC resin screening; matches the HIC hub. Hubs: {LINK}. Found by: journal, topic.\n") in text
-    assert "[ ]" not in text and "\u2014" not in text                  # no tick boxes, no em dashes
+    assert text.count("- [ ] ") == 1 and "\u2014" not in text          # one box per paper, no em dashes
 
 
 def test_one_author_no_venue_title_only_and_no_hub(tmp_path):
     cfg = config(tmp_path)
     conn = store(cfg)
     cid = add(conn, "Lone paper", doi="10.9/l", authors=("Roe",), venue=None, abstract=None, hubs=(),
-              reason="Near the resin work.", verdict="adjacent")
+              reason="Near the resin work.", verdict="close")
     text = _write(cfg, conn).path.read_text()
-    assert (f"- **Lone paper** (2026). Roe. [doi.org/10.9/l](https://doi.org/10.9/l) <!-- cand_id: {cid} -->\n"
+    assert (f"- [ ] **Lone paper** (2026). Roe. [doi.org/10.9/l](https://doi.org/10.9/l) <!-- cand_id: {cid} -->\n"
             "  Why: Near the resin work. Found by: journal. Title only.\n") in text
 
 
@@ -52,35 +57,37 @@ def test_frontmatter_sections_order_and_empty_sections(tmp_path):
     assert res.path == cfg.vault_root / "Literature" / "Discovery" / "2026-11-22 Discovery.md"
     assert text.startswith("---\ntype: discovery\nrun_id: discovery-20261122T060000Z\ndate: 2026-11-22\n"
                            "from: 2026-11-08\nto: 2026-11-22\n---\n# Discovery 2026-11-22\n")
-    assert _sections(text) == ["## Close", "## Adjacent", "## Preprints (not peer reviewed)", "## Could not triage",
-                               "## This run"]
-    assert text.count("None this week") == 3
+    assert _sections(text) == ["## Read", "## Preprints (not peer reviewed)", "## Could not triage", "## This run"]
+    assert text.count("None this week") == 2
     assert ("Found per feed: journal 30, topic 20.\nScored 40, above the bar 12, triaged 5, shown 1.\n"
             "Dates covered: 2026-11-08 to 2026-11-22.\n") in text
 
 
-def test_sections_by_score_preprints_close_then_adjacent_and_could_not_triage(tmp_path):
+def test_sections_by_score_old_verdicts_map_to_read_or_not_and_could_not_triage(tmp_path):
     cfg = config(tmp_path)
     conn = store(cfg)
-    low = add(conn, "Close low", doi="10.9/cl", score=0.5)
-    high = add(conn, "Close high", doi="10.9/ch", score=0.95)
-    add(conn, "Adjacent one", doi="10.9/a", verdict="adjacent")
+    low = add(conn, "Read low", doi="10.9/cl", score=0.5)
+    high = add(conn, "Old close high", doi="10.9/ch", score=0.95, verdict="close")
+    add(conn, "Old adjacent", doi="10.9/a", verdict="adjacent")
     pa = add(conn, "Preprint adjacent", doi="10.9/pa", verdict="adjacent", preprint=True, score=0.99)
-    pc = add(conn, "Preprint close", doi="10.9/pc", preprint=True, score=0.6)
+    pc = add(conn, "Preprint read", doi="10.9/pc", preprint=True, score=0.6)
+    pc2 = add(conn, "Preprint close", doi="10.9/pc2", preprint=True, score=0.7, verdict="close")
     add(conn, "Not for us", doi="10.9/n", verdict="not")
     stuck = add(conn, "Stuck one", doi="10.9/s", verdict=None)
     give_up(conn, stuck)
     res = _write(cfg, conn)
     text = res.path.read_text()
-    close = text.split("## Close", 1)[1].split("## Adjacent", 1)[0]
-    assert close.index(f"cand_id: {high} ") < close.index(f"cand_id: {low} ")
+    read = text.split("## Read", 1)[1].split("## Preprints", 1)[0]
+    assert read.index(f"cand_id: {high} ") < read.index(f"cand_id: {low} ")
     pre = text.split("## Preprints", 1)[1].split("## Could not triage", 1)[0]
-    assert pre.index(f"cand_id: {pc} ") < pre.index(f"cand_id: {pa} ")
+    assert pre.index(f"cand_id: {pc2} ") < pre.index(f"cand_id: {pc} ")
+    # An old adjacent verdict counts as not: listed only among the passed-over papers.
+    assert f"cand_id: {pa} " not in _main(text) and "Old adjacent" not in _main(text)
     stuck_part = text.split("## Could not triage", 1)[1]
     assert "[doi.org/10.9/s](https://doi.org/10.9/s)" in stuck_part
     assert "Why: could not triage: refused by every model." in stuck_part
-    assert "Not for us" not in text
-    assert res.counts == {"close": 2, "adjacent": 1, "preprint": 2, "could_not_triage": 1}
+    assert "Not for us" not in _main(text)
+    assert res.counts == {"read": 2, "preprint": 2, "could_not_triage": 1, "top_not": 3}
 
 
 def test_more_than_15_items_are_grouped_under_hubs(tmp_path):
@@ -90,7 +97,7 @@ def test_more_than_15_items_are_grouped_under_hubs(tmp_path):
         hubs = ("Ion exchange",) if i % 2 else (HIC,)
         add(conn, f"Close {i}", doi=f"10.9/g{i}", score=0.99 - i * 0.01, hubs=hubs if i < GROUP_OVER else ())
     text = _write(cfg, conn).path.read_text()
-    close = text.split("## Close", 1)[1].split("## Adjacent", 1)[0]
+    close = text.split("## Read", 1)[1].split("## Preprints", 1)[0]
     heads = [line for line in close.splitlines() if line.startswith("### ")]
     assert heads == [f"### {HIC}", "### Ion exchange", "### No hub"]
     hic = close.split(f"### {HIC}", 1)[1].split("### Ion exchange", 1)[0]
@@ -103,8 +110,8 @@ def test_shown_rows_and_an_already_shown_candidate_is_not_repeated(tmp_path):
     first = add(conn, "First week", doi="10.9/f")
     res = _write(cfg, conn)
     rows = [tuple(r) for r in conn.execute("SELECT cand_id, note_date, section, doi, note_file FROM shown")]
-    assert rows == [(first, "2026-11-22", "close", "10.9/f", "Literature/Discovery/2026-11-22 Discovery.md")]
-    second = add(conn, "Second run", doi="10.9/s", verdict="adjacent")
+    assert rows == [(first, "2026-11-22", "read", "10.9/f", "Literature/Discovery/2026-11-22 Discovery.md")]
+    second = add(conn, "Second run", doi="10.9/s", verdict="close")
     again = _write(cfg, conn)
     assert again.path.name == "2026-11-22 Discovery 2.md" and res.path.exists()
     text = again.path.read_text()
@@ -122,27 +129,27 @@ def test_the_newest_triage_row_decides_and_library_papers_are_left_out(tmp_path)
     conn.execute("UPDATE candidates SET in_library = 1 WHERE cand_id = ?", (lib,))
     conn.commit()
     text = _write(cfg, conn).path.read_text()
-    assert "Rejudged" not in text and "Saved already" not in text
+    assert "Rejudged" not in _main(text) and "Saved already" not in text
 
 
 def test_scholar_alerts_section_placement_and_alert_only_rule(tmp_path):
     cfg = config(tmp_path)
     conn = store(cfg)
-    adj = add(conn, "Alert adjacent", doi="10.9/aa", feeds=("scholar_alert",), verdict="adjacent", score=0.99)
-    close = add(conn, "Alert close", doi="10.9/ac", feeds=("scholar_alert",), score=0.3)
+    adj = add(conn, "Alert old close", doi="10.9/aa", feeds=("scholar_alert",), verdict="close", score=0.99)
+    close = add(conn, "Alert read", doi="10.9/ac", feeds=("scholar_alert",), score=0.3)
     both = add(conn, "Alert and journal", doi="10.9/aj", feeds=("journal", "scholar_alert"))
     pre = add(conn, "Alert preprint", doi="10.9/ap", feeds=("scholar_alert",), preprint=True)
     stuck = add(conn, "Stuck one", doi="10.9/s", verdict=None)
     give_up(conn, stuck)
     res = _write(cfg, conn)
     text = res.path.read_text()
-    assert _sections(text) == ["## Close", "## Adjacent", "## Preprints (not peer reviewed)",
+    assert _sections(text) == ["## Read", "## Preprints (not peer reviewed)",
                                "## From your Scholar Alerts", "## Could not triage", "## This run"]
     part = text.split("## From your Scholar Alerts", 1)[1].split("## Could not triage", 1)[0]
-    # Close first (each by score: the preprint's 0.9 above 0.3), then adjacent; an alert-only preprint stays here.
-    assert part.index(f"cand_id: {pre} ") < part.index(f"cand_id: {close} ") < part.index(f"cand_id: {adj} ")
+    # By score (0.99, then the preprint's 0.9, then 0.3); an alert-only preprint stays here.
+    assert part.index(f"cand_id: {adj} ") < part.index(f"cand_id: {pre} ") < part.index(f"cand_id: {close} ")
     assert f"cand_id: {both} " not in part
-    closed = text.split("## Close", 1)[1].split("## Adjacent", 1)[0]
+    closed = text.split("## Read", 1)[1].split("## Preprints", 1)[0]
     assert f"cand_id: {both} " in closed and "Found by: journal, scholar_alert." in closed
     assert res.counts["scholar_alert"] == 3
 
@@ -157,7 +164,7 @@ def test_an_unmatched_alert_item_links_its_target_url(tmp_path):
                  "'unmatched')", (cid,))
     conn.commit()
     text = _write(cfg, conn).path.read_text()
-    assert (f"- **No DOI alert paper** (J Chromatogr A, 2026). Lee et al. "
+    assert (f"- [ ] **No DOI alert paper** (J Chromatogr A, 2026). Lee et al. "
             f"[www.example.org](<https://www.example.org/paper/123>) <!-- cand_id: {cid} -->\n"
             "  Why: Near the resin work. Found by: scholar_alert. Title only. No DOI found; from the alert.\n") in text
 
@@ -168,3 +175,16 @@ def test_the_alerts_section_is_left_out_when_empty(tmp_path):
     add(conn, "Only one", doi="10.9/1")
     res = _write(cfg, conn)
     assert "From your Scholar Alerts" not in res.path.read_text() and "scholar_alert" not in res.counts
+
+
+def test_a_paper_held_for_explore_is_never_listed(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    held = add(conn, "Held paper", doi="10.9/held")
+    stuck = add(conn, "Held stuck", doi="10.9/hs", verdict=None)
+    give_up(conn, stuck)
+    conn.executemany("INSERT INTO held_for_explore (cand_id, reason, held_at) VALUES (?, 'lookback', 't')",
+                     [(held,), (stuck,)])
+    conn.commit()
+    text = _write(cfg, conn).path.read_text()
+    assert "Held paper" not in text and "Held stuck" not in text

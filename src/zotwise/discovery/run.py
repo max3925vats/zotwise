@@ -19,11 +19,13 @@ move the window: they triage nothing, so the next real run must still cover what
 
 import json
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
 from ..console import alert, say
+from ..net.hosts import requests_by_service
 from ..net.http import Blocked, BudgetExhausted, NetworkError
 from .alerts.imap import AlertAccessError
 from .feeds import BUILT, AlertSource, AlertStats, CitationStats, Clients, FeedResult, S2Stats, Window, \
@@ -31,6 +33,7 @@ from .feeds import BUILT, AlertSource, AlertStats, CitationStats, Clients, FeedR
     scholar_alert_feed, topic_feed
 from .feeds.s2_recs import NO_KEY_LINE
 from .feeds.scholar_alert import OFF_LINE
+from .lookback import release_held
 from .findpapers_feed import KEYWORD, MISSING_LINE, SIMILAR, FindpapersStats, LazyEngine, error_line, \
     keyword_feed, similar_feed
 from .lists import Lists
@@ -38,6 +41,7 @@ from .topics import ensure_topic_list
 from .prefilter import above_counts
 from .recent_seeds import last_ok, recent_seeds
 from .records import RETRACTED
+from .progress import feed_line, since, step_line
 from .store import library_openalex_ids, mark_in_library, raise_retracted, upsert
 
 FIRST_WINDOW_DAYS = 14
@@ -96,7 +100,7 @@ def _findpapers(name: str, window: Window, lists: Lists, conn: sqlite3.Connectio
         return
     if name == SIMILAR:
         similar_feed(eng, conn, recent_seeds(items, now.date()), list(last_ok(conn, SIMILAR)), now, result, stats,
-                     seed.engine.key)
+                     seed.engine.key, since=window.start)
     else:
         keyword_feed(eng, lists.queries, window, result, stats, seed.engine.key)
 
@@ -164,7 +168,8 @@ def _harvest(name: str, window: Window, clients: Clients, lists: Lists, conn: Op
             s2_recs_feed(clients, conn, items, now, result, s2_stats, keyless=not s2_key)
         elif name == "citation":
             assert conn is not None and seed is not None and not bounded
-            citation_feed(clients, conn, items, now, seed.overlap_days, result, seed.citation, types_cut)
+            citation_feed(clients, conn, items, now, seed.overlap_days, result, seed.citation, types_cut,
+                          window.start)
         elif name in (SIMILAR, KEYWORD):
             assert conn is not None and seed is not None and not bounded
             _findpapers(name, window, lists, conn, items, now, notes, seed, result)
@@ -200,10 +205,12 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
             items: Sequence[Dict[str, Any]], window: Window, run_id: str, now: datetime,
             budget: Callable[[], str], out: Optional[TextIO] = None, scorer: Optional[Scorer] = None,
             cuts: Sequence[str] = (), kind: str = DRY_RUN, exclude: AbstractSet[str] = frozenset(),
-            alerts: Optional[AlertSource] = None, s2_key: bool = True, seed: Optional[SeedFeeds] = None) -> int:
+            alerts: Optional[AlertSource] = None, s2_key: bool = True, seed: Optional[SeedFeeds] = None,
+            bulk: Sequence[str] = ()) -> int:
     """The dry run proper, on an open store. Returns 0 when every feed was ok, 1 when any failed. With `kind`
     RUN (`discovery run` without --dry-run) the row is of kind `run`, so an ok one moves the window, and triage
-    follows (the caller's)."""
+    follows (the caller's). `bulk` holds the bulk-import lines (bulk.py): said in the log and kept for the
+    note's footer."""
     say(f"discovery run{' (dry run)' if kind == DRY_RUN else ''}: window {window.start.isoformat()} to {window.end.isoformat()}; "
         f"feeds {', '.join(feeds)}", out)
     say(f"Lists: {len(lists.journals)} journals, {len(lists.authors)} authors, {len(lists.queries)} queries "
@@ -216,7 +223,9 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
     alert_stats = AlertStats()
     s2_stats = S2Stats()
     seed = seed if seed is not None else SeedFeeds()
+    feeds_before, feeds_start = requests_by_service(), time.monotonic()
     for name in feeds:
+        started = time.monotonic()
         result = _harvest(name, window, clients, lists, conn, items, now, notes, set(cuts), exclude, alerts,
                           alert_stats, s2_stats=s2_stats, s2_key=s2_key, seed=seed)
         dropped[name] = result.dropped_type
@@ -231,6 +240,10 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
         ids[name] = list(dict.fromkeys(got))
         if result.error:
             errors[name] = result.error
+        # As each feed finishes, so a long run shows where it is.
+        say(feed_line(name, len(result.records), after - before, result.requests, time.monotonic() - started)
+            + (" (failed)" if result.error else ""), out)
+    say(step_line("feeds", since(feeds_before), time.monotonic() - feeds_start), out)
     if "scholar_alert" in feeds:
         link_listings(conn)     # each matched listing points at its stored candidate
         notes.extend(alert_stats.notes)
@@ -247,6 +260,10 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
     # Scored before counting, so "with abstract" includes abstracts enrichment just found.
     version, score_lines, gone = scorer(conn) if scorer is not None else (None, ["Scoring skipped"], frozenset())
     every: List[int] = list(dict.fromkeys(i for name in feeds for i in ids[name]))
+    if kind == RUN:
+        released = release_held(conn, run_id, window.start)
+        if released:
+            say(f"Held for explore: {released} released (sighted in this run's window)", out)
     for name in feeds:
         for key, value in _count(conn, ids[name]).items():
             setattr(counts[name], key, value)
@@ -273,6 +290,8 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
         say(alert_stats.line(), out)
     for name, error in errors.items():
         alert(f"{name} failed: {error}", out)
+    for line in bulk:
+        alert(line, out)
     say(budget(), out)
     outcome = "ok" if not errors else f"failed: {', '.join(errors)}"
     conn.execute('INSERT OR REPLACE INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
@@ -285,7 +304,8 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
                               **({"s2_recs": vars(s2_stats)} if "s2_recs" in feeds else {}),
                               **({"citation": vars(seed.citation)} if "citation" in feeds else {}),
                               **({SIMILAR: vars(seed.similar)} if SIMILAR in feeds else {}),
-                              **({KEYWORD: vars(seed.keyword)} if KEYWORD in feeds else {})})))
+                              **({KEYWORD: vars(seed.keyword)} if KEYWORD in feeds else {}),
+                              **({"bulk_imports": list(bulk)} if bulk else {})})))
     conn.commit()
     tail = "nothing triaged, no note written (dry run)" if kind == DRY_RUN else "triage and the note follow"
     say(f"Stored {len(every)} candidates from this run; {tail}. Outcome: {outcome}", out)

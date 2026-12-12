@@ -23,6 +23,7 @@ from ..eligibility import corpus_paths
 from ..render.errors import RenderError
 from ..render.zotero_meta import load_snapshot
 from .feeds import BUILT
+from .reference import snapshot_reference_keys
 from .score import MIN_LABELS, TOP_A, TOP_LABEL, center, duplicates, label_similarity, top_k_masked, top_k_to
 from .vectors import LibraryVectors, cached_vectors, text_of
 
@@ -36,6 +37,9 @@ def profile_vectors(cfg: Config) -> Tuple[List[str], np.ndarray, int, int, Optio
         profiles = corpus_profiles(corpus_paths(cfg, snapshot), snapshot)
     except (RenderError, OSError) as exc:
         return [], np.zeros((0, 0)), 0, 0, f"extraction profiles unavailable: {exc}"
+    # A Reference paper's profile is left out, as its library vectors are (reference.py).
+    gone = snapshot_reference_keys(cfg.discovery_reference_collections, cfg.zotero_out_dir / "inventory.json")
+    profiles = {k: t for k, t in profiles.items() if k not in gone}
     vectors = cached_vectors(cfg, profiles.values())
     found = [(k, vectors[cache.profile_sha(t)]) for k, t in profiles.items() if cache.profile_sha(t) in vectors]
     matrix = np.vstack([v for _, v in found]) if found else np.zeros((0, 0))

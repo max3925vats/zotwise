@@ -131,7 +131,8 @@ class FakeTriage:
         self.calls: List[List[str]] = []
         self.batches: List[List[Dict[str, Any]]] = []
         self.sent: List[List[Dict[str, Any]]] = []
-        self.hubs_seen: List[str] = []
+        self.hubs_seen: List[Optional[str]] = []
+        self.interests_seen: List[Optional[str]] = []
 
     def __call__(self, argv: List[str], cwd: Path, log_path: Path) -> int:
         mode = self.modes[len(self.calls)] if self.modes else self.mode
@@ -145,7 +146,11 @@ class FakeTriage:
         records = [{**r, "cand_id": real.get(r["title"], r["cand_id"])} for r in sent]
         to_alias = {rec["cand_id"]: x["cand_id"] for rec, x in zip(records, sent)}
         self.batches.append(records)
-        self.hubs_seen.append((folder / HUBS_FILE).read_text())
+        # A run judged against an interests file sends no hubs.tsv; the interests it sends are kept.
+        hubs = folder / HUBS_FILE
+        self.hubs_seen.append(hubs.read_text() if hubs.exists() else None)
+        interests = folder / "interests.md"
+        self.interests_seen.append(interests.read_text() if interests.exists() else None)
         served = "claude-opus-5-5" if mode == "mismatch" else self.model
         lines = [json.dumps({"type": "system", "subtype": "init", "model": served, "tools": ["Read", "Write"]}),
                  assistant(served)]

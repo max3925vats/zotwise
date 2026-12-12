@@ -1,7 +1,7 @@
 """Feed pruning by marginal yield, and `discovery feeds`.
 
-Only weekly notes count: `shown` rows of the sections close, adjacent, preprint and scholar_alert, with sightings
-from runs of kind `run` (backlog and backfill notes come from a different feed mix). Units are each feed, and each
+Only weekly notes count: `shown` rows of the sections read (close and adjacent before paper-triage 0.3.0),
+preprint and scholar_alert, with sightings from runs of kind `run` (backlog and backfill notes come from a different feed mix). Units are each feed, and each
 source within a feed: journal by ISSN, topic by topic ID, author by followed author, europepmc by query name,
 preprint by server (the sighting detail), scholar_alert by the alert's query or author (`alert_messages`),
 keyword by query name; citation and s2_similar are units as whole feeds only (their detail is a seed DOI).
@@ -18,7 +18,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple
 
-WEEKLY_SECTIONS = ("close", "adjacent", "preprint", "scholar_alert")
+WEEKLY_SECTIONS = ("read", "close", "adjacent", "preprint", "scholar_alert")
 MIN_SHOWN = 200
 YIELD = 0.01
 ALPHA = 0.05

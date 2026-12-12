@@ -7,9 +7,11 @@ goes in its `mode` column) and the tables triage needs besides:
   is no longer due and is listed as could not triage.
 - `triage_batches`: every Message Batch submitted, so a stopped run resumes it by id and its candidates are
   not submitted twice; `alias_map` (discovery store version 10) is the ids its candidates were sent under.
-- `trial_samples`, `trial_verdicts`, `trial_usage`: the trial's named samples, its verdicts (kept apart from
+- `trial_samples`, `trial_verdicts`, `trial_usage`: the trial's named samples (a sample drawn from reading
+  ticks also carries each paper's stratum and the population it stands for), its verdicts (kept apart from
   `triage`: trial verdicts are never labels) and its token and time counts per configuration and skill version
-  (rows from before the version was kept are `0.1.1`).
+  (rows from before the version was kept are `0.1.1`), and by the arm's inputs (`variant`, '' when the trial
+  compares configurations); an arm judged against an interests file records its name and content hash.
 
 Cache accounting: every triage and trial row carries the four usage counts of its request
 (uncached input, cache writes, cache reads, output); a subscription session's counts are shared evenly over its
@@ -64,13 +66,14 @@ CREATE TABLE IF NOT EXISTS trial_verdicts (
     effort TEXT,
     route TEXT,
     skill_version TEXT,           -- the paper-triage skill that gave the verdict
+    variant TEXT DEFAULT '',      -- the trial arm's inputs (B, C, D); '' for a configuration trial
     cand_id INTEGER,
-    verdict TEXT,                 -- close, adjacent, not; NULL when it could not be triaged
+    verdict TEXT,                 -- close, adjacent, not (read, not from 0.3.0); NULL when it could not be triaged
     reason TEXT,
     hubs TEXT,
     batch_id TEXT,
     time TEXT,
-    PRIMARY KEY (sample, model, effort, route, skill_version, cand_id)
+    PRIMARY KEY (sample, model, effort, route, skill_version, variant, cand_id)
 );
 CREATE TABLE IF NOT EXISTS trial_usage (
     sample TEXT,
@@ -78,6 +81,7 @@ CREATE TABLE IF NOT EXISTS trial_usage (
     effort TEXT,
     route TEXT,
     skill_version TEXT,
+    variant TEXT DEFAULT '',
     run_id TEXT,
     sessions INTEGER,
     candidates INTEGER,
@@ -86,7 +90,7 @@ CREATE TABLE IF NOT EXISTS trial_usage (
     cache_read_input_tokens INTEGER,
     output_tokens INTEGER,
     seconds REAL,
-    PRIMARY KEY (sample, model, effort, route, skill_version, run_id)
+    PRIMARY KEY (sample, model, effort, route, skill_version, variant, run_id)
 );
 """
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
@@ -96,7 +100,11 @@ SPLIT_KEYS = {"cache_creation_5m_input_tokens": "ephemeral_5m_input_tokens",
 TRIAGE_ADDED = {"effort": "TEXT", "skill_version": "TEXT", "tokens_in": "INTEGER", "tokens_out": "INTEGER",
                 "run_id": "TEXT", **{k: "INTEGER" for k in USAGE_KEYS}}
 TRIAL_VERDICTS_ADDED = {k: "INTEGER" for k in USAGE_KEYS}
-TRIAL_USAGE_ADDED = {"requests": "INTEGER", "requests_cache_read": "INTEGER"}
+# The interests file an arm judged against, by name and content hash, so each verdict traces to its version.
+TRIAL_USAGE_ADDED = {"requests": "INTEGER", "requests_cache_read": "INTEGER", "interests_file": "TEXT",
+                     "interests_sha256": "TEXT"}
+# A sample drawn from reading ticks: each paper's stratum and the population that stratum stands for.
+SAMPLES_ADDED = {"stratum": "TEXT", "population": "REAL"}
 BATCHES_ADDED = {"alias_map": "TEXT"}
 FAILS_TO_GIVE_UP = 2
 # Trial rows written before skill versions were kept were all made by this skill.
@@ -131,16 +139,31 @@ def _key_skill_version(conn: sqlite3.Connection, table: str) -> None:
     conn.execute(f"DROP TABLE {table}_before_skill")
 
 
+def _key_variant(conn: sqlite3.Connection, table: str) -> None:
+    """As _key_skill_version, for the trial arm: `variant` joins the primary key, '' for every existing row."""
+    have = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+    if not have or "variant" in have:
+        return
+    conn.execute(f"ALTER TABLE {table} RENAME TO {table}_before_variant")
+    conn.executescript(TABLES)
+    _add_columns(conn, table, TRIAL_VERDICTS_ADDED if table == "trial_verdicts" else TRIAL_USAGE_ADDED)
+    cols = ", ".join(have)
+    conn.execute(f"INSERT INTO {table} ({cols}, variant) SELECT {cols}, '' FROM {table}_before_variant")
+    conn.execute(f"DROP TABLE {table}_before_variant")
+
+
 def ensure_tables(conn: sqlite3.Connection) -> None:
     _add_columns_if_present(conn, "trial_verdicts", TRIAL_VERDICTS_ADDED)
     _add_columns_if_present(conn, "trial_usage", TRIAL_USAGE_ADDED)
     for table in ("trial_verdicts", "trial_usage"):
         _key_skill_version(conn, table)
+        _key_variant(conn, table)
     conn.executescript(TABLES)
     _add_columns(conn, "triage", TRIAGE_ADDED)
     _add_columns(conn, "triage_batches", BATCHES_ADDED)
     _add_columns(conn, "trial_verdicts", TRIAL_VERDICTS_ADDED)
     _add_columns(conn, "trial_usage", TRIAL_USAGE_ADDED)
+    _add_columns(conn, "trial_samples", SAMPLES_ADDED)
     conn.commit()
 
 
@@ -362,40 +385,46 @@ def known_batch_ids(conn: sqlite3.Connection) -> set:
 
 def write_trial(conn: sqlite3.Connection, sample: str, model: str, effort: str, route: str, skill: str,
                 verdicts: Sequence[Verdict], failed: Sequence[int], batch_id: str, now: str,
-                usage: Optional[Mapping[int, Usage]] = None) -> None:
+                usage: Optional[Mapping[int, Usage]] = None, variant: str = "") -> None:
     """Trial rows; `usage` gives each cand_id's usage where known (a failed request with a result has one)."""
     usage = usage or {}
 
     def counts(cid: int) -> List[int]:
         u = usage.get(cid, Usage())
         return [getattr(u, k) for k in USAGE_KEYS]
-    rows = [(sample, model, effort, route, skill, v.cand_id, v.verdict, v.reason, json.dumps(list(v.hubs)),
+    rows = [(sample, model, effort, route, skill, variant, v.cand_id, v.verdict, v.reason, json.dumps(list(v.hubs)),
              batch_id, now, *counts(v.cand_id)) for v in verdicts]
-    rows += [(sample, model, effort, route, skill, c, None, None, "[]", batch_id, now, *counts(c)) for c in failed]
-    conn.executemany("INSERT OR REPLACE INTO trial_verdicts (sample, model, effort, route, skill_version, cand_id, "
-                     "verdict, reason, hubs, batch_id, time, input_tokens, cache_creation_input_tokens, "
-                     "cache_read_input_tokens, output_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    rows += [(sample, model, effort, route, skill, variant, c, None, None, "[]", batch_id, now, *counts(c))
+             for c in failed]
+    conn.executemany("INSERT OR REPLACE INTO trial_verdicts (sample, model, effort, route, skill_version, variant, "
+                     "cand_id, verdict, reason, hubs, batch_id, time, input_tokens, cache_creation_input_tokens, "
+                     "cache_read_input_tokens, output_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     conn.commit()
 
 
 def add_trial_usage(conn: sqlite3.Connection, sample: str, model: str, effort: str, route: str, skill: str,
                     run_id: str, sessions: int, candidates: int, usage: Usage, seconds: float,
-                    cache: Optional[CacheStats] = None) -> None:
+                    cache: Optional[CacheStats] = None, variant: str = "",
+                    interests: Optional[Tuple[str, str]] = None) -> None:
     """Adds to this run's row for the configuration (a run may add to it more than once). `cache` counts the
     requests and those with a cache read; without it, each session is one request."""
     if cache is None:
         cache = CacheStats(sessions, sessions if usage.cache_read_input_tokens > 0 else 0)
     row = conn.execute("SELECT * FROM trial_usage WHERE sample = ? AND model = ? AND effort = ? AND route = ? "
-                       "AND skill_version = ? AND run_id = ?", (sample, model, effort, route, skill, run_id)).fetchone()
+                       "AND skill_version = ? AND variant = ? AND run_id = ?",
+                       (sample, model, effort, route, skill, variant, run_id)).fetchone()
     keys = ("sessions", "candidates", "seconds", "requests", "requests_cache_read", *USAGE_KEYS)
     base = {k: (dict(row).get(k) or 0) if row else 0 for k in keys}
     vals = {"sessions": base["sessions"] + sessions, "candidates": base["candidates"] + candidates,
             "seconds": base["seconds"] + seconds, "requests": base["requests"] + cache.requests,
             "requests_cache_read": base["requests_cache_read"] + cache.with_read,
             **{k: base[k] + getattr(usage, k) for k in USAGE_KEYS}}
-    conn.execute("INSERT OR REPLACE INTO trial_usage (sample, model, effort, route, skill_version, run_id, sessions, "
-                 "candidates, input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens, "
-                 "seconds, requests, requests_cache_read) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (sample, model, effort, route, skill, run_id, vals["sessions"], vals["candidates"],
-                  *[vals[k] for k in USAGE_KEYS], vals["seconds"], vals["requests"], vals["requests_cache_read"]))
+    name, digest = interests or (None, None)
+    conn.execute("INSERT OR REPLACE INTO trial_usage (sample, model, effort, route, skill_version, variant, run_id, "
+                 "sessions, candidates, input_tokens, cache_creation_input_tokens, cache_read_input_tokens, "
+                 "output_tokens, seconds, requests, requests_cache_read, interests_file, interests_sha256) "
+                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (sample, model, effort, route, skill, variant, run_id, vals["sessions"], vals["candidates"],
+                  *[vals[k] for k in USAGE_KEYS], vals["seconds"], vals["requests"], vals["requests_cache_read"],
+                  name, digest))
     conn.commit()

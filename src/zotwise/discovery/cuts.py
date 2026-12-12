@@ -1,6 +1,6 @@
 """The staged cuts: which stored candidates each cut removes.
 
-Each cut is built off and changes behaviour only when named in `discovery_cuts`. Here, for the six that
+Each cut is built off and changes behaviour only when named in `discovery_cuts`. Here, for the seven that
 remove candidates by what is stored about them:
 
 - `types`: a candidate of a work type discovery does not keep (worktypes.kept_type).
@@ -24,6 +24,12 @@ remove candidates by what is stored about them:
   enrichment reported it. The feeds never filter retracted papers out at the source, so this cut's report shows
   what it would remove before it is turned on.
 
+- `no_identifier`: a candidate with nothing to find it by again: no DOI (an arXiv paper's DataCite DOI counts),
+  arXiv ID, PubMed or PMC ID or ISBN, read from the candidate and from the target links of the alert listings
+  matched to it (a Google Books link counts as an ISBN, a pubmed, PMC or arxiv.org link as that ID, a DOI in a
+  link as a DOI). A handle is not an identifier here. Computed every time, so a later sighting that brings an
+  identifier keeps the paper.
+
 The other cut, `centered`, removes nothing by itself; what it removes (candidates above the current bar that
 fall below the centered one) needs vectors and is centered_effect's, in cutreport.py.
 
@@ -36,13 +42,19 @@ from pathlib import Path
 from typing import Any, AbstractSet, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from ..config import DISCOVERY_CUTS
+from .alerts.urlforms import DOI, PMCID, PMID, PREPRINTS, RS, leads
 from .lists import ListError, Lists, lists_dir, load_lists
 from .topics import followed_ids, latest_topic_list
 from .notpaper import not_a_paper
 from .worktypes import kept_type
 
-TYPES, RETIRED, PRIMARY_TOPIC, CENTERED, LANGUAGE, NOTICES, RETRACTED = DISCOVERY_CUTS
-BY_STORED = (TYPES, RETIRED, PRIMARY_TOPIC, LANGUAGE, NOTICES, RETRACTED)    # the cuts decided from stored fields alone
+TYPES, RETIRED, PRIMARY_TOPIC, CENTERED, LANGUAGE, NOTICES, RETRACTED, NO_IDENTIFIER = DISCOVERY_CUTS
+# The cuts decided from stored fields alone.
+BY_STORED = (TYPES, RETIRED, PRIMARY_TOPIC, LANGUAGE, NOTICES, RETRACTED, NO_IDENTIFIER)
+ID_COLUMNS = ("arxiv_id", "pmid", "pmcid", "isbn")
+# Alert link leads that are an identifier the cut accepts: DOIs (printed or converted) and PubMed and PMC IDs.
+# An Elsevier PII or a Europe PMC preprint ID is not on the list.
+ID_LEADS = frozenset({DOI, PMID, PMCID, RS, PREPRINTS})
 ENGLISH = "en"
 ALWAYS_FOLLOWED = None                          # a feed with no list to fall off
 
@@ -146,6 +158,32 @@ def _retracted(conn: sqlite3.Connection) -> Set[int]:
     return {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 0 AND retracted IN (1, 2)")}
 
 
+def _no_identifier(conn: sqlite3.Connection) -> Set[int]:
+    """Candidates not in the library with no DOI and no other identifier stored or in a matched alert link."""
+    have = _columns(conn)
+    others = " AND ".join(f"({c} IS NULL OR {c} = '')" for c in ID_COLUMNS if c in have)
+    rows = conn.execute("SELECT cand_id FROM candidates WHERE in_library = 0 AND (doi IS NULL OR doi = '')"
+                        + (f" AND {others}" if others else ""))
+    bare = {int(r[0]) for r in rows}
+    if not bare:
+        return bare
+    for cand_id, url in conn.execute("SELECT cand_id, resolved_url FROM alert_listings WHERE cand_id IS NOT NULL "
+                                     "AND resolved_url IS NOT NULL AND resolved_url != ''"):
+        if int(cand_id) in bare and link_identifies(str(url)):
+            bare.discard(int(cand_id))
+    return bare
+
+
+no_identifier_ids = _no_identifier       # the status snapshot counts what the cut would remove
+
+
+def link_identifies(url: str) -> bool:
+    """Whether an alert's target link names the paper by an identifier the no_identifier cut accepts."""
+    if "books.google." in url.lower():
+        return True             # a Google Books link stands for the book's ISBN
+    return any(lead.kind in ID_LEADS for lead in leads(url))
+
+
 def _sightings(conn: sqlite3.Connection) -> Dict[int, List[Tuple[str, str]]]:
     out: Dict[int, List[Tuple[str, str]]] = {}
     for cand_id, feed, detail in conn.execute("SELECT cand_id, feed, detail FROM sightings"):
@@ -174,6 +212,8 @@ def removal_sets(conn: sqlite3.Connection, data_dir: Path, names: AbstractSet[st
         out.removed[TYPES] = {c for c, work_type, _ in cands if not kept_type(work_type)}
     if RETRACTED in asked:
         out.removed[RETRACTED] = _retracted(conn)
+    if NO_IDENTIFIER in asked:
+        out.removed[NO_IDENTIFIER] = _no_identifier(conn)
     if NOTICES in asked:
         out.reasons = _not_papers(conn)
         out.removed[NOTICES] = set(out.reasons)

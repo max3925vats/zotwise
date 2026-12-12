@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import AbstractSet, Any, List, Optional, Sequence, Set, Tuple
 
+from ..labels import READ_LIKE
 from ..store import BACKFILL_MONTH, alert_backlog_only, backfill_only
 from ..triage.store import FAILS_TO_GIVE_UP
 from .harvest import month_bounds
@@ -142,15 +143,15 @@ def _in_open_batches(conn: sqlite3.Connection) -> Set[int]:
 
 def queue(conn: sqlite3.Connection, w: Window, version: str, phash: str, skip: AbstractSet[int]) -> List[sqlite3.Row]:
     """The window's candidates still to triage, highest score first (the bar is not applied): scored under
-    `version`, not in the library, not removed by a cut (`skip`), no triage row under `phash`, not failed twice
-    under it, and not in a batch still open."""
+    `version`, not in the library, not removed by a cut (`skip`), no triage row under any prompt hash, not failed
+    twice under `phash`, and not in a batch still open."""
     ids = members(conn, w) - set(skip) - _in_open_batches(conn)
     rows = conn.execute(
         "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) WHERE s.model_version = ? "
         "AND c.in_library = 0 "
-        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id AND t.prompt_hash = ?) "
+        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
         "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
-        "AND f.fails >= ?) ORDER BY s.score DESC, c.cand_id", (version, phash, phash, FAILS_TO_GIVE_UP)).fetchall()
+        "AND f.fails >= ?) ORDER BY s.score DESC, c.cand_id", (version, phash, FAILS_TO_GIVE_UP)).fetchall()
     return [r for r in rows if int(r["cand_id"]) in ids]
 
 
@@ -194,24 +195,26 @@ def member_ids(conn: sqlite3.Connection, batch_no: int) -> List[int]:
 
 
 def still_to_triage(conn: sqlite3.Connection, batch_no: int, version: str, phash: str) -> List[sqlite3.Row]:
-    """The batch's members with no triage row under `phash` and not failed twice, in rank order."""
+    """The batch's members with no triage row (any prompt hash) and not failed twice under `phash`, in rank order."""
     rows = conn.execute(
         "SELECT c.*, s.score, s.above_bar FROM backlog_members m JOIN candidates c USING (cand_id) "
         "LEFT JOIN scores s ON s.cand_id = c.cand_id AND s.model_version = ? WHERE m.batch_no = ? "
-        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id AND t.prompt_hash = ?) "
+        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
         "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
-        "AND f.fails >= ?) ORDER BY m.rank", (version, batch_no, phash, phash, FAILS_TO_GIVE_UP)).fetchall()
+        "AND f.fails >= ?) ORDER BY m.rank", (version, batch_no, phash, FAILS_TO_GIVE_UP)).fetchall()
     return list(rows)
 
 
 def verdict_counts(conn: sqlite3.Connection, cand_ids: Sequence[int], phash: str) -> Tuple[int, int, int, int]:
-    """(close, adjacent, not, not judged) of these candidates under `phash`."""
+    """(read, adjacent, not, not judged) of these candidates by their newest verdict under any prompt hash (a
+    verdict stands once given; `phash` is kept for the callers' symmetry). Read is `read`, or `close` from the
+    skill before 0.3.0; an old `adjacent` counts as not, so the second number is always 0."""
     got = {int(r[0]): r[1] for r in conn.execute(
-        f"SELECT cand_id, verdict FROM triage WHERE prompt_hash = ? AND cand_id IN ({','.join('?' * len(cand_ids))})",
-        (phash, *cand_ids))} if cand_ids else {}
-    close = sum(1 for v in got.values() if v == "close")
-    adjacent = sum(1 for v in got.values() if v == "adjacent")
-    return close, adjacent, sum(1 for v in got.values() if v == "not"), len(cand_ids) - len(got)
+        f"SELECT cand_id, verdict FROM triage t WHERE cand_id IN ({','.join('?' * len(cand_ids))}) "
+        "AND time = (SELECT MAX(t2.time) FROM triage t2 WHERE t2.cand_id = t.cand_id)",
+        tuple(cand_ids))} if cand_ids else {}
+    read = sum(1 for v in got.values() if v in READ_LIKE)
+    return read, 0, len(got) - read, len(cand_ids) - len(got)
 
 
 def finish_batch(conn: sqlite3.Connection, b: Batch, phash: str, usd: float, now: datetime,

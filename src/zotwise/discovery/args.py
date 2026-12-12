@@ -45,8 +45,15 @@ ACTIONS: Dict[str, tuple] = {
     "triage": ("judge the due candidates against the library (starts model sessions)", None,
                (*TRIAGE, *SESSION), ["discovery triage -l 50", "discovery triage -r batch_api"]),
     "triage-trial": ("the same candidates judged by several configurations (starts model sessions)", None,
-                     (*TRIAGE, "configs", "sample", "score", "ticked", *SESSION),
+                     (*TRIAGE, "configs", "sample", "score", "ticked", "from_ticks", "variant", "skill_dir", "left", "score_ticks",
+                      *SESSION),
                      ["discovery triage-trial --score", "discovery triage-trial --configs claude-opus-5:medium"]),
+    "ticks": ("reading ticks from a Markdown checklist into the store, kept apart from labels", ("import",),
+              ("files", "tick_list", "all_seen", "dry_run"),
+              ["discovery ticks import close_papers.md --list close-2026-12",
+               "discovery ticks import not_sample.md --list not-sample-2026-12 --all-seen -n"]),
+    "add-ticked": ("add the papers ticked in weekly Discovery notes to Zotero (writes new Zotero items)", None,
+                   ("dry_run",), ["discovery add-ticked -n", "discovery add-ticked"]),
     "labels": ("refresh the inventory and write the labels", ("sync",), (), ["discovery labels sync"]),
     "alerts": ("Scholar Alerts: fetch, parse and match the listings", ALERTS_WHATS,
                ("since", "limit", "account", "until", "reparse", "msg_uid", "n", "apply", "partial", "redo", "override",
@@ -78,6 +85,9 @@ def _all_options() -> argparse.ArgumentParser:
     p.add_argument("--refresh", nargs="?", const=REFRESH_FIXTURES, choices=(*REFRESHABLE, TITLES, REFRESH_FIXTURES),
                    help="enrich: the field to look up again (titles: local); alerts fixture: every fixture again")
     p.add_argument("--recompute", action="store_true", help="recompute the list now (network)")
+    p.add_argument("--list", dest="tick_list", help="ticks import: the list's name, e.g. close-2026-12")
+    p.add_argument("--all-seen", action="store_true", help="ticks import: every paper line counts as seen, "
+                                                           "not only those under a ticked hub box")
     triage_arguments(p)
     alerts_arguments(p)
     backlog_arguments(p)
@@ -111,7 +121,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = build()
     args = parser.parse_args(list(argv))
     # Only `alerts sample-score` takes file names; anything else left over is a mistake, not a file.
-    if getattr(args, "files", None) and not (args.action == "alerts" and args.what == "sample-score"):
+    # `ticks import` takes one.
+    if getattr(args, "files", None) and not ((args.action == "alerts" and args.what == "sample-score")
+                                             or args.action == "ticks"):
         parser.error(f"unrecognized arguments: {' '.join(args.files)}")
     return args
 

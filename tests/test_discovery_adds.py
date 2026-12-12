@@ -1,0 +1,374 @@
+"""Ticked papers in weekly Discovery notes, added to Zotero through a fake local API. No network."""
+
+import json
+from dataclasses import replace
+from datetime import date
+
+from zotwise.discovery.adds import add_ticked, pdf_lines, waiting_for_pdf
+from zotwise.discovery.adds.item import zotero_item
+from zotwise.discovery.adds.run import Deps, ensure_zotero
+from zotwise.discovery.labels import sync_labels
+from zotwise.discovery.store import Candidate, upsert
+from zotwise.net.http import NetworkError
+from zotwise.zotero.localwrite import LocalWriter, ZoteroNotAnswering, writer
+
+from sunday_fakes import NOW, add, config, item, labels, store
+
+TODAY = date(2026, 12, 13)
+SID = "server-1"
+
+
+class FakeZotero:
+    """Zotero's local API: GET /api/ gives the server ID, POSTs create collections and items."""
+
+    def __init__(self, answering: bool = True) -> None:
+        self.answering = answering
+        self.created = []           # (path tail, record)
+        self.n = 0
+
+    def __call__(self, method, url, headers, body, timeout):
+        if not self.answering:
+            raise ZoteroNotAnswering("Zotero's local API does not answer (refused)")
+        if method == "GET":
+            return 200, {"Zotero-Server-ID": SID}, "{}"
+        assert headers["Zotero-Server-ID"] == SID and headers["Zotero-API-Key"] == "KEY"
+        assert headers["Zotero-Write-Token"]
+        record = json.loads(body)[0]
+        self.n += 1
+        self.created.append((url.rsplit("/", 1)[-1], record))
+        return 200, {}, json.dumps({"successful": {"0": {"key": f"NEW{self.n}"}}, "failed": {}})
+
+
+class FakeCrossref:
+    def __init__(self, down: bool = False) -> None:
+        self.down = down
+        self.asked = []
+
+    def get(self, url, params):
+        self.asked.append(url)
+        if self.down:
+            raise NetworkError("crossref down", outage=True)
+        return {"message": {"volume": "12", "issue": "3", "page": "1-9", "publisher": "Elsevier",
+                            "ISSN": ["0021-9673"]}}
+
+
+def _keychain(args, **kw):
+    class Done:
+        returncode, stdout = 0, "KEY\n"
+    return Done()
+
+
+def _note(cfg, name, lines):
+    folder = cfg.vault_root / cfg.discovery_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text("# Discovery\n\n## Read\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _line(cid, title="Paper", box="x", doi="10.9/p"):
+    return (f"- [{box}] **{title}** (J, 2026). Lee et al. [doi.org/{doi}](https://doi.org/{doi}) "
+            f"<!-- cand_id: {cid} -->\n  Why: x.")
+
+
+def _run(cfg, conn, zot, items=(), crossref=None, collections=()):
+    return add_ticked(cfg, conn, list(items), list(collections), lambda: writer(zot, _keychain),
+                      crossref or FakeCrossref(), TODAY)
+
+
+def test_a_ticked_paper_is_added_once_into_its_collection(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    cid = add(conn, "Paper", doi="10.9/p")
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(cid), _line(add(conn, "Other", doi="10.9/o"), "Other", " ",
+                                                                   "10.9/o")])
+    zot = FakeZotero()
+    result = _run(cfg, conn, zot)
+    assert [t for t, _ in zot.created] == ["collections", "items"]
+    assert zot.created[0][1] == {"name": "zotwise discovery"}
+    made = zot.created[1][1]
+    assert made["itemType"] == "journalArticle" and made["collections"] == ["NEW1"] and made["DOI"] == "10.9/p"
+    assert made["volume"] == "12" and made["pages"] == "1-9" and made["ISSN"] == "0021-9673"
+    assert result.added == ["Paper"] and result.already == 0
+    text = note.read_text()
+    assert f"<!-- cand_id: {cid} --> added to Zotero, 2026-12-13" in text and text.count("added to Zotero") == 1
+    assert "- [x] **Paper**" in text
+    row = conn.execute("SELECT item_key, outcome, note_file FROM zotero_adds WHERE cand_id = ?", (cid,)).fetchone()
+    assert tuple(row) == ("NEW2", "added", "Literature/Discovery/2026-11-22 Discovery.md")
+    # A second pass finds nothing waiting.
+    again = _run(cfg, conn, zot)
+    assert len(zot.created) == 2 and again.added == [] and again.already == 0
+
+
+def test_an_existing_collection_is_used(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    zot = FakeZotero()
+    _run(cfg, conn, zot, collections=[{"key": "SUB", "name": "zotwise discovery", "parent_key": "TOP"},
+                                      {"key": "COL", "name": "zotwise discovery", "parent_key": None}])
+    assert [t for t, _ in zot.created] == ["items"] and zot.created[0][1]["collections"] == ["COL"]
+
+
+def test_a_second_tick_in_another_note_is_not_added_again(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    cid = add(conn, "Paper", doi="10.9/p")
+    _note(cfg, "2026-11-22 Discovery.md", [_line(cid)])
+    later = _note(cfg, "2026-11-29 Discovery.md", [_line(cid)])
+    zot = FakeZotero()
+    result = _run(cfg, conn, zot)
+    assert [t for t, _ in zot.created].count("items") == 1 and result.already == 1
+    assert f"<!-- cand_id: {cid} --> already in Zotero" in later.read_text()
+    # Ticked again in a third note, weeks later: still not added.
+    third = _note(cfg, "2026-12-06 Discovery 2.md", [_line(cid)])
+    _run(cfg, conn, zot)
+    assert [t for t, _ in zot.created].count("items") == 1 and "already in Zotero" in third.read_text()
+
+
+def test_already_in_zotero_by_doi_title_or_twin(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    by_doi = add(conn, "By DOI", doi="10.9/d")
+    by_title = add(conn, "Same title here", doi=None)
+    published = upsert(conn, Candidate("Published", doi="10.9/pub", preprint_doi="10.1101/pre",
+                                       authors=({"family": "Lee"},)), "journal", "d", "r", NOW)
+    preprint = upsert(conn, Candidate("A preprint", doi="10.1101/pre2", authors=({"family": "Lee"},)),
+                      "journal", "d", "r", NOW)
+    # Its published version, stored without merging (as while the preprint waits in a batch).
+    conn.execute("INSERT INTO candidates (doi, title, preprint_doi, in_library) VALUES ('10.9/pub2', 'Its published "
+                 "version', '10.1101/pre2', 0)")
+    note = _note(cfg, "2026-11-22 Discovery.md",
+                 [_line(by_doi, doi="10.9/d"), _line(by_title, "Same title here", doi="none"),
+                  _line(published, doi="10.9/pub"), _line(preprint, doi="10.1101/pre2")])
+    library = [item("X", doi="10.9/D"), item("Same Title Here", surname="Lee"), item("Pre", doi="10.1101/pre"),
+               item("Pub2", doi="10.9/pub2")]
+    zot = FakeZotero()
+    result = _run(cfg, conn, zot, items=library)
+    assert zot.created == [] and result.already == 4 and result.added == []
+    assert note.read_text().count("already in Zotero") == 4
+    assert {r[0] for r in conn.execute("SELECT outcome FROM zotero_adds")} == {"already"}
+
+
+def test_crossref_down_still_adds_from_the_store(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    zot = FakeZotero()
+    result = _run(cfg, conn, zot, crossref=FakeCrossref(down=True))
+    made = zot.created[-1][1]
+    assert result.added == ["Paper"] and "volume" not in made and made["DOI"] == "10.9/p"
+
+
+def test_feature_off_adds_nothing(tmp_path):
+    cfg = replace(config(tmp_path), discovery_add_collection="")
+    conn = store(cfg)
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    before = note.read_text()
+    zot = FakeZotero()
+    _run(cfg, conn, zot)
+    assert zot.created == [] and note.read_text() == before
+
+
+def test_capital_x_counts_and_the_callout_and_c_tag_forms_are_read(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    a, b = add(conn, "Capital", doi="10.9/a"), add(conn, "Callout", doi="10.9/b")
+    c = add(conn, "Tagged", doi="10.9/c")
+    _note(cfg, "2026-11-22 Discovery.md", [_line(a, "Capital", "X", "10.9/a"), "> " + _line(b, "Callout", "x",
+                                                                                          "10.9/b").replace("\n", "\n> "),
+                                           f"- [x] **Tagged** `#c{c}`"])
+    zot = FakeZotero()
+    assert sorted(_run(cfg, conn, zot).added) == ["Callout", "Capital", "Tagged"]
+
+
+def test_zotero_not_answering_leaves_the_ticks_waiting(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    before = note.read_text()
+    result = _run(cfg, conn, FakeZotero(answering=False))
+    assert result.waiting == 1 and "does not answer" in result.why_waiting
+    assert note.read_text() == before and conn.execute("SELECT COUNT(*) FROM zotero_adds").fetchone()[0] == 0
+    # Next time Zotero answers, it is added.
+    assert _run(cfg, conn, FakeZotero()).added == ["Paper"]
+
+
+def test_unknown_tags_and_other_notes_are_left_alone(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(9999)])
+    trial = _note(cfg, "Triage trial 2026-11-22.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    zot = FakeZotero()
+    result = _run(cfg, conn, zot)
+    assert result.unknown == [9999] and zot.created == []
+    assert "added" not in note.read_text() and "added" not in trial.read_text()
+
+
+def test_dry_run_changes_nothing(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    before = note.read_text()
+    zot = FakeZotero()
+    result = add_ticked(cfg, conn, [], [], lambda: writer(zot, _keychain), FakeCrossref(), TODAY, dry_run=True)
+    assert result.waiting == 1 and zot.created == [] and note.read_text() == before
+
+
+def test_no_doi_paper_links_its_arxiv_page_and_a_chapter_keeps_its_doi_in_extra(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    arx = upsert(conn, Candidate("An arXiv paper", arxiv_id="2401.00001", is_preprint=True, venue="arXiv",
+                                 authors=({"family": "Lee", "given": "A"},)), "keyword", "q", "r", NOW)
+    row = conn.execute("SELECT * FROM candidates WHERE cand_id = ?", (arx,)).fetchone()
+    got = zotero_item(row, {}, "COL")
+    assert got["itemType"] == "preprint" and got["url"] == "https://arxiv.org/abs/2401.00001"
+    assert got["archiveID"] == "arXiv:2401.00001" and got["repository"] == "arXiv"
+    assert got["creators"] == [{"creatorType": "author", "lastName": "Lee", "firstName": "A"}]
+    ch = upsert(conn, Candidate("A chapter", doi="10.9/ch", work_type="book-chapter", venue="A book",
+                                authors=({"family": "Roe"},)), "journal", "d", "r", NOW)
+    row = conn.execute("SELECT * FROM candidates WHERE cand_id = ?", (ch,)).fetchone()
+    got = zotero_item(row, {"volume": "2", "issue": "1", "ISSN": "x"}, "COL")
+    assert got["itemType"] == "bookSection" and got["bookTitle"] == "A book" and got["extra"] == "DOI: 10.9/ch"
+    assert "issue" not in got and "ISSN" not in got and got["volume"] == "2"
+
+
+def test_added_papers_waiting_for_a_pdf_and_the_save_label(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    cid = add(conn, "Paper", doi="10.9/p")
+    conn.execute("INSERT INTO shown (cand_id, note_date, section, doi, note_file) VALUES (?,?,?,?,?)",
+                 (cid, "2026-11-22", "read", "10.9/p", "n.md"))
+    _note(cfg, "2026-11-22 Discovery.md", [_line(cid)])
+    _run(cfg, conn, FakeZotero())
+    assert waiting_for_pdf(conn, []) == ["Paper"]
+    saved = dict(item("Paper", doi="10.9/p", pdf=False), item_key="NEW2")
+    assert waiting_for_pdf(conn, [saved]) == ["Paper"]
+    assert waiting_for_pdf(conn, [dict(item("Paper", doi="10.9/p"), item_key="NEW2")]) == []
+    lines = pdf_lines(["Paper"], "zotwise discovery")
+    assert lines[0] == "## Added from your ticks, waiting for a PDF" and "Find Available PDFs" in lines[-2]
+    # The next inventory holds it: the labels sync counts it as a save, by its DOI.
+    sync_labels(conn, [saved], NOW)
+    assert labels(conn)[cid][0] == "pos"
+
+
+def test_ensure_zotero_opens_it_once_and_waits(tmp_path):
+    zot = FakeZotero(answering=False)
+    opened, slept = [], []
+
+    def opener():
+        opened.append(1)
+        zot.answering = True
+    deps = Deps(send=zot, opener=opener, sleep=slept.append)
+    assert ensure_zotero(deps, None) and opened == [1] and slept == [10]
+    never = Deps(send=FakeZotero(answering=False), opener=lambda: None, sleep=lambda s: None)
+    assert not ensure_zotero(never, None)
+
+
+def test_writer_needs_a_key(tmp_path):
+    def no_key(args, **kw):
+        class Done:
+            returncode, stdout = 44, ""
+        return Done()
+    try:
+        writer(FakeZotero(), no_key)
+    except Exception as exc:          # noqa: BLE001 (the message is what is checked)
+        assert "zotwise zotero authorize" in str(exc)
+    else:
+        raise AssertionError("a writer without a key")
+    assert isinstance(writer(FakeZotero(), _keychain), LocalWriter)
+
+
+# The command: `zotwise discovery add-ticked [--dry-run]`, and `zotwise zotero authorize`.
+
+def _main(cfg, monkeypatch, argv, deps):
+    import io
+    from zotwise.discovery import command, sunday
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(command, "add_deps", lambda: deps)
+    monkeypatch.setattr(sunday, "refresh_inventory", lambda c, fetch=None: [])
+    out = io.StringIO()
+    return command.discovery_main(argv, out), out.getvalue()
+
+
+def test_add_ticked_command_dry_run_reads_the_snapshot_and_writes_nothing(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    conn.close()
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": [], "collections": []}))
+    zot = FakeZotero(answering=False)          # never asked
+    code, text = _main(cfg, monkeypatch, ["add-ticked", "--dry-run"], Deps(send=zot, runner=_keychain,
+                                                                           crossref=FakeCrossref()))
+    assert code == 0 and "would add: Paper" in text and "Ticked papers: 0 added" in text
+    assert "added to Zotero," not in note.read_text()
+
+
+def test_add_ticked_command_adds_and_reports(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    conn.close()
+    zot = FakeZotero()
+    code, text = _main(cfg, monkeypatch, ["add-ticked"], Deps(send=zot, runner=_keychain, crossref=FakeCrossref(),
+                                                              today=lambda: TODAY))
+    assert code == 0 and "Ticked papers: 1 added to Zotero, 0 already in Zotero" in text
+    assert "added to Zotero, 2026-12-13" in note.read_text()
+
+
+def test_add_ticked_command_waits_when_zotero_stays_closed(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    deps = Deps(send=FakeZotero(answering=False), opener=lambda: None, sleep=lambda s: None)
+    code, text = _main(cfg, monkeypatch, ["add-ticked"], deps)
+    assert code == 2 and "the ticks wait" in text
+
+
+def test_authorize_stores_a_lasting_key_and_never_prints_it(capsys):
+    from zotwise.zotero.command import run_authorize
+    stored = []
+
+    def send(method, url, headers, body, timeout):
+        if method == "GET":
+            return 200, {"Zotero-Server-ID": SID}, "{}"
+        assert url.endswith("/api/local/authorize") and json.loads(body) == {"appName": "zotwise"}
+        return 200, {}, json.dumps({"key": "SECRETKEY", "remember": True})
+
+    def runner(args, **kw):
+        stored.append(args)
+    assert run_authorize(send, runner) == 0
+    assert stored[0][:6] == ["security", "add-generic-password", "-U", "-s", "zotwise-zotero-local", "-a"]
+    assert "SECRETKEY" not in capsys.readouterr().out
+
+
+def test_authorize_with_a_one_time_allow_stores_nothing():
+    from zotwise.zotero.command import run_authorize
+
+    def send(method, url, headers, body, timeout):
+        if method == "GET":
+            return 200, {"Zotero-Server-ID": SID}, "{}"
+        return 200, {}, json.dumps({"key": "K", "remember": False})
+    stored = []
+    assert run_authorize(send, lambda args, **kw: stored.append(args)) == 1 and stored == []
+
+
+def test_status_counts_held_ticked_reference_and_bare_candidates(tmp_path):
+    from zotwise.control.status import discovery as status_discovery
+    cfg = replace(config(tmp_path), discovery_reference_collections=("Learning",))
+    conn = store(cfg)
+    cid = add(conn, "Paper", doi="10.9/p")
+    add(conn, "No identifier", doi=None)
+    conn.execute("INSERT INTO held_for_explore (cand_id) VALUES (?)", (cid,))
+    conn.execute("INSERT INTO zotero_adds (cand_id, item_key, outcome, added_at, note_file) VALUES "
+                 "(?, 'K', 'added', '2026-12-13', 'n.md')", (cid,))
+    conn.commit()
+    conn.close()
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({
+        "collections": [{"key": "L", "name": "Learning", "parent_key": None}],
+        "items": [dict(item("A"), collections=["L"]), item("B")]}))
+    got = status_discovery(cfg)
+    assert {k: got[k] for k in ("held_for_explore", "no_identifier", "ticked_added", "ticked_already",
+                                "reference_papers", "add_collection")} == {
+        "held_for_explore": 1, "no_identifier": 1, "ticked_added": 1, "ticked_already": 0, "reference_papers": 1,
+        "add_collection": "zotwise discovery"}

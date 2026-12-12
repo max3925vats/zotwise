@@ -11,6 +11,7 @@ PINNED_HASHES: Dict[str, str] = {
     "skill-v0.6.1": "9843d3d0226ff4cdf27b91aa8ad3c92da95e2c7c0fda16bd77752a7ee9c9038e",
     "consolidate-v0.2.1": "fb42098fab91550f297c8a649f25bb090320613759ee1b81840789dfabc5d62a",
     "paper-triage-v0.2.1": "67c0cebbb06ee57876e9af0203a355b8b359caa15e070c95d6c2eaf55486f2c0",
+    "paper-triage-v0.3.0": "ff5593d40d1ef16d590a3f4825da9fd41afe6761b5f2d461eae7566a0c765deb",
     "summarize-concepts-v0.1.1": "c5924a794e88c696926b6de81030cc2c8f14b959fae5845d3e8679f83ed3caaf",
     "transcribe-equations-v0.1.0": "b52d10b8b6f5bd561b1360ca13d78cf26e4e4b4b4a70a3a991b9f0503a2a0a34",
     # Not pinned in this repository; shipped in the public export and run from the folders config.toml names.

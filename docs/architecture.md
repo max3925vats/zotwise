@@ -95,8 +95,10 @@ dry runs take neither. A lock whose process has died is cleared; every take and 
 
 ## What is never written
 
-- **Zotero**, its database and its storage folder: the client sends GET requests only, and PDFs are read from
-  copies.
+- **Zotero**, its database and its storage folder, with one exception: the library client sends GET requests
+  only, and PDFs are read from copies. The exception is papers you tick in a weekly Discovery note, which are
+  created as new items (and their collection, when missing) through the local API; nothing in Zotero is ever
+  changed or deleted.
 - **The briefing folder** (`briefing_concepts_dir`), which belongs to other tools: only its file names are read,
   for "See also" links.
 - **An existing extraction record**: a new extraction of the same paper is a new file under a new skill version or

@@ -14,7 +14,7 @@ writing the system prompt to the 1-hour cache (2 times input). Two figures: the 
 (800 output tokens each) and the ceiling (every reply at max_tokens). The run never commits more than `api_usd_cap_per_run` by the ceiling: when all of it does not fit,
 the highest-scoring candidates that fit go and the rest stay due; when none fits, nothing is submitted.
 
-After submitting, the batch id is stored (store.triage_batches) and polled every 5 minutes for up to 24 hours;
+After submitting, the batch id is stored (store.triage_batches) and polled every api_batch_poll_minutes for up to 24 hours;
 a run stopped before the end resumes it by id. Results are keyed by `custom_id` (`c<cand_id>`), never by order.
 A request that errored, expired, was canceled or ended in `stop_reason == "refusal"` counts as a failed attempt
 for that candidate. Each result's usage is kept per candidate and summed into the round's CacheStats.
@@ -39,7 +39,7 @@ __all__ = ["KEYCHAIN_SERVICE", "ApiUnavailable", "ApiResult", "BatchRoute", "Est
            "default_client", "keychain_key", "message_usage", "wait_ended"]
 MAX_TOKENS = 2000
 EXPECTED_OUTPUT_TOKENS = 800
-POLL_SECONDS = 300
+DEFAULT_POLL_MINUTES = 5      # api_batch_poll_minutes when no config is at hand
 MAX_WAIT_SECONDS = 24 * 3600
 COUNT_CHUNK = 50
 
@@ -81,15 +81,16 @@ def message_usage(message: Any) -> Dict[str, Any]:
 
 
 def wait_ended(client: Any, batch_id: str, sleep: Callable[[float], None], clock: Callable[[], float],
-               max_wait: float = MAX_WAIT_SECONDS) -> bool:
-    """Polls every POLL_SECONDS until the batch has ended (True) or `max_wait` seconds pass (False)."""
+               max_wait: float = MAX_WAIT_SECONDS, poll_minutes: int = DEFAULT_POLL_MINUTES) -> bool:
+    """Polls every `poll_minutes` (api_batch_poll_minutes) until the batch has ended (True) or `max_wait` seconds
+    pass (False)."""
     start = clock()
     while True:
         if _get(guarded(client.messages.batches.retrieve, batch_id), "processing_status") == "ended":
             return True
         if clock() - start >= max_wait:
             return False
-        sleep(POLL_SECONDS)
+        sleep(poll_minutes * 60)
 
 
 @dataclass(frozen=True)
@@ -121,8 +122,9 @@ class BatchRoute:
     """The route over one client (the real `anthropic.Anthropic` or a fake with the same surface)."""
 
     def __init__(self, client: Any, sleep: Optional[Callable[[float], None]] = None,
-                 clock: Optional[Callable[[], float]] = None) -> None:
+                 clock: Optional[Callable[[], float]] = None, poll_minutes: int = DEFAULT_POLL_MINUTES) -> None:
         self.client = client
+        self.poll_minutes = poll_minutes
         self.sleep, self.clock = sleep or time.sleep, clock or time.monotonic
         self._user: List[float] = []      # per counted record, its share of the user tokens
         self._model, self._system_tokens = "", 0
@@ -134,10 +136,12 @@ class BatchRoute:
                  "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
 
     @staticmethod
-    def params(model: str, effort: str, system: List[Dict[str, Any]], content: str) -> Dict[str, Any]:
+    def params(model: str, effort: str, system: List[Dict[str, Any]], content: str,
+               schema: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        schema = OUTPUT_SCHEMA if schema is None else schema
         return {"model": model, "max_tokens": MAX_TOKENS, "system": system,
                 "messages": [{"role": "user", "content": content}],
-                "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}}}
+                "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": schema}}}
 
     def estimate(self, model: str, system: List[Dict[str, Any]], messages: Sequence[Tuple[int, str]]) -> Estimate:
         """Counts tokens of (cand_id, user message) requests and prices them; then any prefix can be priced."""
@@ -173,15 +177,16 @@ class BatchRoute:
             k -= 1
         return k
 
-    def submit(self, model: str, effort: str, system: List[Dict[str, Any]], messages: Sequence[Tuple[int, str]]) -> str:
-        requests = [{"custom_id": custom_id(cid), "params": self.params(model, effort, system, content)}
+    def submit(self, model: str, effort: str, system: List[Dict[str, Any]], messages: Sequence[Tuple[int, str]],
+               schema: Optional[Dict[str, Any]] = None) -> str:
+        requests = [{"custom_id": custom_id(cid), "params": self.params(model, effort, system, content, schema)}
                     for cid, content in messages]
         return str(_get(guarded(self.client.messages.batches.create, requests=requests), "id"))
 
     def wait(self, batch_id: str, max_wait: Optional[float] = None) -> bool:
         """Polls until the batch has ended (True) or `max_wait` seconds (default 24 hours) pass (False)."""
         return wait_ended(self.client, batch_id, self.sleep, self.clock,
-                          MAX_WAIT_SECONDS if max_wait is None else max_wait)
+                          MAX_WAIT_SECONDS if max_wait is None else max_wait, self.poll_minutes)
 
     def collect(self, batch_id: str, cand_ids: Sequence[int], options: Options,
                 aliases: Optional[Mapping[int, int]] = None) -> ApiResult:

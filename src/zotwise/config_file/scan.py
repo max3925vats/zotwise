@@ -99,11 +99,17 @@ def _above(lines: List[str], first: int) -> Tuple[str, ...]:
     i = first - 1
     while i >= 0:
         text = lines[i].strip()
-        if not text.startswith("#") or _COMMENTED_KEY.match(text) or _COMMENTED_HEADER.match(text):
+        if not text.startswith("#") or _COMMENTED_KEY.match(text) or _COMMENTED_HEADER.match(text) \
+                or _continues(lines[i]):
             break
         out.append(text.lstrip("#").strip())
         i -= 1
     return tuple(reversed(out))
+
+
+def _continues(line: str) -> bool:
+    """An indented comment line: the key above's inline comment carried on, not a comment above the next key."""
+    return line[:1] in (" ", "\t") and line.strip().startswith("#")
 
 
 def scan(text: str) -> Scan:
@@ -128,6 +134,10 @@ def scan(text: str) -> Scan:
         key = _KEY.match(line)
         if key and not _QUOTED_KEY.match(line):
             last, inline, _ = value_span(lines, i, key.end())
+            more = last + 1
+            while inline and more < len(lines) and _continues(lines[more]):
+                inline += " " + lines[more].strip().lstrip("#").strip()
+                more += 1
             entries.append(Entry(table, key.group(2), i, last, _above(lines, i), inline, False))
             commented_table = table
             i = last + 1

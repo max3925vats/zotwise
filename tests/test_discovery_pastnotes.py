@@ -138,3 +138,18 @@ def test_a_rewrite_is_atomic(tmp_path, monkeypatch):
         update_past_notes(conn, cfg.vault_root, {}, NOW.date())
     assert (cfg.vault_root / one).read_text() == NOTE                    # the old note, whole
     assert pastnotes.ADDED_HEADING == "## Added to library"
+
+
+def test_a_passed_over_item_moves_out_of_its_callout():
+    note = ("## Highest-scored papers triage passed over\n\n"
+            "> [!note]- 2 papers triage judged not worth reading, highest score first\n"
+            "> - **P** (J, 2026). Lee. [doi.org/10.9/p](https://doi.org/10.9/p) <!-- cand_id: 7 -->\n"
+            ">   Why: p. Found by: journal.\n"
+            "> - **Q** (J, 2026). Lee. [doi.org/10.9/q](https://doi.org/10.9/q) <!-- cand_id: 8 -->\n"
+            ">   Why: q. Found by: journal.\n\n## This run\n\nDates covered: x.\n")
+    text, moved, _ = move_items(note, [("10.9/p", date(2026, 11, 16))])
+    assert moved == ["10.9/p"]
+    assert text.endswith("## Added to library\n\n- **P** (J, 2026). Lee. [doi.org/10.9/p](https://doi.org/10.9/p) "
+                         "<!-- cand_id: 7 --> (added 2026-11-16)\n  Why: p. Found by: journal.\n")
+    assert ("first\n> - **Q** (J, 2026). Lee. [doi.org/10.9/q](https://doi.org/10.9/q) <!-- cand_id: 8 -->\n"
+            ">   Why: q. Found by: journal.\n\n## This run") in text

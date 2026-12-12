@@ -97,12 +97,16 @@ def test_the_window_follows_the_weekly_run_and_wraps_round_the_week(tmp_path):
 FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 for a in "$@"; do [[ "$a" == --parse-only ]] && { echo "$*" >> "$FAKE_DIR/parsed"; exit 0; }; done
 if [[ "$1 $3" == "discovery status" ]]; then echo "discovery $2 status (fake)"; exit 0; fi
+for a in "$@"; do [[ "$a" == --left ]] && { echo "arm (fake): 0 of 500 judged, 500 left"; exit 0; }; done
 echo "$*" >> "$FAKE_DIR/calls"
 n=$(wc -l < "$FAKE_DIR/calls" | tr -d ' ')
 read -r code reason triaged usd < <(sed -n "${n}p" "$FAKE_DIR/plan")
 mkdir -p "$FAKE_DATA/logs/runs"
 log="$FAKE_DATA/logs/runs/2026112${n}T000000Z-discovery-$2-triage.log"
-line=$(printf "$2"'-triage-result: {"exit_reason": "%s", "queue_left": 10, "route": "x", "triaged": %s, "usd_spent": %s, "window_id": 1, "window_status": "open"}' "$reason" "$triaged" "$usd")
+prefix="$2"
+# A trial arm logs as discovery-triage-trial, under its own prefix.
+if [[ "$2" == triage-trial ]]; then log="$FAKE_DATA/logs/runs/2026112${n}T000000Z-discovery-triage-trial.log"; prefix=trial; fi
+line=$(printf "$prefix"'-triage-result: {"exit_reason": "%s", "queue_left": 10, "route": "x", "triaged": %s, "usd_spent": %s, "window_id": 1, "window_status": "open"}' "$reason" "$triaged" "$usd")
 echo "$line" | tee "$log"
 echo "Log: $log"
 exit "$code"
@@ -234,7 +238,7 @@ def test_backfill_check_and_refusals(fake):
     r = _script(fake, [], "discovery", "backfill", "triage")
     assert r["code"] == 2 and "--route subscription or --route batch_api is required" in r["out"]
     r = _script(fake, [], "discovery", "backfill", "harvest", "--from", "2024-03")
-    assert r["code"] == 2 and "runs only 'discovery backlog triage' or 'discovery backfill triage'" in r["out"]
+    assert r["code"] == 2 and "runs only 'discovery backlog triage', 'discovery backfill triage'" in r["out"]
 
 
 THRESHOLDS = re.compile(r" --five-hour-max \S+ --weekly-max \S+$")
@@ -257,3 +261,37 @@ def test_the_triage_caps_are_the_defaults_and_check_names_them(fake):
     assert "--five-hour-max 90 --weekly-max 45" in r["out"]
     r = _script(fake, [], "--check", "--weekly-max", "52", *args)
     assert "weekly max 52% (--weekly-max)" in r["out"] and "--weekly-max 52" in r["out"]
+
+
+# A triage trial arm: the same waiting rules, on the subscription only.
+
+ARM = ("discovery", "triage-trial", "--sample", "redesign-2026-12", "--variant", "B", "-r", "subscription")
+
+
+def test_a_trial_arm_runs_until_its_sample_is_judged(fake):
+    r = _script(fake, ["0 limit 200 0", "0 limit 200 0", "0 done 100 0"], *ARM)
+    assert r["code"] == 0, r["out"]
+    assert all(c.startswith("discovery triage-trial --sample redesign-2026-12 --variant B") for c in r["calls"])
+    assert all("--limit 200" in c and "--five-hour-max" in c for c in r["raw_calls"])
+    assert "done: the arm has judged its whole sample" in r["log"]
+
+
+def test_a_trial_arm_is_refused_off_the_subscription_or_without_an_arm(fake):
+    r = _script(fake, [], "discovery", "triage-trial", "--sample", "s", "-r", "subscription")
+    assert r["code"] == 2 and "give --variant B, C or D" in r["out"]
+    r = _script(fake, [], "--usd-total", "5", "discovery", "triage-trial", "--variant", "B", "-r", "batch_api")
+    assert r["code"] == 2 and "on --route subscription only" in r["out"]
+    r = _script(fake, [], *ARM, "--score-ticks")
+    assert r["code"] == 2 and "only an arm's run goes unattended" in r["out"]
+
+
+def test_a_trial_arm_check_says_what_is_left(fake):
+    r = _script(fake, [], "--check", *ARM)
+    assert r["code"] == 0 and r["calls"] == [] and "500 left" in r["out"] and "would run:" in r["out"]
+
+
+def test_trial_result_reads_its_own_prefix(tmp_path):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "1-discovery-triage-trial.log").write_text('x trial-triage-result: {"triaged": 4, "exit_reason": "done"}\n')
+    assert au.backlog_result(runs, 0, "trial")["triaged"] == 4

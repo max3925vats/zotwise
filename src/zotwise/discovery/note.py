@@ -1,15 +1,20 @@
 """The Sunday note: `<vault_root>/<discovery_dir>/YYYY-MM-DD Discovery.md`, written after
 triage in a real `discovery run`; a later run the same day writes `... Discovery 2.md`, then 3.
 
-Lists every candidate with a close or adjacent verdict (its newest triage row) or given up on (Could not triage),
-not in the library and not listed in an earlier note. Sections in order: Close (journal papers), Adjacent,
-Preprints (close then adjacent, not peer reviewed), From your Scholar Alerts (close and adjacent items every
-sighting of which is `scholar_alert`; left out when empty), Could not triage, Published version of a preprint in
-your library (library_preprints.py; left out when empty), then the footer. An alert item with
+Lists every candidate whose newest triage row is read (or close, from the skill before 0.3.0) or given up on
+(Could not triage), not in the library, not held for explore (lookback.py) and not listed in an earlier note.
+Sections in order: Read (journal papers), Preprints (read, not peer reviewed), From your Scholar Alerts (read items every sighting of which is
+`scholar_alert`; left out when empty), Could not triage, Published version of a preprint in
+your library (library_preprints.py; left out when empty), Added from your ticks, waiting for a PDF (papers
+added from ticks whose Zotero item has no PDF yet, with how to find one; left out when empty), then Highest-scored papers triage passed over (the
+`discovery_note_top_not` highest-scored candidates whose newest verdict is not, triaged since the last note, in a
+collapsed callout; left out when the setting is 0 or none qualify), then the footer. An alert item with
 no DOI links its listing's target URL (the host name as text) and says `No DOI found; from the alert.`; past-note
-updating never moves it, since it has no DOI line. Within a section by score,
-highest first; a section of more than 15 items is grouped under hub headings (an item under its first hub, hubs
-in the order of their best item, items with no hub last). No tick boxes: the note is read only, links to click.
+updating never moves it, since it has no DOI line. Read is ordered by how many hubs a paper bears on, then by
+`library_cites` (how many library papers it cites), then by score, all highest first; every other section by score,
+highest first. A section of more than 15 items is grouped under hub headings (an item under its first hub, hubs in
+the order of their best item, items with no hub last; within a hub the section's order). Every paper line opens
+with a tick box: a ticked paper is added to Zotero (discovery/adds), its line then marked.
 
 Item lines carry `<!-- cand_id: N -->`; every listed item is recorded in `shown` with its DOI and the note's
 vault-relative path, so a later run finds its line by the DOI link (pastnotes.py). Written atomically. No model
@@ -21,7 +26,7 @@ import os
 import sqlite3
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 from urllib.parse import urlsplit
@@ -34,17 +39,19 @@ from ..render.errors import RenderError
 from ..render.passes import INDEX_NAME
 from . import library_preprints
 from .feeds import BUILT
-from .labels import ADJACENT, ALERTS, CLOSE, NOT_TRIAGED, PREPRINT
+from .labels import ALERTS, CLOSE, ADJACENT, NOT_LIKE_SQL, NOT_TRIAGED, PREPRINT, READ, READ_LIKE_SQL, TOP_NOT
 from .bars import NOT_LEARNED
-from .store import WEEKLY_SIGHTING
+from .store import NOT_HELD, WEEKLY_SIGHTING, set_state, state_value
 from .triage.store import FAILS_TO_GIVE_UP, ensure_tables
 
 GROUP_OVER = 15                    # a section with more items than this is grouped under hub headings
 NO_HUB = "No hub"
 NONE_LINE = "None this week"
-TITLES = OrderedDict([(CLOSE, "Close"), (ADJACENT, "Adjacent"), (PREPRINT, "Preprints (not peer reviewed)"),
+TITLES = OrderedDict([(READ, "Read"), (PREPRINT, "Preprints (not peer reviewed)"),
                       (ALERTS, "From your Scholar Alerts"), (NOT_TRIAGED, "Could not triage")])
 OMIT_WHEN_EMPTY = (ALERTS,)
+TOP_NOT_TITLE = "Highest-scored papers triage passed over"
+LAST_NOTE_AT = "last_note_at"       # store_state: when the last weekly note was written
 ALERT_ONLY_FEED = "scholar_alert"
 
 
@@ -58,12 +65,13 @@ class Item:
     more_authors: bool
     doi: Optional[str]
     why: str                        # the triage reason, or why it could not be triaged
-    verdict: Optional[str]          # close, adjacent; None for could not triage
+    verdict: Optional[str]          # read (close before 0.3.0); None for could not triage
     hubs: Sequence[str]
     feeds: Sequence[str]
     title_only: bool
     score: Optional[float]
     alert_url: Optional[str] = None   # the listing's target URL, for an alert item with no DOI
+    library_cites: Optional[int] = None   # how many library papers it cites, when known
 
 
 @dataclass
@@ -103,7 +111,7 @@ def _item(conn: sqlite3.Connection, row: sqlite3.Row, why: str, verdict: Optiona
     url = _alert_url(conn, cid) if not row["doi"] and ALERT_ONLY_FEED in feeds else None
     return Item(cid, " ".join((row["title"] or "").split()) or f"candidate {row['cand_id']}",
                 row["venue"], row["year"], surname, more, row["doi"], " ".join((why or "").split()), verdict,
-                tuple(hubs), feeds, bool(row["title_only"]), row["score"], url)
+                tuple(hubs), feeds, bool(row["title_only"]), row["score"], url, row["library_cites"])
 
 
 # A candidate's score under the version the run recorded (`:version`), so cold and learned rows never mix; with
@@ -117,9 +125,9 @@ LISTED = """
 SELECT c.*, t.verdict, t.reason, t.hubs,
        """ + SCORE + """ AS score
 FROM candidates c JOIN triage t USING (cand_id)
-WHERE c.in_library = 0 AND t.verdict IN ('close', 'adjacent') AND """ + WEEKLY_SIGHTING + """
+WHERE c.in_library = 0 AND t.verdict IN """ + READ_LIKE_SQL + """ AND """ + WEEKLY_SIGHTING + """
   AND t.time = (SELECT MAX(t2.time) FROM triage t2 WHERE t2.cand_id = c.cand_id)
-  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id)
+  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id) AND """ + NOT_HELD + """
 """
 GIVEN_UP = """
 SELECT c.*, f.reason,
@@ -128,7 +136,22 @@ FROM candidates c JOIN triage_failures f USING (cand_id)
 WHERE c.in_library = 0 AND f.fails >= :fails AND """ + WEEKLY_SIGHTING + """
   AND f.time = (SELECT MAX(f2.time) FROM triage_failures f2 WHERE f2.cand_id = c.cand_id AND f2.fails >= :fails)
   AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id)
-  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id)
+  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id) AND """ + NOT_HELD + """
+"""
+
+
+# Candidates whose newest verdict is not, triaged since the last note (:since; every one when NULL), neither in the
+# library nor shown nor held, highest score first.
+PASSED_OVER = """
+SELECT c.*, t.verdict, t.reason, t.hubs,
+       """ + SCORE + """ AS score
+FROM candidates c JOIN triage t USING (cand_id)
+WHERE c.in_library = 0 AND t.verdict IN """ + NOT_LIKE_SQL + """ AND """ + WEEKLY_SIGHTING + """
+  AND t.time = (SELECT MAX(t2.time) FROM triage t2 WHERE t2.cand_id = c.cand_id)
+  AND (:since IS NULL OR julianday(t.time) > julianday(:since))
+  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id) AND """ + NOT_HELD + """
+ORDER BY score IS NULL, score DESC, c.cand_id
+LIMIT :top
 """
 
 
@@ -136,9 +159,26 @@ def _by_score(items: List[Item]) -> List[Item]:
     return sorted(items, key=lambda i: (i.score is None, -(i.score or 0.0), i.cand_id))
 
 
-def gather(conn: sqlite3.Connection, version: Optional[str] = None) -> Dict[str, List[Item]]:
-    """Section -> its items, each section by score under `version` (the run's), highest first; preprints close
-    then adjacent."""
+def _by_read(items: List[Item]) -> List[Item]:
+    """Most hubs first, then most library papers cited, then highest score."""
+    return sorted(items, key=lambda i: (-len(i.hubs), -(i.library_cites or 0), i.score is None, -(i.score or 0.0),
+                                        i.cand_id))
+
+
+def last_note_at(conn: sqlite3.Connection) -> Optional[str]:
+    """When the last weekly note was written; before the store kept it, the newest weekly note's date."""
+    at = state_value(conn, LAST_NOTE_AT)
+    if at is not None:
+        return at
+    weekly = (READ, CLOSE, ADJACENT, PREPRINT, ALERTS, NOT_TRIAGED)
+    row = conn.execute(f"SELECT MAX(note_date) FROM shown WHERE section IN ({', '.join('?' * len(weekly))})",
+                       weekly).fetchone()
+    return str(row[0]) if row and row[0] else None
+
+
+def gather(conn: sqlite3.Connection, version: Optional[str] = None, top_not: int = 0) -> Dict[str, List[Item]]:
+    """Section -> its items under `version` (the run's) scores: Read by hubs, library cites and score, the others by
+    score, highest first; with `top_not` above 0, TOP_NOT holds that many passed-over papers."""
     out: Dict[str, List[Item]] = {s: [] for s in TITLES}
     params = {"version": version, "fails": FAILS_TO_GIVE_UP}
     for row in conn.execute(LISTED, params).fetchall():
@@ -146,17 +186,17 @@ def gather(conn: sqlite3.Connection, version: Optional[str] = None) -> Dict[str,
         if item.feeds == (ALERT_ONLY_FEED,):
             out[ALERTS].append(item)       # found by alerts alone
         else:
-            out[PREPRINT if row["is_preprint"] else str(row["verdict"])].append(item)
+            out[PREPRINT if row["is_preprint"] else READ].append(item)
     seen = set()
     for row in conn.execute(GIVEN_UP, params).fetchall():
         if int(row["cand_id"]) not in seen:
             seen.add(int(row["cand_id"]))
             out[NOT_TRIAGED].append(_item(conn, row, row["reason"], None, ()))
     for section, items in out.items():
-        items = _by_score(items)
-        if section in (PREPRINT, ALERTS):
-            items = [i for i in items if i.verdict == CLOSE] + [i for i in items if i.verdict != CLOSE]
-        out[section] = items
+        out[section] = _by_read(items) if section == READ else _by_score(items)
+    if top_not > 0:
+        rows = conn.execute(PASSED_OVER, {**params, "since": last_note_at(conn), "top": top_not}).fetchall()
+        out[TOP_NOT] = [_item(conn, r, r["reason"], r["verdict"], json.loads(r["hubs"] or "[]")) for r in rows]
     return out
 
 
@@ -177,10 +217,11 @@ def _sentence(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
-def item_lines(item: Item, link: Callable[[str], str]) -> List[str]:
-    """The item as the note shows it, the cand_id comment closing the first line."""
+def item_lines(item: Item, link: Callable[[str], str], box: bool = False) -> List[str]:
+    """The item as the note shows it, the cand_id comment closing the first line; with `box`, the line opens
+    with a tick box (weekly notes: a ticked paper is added to Zotero, discovery/adds)."""
     bits = ", ".join(str(x) for x in (item.venue, item.year) if x)
-    head = f"- **{item.title}**" + (f" ({bits})." if bits else ".")
+    head = ("- [ ] " if box else "- ") + f"**{item.title}**" + (f" ({bits})." if bits else ".")
     if item.first_author:
         head += f" {item.first_author}" + (" et al." if item.more_authors else ".")
     if item.doi:
@@ -217,12 +258,12 @@ def section_lines(section: str, items: Sequence[Item], link: Callable[[str], str
         return lines + [NONE_LINE, ""]
     if len(items) <= GROUP_OVER:
         for item in items:
-            lines += item_lines(item, link)
+            lines += item_lines(item, link, box=True)
         return lines + [""]
     for hub, members in _grouped(items).items():
         lines += [f"### {hub}", ""]
         for item in members:
-            lines += item_lines(item, link)
+            lines += item_lines(item, link, box=True)
         lines.append("")
     return lines
 
@@ -238,7 +279,8 @@ def footer_lines(counts: Mapping[str, Any], triaged: int, shown: int) -> List[st
             f"Found per feed: {per_feed}.",
             f"Scored {counts.get('scored', 0)}, above the bar {'-' if above is None else above}, triaged {triaged}, "
             f"shown {shown}.",
-            f"Dates covered: {window[0]} to {window[1]}.", *_learned_lines(counts), *_skipped_line(counts), ""]
+            f"Dates covered: {window[0]} to {window[1]}.", *_learned_lines(counts), *_skipped_line(counts),
+            *(str(line) for line in counts.get("bulk_imports") or []), ""]
 
 
 def _skipped_line(counts: Mapping[str, Any]) -> List[str]:
@@ -260,17 +302,30 @@ def _learned_lines(counts: Mapping[str, Any]) -> List[str]:
     return out
 
 
+def passed_over_lines(items: Sequence[Item], link: Callable[[str], str]) -> List[str]:
+    """The passed-over papers in a collapsed callout (Obsidian's `[!note]-`), so the note stays short; none when
+    there are none."""
+    if not items:
+        return []
+    count = f"{len(items)} paper{'' if len(items) == 1 else 's'} triage judged not worth reading, highest score first"
+    lines = [f"## {TOP_NOT_TITLE}", "", f"> [!note]- {count}"]
+    for item in items:
+        lines += [f"> {line}" for line in item_lines(item, link, box=True)]
+    return lines + [""]
+
+
 def note_text(run_id: str, day: date, window: Sequence[str], sections: Mapping[str, Sequence[Item]],
               footer: Sequence[str], link: Callable[[str], str], extra: Sequence[str] = ()) -> str:
     lines = ["---", "type: discovery", f"run_id: {run_id}", f"date: {day.isoformat()}", f"from: {window[0]}",
              f"to: {window[1]}", "---", f"# Discovery {day.isoformat()}", "",
-             "Click a DOI link and save with the Zotero Connector. Saved papers move to Added to library on the "
-             "next run.", ""]
+             "Tick a paper's box to add it to Zotero on the next run, or click its DOI link and save it with the "
+             "Zotero Connector. Saved papers move to Added to library on the next run.", ""]
     for section in TITLES:
         if section in OMIT_WHEN_EMPTY and not sections.get(section):
             continue
         lines += section_lines(section, sections.get(section, ()), link)
-    return "\n".join(lines + list(extra) + list(footer)).rstrip("\n") + "\n"
+    lines += list(extra) + passed_over_lines(sections.get(TOP_NOT, ()), link)
+    return "\n".join(lines + list(footer)).rstrip("\n") + "\n"
 
 
 def note_path(folder: Path, day: date) -> Path:
@@ -289,23 +344,35 @@ def write_atomic(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def _snapshot_items(cfg: Config) -> List[Dict[str, Any]]:
+    """The inventory's items (read at the run's start); none when it cannot be read."""
+    try:
+        return list(json.loads((cfg.zotero_out_dir / "inventory.json").read_text(encoding="utf-8")).get("items")
+                    or [])
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
 def write_note(cfg: Config, conn: sqlite3.Connection, run_id: str, day: date, counts: Mapping[str, Any],
                triaged: int) -> NoteResult:
     """Writes the note and records every listed item in `shown`."""
     ensure_tables(conn)          # triage may have stopped before creating its tables
-    sections = gather(conn, counts.get("model_version"))
-    shown = sum(len(v) for v in sections.values())
+    sections = gather(conn, counts.get("model_version"), cfg.discovery_note_top_not)
+    shown = sum(len(v) for s, v in sections.items() if s != TOP_NOT)
     window = counts.get("window") or [day.isoformat(), day.isoformat()]
     folder = cfg.vault_root / cfg.discovery_dir
     folder.mkdir(parents=True, exist_ok=True)
     path = note_path(folder, day)
     published = library_preprints.due(conn, weekly=True)
+    from .adds.command import pdf_lines, waiting_for_pdf    # adds imports write_atomic from here
+    waiting = pdf_lines(waiting_for_pdf(conn, _snapshot_items(cfg)), cfg.discovery_add_collection)
     text = note_text(run_id, day, window, sections, footer_lines(counts, triaged, shown), hub_linker(cfg),
-                     library_preprints.lines(published))
+                     library_preprints.lines(published) + waiting)
     write_atomic(path, text)
     rel = str(PurePosixPath(cfg.discovery_dir) / path.name)
     library_preprints.record_shown(conn, published, day.isoformat(), rel)
     conn.executemany("INSERT OR REPLACE INTO shown (cand_id, note_date, section, doi, note_file) VALUES (?,?,?,?,?)",
                      [(i.cand_id, day.isoformat(), s, i.doi, rel) for s, items in sections.items() for i in items])
+    set_state(conn, LAST_NOTE_AT, datetime.now(timezone.utc).isoformat())
     conn.commit()
     return NoteResult(path, rel, {s: len(v) for s, v in sections.items() if v or s not in OMIT_WHEN_EMPTY})

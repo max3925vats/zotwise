@@ -3,7 +3,7 @@
 Used by ingest's `batch_api` route and by the `batch_api` routes of summaries, equations fill and consolidate. Each
 kind builds its own requests (one Messages request each, no tools) and its own reply checks; this module does the
 rest the same way for all: keep within the cost cap by each request's ceiling, record the intent, submit and record
-the open batch in `<data_dir>/<kind>_batches.jsonl` with signals deferred (`batch_intent.py`), poll every 5 minutes for up to `api_batch_max_wait_hours`, collect the results by
+the open batch in `<data_dir>/<kind>_batches.jsonl` with signals deferred (`batch_intent.py`), poll every `api_batch_poll_minutes` for up to `api_batch_max_wait_hours`, collect the results by
 `custom_id`, close the batch. A batch still open when the wait ends is collected by the next run of that kind, and the
 items in it are skipped by every run meanwhile. Locks are the caller's: it takes the library lock to queue and record
 the batch, releases it while this polls, and takes it again to write.
@@ -24,7 +24,6 @@ from .batch_intent import ABANDONED, SUBMITTED, decision_line, deferred_signals,
 
 SUBMITTING = "submitting"
 
-POLL_SECONDS = 300      # as triage's route polls
 
 
 def utc_iso() -> str:
@@ -36,7 +35,7 @@ def _guarded(fn: Any, *args: Any, **kwargs: Any) -> Any:
     from .discovery.triage.apikey import guarded
     return guarded(fn, *args, **kwargs)
 
-__all__ = ["ApiRun", "BatchStore", "api_run", "with_total", "POLL_SECONDS", "Reply", "Request", "collect", "fit", "get", "submit", "wait"]
+__all__ = ["ApiRun", "BatchStore", "api_run", "with_total", "minutes", "Reply", "Request", "collect", "fit", "get", "submit", "wait"]
 
 
 def get(obj: Any, name: str, default: Any = None) -> Any:
@@ -181,10 +180,15 @@ def submit(client: Any, requests: Sequence[Request]) -> str:
 
 
 def wait(client: Any, batch_id: str, sleep: Callable[[float], None], clock: Callable[[], float],
-         max_wait_hours: float) -> bool:
-    """Polls every 5 minutes until the batch has ended (True) or `max_wait_hours` pass (False)."""
+         max_wait_hours: float, poll_minutes: int = 5) -> bool:
+    """Polls every `poll_minutes` until the batch has ended (True) or `max_wait_hours` pass (False)."""
     from .discovery.triage.batch import wait_ended
-    return wait_ended(client, batch_id, sleep, clock, max_wait_hours * 3600)
+    return wait_ended(client, batch_id, sleep, clock, max_wait_hours * 3600, poll_minutes)
+
+
+def minutes(n: int) -> str:
+    """The poll interval as the log lines say it: "minute" or "5 minutes"."""
+    return "minute" if n == 1 else f"{n} minutes"
 
 
 def collect(client: Any, batch: Dict[str, Any]) -> List[Reply]:
@@ -217,6 +221,7 @@ class ApiRun:
     clock: Callable[[], float] = time.monotonic
     today: Optional[date] = None
     expires: Optional[date] = None
+    poll_minutes: int = 5
 
     def open_client(self) -> Any:
         from .discovery.triage.apikey import check_not_expired
@@ -229,7 +234,7 @@ def api_run(cfg: Any, usd_total: Optional[float], client: Any = None, sleep: Opt
             clock: Optional[Callable[[], float]] = None) -> ApiRun:
     cap = cfg.api_usd_cap_per_run if usd_total is None else min(usd_total, cfg.api_usd_cap_per_run)
     return ApiRun(cap, cfg.api_batch_max_wait_hours, client, sleep or time.sleep, clock or time.monotonic,
-                  expires=cfg.anthropic_key_expires)
+                  expires=cfg.anthropic_key_expires, poll_minutes=cfg.api_batch_poll_minutes)
 
 
 def with_total(api: ApiRun, usd_total: Optional[float]) -> ApiRun:

@@ -82,8 +82,18 @@ class Probes:
     http_ok: Callable[[str], bool] = _http_ok
     which: Callable[[str], Optional[str]] = shutil.which
     alive: Callable[[int], bool] = field(default=lambda pid: _alive(pid))
+    # Whether the running Zotero takes local writes: "yes", "no" (an older Zotero) or "down" (not answering).
+    local_writes: Callable[[], str] = field(default=lambda: _local_writes())
     home: Path = field(default_factory=Path.home)
     is_macos: bool = sys.platform == "darwin"
+
+
+def _local_writes() -> str:
+    from ..zotero.localwrite import ZoteroNotAnswering, server_id
+    try:
+        return "yes" if server_id() else "no"
+    except ZoteroNotAnswering:
+        return "down"
 
 
 def _alive(pid: int) -> bool:

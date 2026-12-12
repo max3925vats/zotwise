@@ -29,7 +29,7 @@ def store(cfg: Config):
 
 
 def add(conn, title: str, doi: Optional[str] = None, feeds: Sequence[str] = ("journal",), score: float = 0.9,
-        verdict: Optional[str] = "close", reason: str = "Matches the HIC hub", hubs: Sequence[str] = (HIC,),
+        verdict: Optional[str] = "read", reason: str = "Matches the HIC hub", hubs: Sequence[str] = (HIC,),
         preprint: bool = False, authors: Sequence[str] = ("Lee", "Kim"), venue: Optional[str] = "J Chromatogr A",
         year: Optional[int] = 2026, abstract: Optional[str] = "An abstract.", run_id: str = "run1") -> int:
     """One candidate, seen by `feeds`, scored, and triaged with `verdict` (None: no triage row)."""

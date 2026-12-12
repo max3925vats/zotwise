@@ -13,6 +13,8 @@ The first public release.
 - `zotwise mcp`, a read-only tool server for asking questions from the Claude app, with the `ask-library` skill
   and an evaluation.
 - Weekly discovery from journal, author, topic, Europe PMC, preprint, Scholar Alerts, Semantic Scholar, citation and
-  keyword feeds, a learned score, model triage and a discovery note.
+  keyword feeds, a learned score, read-or-not model triage and a discovery note whose tick boxes add papers to
+  Zotero through its local API. Reference collections that discovery ignores, a bulk-import warning, the
+  highest-scored passed-over papers in a collapsed list, and live progress lines during the run.
 - The weekly and discovery scheduled runs, each at a day and time you set, usage caps and waits, two writer locks, an opt-in refusal fallback,
-  `zotwise doctor` and `zotwise logs`.
+  `zotwise doctor` and `zotwise logs`. Batch API runs poll every `api_batch_poll_minutes` (`--poll-minutes`).

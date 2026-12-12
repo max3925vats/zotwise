@@ -17,7 +17,7 @@ from ...ingest.extract import Extractor
 from ...ingest.protected import protected_paths
 from ...logs.slim import slim_after_session
 from ...skill_session import AUTH, FAILED, OK, REFUSED, USAGE_LIMIT, SessionResult, SkillSession
-from .inputs import OUTPUT_FILE, aliased, aliases, write_inputs
+from .inputs import OUTPUT_FILE, aliased, aliases, verdicts_for, write_inputs
 from .store import Usage
 from .validate import Checked, Options, check_lines
 from ...session_tmp import session_tmp
@@ -69,9 +69,9 @@ def _usage(res: SessionResult) -> Usage:
     return u
 
 
-def run_batch(cfg: Config, records: Sequence[Dict[str, Any]], hubs_text: str, options: Options,
+def run_batch(cfg: Config, records: Sequence[Dict[str, Any]], hubs_text: Optional[str], options: Options,
               label: str, model: str, effort: str, extractor: Extractor, skill_dir: Path = TRIAGE_SKILL_DIR,
-              logs: Optional[Path] = None) -> SessionOutcome:
+              logs: Optional[Path] = None, interests: Optional[str] = None) -> SessionOutcome:
     """One session over `records`; its transcript and output are kept under `logs` as <label>.log and
     <label>.verdicts.jsonl, with <label>.aliases.json to read the output's ids. The candidates are sent under
     aliases seeded from `label`, the batch's id. The output is validated only when the session was ok."""
@@ -80,7 +80,7 @@ def run_batch(cfg: Config, records: Sequence[Dict[str, Any]], hubs_text: str, op
     alias_of = aliases(label, [int(r["cand_id"]) for r in records])
     back = {a: c for c, a in alias_of.items()}
     try:
-        write_inputs(built, aliased(records, alias_of), hubs_text)
+        write_inputs(built, aliased(records, alias_of), hubs_text, interests)
         res = SESSION.run(built, session_tmp(cfg.data_dir) / f"triage-{label}", logs / f"{label}.log",
                           protected_paths(cfg), model, effort, extractor, skill_dir)
         # The session is classified; nothing in this run reads its transcript again.
@@ -100,7 +100,8 @@ def run_batch(cfg: Config, records: Sequence[Dict[str, Any]], hubs_text: str, op
                          seconds=res.seconds or 0.0, served=tuple(res.served or ()))
     batch = {int(r["cand_id"]) for r in records}
     if res.outcome == OK:
-        out.checked = check_lines(res.proposals or "", batch, options, back)
+        # The verdicts the skill gives: read or not from 0.3.0 on.
+        out.checked = check_lines(res.proposals or "", batch, options, back, verdicts_for(skill_version(skill_dir)))
     else:
         out.checked = Checked(missing=sorted(batch))
     return out

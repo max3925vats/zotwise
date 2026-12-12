@@ -37,8 +37,8 @@ def test_folder_grouping_by_publication_year_and_shown(env):  # noqa: F811
     ids = _seed(env, 5, months=("2023-06", "2024-03"))
     _years(env, {ids[0]: 2023, ids[1]: 2024, ids[2]: None, ids[3]: 2024})
     hic, ads = HUBS[0][0], HUBS[1][0]
-    calls = {ids[0]: ("close", (hic,)), ids[1]: ("adjacent", (hic, ads)), ids[2]: ("close", (hic,)),
-             ids[3]: ("close", ())}
+    calls = {ids[0]: ("read", (hic,)), ids[1]: ("read", (hic, ads)), ids[2]: ("read", (hic,)),
+             ids[3]: ("read", ())}
     code, text, _ = _run(["--route", "subscription"], FakeTriage(write=_writer(calls)))
     assert code == 0, text
     assert "Backfill notes: 4 new items in 2 notes" in text
@@ -62,7 +62,7 @@ def test_no_item_in_both_note_sets(env):  # noqa: F811
     hic = HUBS[0][0]
     alerts = alert_seed(env, 2, months=("2024-03-10",))
     fills = _seed(env, 2, months=("2024-03",), start=100)
-    every = {cid: ("close", (hic,)) for cid in alerts + fills}
+    every = {cid: ("read", (hic,)) for cid in alerts + fills}
     _run(["--route", "subscription"], FakeTriage(write=_writer(every)))
     out = io.StringIO()
     command.discovery_main(["backlog", "triage", "--route", "subscription"], out,
@@ -76,7 +76,7 @@ def test_no_item_in_both_note_sets(env):  # noqa: F811
 def test_a_saved_paper_moves_in_a_backfill_note_and_the_command(env):  # noqa: F811
     ids = _seed(env, 3, months=("2024-03",))
     hic = HUBS[0][0]
-    _run(["--route", "subscription"], FakeTriage(write=_writer({ids[0]: ("close", (hic,))})))
+    _run(["--route", "subscription"], FakeTriage(write=_writer({ids[0]: ("read", (hic,))})))
     conn = open_store(store_path(env.data_dir))
     conn.execute("INSERT INTO labels (cand_id, label, weight, source, time) VALUES (?, 'pos', 1, 'zotero_save', 't')",
                  (ids[0],))

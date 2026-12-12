@@ -5,8 +5,10 @@ real `discovery run`, after the Zotero inventory is refreshed.
   title plus first author matches an inventory item added on or after the day it was first shown; also every
   candidate in the library that was never shown (it was in the library when found, so it shows what kind of paper
   gets saved).
-- Negative, weight 0.5, source `unsaved`: shown as close or adjacent (a preprint is either), not saved, 28 days or
-  more after it was first shown.
+- Negative, weight 0.5, source `unsaved`: shown as read (close or adjacent in notes before paper-triage 0.3.0; a
+  preprint is any of them), not saved, 28 days or more after it was first shown.
+- A Reference paper (reference.py) is never a positive: a candidate saved straight into a Reference collection,
+  or in the library only through one, gets no label (and no unsaved negative either: it was saved).
 - A save turns an earlier negative (unsaved, or a tick) positive. Anything never shown, and anything triaged
   `not` (never shown), is never a label. Calibration ticks are read by backlog/calibrate.py,
   after this sync, in `discovery labels sync`.
@@ -21,6 +23,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ..console import cut
+from .reference import learning
 from .store import _surname, mark_in_library, normalize_doi, title_key
 
 POS, NEG = "pos", "neg"
@@ -29,10 +32,19 @@ POS_WEIGHT, UNSAVED_WEIGHT = 1.0, 0.5
 UNSAVED_AFTER_DAYS = 28
 # `shown.section` values a candidate is listed under; Could not triage is never an unsaved negative.
 CLOSE, ADJACENT, PREPRINT, NOT_TRIAGED = "close", "adjacent", "preprint", "could_not_triage"
-ALERTS = "scholar_alert"       # From your Scholar Alerts: close and adjacent items found only by alerts
-BACKLOG = "backlog"             # a backlog note by hub: close and adjacent items
+# From paper-triage 0.3.0 the verdict is read or not; notes written before it have Close and Adjacent sections.
+READ = "read"
+# Verdicts that mean he would read the paper: `read`, and `close` from before 0.3.0 (an old `adjacent` counts as not).
+READ_LIKE = (CLOSE, READ)
+READ_LIKE_SQL = "('close', 'read')"
+NOT = "not"
+# Verdicts that mean he would not: `not`, and `adjacent` from before 0.3.0.
+NOT_LIKE_SQL = "('adjacent', 'not')"
+ALERTS = "scholar_alert"       # From your Scholar Alerts: read items found only by alerts
+BACKLOG = "backlog"             # a backlog note by hub: read items
 BACKFILL = "backfill"           # a backfill note by hub: the same
-VERDICT_SECTIONS = (CLOSE, ADJACENT, PREPRINT, ALERTS, BACKLOG, BACKFILL)
+TOP_NOT = "top_not"             # the highest-scored papers triage passed over: shown, never an unsaved negative
+VERDICT_SECTIONS = (READ, CLOSE, ADJACENT, PREPRINT, ALERTS, BACKLOG, BACKFILL)
 
 
 @dataclass
@@ -103,10 +115,19 @@ def _saved(row: sqlite3.Row, first: date, by_doi: Dict[str, Optional[date]],
     return added is not None and added >= first
 
 
+def _in(row: sqlite3.Row, by_doi: Dict[str, Optional[date]], by_key: Dict[str, Optional[date]]) -> bool:
+    """The candidate matches one of these library items, by DOI or title key (any day)."""
+    if row["doi"] and row["doi"] in by_doi:
+        return True
+    key = row["title_key"] or title_key(row["title"], _surname(json.loads(row["authors"] or "[]")))
+    return key is not None and key in by_key
+
+
 def sync_labels(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: datetime) -> LabelStats:
     """Writes the labels table from the inventory and the `shown` rows; returns what changed."""
     mark_in_library(conn, items)
-    by_doi, by_key = added_by_key(items)
+    by_doi, by_key = added_by_key(learning(items))
+    any_doi, any_key = added_by_key(items)
     shown = _first_shown(conn)
     before = {int(r["cand_id"]): (r["label"], r["source"]) for r in conn.execute("SELECT * FROM labels")}
     stamp, today = now.isoformat(), now.astimezone().date()
@@ -120,11 +141,13 @@ def sync_labels(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: 
             first, sections = shown[cid]
             if _saved(row, first, by_doi, by_key):
                 label = (POS, POS_WEIGHT, SAVE)
+            elif _saved(row, first, any_doi, any_key):
+                continue                # saved, but only into a Reference collection
             elif sections & set(VERDICT_SECTIONS) and today - first >= timedelta(days=UNSAVED_AFTER_DAYS):
                 label = (NEG, UNSAVED_WEIGHT, UNSAVED)
             else:
                 continue
-        elif row["in_library"]:
+        elif row["in_library"] and _in(row, by_doi, by_key):
             label = (POS, POS_WEIGHT, SAVE)
         else:
             continue

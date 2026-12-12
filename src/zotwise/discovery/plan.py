@@ -8,7 +8,7 @@ Authorization header; neither is printed.
 """
 
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, TextIO, Tuple
 
 from ..console import say, verbose_now
@@ -21,6 +21,7 @@ from .feeds.citation import IDS_PER_REQUEST as CITES_PER_REQUEST
 from .findpapers_feed import KEYWORD_DATABASES, SIMILAR, SIMILAR_DATABASES
 from .library_oa import _due
 from .recent_seeds import SEED_DAYS, citation_since, last_ok, recent_seeds
+from .reference import learning
 from .records import OPENALEX_SELECT
 from .worktypes import OPENALEX_TYPE_FILTER
 from .topics import TOPIC_MIN_PAPERS, TOPICS_PER_CALL, followed_ids, latest_topic_list, topic_list_due
@@ -49,7 +50,7 @@ def show(url: str, params: Mapping[str, str]) -> str:
 def _topic_plan(conn: Optional[sqlite3.Connection], items: Sequence[Dict[str, Any]],
                 now: datetime, exclude: AbstractSet[str] = frozenset()) -> Tuple[List[str], List[str]]:
     """(lines about the topic list, topic IDs to query): the stored list, or the lookups a recomputation needs."""
-    if conn is not None and not topic_list_due(conn, len(items)):
+    if conn is not None and not topic_list_due(conn, len(learning(items))):
         latest = latest_topic_list(conn)
         assert latest is not None
         ids = followed_ids(latest.topics, exclude)
@@ -99,7 +100,7 @@ def _known_ids(conn: Optional[sqlite3.Connection], dois: Sequence[str]) -> Dict[
 
 
 def _citation_plan(conn: Optional[sqlite3.Connection], items: Sequence[Dict[str, Any]], now: datetime,
-                   overlap_days: int, types_cut: bool) -> Tuple[List[str], int]:
+                   overlap_days: int, types_cut: bool, window_start: date) -> Tuple[List[str], int]:
     """(lines, first requests) of the citation feed: the seed ID lookups due, then one cites: request per
     CITES_PER_REQUEST seeds sharing a `since` (seeds whose ID is still to be looked up are counted, not shown)."""
     found = recent_seeds(items, now.date())
@@ -110,7 +111,7 @@ def _citation_plan(conn: Optional[sqlite3.Connection], items: Sequence[Dict[str,
     groups: Dict[str, List[str]] = {}
     for seed in found:
         if seed.doi in known:
-            groups.setdefault(citation_since(previous.get(seed.doi), now.date(), overlap_days).isoformat(),
+            groups.setdefault(citation_since(previous.get(seed.doi), window_start, overlap_days).isoformat(),
                               []).append(known[seed.doi])
     lookups = -(-len(due) // BATCH)
     types = f",{OPENALEX_TYPE_FILTER}" if types_cut else ""
@@ -138,7 +139,8 @@ def _findpapers_plan(name: str, conn: Optional[sqlite3.Connection], lists: Lists
         due = [s for s in found if s.doi not in asked and s.title]
         return ([f"  seeds: {len(found)} recent library items, {len(found) - len(due)} already asked or without "
                  f"a title; {len(due)} calls to findpapers Engine.similar ({', '.join(SIMILAR_DATABASES)}, "
-                 "Semantic Scholar key only, no enrichment)"], len(due))
+                 f"published {window.start.isoformat()} to {now.date().isoformat()}, Semantic Scholar key only, "
+                 "no enrichment)"], len(due))
     with_string = [q for q in lists.queries if q.findpapers]
     return ([f"  queries: {len(with_string)} with a findpapers string, {len(lists.queries) - len(with_string)} "
              f"without; {len(with_string)} calls to findpapers Engine.search ({', '.join(KEYWORD_DATABASES)}, "
@@ -188,7 +190,7 @@ def plan(conn: Optional[sqlite3.Connection], lists: Lists, feeds: Sequence[str],
             _detail(extra, out)
             continue
         elif name == "citation":
-            extra, n = _citation_plan(conn, items, now, overlap_days, types_cut)
+            extra, n = _citation_plan(conn, items, now, overlap_days, types_cut, window.start)
             total += n
             say(f"{name}: {n} first requests (OpenAlex; more pages follow while a page comes back full)", out)
             _detail(extra, out)

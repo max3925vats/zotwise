@@ -78,12 +78,12 @@ OPTIONS = {"enrichment_databases": [], "max_cited_by": 1, "num_workers": 1, "sho
 
 def test_similar_once_per_seed_with_the_exact_arguments(conn):
     eng, result, stats = FakeEngine(), FeedResult("s2_similar"), fpf.FindpapersStats("s2_similar")
-    fpf.similar_feed(eng, conn, SEEDS, ["10.5/s2"], NOW, result, stats)
+    fpf.similar_feed(eng, conn, SEEDS, ["10.5/s2"], NOW, result, stats, since=dt.date(2026, 11, 15))
     assert [c[1].doi for c in eng.calls] == ["10.5/s1", "10.5/s3", "10.5/s4"]
     method, seed, kwargs = eng.calls[0]
     assert method == "similar" and (seed.title, seed.abstract, seed.authors, seed.source) == ("Seed 1", "", [], None)
     assert seed.publication_date is None
-    assert kwargs == {"databases": ["semantic_scholar", "pubmed"], "since": dt.date(2024, 11, 29),
+    assert kwargs == {"databases": ["semantic_scholar", "pubmed"], "since": dt.date(2026, 11, 15),
                       "until": dt.date(2026, 11, 29), **OPTIONS}
     assert (stats.run, stats.skipped, result.requests) == (3, 1, 3)
     # One record (DOI dedup within the feed), its detail the first seed that found it.

@@ -26,6 +26,7 @@ from ..net.http import JsonClient, NetworkError
 from ..net.services import OPENALEX_API
 from .library_oa import library_dois, lookup, topics_due
 from .records import short_openalex_id
+from .reference import learning
 
 TOPIC_MIN_PAPERS = 5
 TOPIC_MIN_RATIO = 2.0         # library papers per 1,000 works a year
@@ -76,8 +77,9 @@ def topic_list_due(conn: Optional[sqlite3.Connection], library_size: int) -> boo
 
 
 def library_topic_counts(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Every primary topic held by TOPIC_MIN_PAPERS or more library papers, most held first."""
-    dois = set(library_dois(items))
+    """Every primary topic held by TOPIC_MIN_PAPERS or more library papers, most held first; Reference papers
+    (reference.py) are not counted."""
+    dois = set(library_dois(learning(items)))
     names: Dict[str, str] = {}
     counts: Counter = Counter()
     for doi, topic_id, name in conn.execute("SELECT doi, topic_id, topic_name FROM library_topics "
@@ -141,7 +143,7 @@ def compute_topic_list(client: JsonClient, conn: sqlite3.Connection, items: Sequ
     works, requests = yearly_works(client, [t["id"] for t in candidates], now)
     topics = apply_rule(candidates, works)
     conn.execute("INSERT OR REPLACE INTO topic_lists (computed_at, library_size, topics, rule) VALUES (?,?,?,?)",
-                 (now.isoformat(), len(items), json.dumps(topics), TOPIC_RULE))
+                 (now.isoformat(), len(learning(items)), json.dumps(topics), TOPIC_RULE))
     conn.commit()
     return topics, requests
 
@@ -172,7 +174,7 @@ def ensure_topic_list(client: JsonClient, conn: sqlite3.Connection, items: Seque
                       now: datetime, exclude: AbstractSet[str] = frozenset()) -> TopicList:
     """The stored list's kept topics less the excluded ones, recomputed first when due. With no list at all a
     failed recomputation fails the topic feed."""
-    if topic_list_due(conn, len(items)):
+    if topic_list_due(conn, len(learning(items))):
         topics, requests, problem = recompute(client, conn, items, now)
         if topics is not None:
             return TopicList(followed_ids(topics, exclude), now.isoformat(), True, requests=requests)

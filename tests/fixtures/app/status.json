@@ -182,7 +182,13 @@
   "ok": true,
   "value": {
    "candidates": 5120,
-   "waiting_for_triage_about": 64
+   "waiting_for_triage_about": 64,
+   "held_for_explore": 11104,
+   "no_identifier": 212,
+   "ticked_added": 3,
+   "ticked_already": 1,
+   "reference_papers": 184,
+   "add_collection": "zotwise discovery"
   }
  },
  "holds": {

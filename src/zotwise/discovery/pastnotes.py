@@ -4,7 +4,8 @@ in the library moves to a final section `## Added to library`, marked `(added YY
 Which items: `shown` rows of positive candidates with a DOI and a note file that have not been moved yet. The first
 run after this is built therefore backfills every saved paper in every existing note, and later runs move only the
 new saves. The item is found by its DOI link on the line (never by title), so a note edited by hand still gets
-updated; the item is its line and the indented `Why:` line under it. Every other line stays as written, empty
+updated; the item is its line and the indented `Why:` line under it. An item in the collapsed passed-over callout
+(each line starting `> `) moves too, without the callout's `> `. Every other line stays as written, empty
 sections and hub headings included. A DOI whose line is gone is left alone, listed in the run log, and marked so
 it is not looked for again. A note with nothing to move is not touched; a rewrite is atomic. Trial notes
 (`Triage trial ...`) are never touched.
@@ -23,6 +24,7 @@ from .note import write_atomic
 ADDED_HEADING = "## Added to library"
 MISSING = "missing"
 TRIAL_PREFIX = "Triage trial"
+QUOTE = "> "            # a line inside the passed-over callout
 
 
 @dataclass
@@ -46,15 +48,28 @@ def _find(lines: List[str], doi: str, end: int) -> Optional[int]:
     """The index of the item line carrying this DOI's link, before `end` (the Added to library heading)."""
     want = _link(doi)
     for i in range(end):
-        if lines[i].startswith("- ") and want in lines[i].lower():
+        line = _unquoted(lines[i])
+        if line.startswith("- ") and want in line.lower():
             return i
     return None
 
 
+def _unquoted(line: str) -> str:
+    return line[len(QUOTE):] if line.startswith(QUOTE) else line
+
+
 def _block_end(lines: List[str], start: int) -> int:
     """One past the item's last line: its own line and the indented lines under it."""
+    quoted = lines[start].startswith(QUOTE)
     end = start + 1
-    while end < len(lines) and lines[end].startswith("  ") and lines[end].strip():
+    while end < len(lines):
+        line = lines[end]
+        if quoted:
+            if not line.startswith(QUOTE):
+                break
+            line = line[len(QUOTE):]
+        if not (line.startswith("  ") and line.strip()):
+            break
         end += 1
     return end
 
@@ -76,7 +91,7 @@ def move_items(text: str, saves: List[Tuple[str, date]]) -> Tuple[str, List[str]
             missing.append(doi)
             continue
         end = _block_end(lines, i)
-        block = lines[i:end]
+        block = [_unquoted(line) for line in lines[i:end]]
         del lines[i:end]
         heading -= end - i
         block[0] = f"{block[0]} (added {day.isoformat()})"

@@ -306,3 +306,11 @@ def test_keys_never_appear_in_output_logs_or_rows(env, monkeypatch):
     blob = "\n".join(texts)
     assert API_KEY not in blob and OA_KEY not in blob
     assert "api_key" not in repr(cfg) and OA_KEY not in repr(cfg)
+
+
+def test_poll_interval_follows_the_setting():
+    client = FakeClient(polls_before_end=2)
+    sleeps = []
+    route = _route(client, sleeps)
+    route.poll_minutes = 2
+    assert route.wait(route.submit(MODEL, "medium", SYSTEM, MSGS)) and sleeps == [120, 120]

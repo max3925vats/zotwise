@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Unattended backlog or backfill triage.
-# scripts/auto_run.sh hands over to this script when its zotwise arguments are `discovery backlog triage ...` or
-# `discovery backfill triage ...`. Decisions read by scripts/auto_usage.py.
+# Unattended backlog or backfill triage, and the arms of a triage trial.
+# scripts/auto_run.sh hands over to this script when its zotwise arguments are `discovery backlog triage ...`,
+# `discovery backfill triage ...` or `discovery triage-trial ... --variant V`. Decisions read by
+# scripts/auto_usage.py.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
 Usage: scripts/auto_run.sh [options] [--] discovery backlog|backfill triage -r ROUTE [--from D] [--to D]
                            [--fallback batch_api] [--usd-cap X]
+       scripts/auto_run.sh [options] [--] discovery triage-trial --sample NAME --variant B|C|D -r subscription
+                           [--skill-dir PATH]
 
 Triages the backlog (or backfill) one batch at a time until the window is done or a stop rule fires
-(starts model sessions; the Batch API route costs money). Never starts from 30 minutes before the weekly
+(starts model sessions; the Batch API route costs money). A trial arm runs on the subscription only, one batch
+at a time, until the arm has judged its whole sample. Never starts from 30 minutes before the weekly
 run's start ([weekly_run] in config.toml) to 12 hours after it. --limit and --dry-run are refused (use --check).
 
 Options [default]:
@@ -28,6 +32,7 @@ Options [default]:
 Examples:
   scripts/auto_run.sh --check discovery backlog triage -r subscription
   scripts/auto_run.sh -U 20 discovery backfill triage -r batch_api
+  scripts/auto_run.sh discovery triage-trial --sample redesign-2026-12 --variant B -r subscription
 
 Exit: 0 done, a total reached or weekly cap; 1 stopped; 2 bad arguments. Decisions go to <data_dir>/auto_run.log.
 EOF
@@ -75,10 +80,13 @@ done
 check_output_flags
 [[ $QUIET -eq 0 || $CHECK -eq 0 ]] || rerun_showing_last_line "${BASH_SOURCE[0]}" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 
+# FIRST: where the zotwise options begin, after the command words.
+FIRST=3
 case "${LV[*]:0:3}" in
   "discovery backlog triage") KIND=backlog ;;
   "discovery backfill triage") KIND=backfill ;;
-  *) refuse "auto_backlog.sh runs only 'discovery backlog triage' or 'discovery backfill triage'" ;;
+  "discovery triage-trial"*) KIND=trial; FIRST=2 ;;
+  *) refuse "auto_backlog.sh runs only 'discovery backlog triage', 'discovery backfill triage' or 'discovery triage-trial --variant V'" ;;
 esac
 [[ -z "$FIVE_MAX" ]] || is_percent "$FIVE_MAX" || refuse "--five-hour-max must be a percent from 0 to 100, got '$FIVE_MAX'"
 [[ -z "$WEEKLY_MAX" ]] || is_percent "$WEEKLY_MAX" || refuse "--weekly-max must be a percent from 0 to 100, got '$WEEKLY_MAX'"
@@ -88,7 +96,8 @@ is_count "$BATCH" || refuse "--batch must be a whole number of at least 1, got '
 [[ -z "$USD_TOTAL" ]] || is_number "$USD_TOTAL" || refuse "--usd-total must be a number of dollars, got '$USD_TOTAL'"
 ROUTE=""
 FALLBACK=0
-for ((i = 3; i < ${#LV[@]}; i++)); do
+VARIANT=0
+for ((i = FIRST; i < ${#LV[@]}; i++)); do
   case "${LV[$i]}" in
     --limit|--limit=*|-l|-l?*) refuse "do not pass --limit: the script sets it from --batch and --total" ;;
     --dry-run|-n) refuse "do not pass --dry-run: use --check to see what would happen" ;;
@@ -97,10 +106,17 @@ for ((i = 3; i < ${#LV[@]}; i++)); do
     --route=*) ROUTE="${LV[$i]#--route=}" ;;
     -r?*) ROUTE="${LV[$i]#-r}" ;;
     --fallback|--fallback=*) FALLBACK=1 ;;
+    --variant|--variant=*) VARIANT=1 ;;
+    --score|--score-ticks|--from-ticks|--left|--ticked) [[ $KIND != trial ]] || refuse "do not pass ${LV[$i]}: only an arm's run goes unattended" ;;
     --usd-cap|--usd-cap=*) [[ -z "$USD_TOTAL" ]] || refuse "do not pass --usd-cap with --usd-total: the script sets it" ;;
   esac
 done
 [[ "$ROUTE" == subscription || "$ROUTE" == batch_api ]] || refuse "--route subscription or --route batch_api is required"
+if [[ $KIND == trial ]]; then
+  [[ $VARIANT -eq 1 ]] || refuse "triage-trial runs unattended only as an arm: give --variant B, C or D"
+  [[ "$ROUTE" == subscription ]] || refuse "a trial arm runs on --route subscription only"
+  [[ -z "$USD_TOTAL" && $FALLBACK -eq 0 ]] || refuse "a trial arm runs on the subscription only: no --usd-total or --fallback"
+fi
 if [[ "$ROUTE" == batch_api ]]; then
   [[ -n "$USD_TOTAL" ]] || refuse "--route batch_api needs --usd-total X (the spend across runs)"
   [[ $USAGE_GIVEN -eq 0 ]] || refuse "--five-hour-max and --weekly-max read subscription usage; the Batch API does not use it"
@@ -160,7 +176,7 @@ WORKERS="$("${HELPER[@]}" workers "${LV[@]}")"
 WORKERS="${WORKERS#workers=}"
 
 if [[ $CHECK -eq 1 ]]; then
-  "${ZOTWISE[@]}" discovery "$KIND" status || true
+  if [[ $KIND == trial ]]; then "${ZOTWISE[@]}" "${LV[@]}" --left || true; else "${ZOTWISE[@]}" discovery "$KIND" status || true; fi
   if [[ "$ROUTE" == subscription ]]; then
     echo "caps:          triage: 5-hour max ${FIVE_MAX}% (${FIVE_FROM}), weekly max ${WEEKLY_MAX}% (${WEEKLY_FROM}), max wait ${MAX_WAIT} h (${WAIT_FROM})"
     echo "workers:       ${WORKERS} (sessions at once; zotwise starts none at 5-hour ${FIVE_MAX}% or weekly ${WEEKLY_MAX}%)"
@@ -224,7 +240,7 @@ while true; do
   SPENT="$(python3 -c "print(round($SPENT + $RES_usd_spent, 4))")"
   say "batch result: exit ${CODE}, ${RES_exit_reason}: triaged ${RES_triaged} (${DONE} in all), \$${RES_usd_spent} (\$${SPENT} in all); queue left ${RES_queue_left}; window ${RES_window_status}"
   case "$RES_exit_reason" in
-    done) say "done: the window is done"; exit 0 ;;
+    done) say "done: $([[ $KIND == trial ]] && echo "the arm has judged its whole sample" || echo "the window is done")"; exit 0 ;;
     limit) ;;
     cap)
       if [[ "$RES_triaged" -eq 0 ]]; then say "stop: the cap left no room for one request; nothing triaged"; exit 1; fi ;;

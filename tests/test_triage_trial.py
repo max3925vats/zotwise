@@ -200,7 +200,9 @@ def test_real_run_records_kind_run_then_triages(tmp_path, monkeypatch):
         from zotwise.discovery import sunday
         library = json.loads((cfg.zotero_out_dir / "inventory.json").read_text())["items"]
         monkeypatch.setattr(sunday, "refresh_inventory", lambda c, fetch=None: library)
-        fake = FakeTriage(model="claude-opus-5")          # the default triage_model
+        # The default triage_model, under the pinned skill (read or not).
+        fake = FakeTriage(model="claude-opus-5", write=lambda recs: "".join(verdict_line(r, "read") + "\n"
+                                                                            for r in recs))
         out = io.StringIO()
         code = command.discovery_main(["run", "--feeds", "journal"], out, FakeFactory(), fake)
     finally:

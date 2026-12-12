@@ -19,6 +19,8 @@ EXCLUDED: Dict[Tuple[str, ...], str] = {
     ("migrate-keys",): "a one-time migration, already run",
     ("control",): "the control layer itself: the app calls it directly",
     ("config",): "config.toml's own commands: the app's setup screen calls them directly",
+    ("discovery", "ticks", "import"): "reading ticks for a one-off triage test, read by scripts/redesign_test.sh; "
+                                      "the files are written by hand, not by the app",
 }
 # Not actions either: git, and comparison renders into another vault (`--vault`, `--index-dir`), which no entry
 # offers as a parameter.

@@ -104,7 +104,7 @@ def env(tmp_path, monkeypatch):
 
 def _writer(relevant):
     def write(records):
-        return "".join(verdict_line(r, "close" if r["cand_id"] in relevant else "not",
+        return "".join(verdict_line(r, "read" if r["cand_id"] in relevant else "not",
                                     hubs=(), reason="r") + "\n" for r in records)
     return write
 

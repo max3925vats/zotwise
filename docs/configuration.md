@@ -68,6 +68,7 @@ never set this way, because the value would stay in your shell history: type tho
 | `session_workers` | 1 | Sessions at once (1 to 8) |
 | `session_timeout_minutes` | 45 | A session running longer is stopped and its item fails |
 | `api_batch_max_wait_hours` | 6 | How long a Batch API run polls |
+| `api_batch_poll_minutes` | 5 | How often a Batch API run asks whether its batch has ended (at least 1); `--poll-minutes N` sets it for one run |
 | `api_usd_cap_per_run` | 20 | The most one Batch API run may spend, in US dollars |
 | `check_workers` | 0 | Processes for the checks; 0 is the core count minus one |
 | `extract_refusal_models`, `summary_refusal_models`, `equations_refusal_models`, `consolidate_refusal_models`, `triage_refusal_models` | `[]` | Opt-in [refusal fallback](how-it-works/automation.md#refusal-fallback-opt-in), as `"MODEL:EFFORT"`; empty is off |
@@ -85,7 +86,8 @@ never set this way, because the value would stay in your shell history: type tho
 | `unmatched_signal_share`, `unmatched_signal_min` | 0.4 and 5: the misread-bibliography signal |
 
 The Anthropic API key (for the Batch API routes) and any Scholar Alerts app passwords are never in this file: they go
-in the macOS Keychain, under the services `zotwise-anthropic-api` and `zotwise-scholar-imap`.
+in the macOS Keychain, under the services `zotwise-anthropic-api` and `zotwise-scholar-imap`. So is the Zotero
+local API key that adding ticked papers uses: `zotwise zotero authorize` stores it under `zotwise-zotero-local`.
 
 ## Related papers
 
@@ -125,6 +127,10 @@ See [Integrity checks](how-it-works/checks.md#defaults-and-calibrating-your-own)
 | `discovery_learned_model` | `"logistic"` | Or `"boosted"` |
 | `topic_exclude` | two broad topics | OpenAlex topics never followed |
 | `discovery_dir` | `Literature/Discovery` | Where the discovery notes go |
+| `discovery_reference_collections` | `[]` | Zotero collections for learning only (sub-collections included): still ingested and in the library, but never a seed, a library vector, a triage example or a save label |
+| `discovery_bulk_import_warn` | 50 | The weekly note warns about a day with more library items than this added outside the Reference collections; 0 is off |
+| `discovery_note_top_not` | 20 | The weekly note's collapsed list of the highest-scored papers triage passed over; 0 hides it |
+| `discovery_add_collection` | `"zotwise discovery"` | The Zotero collection papers ticked in a weekly note are added to, created when missing; empty turns adding off. See [Ticked papers](how-it-works/discovery.md#ticking-papers-into-zotero) |
 | `anthropic_key_expires` | unset | Warns a week before the API key expires |
 
 The journal, author and query lists are separate files in `data/discovery/`; see

@@ -1,8 +1,9 @@
 # Discovery
 
 Once a week (Sunday morning by default) zotwise looks for papers published since its last run, scores them
-against your library, asks a model to judge the promising ones, and writes one note into your vault. You save what you want to Zotero as usual;
-the next run notices and learns from it.
+against your library, asks a model to judge the promising ones, and writes one note into your vault. You tick the
+papers you want (or save them to Zotero as usual); the next run adds the ticked ones, notices the saves and learns
+from them.
 
 ```mermaid
 flowchart TD
@@ -21,7 +22,7 @@ flowchart TD
     Feeds --> ST[(Candidates,<br/>merged by DOI<br/>or title + author)]
     ST --> EN[Enrich through OpenAlex:<br/>abstract, topic, language]
     EN --> SC[Score against<br/>the library]
-    SC -->|above the bar| TR[Triage session:<br/>close, adjacent, not]
+    SC -->|above the bar| TR[Triage session:<br/>read or not]
     TR --> NO[Discovery note]
     NO -->|you save some to Zotero| LB[Labels]
     LB --> SC
@@ -43,7 +44,21 @@ flowchart TD
 | keyword | arXiv and Semantic Scholar, through findpapers | Your query strings |
 
 A feed that fails keeps what it fetched and the others carry on. Each run covers the days since the last good run,
-with a seven-day overlap.
+with a seven-day overlap, and asks only for papers new in that window: the citation and similar-paper feeds start
+at the window's first day rather than reaching back years. Older papers a feed still brings (a look-back
+recommendation, say) are held for an explore pass rather than triaged; a later weekly sighting in its own window
+releases one. While the run works, each feed prints one line as it finishes (items, new, requests, time), and the
+preprint lookup and the enrichment print a line every 100 papers or 5 minutes with their requests per service and
+the time left.
+
+### Reference collections
+
+Papers you keep only to learn from (a bulk import of a textbook's references, a teaching set) would pull discovery
+toward them. Name their Zotero collections in `discovery_reference_collections`: they stay in the vault and in ask,
+and still count as in the library, but discovery never uses them as seeds, library vectors, triage examples or save
+labels. When a day brings more than `discovery_bulk_import_warn` (50) new items outside those collections, the
+weekly note's footer says so, naming the collection most of them went to, so you can move them if they are for
+learning only.
 
 ## Scoring
 
@@ -59,13 +74,15 @@ cross-validation. It switches in only after two qualifying fits in a row (at lea
 labels by weight), and `discovery_learned = "off"` keeps the cold score.
 
 **Labels** come from what you do, not from forms: a candidate you later save to Zotero is a positive; one shown as
-close or adjacent and not saved four weeks later is a weak negative. A one-time calibration note of 100 candidates
+read and not saved four weeks later is a weak negative. A one-time calibration note of 100 candidates
 with tick boxes adds strong labels in both directions.
 
 Optional **cuts** remove whole classes before scoring: work types discovery does not keep, sources you no longer
 follow, off-list primary topics, non-English papers, notices and journal paratext (corrections, retraction notes,
 covers, tables of contents), and retracted or withdrawn papers. Each is off until you turn it on, and
-`zotwise discovery cuts` shows what it would remove first.
+`zotwise discovery cuts` shows what it would remove first. One of them, `no_identifier`, removes candidates with no
+DOI, arXiv ID, PubMed or PMC ID, or ISBN (and no alert link that gives one); `discovery cuts -v` shows how many each
+feed would lose and the top 20.
 
 **Preprints from every feed** are looked up for a published version after enrichment, the found version merged in,
 and rechecked monthly for three years; `zotwise discovery preprints published` catches up the ones stored before.
@@ -73,21 +90,42 @@ and rechecked monthly for three years; `zotwise discovery preprints published` c
 ## Triage
 
 Candidates above the bar go to the pinned `paper-triage` skill, 25 per session, with the concept pages each one
-might bear on and eight of the nearest papers you saved, passed over or already have. Each gets a verdict (close,
-adjacent or not), a reason of at most 25 words, and the concept pages it relates to. When torn, the skill leans
-toward close. Conference abstracts, editorials, teaching material and vendor material are always "not".
+might bear on and eight of the nearest papers you saved, passed over or already have. Each gets a verdict (read or
+not), a reason of at most 25 words, and the concept pages it relates to. When torn, the skill leans toward read.
+Conference abstracts, editorials, teaching material and vendor material are always "not". Verdicts from the older
+three-way skill stand: close counts as read, adjacent as not.
 
 Triage runs on the subscription by default; at a usage limit the rest can go to the Batch API
-(`triage_fallback`), within a dollar cap per run.
+(`triage_fallback`), within a dollar cap per run. A Batch API run checks its batch every `api_batch_poll_minutes`
+(5; `--poll-minutes N` for one run).
 
 ## The discovery note
 
-`Literature/Discovery/YYYY-MM-DD Discovery.md` has sections for close, adjacent, preprints (not peer reviewed),
-items only your Scholar Alerts found, and anything that could not be triaged. Each item shows its title, venue, year,
-first author and a DOI link, then "Why:", "Hubs:" with links to concept pages, and "Found by:". Large sections are
-grouped by concept. A footer counts items per feed, how many were scored, above the bar, triaged and shown, and which
-score was in use. The note has no tick boxes: to keep a paper, open its DOI link and save it with the Zotero
-Connector. The next run moves saved items into an "Added to library" section.
+`Literature/Discovery/YYYY-MM-DD Discovery.md` has sections for Read, preprints (not peer reviewed), items only your
+Scholar Alerts found, and anything that could not be triaged. Each item shows its title, venue, year, first author
+and a DOI link, then "Why:", "Hubs:" with links to concept pages, and "Found by:". Read is ordered by how many
+concept pages a paper bears on, then by how many library papers it cites, then by score; large sections are grouped
+by concept. After them comes a collapsed list of the highest-scored papers triage passed over since the last note
+(`discovery_note_top_not`, 20), in case it missed one. A footer counts items per feed, how many were scored, above
+the bar, triaged and shown, which score was in use, and any bulk import. The next run moves papers you saved into
+an "Added to library" section.
+
+### Ticking papers into Zotero
+
+Every paper line starts with a tick box. Tick the ones you want, and the next discovery or weekly run (or `zotwise
+discovery add-ticked`, or the app's "Add ticked papers" button) adds each to the `discovery_add_collection`
+collection in Zotero ("zotwise discovery", created when missing), with its title, authors, journal, date, abstract
+and DOI, plus volume, issue, pages and ISSN from Crossref when it answers. A paper already in Zotero (by DOI, by
+title and first author, or as its preprint or published twin) is not added twice. The line then reads "added to
+Zotero, YYYY-MM-DD" or "already in Zotero", and the box stays ticked. The new items have no PDF yet: the next note
+lists them with a reminder to select the collection in Zotero, right-click and choose "Find Available PDFs".
+
+This is the one place zotwise writes to Zotero, and only through Zotero's local API: it creates items and that one
+collection, never changes or deletes anything, and never uses the web API. It needs a Zotero that takes local writes
+and a key: run `zotwise zotero authorize` once and choose Always Allow in the dialog Zotero shows; the key goes into
+the macOS Keychain. `zotwise doctor` checks both, and warns when the collection sits inside a Reference collection or
+outside `scope_collections`. If Zotero is closed, the command opens it and waits; if it does not answer, the ticks
+wait for the next run. Empty `discovery_add_collection` turns this off.
 
 ## Catching up on the past
 

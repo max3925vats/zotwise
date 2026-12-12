@@ -7,7 +7,7 @@
 - `triage --route subscription|batch_api [--from M] [--to M] [--batch N] [--limit N] [--usd-cap X]
   [--fallback batch_api]`: ranked triage of a window of publication months with the stopping rule (model sessions
   or Batch API spend: run by hand).
-- `notes`: backfill close and adjacent verdicts into `Backfill/<hub>.md` (local; also after each triage).
+- `notes`: backfill read verdicts into `Backfill/<hub>.md` (local; also after each triage).
 - `status`: months done per feed, backfill-only candidates, scored, triaged, windows (local, read-only).
 
 Harvest and triage take the discovery lock, rank both (it also writes the embedding cache): they write the store the weekly run writes. A held lock stops it at once.

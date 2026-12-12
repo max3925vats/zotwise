@@ -44,6 +44,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise all` | Index, corpus database, notes and concept pages from the newest record per paper | |
 | `zotwise index`, `render`, `hubs` | One rendering pass alone; `hubs -n` shows what would change | |
 | `zotwise zotero inventory` | A read-only report of the library | |
+| `zotwise zotero authorize` | Ask Zotero for a local API key (choose Always Allow in its dialog) and keep it in the Keychain, so ticked papers can be added | |
 | `zotwise check` | Integrity checks of changed records against their PDFs; `--suspects` lists papers to look at | |
 | `zotwise check calibrate` | Measure the check thresholds on your library | |
 | `zotwise refs resolve` | Resolve references through OpenAlex and Crossref (network) | |
@@ -82,7 +83,8 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery run --plan` | The requests a run would make; sends none | |
 | `zotwise discovery run -n` | Fetch, store and score; triage nothing, write no note (network) | |
 | `zotwise discovery triage` | Triage the due candidates | **model** |
-| `zotwise discovery cuts` | What each staged cut removes | |
+| `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
+| `zotwise discovery add-ticked` | Add the papers ticked in weekly Discovery notes to Zotero (opens Zotero when closed); `-n` lists them and writes nothing | |
 | `zotwise discovery labels sync` | Labels from your saves and calibration ticks | |
 | `zotwise discovery fit` | A manual learned fit and its report | |
 | `zotwise discovery feeds` | Yield per feed and pruning proposals | |

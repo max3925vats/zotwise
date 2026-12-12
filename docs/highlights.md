@@ -105,14 +105,14 @@ with a confidence, and shown on the note with a line saying they came from the p
 Crossref, OpenAlex topics and authors, Europe PMC queries, preprint servers, your Google Scholar Alerts (read-only over IMAP), Semantic Scholar
 recommendations and new papers citing your recent additions. It scores each candidate by similarity to your
 library, learns a better score from what you save, and asks a model to judge the ones above the bar. The result is
-one note in your vault: close, adjacent, preprints, each with a one-line reason and links to the concept pages it
-bears on.
+one note in your vault: papers worth reading and preprints, each with a one-line reason, links to the concept
+pages it bears on and a tick box that adds it to Zotero.
 
 ```mermaid
 flowchart LR
     F[Feeds] --> E[Enrich through OpenAlex]
     E --> SC[Score against<br/>your library]
-    SC -->|above the bar| T[Model triage:<br/>close, adjacent, not]
+    SC -->|above the bar| T[Model triage:<br/>read or not]
     T --> N[Discovery note<br/>in the vault]
     N -->|you save to Zotero| L[Labels]
     L -->|learned score| SC

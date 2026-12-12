@@ -19,6 +19,7 @@ from ..config import CONFIG_PATH, REPO_ROOT
 from ..console import result, say
 from ..help_text import help_for
 from . import checks as c
+from . import discovery_checks as dc
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ def run_checks(offline: bool, probes: c.Probes, config_path: Path = CONFIG_PATH,
         return out
     out += [c.writable("vault_root", cfg.vault_root), c.writable("data_dir", cfg.data_dir),
             c.zotero(cfg, probes, offline)]
+    out += dc.reference(cfg) + dc.add_collection(cfg, probes, offline)
     out += c.stale_locks(cfg.data_dir, probes) + c.logs(cfg) + c.optional(cfg, probes)
     return out
 

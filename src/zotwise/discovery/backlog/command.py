@@ -8,7 +8,7 @@
 - `triage --route R ...`: ranked triage of a date window with the stopping rule (model sessions or Batch API
   spend: run by hand).
 - `calibrate`: the calibration note, 100 candidates over the score range (local).
-- `notes`: backlog close and adjacent verdicts into `Backlog/<hub>.md` (local).
+- `notes`: backlog read verdicts into `Backlog/<hub>.md` (local).
 - `status`: harvest, match and triage progress from the store (local, read-only).
 
 Accounts are always named by tag, never by address.
@@ -250,8 +250,9 @@ def totals_lines(conn: Any, w: Any, o: Outcome) -> List[str]:
     mine = batches(conn, w.window_id)
     close = sum(int(r["close"] or 0) for r in mine)
     adjacent = sum(int(r["adjacent"] or 0) for r in mine)
-    lines = [f"This run: triaged {o.triaged}, ${o.usd:.2f}; window {w.label}: {len(mine)} batches, close {close}, "
-             f"adjacent {adjacent}; queue left {o.queue_left}; status {w.status}; all {w.command} runs ${all_usd:.2f}"]
+    # `close` holds read verdicts; `adjacent` only batches judged before paper-triage 0.3.0.
+    lines = [f"This run: triaged {o.triaged}, ${o.usd:.2f}; window {w.label}: {len(mine)} batches, read {close}"
+             + (f", adjacent {adjacent}" if adjacent else "") + f"; queue left {o.queue_left}; status {w.status}; all {w.command} runs ${all_usd:.2f}"]
     if w.stop_score is not None:
         lines.append(f"  stop point score {w.stop_score:.3f}; recall estimates "
                      + (", ".join(f"{r:.3f}" for r in w.recall) or "none yet"))
@@ -321,8 +322,9 @@ def window_lines(conn: Any, source: str) -> List[str]:
         mine = batches(conn, w.window_id)
         lines.append(f"  window {w.window_id} {w.label}: {w.status}; batches {len(mine)}, triaged "
                      f"{sum(int(r['close'] or 0) + int(r['adjacent'] or 0) + int(r['not_'] or 0) for r in mine)}, "
-                     f"close {sum(int(r['close'] or 0) for r in mine)}, adjacent "
-                     f"{sum(int(r['adjacent'] or 0) for r in mine)}, ${sum(float(r['usd'] or 0) for r in mine):.2f}"
+                     f"read {sum(int(r['close'] or 0) for r in mine)}"
+                     + (f", adjacent {adj}" if (adj := sum(int(r['adjacent'] or 0) for r in mine)) else "")
+                     + f", ${sum(float(r['usd'] or 0) for r in mine):.2f}"
                      + (f"; stop point {w.stop_score:.3f}" if w.stop_score is not None else "")
                      + (f"; recall {', '.join(f'{r:.3f}' for r in w.recall)}" if w.recall else ""))
     return lines

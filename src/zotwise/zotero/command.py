@@ -1,6 +1,7 @@
-"""`zotwise zotero inventory`: read the library, write inventory.json, print a summary.
+"""`zotwise zotero inventory`: read the library, write inventory.json, print a summary; and `zotwise zotero
+authorize`: ask Zotero for a local API key (localwrite.py) and keep it in the Keychain.
 
-Writes only data/zotero/inventory.json. Nothing is written to Zotero, its storage folder, the
+The inventory writes only data/zotero/inventory.json. Nothing is written to Zotero, its storage folder, the
 vault, or any other file under data/. If the API does not answer, nothing is written and the exit
 code is 2. (lab_match.json, the one-time join of the lab's 0.5.2 records to Zotero items, served
 the key migration and was retired with it.)
@@ -8,15 +9,17 @@ the key migration and was retired with it.)
 
 import json
 import logging
+import subprocess
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from ..config import Config
 from ..console import current, say
 from ..lock import LIBRARY, LockHeld, locks
 from .api import PAGE_SIZE, Fetch, InventoryUnstable, ZoteroUnreachable, http_fetch
 from .inventory import build_inventory, previous_attachments
+from .localwrite import KEYCHAIN_SERVICE, LocalWriteError, Send, authorize, urllib_send
 from .report import format_summary, summarize
 
 logger = logging.getLogger(__name__)
@@ -65,4 +68,23 @@ def _inventory(cfg: Config, fetch: Fetch, page_size: int, out: Any) -> int:
     _write_json(cfg.zotero_out_dir / "inventory.json", inventory)
     con = current()
     say(format_summary(summary, verbose=con is None or con.verbose), out)
+    return 0
+
+
+def run_authorize(send: Optional[Send] = None, runner: Optional[Callable[..., Any]] = None) -> int:
+    """`zotwise zotero authorize`: asks Zotero for a local API key (a dialog opens in Zotero) and stores a lasting
+    one in the Keychain, for discovery's ticked papers. The key is never shown."""
+    say("Asking Zotero for a local API key: switch to Zotero and choose Always Allow in its dialog", None)
+    try:
+        stored = authorize(send or urllib_send, runner or subprocess.run)
+    except LocalWriteError as exc:
+        say(f"zotero authorize: {exc}", None)
+        return 1
+    except subprocess.CalledProcessError:
+        say("zotero authorize: the Keychain did not take the key", None)
+        return 1
+    if not stored:
+        say("zotero authorize: Zotero allowed one write only (Allow); run again and choose Always Allow", None)
+        return 1
+    say(f"zotero authorize: key stored in the Keychain (service {KEYCHAIN_SERVICE})", None)
     return 0

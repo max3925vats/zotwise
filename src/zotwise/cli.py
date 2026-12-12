@@ -76,7 +76,7 @@ from .render.hubs import pass_c
 from .render.passes import INDEX_NAME, _load_yaml, load_notenames, pass_a, render_notes
 from .render.paths import check_paths
 from .render.zotero_meta import load_snapshot
-from .zotero import run_inventory
+from .zotero import run_authorize, run_inventory
 
 logger = logging.getLogger("renderer")
 
@@ -182,7 +182,8 @@ def _dispatch(argv: List[str]) -> int:
     parser.add_argument("command", choices=["index", "render", "hubs", "all", "zotero", "migrate-keys"])
     parser.add_argument("target", nargs="?",
                         help="skill version (e.g. 0.5.2) or none for the newest-per-key corpus, or one JSON "
-                             "path for `render`; for `zotero`, the subcommand (`inventory`)")
+                             "path for `render`; for `zotero`, the subcommand (`inventory`, or "
+                             "`authorize`: ask Zotero for a local API key so discovery can add ticked papers)")
     parser.add_argument("--vault", type=Path, help="vault root (default: vault_root in config.toml)")
     parser.add_argument("--dry-run", action="store_true",
                         help="`hubs` and `migrate-keys` only: print every change without making it")
@@ -198,14 +199,17 @@ def _dispatch(argv: List[str]) -> int:
         logger.error("%s", exc)
         return 1
     # A header, progress for long steps, a short summary, the log path.
-    with run_console(cfg.data_dir, run_id_for(args.command if args.command != "zotero" else "zotero-inventory")):
+    run_name = args.command if args.command != "zotero" else f"zotero-{args.target or 'inventory'}"
+    with run_console(cfg.data_dir, run_id_for(run_name)):
         return _command(parser, args, cfg)
 
 
 def _command(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Config) -> int:
     if args.command == "zotero":
+        if args.target == "authorize":
+            return run_authorize()
         if args.target != "inventory":
-            parser.error("the only zotero subcommand is `inventory`")
+            parser.error("the zotero subcommands are `inventory` and `authorize`")
         return run_inventory(cfg)
     vault = args.vault if args.vault is not None else cfg.vault_root
     if args.command == "migrate-keys":

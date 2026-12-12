@@ -10,11 +10,15 @@ papers are the concept's papers in the last render (concepts.yaml through summar
 cannot be read, the papers its summary was written from.
 
 Due: candidates above the current bar (not in the library, not removed by a cut that is on), with no triage row
-under the current prompt hash, not failed twice under it, and not in a Message Batch still being collected.
+under any prompt hash, not failed twice under the current one, and not in a Message Batch still being collected. A
+verdict stands once given: a new skill version changes the prompt hash, and counting only the current hash would make
+every paper ever triaged due again.
 Highest score first. Weekly Scholar Alert items skip the bar: a candidate below it
-with a `scholar_alert` sighting from a run of kind `run` or `dry_run` (never a backlog run) is due too, under the
-same cuts and library rule. Only weekly candidates are ever due: one with no sighting from a run other than a
-backlog or backfill run (store.WEEKLY_SIGHTING) is left to `discovery backlog triage`.
+with a `scholar_alert` sighting from a run of kind `run` (or a dry run from before the cutover; never a backlog run)
+is due too, under the same cuts and library rule. Only weekly candidates are ever due: one with no sighting from a
+run other than a backlog or backfill run (store.WEEKLY_SIGHTING) is left to `discovery backlog triage`. A dry run
+started after the store's cutover never makes a paper due (store.DUE_SIGHTING); one from before it still does. A
+paper held for explore (lookback.py) is never due.
 
 An alert snippet is no abstract: such a candidate goes as title only, the snippet labelled as partial.
 
@@ -36,26 +40,50 @@ from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Tuple
 from ...config import Config
 from ...summaries.library import LibraryError, load_library
 from ...summaries.store import SUMMARY, read_current
-from ..store import ALERT_SNIPPET, WEEKLY_SIGHTING
+from ..store import ALERT_SNIPPET, DUE_RUN, DUE_SIGHTING, NOT_HELD, WEEKLY_SIGHTING
 
 RUNNER_VERSION = "triage-runner-3"
 CANDIDATES_FILE, HUBS_FILE, OUTPUT_FILE = "candidates.jsonl", "hubs.tsv", "verdicts.jsonl"
 CHARS_PER_TOKEN = 4
 CITATION = re.compile(r"\s*\[@[^\]]*\]")
 VERDICTS = ("close", "adjacent", "not")
+# From paper-triage 0.3.0 on, two verdicts: would he read it or not.
+READ_VERDICTS = ("read", "not")
+INTERESTS_FILE = "interests.md"
 
-# One output object, as the skill defines it; the Batch API route fixes the reply to it.
-OUTPUT_SCHEMA: Dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "cand_id": {"type": "integer"},
-        "verdict": {"type": "string", "enum": list(VERDICTS)},
-        "reason": {"type": "string"},
-        "hubs": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": ["cand_id", "verdict", "reason", "hubs"],
-    "additionalProperties": False,
-}
+
+def _version(text: str) -> Tuple[int, ...]:
+    try:
+        return tuple(int(x) for x in text.split("."))
+    except ValueError:
+        return (0,)
+
+
+def two_verdicts(skill_version: str) -> bool:
+    """The skill gives read or not (0.3.0 and later) rather than close, adjacent or not."""
+    return _version(skill_version) >= (0, 3, 0)
+
+
+def verdicts_for(skill_version: str) -> Tuple[str, ...]:
+    return READ_VERDICTS if two_verdicts(skill_version) else VERDICTS
+
+
+def output_schema(verdicts: Sequence[str] = VERDICTS) -> Dict[str, Any]:
+    """One output object, as the skill defines it; the Batch API route fixes the reply to it."""
+    return {
+        "type": "object",
+        "properties": {
+            "cand_id": {"type": "integer"},
+            "verdict": {"type": "string", "enum": list(verdicts)},
+            "reason": {"type": "string"},
+            "hubs": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["cand_id", "verdict", "reason", "hubs"],
+        "additionalProperties": False,
+    }
+
+
+OUTPUT_SCHEMA: Dict[str, Any] = output_schema()
 # The Batch API route has no files and no tools: this opens each request's user message.
 API_PREAMBLE = ("You are running the paper-triage skill in the system prompt through the API, one candidate per "
                 "request. There are no files and no tools: this message gives one line of candidates.jsonl, then "
@@ -63,8 +91,10 @@ API_PREAMBLE = ("You are running the paper-triage skill in the system prompt thr
                 "candidate and reply with its one output object only.")
 
 
-def prompt_hash(skill_hash: str) -> str:
-    parts = [RUNNER_VERSION, skill_hash, API_PREAMBLE, json.dumps(OUTPUT_SCHEMA, sort_keys=True)]
+def prompt_hash(skill_hash: str, skill_version: str = "") -> str:
+    """`skill_version` picks the output schema (its verdicts); left out, the three-verdict one."""
+    schema = output_schema(verdicts_for(skill_version)) if skill_version else OUTPUT_SCHEMA
+    parts = [RUNNER_VERSION, skill_hash, API_PREAMBLE, json.dumps(schema, sort_keys=True)]
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
@@ -138,8 +168,10 @@ def _name(author: Dict[str, Any]) -> Optional[str]:
 
 
 def record(row: sqlite3.Row, feeds: AbstractSet[str], examples: List[Dict[str, Any]],
-           hub_options: Sequence[str] = ()) -> Dict[str, Any]:
-    """One `candidates.jsonl` object, with the fields the skill names."""
+           hub_options: Optional[Sequence[str]] = (), mark_no_identifier: bool = False) -> Dict[str, Any]:
+    """One `candidates.jsonl` object, with the fields the skill names. `hub_options` None leaves the field out
+    (a run judged against an interests file has no hubs); `mark_no_identifier` adds `no_identifier: true` to a
+    candidate with no DOI, the one identifier the store keeps (a skill that reads the flag gets it)."""
     authors = json.loads(row["authors"] or "[]")
     title_only = bool(row["title_only"])
     abstract = None if title_only else row["abstract"]
@@ -150,7 +182,9 @@ def record(row: sqlite3.Row, feeds: AbstractSet[str], examples: List[Dict[str, A
             "venue": row["venue"], "year": row["year"],
             "first_author": _name(authors[0]) if authors else None,
             "last_author": _name(authors[-1]) if len(authors) > 1 else None,
-            "feeds": sorted(feeds), "cites": int(row["library_cites"] or 0), "hub_options": list(hub_options),
+            "feeds": sorted(feeds), "cites": int(row["library_cites"] or 0),
+            **({"no_identifier": True} if mark_no_identifier and not row["doi"] else {}),
+            **({} if hub_options is None else {"hub_options": list(hub_options)}),
             "examples": examples}
 
 
@@ -175,10 +209,15 @@ def candidates_jsonl(records: Sequence[Dict[str, Any]]) -> str:
     return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
 
 
-def write_inputs(folder: Path, records: Sequence[Dict[str, Any]], hubs: str) -> None:
+def write_inputs(folder: Path, records: Sequence[Dict[str, Any]], hubs: Optional[str],
+                 interests: Optional[str] = None) -> None:
+    """`hubs` None writes no hubs.tsv; `interests` writes interests.md (a run judged against an interests file)."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / CANDIDATES_FILE).write_text(candidates_jsonl(records), encoding="utf-8")
-    (folder / HUBS_FILE).write_text(hubs, encoding="utf-8")
+    if hubs is not None:
+        (folder / HUBS_FILE).write_text(hubs, encoding="utf-8")
+    if interests is not None:
+        (folder / INTERESTS_FILE).write_text(interests, encoding="utf-8")
 
 
 def due_rows(conn: sqlite3.Connection, model_version: str, phash: str, skip: AbstractSet[int]) -> List[sqlite3.Row]:
@@ -186,9 +225,9 @@ def due_rows(conn: sqlite3.Connection, model_version: str, phash: str, skip: Abs
     rows = conn.execute(
         "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) WHERE s.model_version = ? "
         "AND c.in_library = 0 AND (s.above_bar = 1 OR EXISTS (SELECT 1 FROM sightings g JOIN runs r USING (run_id) "
-        "WHERE g.cand_id = c.cand_id AND g.feed = 'scholar_alert' AND r.kind IN ('run', 'dry_run'))) "
-        f"AND {WEEKLY_SIGHTING} "
-        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id AND t.prompt_hash = ?) "
+        f"WHERE g.cand_id = c.cand_id AND g.feed = 'scholar_alert' AND {DUE_RUN})) "
+        f"AND {WEEKLY_SIGHTING} AND {DUE_SIGHTING} AND {NOT_HELD} "
+        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
         "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
-        "AND f.fails >= 2) ORDER BY s.score DESC, c.cand_id", (model_version, phash, phash)).fetchall()
+        "AND f.fails >= 2) ORDER BY s.score DESC, c.cand_id", (model_version, phash)).fetchall()
     return [r for r in rows if int(r["cand_id"]) not in skip]

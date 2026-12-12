@@ -5,7 +5,7 @@ import io
 import json
 import sqlite3
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -244,3 +244,18 @@ def test_status_counts_candidates_by_feed_and_in_library(tmp_path, monkeypatch):
 
 def test_first_window_reaches_back_fourteen_days():
     assert timedelta(days=14) == date(2026, 11, 22) - window_for(None, date(2026, 11, 22), 7).start
+
+
+def test_dry_run_logs_and_stores_a_bulk_import_day(tmp_path, monkeypatch):
+    web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex}, headers={"api.openalex.org": BUDGET})
+    today = datetime.now(timezone.utc).date().isoformat()
+    bulk = [{"item_key": f"B{i:07d}", "title": f"Bulk {i}", "date_added": f"{today}T09:00:00Z",
+             "collections": []} for i in range(51)]
+    cfg = _setup(tmp_path, monkeypatch, web, items=LIBRARY + bulk)
+    code, text = _main(["run", "--dry-run", "--feeds", "journal", "--since", "2026-11-14"])
+    line = (f"51 papers were added on {today} outside your Reference collections. If they're for learning only, "
+            "move them to Reference.")
+    assert code == 0 and line in text.splitlines()
+    conn = open_store(store_path(cfg.data_dir))
+    assert json.loads(conn.execute("SELECT counts FROM runs").fetchone()[0])["bulk_imports"] == [line]
+    conn.close()

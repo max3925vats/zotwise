@@ -1,6 +1,6 @@
 """The citation feed, against a fake OpenAlex client."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -67,9 +67,11 @@ def conn(tmp_path):
     c.close()
 
 
-def run(conn, fake, items, now=NOW, types_cut=False):
+def run(conn, fake, items, now=NOW, types_cut=False, start=None):
+    """`start`: the run's window start; 14 days before `now` when not given."""
     result, stats = FeedResult("citation", drop_types=types_cut), CitationStats()
-    citation_feed(Clients(None, fake, None), conn, items, now, 7, result, stats, types_cut)
+    start = start or (now - timedelta(days=14)).date()
+    citation_feed(Clients(None, fake, None), conn, items, now, 7, result, stats, types_cut, start)
     return result, stats
 
 
@@ -77,7 +79,7 @@ def test_request_params_exactly(conn):
     fake = FakeOA({"10.5/lib1": "W1", "10.5/lib2": "W2"}, [work("W90", ["W1"])])
     result, stats = run(conn, fake, [item(1), item(2, days_ago=3)])
     [params] = fake.cites_calls()
-    assert params == {"filter": "cites:W2|W1,from_publication_date:2024-11-29", "select": OPENALEX_SELECT,
+    assert params == {"filter": "cites:W2|W1,from_publication_date:2026-11-15", "select": OPENALEX_SELECT,
                       "per-page": "100", "cursor": "*"}
     assert "referenced_works" in OPENALEX_SELECT
     assert [(c.doi, d) for c, d in result.records] == [("10.9/w90", "10.5/lib1")]
@@ -114,10 +116,10 @@ def test_first_run_then_since_last_ok_less_the_overlap(conn):
     assert set(last_ok(conn, "citation")) == {"10.5/lib1"}
     later = NOW + timedelta(days=7)
     fake2 = FakeOA({"10.5/lib1": "W1", "10.5/lib2": "W2"})
-    _, stats = run(conn, fake2, [item(1), item(2)], now=later)
+    _, stats = run(conn, fake2, [item(1), item(2)], now=later, start=date(2026, 11, 25))
     filters = sorted(p["filter"] for p in fake2.cites_calls())
-    # lib1: last ok 2026-11-29 less 7 days; lib2: its first run, 2 years back from 2026-12-06.
-    assert filters == ["cites:W1,from_publication_date:2026-11-22", "cites:W2,from_publication_date:2024-12-06"]
+    # lib1: last ok 2026-11-29 less 7 days; lib2: its first run, from the window start (no look-back).
+    assert filters == ["cites:W1,from_publication_date:2026-11-22", "cites:W2,from_publication_date:2026-11-25"]
     assert stats.first_run == 1
 
 
@@ -239,7 +241,18 @@ def test_an_unattributed_work_in_two_requests_is_stored_once(conn):
     fake = FakeOA({"10.5/lib1": "W1", "10.5/lib2": "W2"})
     run(conn, fake, [item(1)])
     fake2 = FakeOA({"10.5/lib1": "W1", "10.5/lib2": "W2"}, stray=[work("W95", [])])
-    result, stats = run(conn, fake2, [item(1), item(2)], now=NOW + timedelta(days=7))
+    result, stats = run(conn, fake2, [item(1), item(2)], now=NOW + timedelta(days=7), start=date(2026, 11, 25))
     assert len(fake2.cites_calls()) == 2
     assert [(c.doi, d) for c, d in result.records] == [("10.9/w95", "unattributed")]
     assert stats.returned == 2 and stats.unattributed == 1
+
+
+def test_a_new_seed_starts_at_the_window_start_and_a_known_one_keeps_the_overlap(conn):
+    fake = FakeOA({"10.5/lib1": "W1"})
+    run(conn, fake, [item(1)], start=date(2026, 11, 20))
+    assert fake.cites_calls()[0]["filter"] == "cites:W1,from_publication_date:2026-11-20"
+    later = NOW + timedelta(days=7)
+    fake2 = FakeOA({"10.5/lib1": "W1"})
+    run(conn, fake2, [item(1)], now=later, start=date(2026, 12, 1))
+    # The last ok run (2026-11-29) less the 7-day overlap, even though the window starts later.
+    assert fake2.cites_calls()[0]["filter"] == "cites:W1,from_publication_date:2026-11-22"

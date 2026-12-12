@@ -17,7 +17,7 @@ a paper whose text was never embedded is left out, never embedded here.
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -26,6 +26,8 @@ from ...related import cache
 from ..bars import Bar
 from ..features import candidate_text
 from ..score import center, unit_rows
+from ..reference import learning
+from ..store import normalize_doi
 from ..vectors import cached_vectors, library_texts, openalex_abstracts, separator_for
 
 N_EXAMPLES = 8
@@ -105,9 +107,18 @@ def _means(bar: Bar) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
     return bar.mean_title_abstract, bar.mean_title_only
 
 
-def _label_pool(conn: sqlite3.Connection, cfg: Config, label: str, name: str, means: Tuple, separator: str) -> Pool:
+def _label_pool(conn: sqlite3.Connection, cfg: Config, label: str, name: str, means: Tuple, separator: str,
+                ids: AbstractSet[int] = frozenset(), leave_out: AbstractSet[int] = frozenset()) -> Pool:
+    """Labelled candidates, plus the candidates in `ids` (reading ticks on this side), without `leave_out`."""
     rows = conn.execute("SELECT c.* FROM labels l JOIN candidates c USING (cand_id) WHERE l.label = ? "
                         "ORDER BY c.cand_id", (label,)).fetchall()
+    have = {int(r["cand_id"]) for r in rows}
+    extra = sorted(set(ids) - have)
+    for i in range(0, len(extra), 500):
+        chunk = extra[i:i + 500]
+        rows += conn.execute(f"SELECT * FROM candidates WHERE cand_id IN ({', '.join('?' * len(chunk))})",
+                             chunk).fetchall()
+    rows = [r for r in rows if int(r["cand_id"]) not in leave_out]
     texts = {int(r["cand_id"]): candidate_text(r, separator) for r in rows}
     vectors = cached_vectors(cfg, [t for t in texts.values() if t])
     pool = Pool()
@@ -123,7 +134,9 @@ def _label_pool(conn: sqlite3.Connection, cfg: Config, label: str, name: str, me
 
 
 def _library_pool(cfg: Config, items: Sequence[Dict[str, Any]], means: Tuple) -> Pool:
-    """Library papers with an abstract, by their title and abstract vectors."""
+    """Library papers with an abstract, by their title and abstract vectors; never a Reference paper
+    (reference.py), so neither it nor its hubs reach a triage batch."""
+    items = learning(items)
     abstracts = openalex_abstracts(cfg.data_dir, items)
     by_key = {i["item_key"]: i for i in items}
     texts = [t for t in library_texts(cfg, items) if t.title_abstract]
@@ -168,10 +181,25 @@ class Examples:
         return out
 
 
+@dataclass(frozen=True)
+class Extra:
+    """For a trial arm: reading ticks as examples, read as saved and unread as passed (a tick wins over a label on
+    the other side, being the newer call), and papers never shown as anyone's example, the trial's own sample."""
+
+    saved: AbstractSet[int] = frozenset()
+    passed: AbstractSet[int] = frozenset()
+    leave_out: AbstractSet[int] = frozenset()
+    leave_out_dois: AbstractSet[str] = frozenset()      # the same papers if they are in the library by now
+
+
 def load_examples(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], bar: Bar,
-                  hubs_of: Optional[Mapping[str, Sequence[str]]] = None) -> Examples:
+                  hubs_of: Optional[Mapping[str, Sequence[str]]] = None, extra: Optional[Extra] = None) -> Examples:
     means = _means(bar)
     separator = separator_for(cfg.embedding_model)
-    return Examples(cfg, means, _label_pool(conn, cfg, "pos", SAVED, means, separator),
-                    _label_pool(conn, cfg, "neg", PASSED, means, separator), _library_pool(cfg, items, means),
-                    dict(hubs_of or {}))
+    x = extra or Extra()
+    if x.leave_out_dois:
+        items = [i for i in items if normalize_doi(i.get("doi")) not in x.leave_out_dois]
+    return Examples(cfg, means,
+                    _label_pool(conn, cfg, "pos", SAVED, means, separator, x.saved, x.leave_out | x.passed),
+                    _label_pool(conn, cfg, "neg", PASSED, means, separator, x.passed, x.leave_out | x.saved),
+                    _library_pool(cfg, items, means), dict(hubs_of or {}))

@@ -109,6 +109,8 @@ class HostState:
         self.host_cap = InFlightCap(profile.in_flight)
         self.budget = Budget()
         self.blocked: Optional[str] = None
+        self.sent = 0                     # requests given a slot, for the run's per-service counts
+        self._sent_lock = threading.Lock()
 
     def lane(self, kind: str) -> str:
         return self.profile.kinds[kind]
@@ -123,6 +125,8 @@ class HostState:
         lane = self.lane(kind)
         with self.lane_caps[lane].held(), self.host_cap.held():
             self.limiters[lane].wait()
+            with self._sent_lock:
+                self.sent += 1
             yield
 
     def halve(self, lane: Optional[str] = None) -> None:
@@ -160,6 +164,26 @@ _REGISTRY = _Registry()
 
 def host(profile: HostProfile) -> HostState:
     return _REGISTRY.get(profile)
+
+
+def service_of(name: str) -> str:
+    """A host profile's name as the progress lines say it: one name per service, whatever key or pool it used,
+    and every publisher's article pages together."""
+    if name.startswith("page:"):
+        return "pages"
+    return name.split("-", 1)[0]
+
+
+def requests_by_service() -> Dict[str, int]:
+    """Requests sent so far in this process, per service; a step's own are the difference of two readings."""
+    out: Dict[str, int] = {}
+    with _REGISTRY._lock:
+        states = list(_REGISTRY._hosts.values())
+    for state in states:
+        if state.sent:
+            name = service_of(state.profile.name)
+            out[name] = out.get(name, 0) + state.sent
+    return out
 
 
 def reset_hosts(clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:

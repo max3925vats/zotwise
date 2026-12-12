@@ -147,6 +147,7 @@ class _Pass:
         self.conn, self.finder, self.items, self.now, self.stats = conn, finder, items, now, stats
         self.library_ids = library_openalex_ids(conn, items)
         self.published: List[int] = []
+        self.tick: Optional[Callable[[int, int], None]] = None     # the live progress line, when given
 
     def _checked(self, cand_id: int, source: Optional[str] = None) -> None:
         self.conn.execute("UPDATE candidates SET published_checked_at = ?, published_source = "
@@ -199,6 +200,8 @@ class _Pass:
                         if not exc.outage:
                             raise
                         self.stats.left += 1
+                    if self.tick is not None:
+                        self.tick(self.stats.checked, sum(self.stats.found.values()))
                 self.conn.commit()
                 if after_chunk is not None:
                     after_chunk()
@@ -224,11 +227,14 @@ class _Pass:
 def look_up(conn: sqlite3.Connection, finder: PreprintFinder, rows: Sequence[sqlite3.Row],
             items: Sequence[Dict[str, Any]], now: Callable[[], datetime],
             after_chunk: Optional[Callable[[], None]] = None, stats: Optional[PublishedStats] = None,
-            clock: Callable[[], float] = time.monotonic) -> PublishedStats:
+            clock: Callable[[], float] = time.monotonic,
+            tick: Optional[Callable[[int, int], None]] = None) -> PublishedStats:
     """Looks each row's preprint up and stores what is found (module notes). `after_chunk` runs after each
     chunk's commit; an exception it raises ends the pass there (the catch-up giving way)."""
     stats = stats or PublishedStats()
-    _Pass(conn, finder, items, now, stats).run(rows, after_chunk, clock)
+    one = _Pass(conn, finder, items, now, stats)
+    one.tick = tick
+    one.run(rows, after_chunk, clock)
     return stats
 
 

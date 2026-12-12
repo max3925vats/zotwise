@@ -1,7 +1,7 @@
 """One candidate merged into another: a preprint into its published version, so the two are one paper.
 
 Rows that belong to the paper move to the published candidate: sightings, `shown` rows (a note listed it),
-backlog batch memberships, alert listings, trial samples and trial verdicts. A label or a triage verdict moves only when the published
+backlog batch memberships, alert listings, trial samples, trial verdicts and reading ticks. A label or a triage verdict moves only when the published
 candidate has none of its own (its own judgement wins). Scores and failed-triage counts are the preprint's own
 and are dropped: the published candidate is scored and triaged as itself. The preprint's row then goes. What
 moved is counted per table, for the run's report.
@@ -15,7 +15,7 @@ from typing import Tuple
 # (table, key columns besides cand_id): rows move unless the published candidate has the same key already.
 _MOVE: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("sightings", ("feed", "detail")), ("shown", ("note_date",)), ("backlog_members", ("batch_no",)),
-    ("trial_samples", ("name",)), ("trial_verdicts", ()))
+    ("trial_samples", ("name",)), ("trial_verdicts", ()), ("reading_ticks", ("list",)))
 _DROP = ("scores", "triage_failures")
 
 

@@ -10,6 +10,7 @@ import json
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+import sqlite3
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..config import Config
@@ -258,8 +259,10 @@ def concepts(cfg: Config) -> Dict[str, Any]:
 def discovery(cfg: Config) -> Dict[str, Any]:
     from ..discovery.store import open_store_readonly, store_path
     conn = open_store_readonly(store_path(cfg.data_dir))
+    extra = {"reference_papers": _reference_papers(cfg), "add_collection": cfg.discovery_add_collection}
     if conn is None:
-        return {"candidates": 0, "waiting_for_triage_about": 0}
+        return {"candidates": 0, "waiting_for_triage_about": 0, "held_for_explore": 0, "no_identifier": 0,
+                "ticked_added": 0, "ticked_already": 0, **extra}
     try:
         total = int(conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0])
         # Scored above the newest bar, outside the library, with no verdict under any prompt yet: about the triage
@@ -268,9 +271,41 @@ def discovery(cfg: Config) -> Dict[str, Any]:
             "SELECT COUNT(*) FROM candidates c JOIN scores s USING (cand_id) WHERE c.in_library = 0 "
             "AND s.above_bar = 1 AND s.model_version = (SELECT model_version FROM scores ORDER BY rowid DESC LIMIT 1) "
             "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id)").fetchone()[0])
+        held = _count(conn, "SELECT COUNT(*) FROM held_for_explore")
+        from ..discovery.cuts import no_identifier_ids
+        try:
+            bare = len(no_identifier_ids(conn))
+        except sqlite3.OperationalError:     # a store older than the alerts tables
+            bare = 0
+        adds = dict(conn.execute("SELECT outcome, COUNT(*) FROM zotero_adds GROUP BY outcome").fetchall()) \
+            if _count(conn, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'zotero_adds'") else {}
     finally:
         conn.close()
-    return {"candidates": total, "waiting_for_triage_about": waiting}
+    return {"candidates": total, "waiting_for_triage_about": waiting, "held_for_explore": held, "no_identifier": bare,
+            "ticked_added": int(adds.get("added", 0)), "ticked_already": int(adds.get("already", 0)), **extra}
+
+
+def _count(conn: Any, sql: str) -> int:
+    """One count; 0 on a store older than the table it reads (a read-only open does not migrate)."""
+    try:
+        return int(conn.execute(sql).fetchone()[0])
+    except sqlite3.OperationalError:
+        return 0
+
+
+def _reference_papers(cfg: Config) -> Optional[int]:
+    """Library papers in the Reference collections, from the last Zotero snapshot; None when none are named or the
+    snapshot cannot say."""
+    if not cfg.discovery_reference_collections:
+        return None
+    import json
+    from ..discovery.reference import CollectionError, reference_keys
+    try:
+        inv = json.loads((cfg.zotero_out_dir / "inventory.json").read_text(encoding="utf-8"))
+        return len(reference_keys(cfg.discovery_reference_collections, list(inv.get("collections") or []),
+                                  list(inv.get("items") or [])))
+    except (OSError, ValueError, AttributeError, CollectionError):
+        return None
 
 
 def merges(cfg: Config) -> Dict[str, Any]:

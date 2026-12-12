@@ -86,10 +86,10 @@ def _rows_for(conn: sqlite3.Connection, ids: Sequence[int], version: str, phash:
     rows = conn.execute(
         f"SELECT c.*, s.score, s.above_bar FROM candidates c LEFT JOIN scores s ON s.cand_id = c.cand_id "
         f"AND s.model_version = ? WHERE c.cand_id IN ({','.join('?' * len(ids))}) "
-        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id AND t.prompt_hash = ?) "
+        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
         "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
         "AND f.fails >= ?) AND NOT EXISTS (SELECT 1 FROM backlog_members m WHERE m.cand_id = c.cand_id) "
-        "ORDER BY s.score DESC, c.cand_id", (version, *ids, phash, phash, FAILS_TO_GIVE_UP)).fetchall()
+        "ORDER BY s.score DESC, c.cand_id", (version, *ids, phash, FAILS_TO_GIVE_UP)).fetchall()
     return list(rows)
 
 
@@ -264,7 +264,8 @@ def batch_line(b: Batch, counts: Tuple[int, int, int, int], hi: Optional[float],
     close, adjacent, not_, failed = counts
     scores = f"scores {hi:.3f} to {lo:.3f}" if hi is not None and lo is not None else "scores -"
     rule = f"; pooled share {share:.3f}, upper {upper:.4f}" if share is not None and upper is not None else ""
-    return (f"batch {b.batch_no} ({b.kind}, {b.size}): {scores}; close {close}, adjacent {adjacent}, not {not_}, "
+    return (f"batch {b.batch_no} ({b.kind}, {b.size}): {scores}; read {close}"
+            + (f", adjacent {adjacent}" if adjacent else "") + f", not {not_}, "
             f"not judged {failed}{rule}; route {b.route}, ${usd:.2f}")
 
 

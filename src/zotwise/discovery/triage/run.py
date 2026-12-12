@@ -266,6 +266,7 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
             check_not_expired(cfg.anthropic_key_expires, today)
             from .batch import default_client   # noqa: PLC0415
             api = route_factory((client_factory or default_client)())
+            api.poll_minutes = cfg.api_batch_poll_minutes
         return api
 
     if pending_batches(ctx.conn, "triage") or intents(ctx.conn, "triage"):

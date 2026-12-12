@@ -209,8 +209,9 @@ def test_full_run(fake):
     r = _run(fake, "--now")
     _ok(r)
     assert r["code"] == 0, r["out"]
-    assert _commands(r) == ["ingest", "ingest", "consolidate", "summaries", "summaries", "check", "all"]
-    assert "--limit 10" in r["calls"][0] and r["calls"][3].startswith("summaries --no-render --limit 40")
+    assert _commands(r) == ["discovery", "ingest", "ingest", "consolidate", "summaries", "summaries", "check", "all"]
+    assert r["calls"][0] == "discovery add-ticked"                     # ticked papers go to Zotero first
+    assert "--limit 10" in r["calls"][1] and r["calls"][4].startswith("summaries --no-render --limit 40")
     assert "Outcome: completed." in r["note"]
     assert "[[Note AAAA1111]], [[Note BBBB2222]]" in r["note"] and "Failed: 1 (CCCC3333)" in r["note"]
     assert "Merges applied: 2" in r["note"] and "Summaries written: 5" in r["note"]
@@ -289,7 +290,7 @@ def test_ingest_stops_on_the_weekly_cap(fake):
     _ok(r)
     assert r["code"] == 1
     # No consolidate, no summaries; the check (code only) and the render ran.
-    assert _commands(r) == ["ingest", "check", "all"]
+    assert _commands(r) == ["discovery", "ingest", "check", "all"]
     assert "Consolidate: skipped (an earlier step stopped)" in r["note"]
     assert "Summaries: skipped (an earlier step stopped)" in r["note"]
     assert "stopped at ingest: weekly cap reached" in r["note"]
@@ -300,7 +301,7 @@ def test_nothing_new_runs_no_model_step(fake):
     _facts(fake)
     r = _run(fake, "--now")
     _ok(r)
-    assert r["code"] == 0 and _commands(r) == ["ingest", "all"]
+    assert r["code"] == 0 and _commands(r) == ["discovery", "ingest", "all"]
     assert "Consolidate: skipped (no new concept names)" in r["note"]
     assert "Summaries: skipped (nothing due)" in r["note"]
     assert "Equations fill: skipped (nothing due)" in r["note"] and "Equations filled: 0" in r["note"]
@@ -314,8 +315,8 @@ def test_equations_fill_runs_when_due_after_summaries(fake):
     r = _run(fake, "--now")
     _ok(r)
     assert r["code"] == 0, r["out"]
-    assert _commands(r) == ["ingest", "summaries", "summaries", "equations", "equations", "all"]
-    assert r["calls"][3].startswith("equations fill --no-render --limit 80")
+    assert _commands(r) == ["discovery", "ingest", "summaries", "summaries", "equations", "equations", "all"]
+    assert r["calls"][4].startswith("equations fill --no-render --limit 80")
     assert "Equations fill: ok" in r["note"]
     assert "Equations filled: 6 (transcribed 5: high 5; ambiguous 1)" in r["note"]
     assert r["weekly"][0]["equations_filled"] == {"transcribed": 5, "ambiguous": 1}

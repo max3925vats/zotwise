@@ -2,7 +2,7 @@
 
 Under the library lock the caller builds its requests (one per concept, or per paper) and calls `send_and_collect`:
 it keeps within the cap by the ceilings, submits, records the batch in `<data_dir>/<kind>_batches.jsonl`, releases
-the lock while it polls every 5 minutes for up to `api_batch_max_wait_hours`, takes it again (waiting), then returns
+the lock while it polls every `api_batch_poll_minutes` for up to `api_batch_max_wait_hours`, takes it again (waiting), then returns
 each reply classified as a session's result (`skill_api.classify`). The caller stores what checks, then calls
 `Round.close`, so a batch is closed only once its replies are written. A batch still open is collected by the next
 run, and its items are skipped meanwhile (`open_items`). Each submit writes its intent first, with signals deferred
@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Set, Tuple
 
-from .batch_api import ApiRun, BatchStore, Reply, Request, collect, fit, wait
+from .batch_api import ApiRun, BatchStore, Reply, Request, collect, fit, minutes, wait
 from .consolidate.session import SessionResult
 from .discovery.triage.apikey import KeyFailure
 from .discovery.triage.batch import ApiUnavailable
@@ -81,13 +81,15 @@ def send_and_collect(kind: str, data_dir: Path, requests: List[Request], held: O
     if fits:
         rnd.submitted = store.submit(client, fits)
         rnd.submitted_usd = sum(r.ceiling_usd for r in fits)
-        say(f"Batch API: submitted {len(fits)} requests, batch {rnd.submitted}; polling every 5 minutes for up to "
+        say(f"Batch API: submitted {len(fits)} requests, batch {rnd.submitted}; polling every "
+            f"{minutes(api.poll_minutes)} for up to "
             f"{api.max_wait_hours:g} hours, the library lock released meanwhile")
     pending = store.pending()
     if held is not None:
         held.release()
     # No `finally`: a Ctrl-C or a signal while polling ends the run at once, without waiting for the lock again.
-    ended = [b for b in pending if wait(client, b["batch_id"], api.sleep, api.clock, api.max_wait_hours)]
+    ended = [b for b in pending if wait(client, b["batch_id"], api.sleep, api.clock, api.max_wait_hours,
+                                        api.poll_minutes)]
     if held is not None:
         say("Batch API: taking the library lock again to write")
         held.take(wait=LOCK_WAIT_SECONDS)

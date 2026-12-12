@@ -809,6 +809,10 @@ function renderCorpus() {
       small("refused before, extracted since", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr),
       small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr),
       small("discovery candidates waiting for triage", disc?.waiting_for_triage_about, "discovery.waiting_for_triage_about", dErr),
+      known(disc?.held_for_explore) ? small("held for explore", disc.held_for_explore, "discovery.held_for_explore", dErr) : null,
+      known(disc?.reference_papers) ? small("Reference papers discovery ignores", disc.reference_papers, "discovery.reference_papers", dErr) : null,
+      known(disc?.no_identifier) ? small("candidates without an identifier", disc.no_identifier, "discovery.no_identifier", dErr) : null,
+      disc?.add_collection && known(disc?.ticked_added) ? small("ticked papers added to Zotero", disc.ticked_added, "discovery.ticked_added", dErr) : null,
       el("div", { "data-tip": meaning("corpus.database.built") || null }, "database built ", el("b", { class: "plain", text: corpus?.database?.built ? rel(corpus.database.built) : "never" })),
       el("div", { "data-tip": meaning("corpus.render.last") || null }, "last render ", el("b", { class: "plain", text: corpus?.render?.last ? rel(corpus.render.last) : "never" }))));
   details.addEventListener("toggle", () => { if (details.open) S.opened.add("corpus-more"); else S.opened.delete("corpus-more"); });
@@ -946,6 +950,8 @@ async function renderHistory(fetchJobs) {
   const CONF = ["medium", "low"];
   const rank = (e) => { const i = CONF.indexOf(e.confidence); return i < 0 ? CONF.length : i; };
   const all = [...(m.pending || [])].sort((a, b) => rank(a) - rank(b) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+  // A filter whose last merge was accepted or rejected falls back to All, so the rest never hide behind it.
+  if (S.mergeFilter && !all.some((e) => e.confidence === S.mergeFilter)) S.mergeFilter = "";
   const shown = all.filter((e) => !S.mergeFilter || e.confidence === S.mergeFilter);
   const confChip = (c) => el("span", { class: `chip ${c === "medium" ? "warn" : c === "low" ? "bad" : ""}`, text: c || "?" });
   const pend = shown.map((e) => el("div", {}, confChip(e.confidence),
@@ -953,7 +959,7 @@ async function renderHistory(fetchJobs) {
     el("button", { class: "btn sm", onclick: () => reviewDirect("merges.accept", { ids: [e.id] }) }, "Accept"),
     el("button", { class: "btn sm", onclick: () => reviewDirect("merges.reject", { ids: [e.id] }) }, "Reject")));
   const count = (c) => all.filter((e) => !c || e.confidence === c).length;
-  const filter = CONF.every((c) => count(c)) ? el("div", { class: "picks", style: "margin-bottom:8px" }, [["", "All"], ...CONF.map((c) => [c, c[0].toUpperCase() + c.slice(1)])].filter(([c]) => !c || count(c)).map(([c, label]) =>
+  const filter = CONF.every((c) => count(c)) || S.mergeFilter ? el("div", { class: "picks", style: "margin-bottom:8px" }, [["", "All"], ...CONF.map((c) => [c, c[0].toUpperCase() + c.slice(1)])].filter(([c]) => !c || count(c)).map(([c, label]) =>
     el("button", { class: `chip ${(S.mergeFilter || "") === c ? "acc" : ""}`, "aria-pressed": String((S.mergeFilter || "") === c), onclick: () => { S.mergeFilter = c; renderHistory(false); } }, `${label} ${count(c)}`))) : null;
   fill($("#h-merges .body"), filter, pend.length ? el("div", { class: "grid-rows mergerows" }, fiveThenAll(pend, "merges")) : el("p", { class: "muted small", text: "No merge waits for review." }));
   const stamp = (id) => when(String(id).replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z.*/, "$1-$2-$3T$4:$5:$6Z"));
@@ -1037,7 +1043,7 @@ const EVERYDAY = {
   papers: ["ingest", "ingest.refused"],
   concepts: ["all", "consolidate", "summaries", "equations.fill"],
   checks: ["db.build", "db.status", "refs.resolve", "refs.status", "check", "check.suspects", "zotero.inventory", "doctor"],
-  discovery: ["discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.status", "discovery.triage", "discovery.labels.sync",
+  discovery: ["discovery.add_ticked", "discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.status", "discovery.cuts", "discovery.triage", "discovery.labels.sync",
     "discovery.preprints.published.status", "alerts.status", "backlog.triage", "backfill.triage"],
   schedules: ["auto_run.ingest", "auto_run.summaries", "auto_run.equations", "auto_run.backlog_triage", "auto_run.backfill_triage",
     "weekly_run.now", "weekly_run.dry_run", "discovery_run.dry_run"],
@@ -1380,7 +1386,7 @@ const GUIDE = {
     { t: "Run a big batch in steps", steps: ["Control, Schedules, Auto run: extract.", "Give the total and the batch size. It waits for the usage window between batches.", "It keeps going if the app quits; Stop ends it."], act: "auto_run.ingest" },
     { t: "Change the weekly or discovery time", steps: ["Setup, step 4, Schedules.", "Pick the day and time; the discovery run can follow the weekly run.", "Save, then install again so the schedule takes the new time."], act: null },
     { t: "Run the weekly run now", steps: ["Control, Schedules, Weekly run now.", "It does what the scheduled run does, now."], act: "weekly_run.now" },
-    { t: "Read the discovery note", steps: ["The Dashboard links the latest discovery note.", "It lists new papers by how close they are to your library, with the hubs each bears on.", "Mark the ones you want in Zotero; Sync labels teaches discovery from your choices."], act: "discovery.labels.sync" },
+    { t: "Read the discovery note", steps: ["The Dashboard links the latest discovery note.", "It lists the new papers worth reading, with the hubs each bears on, and a collapsed list of the best ones triage passed over.", "Tick the box of each paper you want. The next run adds it to Zotero, or press Add ticked papers now.", "In Zotero, select the new collection, right-click and choose Find Available PDFs."], act: "discovery.add_ticked" },
     { t: "Fetch Scholar Alerts", steps: ["Control, Discovery, Fetch alert e-mails.", "It reads the alerts mailbox, read-only, and matches each listing to a paper."], act: "alerts.fetch" },
     { t: "Check the install", steps: ["Setup, step 3, or Control, Checks and database, Doctor.", "Each problem comes with its fix."], act: "doctor" },
     { t: "Make the logs smaller", steps: ["Control, Logs and housekeeping, Slimming preview.", "Slim transcripts rewrites old transcripts in place; the run logs stay."], act: "logs.slim" },
@@ -1551,7 +1557,9 @@ async function renderConfig() {
   const saveBtn = el("button", { class: "btn primary", disabled: true }, "Save");
   const row = (k) => {
     const shown = typeof k.value === "string" ? k.value : has(k.value) ? JSON.stringify(k.value) : "";
-    const input = el("input", { type: "text", value: shown, disabled: !k.settable, placeholder: has(k.template_value) ? String(typeof k.template_value === "string" ? k.template_value : JSON.stringify(k.template_value)) : "" });
+    // A key the template leaves commented out has no template value: its comment's "Default: X." stands in.
+    const stated = /Default: (.+?)\.?$/.exec(k.comment || "")?.[1] || "";
+    const input = el("input", { type: "text", value: shown, disabled: !k.settable, placeholder: has(k.template_value) ? String(typeof k.template_value === "string" ? k.template_value : JSON.stringify(k.template_value)) : stated });
     const diff = el("pre", { class: "log", hidden: true });
     const note = el("div", { class: "small" });
     const folder = ["vault_root", "zotero_data_dir"].includes(k.key);
@@ -1576,12 +1584,16 @@ async function renderConfig() {
   });
   const keys = S.config.keys || [];
   const first = keys.filter((k) => k.placeholder || ["vault_root", "data_dir", "zotero_api", "zotero_data_dir"].includes(k.key));
-  const rest = keys.filter((k) => !first.includes(k));
+  // The discovery settings people change most, shown open; their meaning is on hover.
+  const DISCOVERY_KEYS = ["discovery_add_collection", "discovery_reference_collections", "discovery_bulk_import_warn", "discovery_note_top_not", "api_batch_poll_minutes"];
+  const disco = keys.filter((k) => !first.includes(k) && DISCOVERY_KEYS.includes(k.key));
+  const rest = keys.filter((k) => !first.includes(k) && !disco.includes(k));
   const filter = el("input", { type: "search", placeholder: "filter the keys" });
   const restBox = el("div", { class: "cols" }, rest.map(row));
   filter.addEventListener("input", () => { const t = filter.value.toLowerCase(); $$(".row", restBox).forEach((r, i) => { r.hidden = t && !`${rest[i].key} ${rest[i].comment}`.toLowerCase().includes(t); }); });
   const vault = configValue("vault_root");
   fill(body, S.config.error ? el("p", { class: "err", text: S.config.error }) : null, el("div", { class: "cols" }, first.map(row)),
+    disco.length ? el("h4", { class: "small muted", style: "margin:12px 0 4px", text: "Discovery" }) : null, disco.length ? el("div", { class: "cols" }, disco.map(row)) : null,
     el("details", { style: "margin-top:8px" }, el("summary", {}, `All other keys (${rest.length})`), el("div", { style: "max-width:360px;margin:6px 0" }, filter), restBox),
     el("div", { class: "actions", style: "justify-content:space-between" }, vault ? el("button", { class: "btn", onclick: () => obsidian(expand(vault)) }, "Open the vault in Obsidian") : el("span"), saveBtn));
 }

@@ -84,4 +84,5 @@ def test_already_triaged_in_a_backfill_window_is_not_due_weekly(tmp_path):
     conn.execute("INSERT INTO triage (cand_id, prompt_hash, verdict, time) VALUES (?, 'ph', 'close', 't')", (cid,))
     upsert(conn, _paper(), "journal", "0021-9673", "weekly-1", NOW, weekly=True)
     assert due_rows(conn, "cold-x", "ph", frozenset()) == []
-    assert [int(r["cand_id"]) for r in due_rows(conn, "cold-x", "other", frozenset())] == [cid]
+    # A verdict stands under every prompt hash: a new skill version does not make it due again.
+    assert due_rows(conn, "cold-x", "other", frozenset()) == []

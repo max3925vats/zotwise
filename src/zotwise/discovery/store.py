@@ -37,13 +37,21 @@ Schema 12 adds `candidates.retracted` (NULL unknown, 0 not retracted, 1 retracte
 the feeds already fetch, and `published_checked_at` and `published_source` (the preprints' published-version
 lookup), and `alert_listings.confidence` and `alert_resolve.confidence` (how sure a match is, alerts/confidence.py);
 new columns, so its step has nothing to change.
+Schema 13 adds `held_for_explore` (lookback.py): the papers the weekly run's old two-year look-back pulled in,
+held out of weekly triage and notes until the explore command takes them up; its step fills it once. It also adds
+`store_state`, one value per key; `dry_run_cutover` is set on the first open that knows it (the step's time on an
+older store): a dry run started after it never makes a paper due, one from before it still does.
+`zotero_adds` records each ticked paper added to Zotero, or found there already (discovery/adds), so none is
+added twice. `identifiers_from` is set the same way: from then on a candidate keeps its arXiv, PubMed and PMC IDs and ISBN (new
+columns), which the no_identifier cut reads.
 """
 
 import json
 import sqlite3
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import AbstractSet, Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -53,7 +61,7 @@ from ..render.zotero_meta import normalize_for_compare
 from .merge import merge_candidates
 
 STORE_NAME = "discovery.sqlite"
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 # The backlog match runs beside the scheduled runs, so two
 # processes may write at once. A writer waits up to this long for the other's lock instead of failing.
 BUSY_TIMEOUT_S = 60.0
@@ -73,6 +81,21 @@ BACKFILL_MONTH = f"substr(g.run_id, {len(BACKFILL_RUN_PREFIX) + 1}, 7)"
 # sighting whose run row is not written yet (a weekly run writes its row at the end) counts as weekly.
 WEEKLY_SIGHTING = ("EXISTS (SELECT 1 FROM sightings g_w LEFT JOIN runs r_w ON r_w.run_id = g_w.run_id "
                    "WHERE g_w.cand_id = c.cand_id AND COALESCE(r_w.kind, '') NOT IN ('backlog', 'backfill'))")
+# Dry runs store, score and report what they see, but from the cutover on they never make a paper due: a paper is
+# due only through a sighting of a real run, of a dry run started before the cutover, or of a run whose row is not
+# written yet (a real run writes its row at the end, before triage reads this).
+DRY_RUN_CUTOVER = "dry_run_cutover"
+# When candidates started keeping identifiers other than the DOI: a DOI-less one first seen earlier may have one
+# its source gave and the store did not keep.
+IDENTIFIERS_FROM = "identifiers_from"
+DUE_SIGHTING = ("EXISTS (SELECT 1 FROM sightings g_d LEFT JOIN runs r_d ON r_d.run_id = g_d.run_id "
+                "WHERE g_d.cand_id = c.cand_id AND (r_d.kind IS NULL OR r_d.kind = 'run' OR (r_d.kind = 'dry_run' "
+                "AND julianday(r_d.start) < julianday((SELECT value FROM store_state WHERE key = '"
+                + DRY_RUN_CUTOVER + "')))))")
+# The same rule for one sighting `g` joined to its run `r`: the Scholar Alert path's bar skip uses it.
+DUE_RUN = ("(r.kind = 'run' OR (r.kind = 'dry_run' AND julianday(r.start) < julianday((SELECT value FROM "
+           "store_state WHERE key = '" + DRY_RUN_CUTOVER + "'))))")
+NOT_HELD = "NOT EXISTS (SELECT 1 FROM held_for_explore h WHERE h.cand_id = c.cand_id)"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS candidates (
@@ -184,6 +207,22 @@ CREATE TABLE IF NOT EXISTS labels (
     weight REAL,
     source TEXT,                  -- zotero_save, tick, unsaved
     time TEXT
+);
+CREATE TABLE IF NOT EXISTS held_for_explore (
+    cand_id INTEGER PRIMARY KEY,
+    reason TEXT,                  -- lookback: every weekly sighting was the old look-back's
+    held_at TEXT
+);
+CREATE TABLE IF NOT EXISTS zotero_adds (
+    cand_id INTEGER PRIMARY KEY,
+    item_key TEXT,                -- the Zotero item: the one created, or the one already there
+    outcome TEXT,                 -- added, or already (in Zotero when ticked)
+    added_at TEXT,
+    note_file TEXT                -- the note the tick was read from, vault-relative
+);
+CREATE TABLE IF NOT EXISTS store_state (
+    key TEXT PRIMARY KEY,
+    value TEXT
 );
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY,
@@ -335,7 +374,9 @@ ADDED: Dict[str, Dict[str, str]] = {
                    "retracted": "INTEGER",
                    # When a published version was last looked for (a preprint), or found (the published version
                    # that took a preprint in), and which source found it (preprints.py).
-                   "published_checked_at": "TEXT", "published_source": "TEXT"},
+                   "published_checked_at": "TEXT", "published_source": "TEXT",
+                   # Identifiers other than the DOI, kept from IDENTIFIERS_FROM on (the no_identifier cut).
+                   "arxiv_id": "TEXT", "pmid": "TEXT", "pmcid": "TEXT", "isbn": "TEXT"},
     "library_topics": {"openalex_id": "TEXT"},
     # What each Sunday note lists, so later runs find a saved paper's line by its DOI, and
     # `moved` (the day its line went to Added to library, or `missing` when the line was gone).
@@ -364,7 +405,8 @@ ADDED: Dict[str, Dict[str, str]] = {
 TABLES = ("candidates", "sightings", "alert_messages", "alert_listings", "alert_resolve", "alert_resolve_runs", "scores",
           "bars", "triage", "shown", "labels", "runs",
           "library_abstracts", "library_topics", "topic_lists", "backlog_months", "backlog_windows", "backlog_batches",
-          "backlog_members", "backlog_state", "backfill_months", "fits", "s2_ids", "findpapers_seeds")
+          "backlog_members", "backlog_state", "backfill_months", "fits", "s2_ids", "findpapers_seeds",
+          "held_for_explore", "store_state", "zotero_adds")
 
 
 def normalize_doi(doi: Optional[str]) -> Optional[str]:
@@ -467,9 +509,51 @@ def _to_v12(conn: sqlite3.Connection) -> None:
     rated: `alerts confidence --fill` rates the stored matches)."""
 
 
+def _to_v13(conn: sqlite3.Connection) -> None:
+    """Schema 13: hold the papers only the old look-back pulled in, once, and say how many."""
+    from .lookback import hold_lookback, migration_line
+    set_cutover(conn)
+    _tell(migration_line(conn, hold_lookback(conn, _now())))
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _tell(text: str) -> None:
+    """A line from a migration: through the run's console when there is one, else standard error (so a command
+    whose standard output is JSON stays parseable)."""
+    from ..console import current
+    con = current()
+    if con is not None:
+        con.line(text)
+    else:
+        sys.stderr.write(text + "\n")
+
+
+def set_cutover(conn: sqlite3.Connection, when: Optional[str] = None) -> None:
+    """Records the dry-run cutover, and when identifiers other than the DOI started being kept, once each; a
+    later call leaves them as they are."""
+    for key in (DRY_RUN_CUTOVER, IDENTIFIERS_FROM):
+        conn.execute("INSERT OR IGNORE INTO store_state (key, value) VALUES (?, ?)", (key, when or _now()))
+
+
+def set_state(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """Sets one store_state value, replacing any earlier one. No commit."""
+    conn.execute("INSERT OR REPLACE INTO store_state (key, value) VALUES (?, ?)", (key, value))
+
+
+def state_value(conn: sqlite3.Connection, key: str) -> Optional[str]:
+    try:
+        row = conn.execute("SELECT value FROM store_state WHERE key = ?", (key,)).fetchone()
+    except sqlite3.OperationalError:
+        return None     # a store from before the table, opened read-only
+    return None if row is None else str(row[0])
+
+
 # user_version a step upgrades from -> the step. A new store skips them all (nothing to upgrade).
 MIGRATIONS = {1: _to_v2, 2: _to_v3, 3: _to_v4, 4: _to_v5, 5: _to_v6, 6: _to_v7, 7: _to_v8, 8: _to_v9, 9: _to_v10,
-              10: _to_v11, 11: _to_v12}
+              10: _to_v11, 11: _to_v12, 12: _to_v13}
 
 
 def open_store(path: Path) -> sqlite3.Connection:
@@ -488,6 +572,7 @@ def open_store(path: Path) -> sqlite3.Connection:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
     for step in range(version or SCHEMA_VERSION, SCHEMA_VERSION):
         MIGRATIONS[step](conn)
+    set_cutover(conn)       # a new store: no dry run before it, so every dry run comes after the cutover
     conn.execute("CREATE INDEX IF NOT EXISTS candidates_title_key ON candidates (title_key)")
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -529,6 +614,12 @@ class Candidate:
     preprint_doi: Optional[str] = None
     # 0 not retracted, 1 retracted, 2 withdrawn, when the source says; None when it does not.
     retracted: Optional[int] = None
+    # Identifiers other than the DOI, when the source gives them (the no_identifier cut): an arXiv ID
+    # (2401.01234), a PubMed ID, a PMC ID (PMC123) and an ISBN.
+    arxiv_id: Optional[str] = None
+    pmid: Optional[str] = None
+    pmcid: Optional[str] = None
+    isbn: Optional[str] = None
 
 
 # INDEXED BY: without statistics SQLite may pick the DOI index for `doi IS NULL`, which would walk every
@@ -576,7 +667,8 @@ def upsert(conn: sqlite3.Connection, cand: Candidate, feed: str, detail: str, ru
         "pub_date": cand.pub_date, "authors": json.dumps(list(cand.authors)) if cand.authors else None,
         "work_type": cand.work_type, "is_preprint": None if cand.is_preprint is None else int(cand.is_preprint),
         "library_cites": None, "enriched_at": None, "primary_topic_id": cand.primary_topic,
-        "language": cand.language, "preprint_doi": normalize_doi(cand.preprint_doi), "retracted": cand.retracted}
+        "language": cand.language, "preprint_doi": normalize_doi(cand.preprint_doi), "retracted": cand.retracted,
+        "arxiv_id": cand.arxiv_id, "pmid": cand.pmid, "pmcid": cand.pmcid, "isbn": cand.isbn}
     if cand.referenced_works is not None:
         incoming["library_cites"] = sum(1 for w in set(cand.referenced_works) if w in library_ids)
         incoming["enriched_at"] = stamp
@@ -698,7 +790,9 @@ def library_openalex_ids(conn: Optional[sqlite3.Connection], items: Iterable[Dic
     """Short OpenAlex IDs of the library's papers, from the library lookup; empty before one."""
     if conn is None:
         return set()
-    dois = {d for d in (normalize_doi(i.get("doi")) for i in items) if d}
+    # A Reference paper (reference.py) is never counted in `library_cites`.
+    from .reference import learning
+    dois = {d for d in (normalize_doi(i.get("doi")) for i in learning(items)) if d}
     try:
         rows = conn.execute("SELECT doi, openalex_id FROM library_topics WHERE openalex_id IS NOT NULL").fetchall()
     except sqlite3.OperationalError:

@@ -6,7 +6,7 @@ Per line (a session's file is JSON Lines; a Batch API reply is one object):
 - a `cand_id` that is not an alias of the batch (inputs.aliases) is dropped, so a swapped or off-by-one id is
   never credited to a neighbour; the alias is mapped back to the candidate before the other checks;
 - a `cand_id` not in the batch is dropped, and so is a second line for a candidate already answered;
-- a verdict other than close, adjacent or not drops the line;
+- a verdict other than close, adjacent or not drops the line (read or not for paper-triage 0.3.0 and later);
 - a hub name not in that candidate's `hub_options` is dropped from the line, the rest of the line kept;
 - a reason over 25 words is kept and flagged in the log.
 A candidate left with no valid line is `missing`: it goes to the next batch, and after a second failure it is
@@ -15,7 +15,7 @@ listed as could not triage.
 
 import json
 from dataclasses import dataclass, field
-from typing import AbstractSet, Any, Dict, List, Mapping, Optional
+from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence
 
 from .inputs import VERDICTS
 from .store import Verdict
@@ -55,7 +55,7 @@ Aliases = Mapping[int, int]                   # alias -> cand_id; None: ids sent
 
 
 def check_object(obj: Any, batch: AbstractSet[int], hubs: Options, out: Checked, raw: str = "",
-                 aliases: Optional[Aliases] = None) -> None:
+                 aliases: Optional[Aliases] = None, verdicts: Sequence[str] = VERDICTS) -> None:
     """Checks one parsed object into `out`."""
     if not isinstance(obj, dict):
         out.dropped.append(f"not a JSON object: {_cut(raw or repr(obj))}")
@@ -78,8 +78,8 @@ def check_object(obj: Any, batch: AbstractSet[int], hubs: Options, out: Checked,
         out.dropped.append(f"cand_id {cid}: a second line, the first kept")
         return
     verdict, reason, names = obj.get("verdict"), obj.get("reason"), obj.get("hubs")
-    if verdict not in VERDICTS:
-        out.dropped.append(f"cand_id {cid}: verdict {verdict!r} is not close, adjacent or not")
+    if not isinstance(verdict, str) or verdict not in verdicts:
+        out.dropped.append(f"cand_id {cid}: verdict {verdict!r} is not {', '.join(verdicts[:-1])} or {verdicts[-1]}")
         return
     if not isinstance(reason, str) or not isinstance(names, list) or not all(isinstance(h, str) for h in names):
         out.dropped.append(f"cand_id {cid}: reason must be text and hubs a list of names")
@@ -97,7 +97,8 @@ def check_object(obj: Any, batch: AbstractSet[int], hubs: Options, out: Checked,
     out.verdicts[cid] = Verdict(cid, verdict, " ".join(reason.split()), tuple(kept))
 
 
-def check_lines(text: str, batch: AbstractSet[int], hubs: Options, aliases: Optional[Aliases] = None) -> Checked:
+def check_lines(text: str, batch: AbstractSet[int], hubs: Options, aliases: Optional[Aliases] = None,
+                verdicts: Sequence[str] = VERDICTS) -> Checked:
     """A session's whole output file."""
     out = Checked()
     for raw in text.splitlines():
@@ -108,7 +109,7 @@ def check_lines(text: str, batch: AbstractSet[int], hubs: Options, aliases: Opti
         except json.JSONDecodeError:
             out.dropped.append(f"does not parse: {_cut(raw)}")
             continue
-        check_object(obj, batch, hubs, out, raw, aliases)
+        check_object(obj, batch, hubs, out, raw, aliases, verdicts)
     out.missing = sorted(set(batch) - set(out.verdicts))
     return out
 

@@ -28,6 +28,7 @@ from .note import write_note
 from .pastnotes import MoveStats, update_past_notes
 from .store import open_store, store_path
 from .backlog.calibrate import tick_labels
+from .reference import CollectionError, from_inventory
 
 EXIT_ZOTERO = 2
 
@@ -37,10 +38,12 @@ class InventoryError(Exception):
 
 
 def refresh_inventory(cfg: Config, fetch: Optional[Fetch] = None) -> List[Dict[str, Any]]:
-    """Reads the library through Zotero's local API and writes inventory.json, as ingest does; returns the items.
+    """Reads the library through Zotero's local API and writes inventory.json, as ingest does; returns the items,
+    the Reference ones flagged (reference.py).
 
     Raises:
-        InventoryError: no zotero_api or zotero_data_dir in config, Zotero not answering, or the library moving.
+        InventoryError: no zotero_api or zotero_data_dir in config, Zotero not answering, the library moving, or
+            a Reference collection name that is unknown or ambiguous.
     """
     if not cfg.zotero_api or not cfg.zotero_data_dir:
         raise InventoryError("config.toml needs zotero_api and zotero_data_dir to read the library")
@@ -52,7 +55,10 @@ def refresh_inventory(cfg: Config, fetch: Optional[Fetch] = None) -> List[Dict[s
         raise InventoryError(f"Zotero library read failed, nothing written: {exc}") from exc
     cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
     _write_json(path, inventory)
-    return list(inventory["items"])
+    try:
+        return from_inventory(cfg.discovery_reference_collections, inventory)
+    except CollectionError as exc:
+        raise InventoryError(f"discovery_reference_collections: {exc}") from exc
 
 
 @dataclass
@@ -99,7 +105,7 @@ def after_triage(cfg: Config, conn: sqlite3.Connection, run_id: str, now: dateti
     counts["triage"] = {"code": triage_code, "stopped": triage_stopped, **({"skipped": skipped} if skipped else {})}
     note = write_note(cfg, conn, run_id, now.astimezone().date(), counts, _triaged(conn, run_id))
     c = note.counts
-    say(f"Note: {note.rel}: close {c['close']}, adjacent {c['adjacent']}, preprints {c['preprint']}, "
+    say(f"Note: {note.rel}: read {c['read']}, preprints {c['preprint']}, "
         f"could not triage {c['could_not_triage']}", out)
     counts.update({
         "note": {"file": note.rel, "name": note.name, **c},

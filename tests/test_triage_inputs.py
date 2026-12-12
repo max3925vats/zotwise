@@ -23,8 +23,8 @@ def test_paper_triage_is_pinned_like_the_others():
     pinned = (TRIAGE_SKILL_DIR / "PINNED").read_text()
     # The pinned copy names its tag and commit; a public export's variant names them after "public variant of".
     words = pinned.removeprefix("public variant of ").replace("(", "").replace(")", "").split()
-    assert words[0] == "paper-triage-v0.2.1" and len(words[1]) == 40
-    assert skill_version(TRIAGE_SKILL_DIR) == "0.2.1"
+    assert words[0] == "paper-triage-v0.3.0" and len(words[1]) == 40
+    assert skill_version(TRIAGE_SKILL_DIR) == "0.3.0"
     assert (REPO_ROOT / ".claude" / "skills" / "paper-triage").resolve() == TRIAGE_SKILL_DIR.resolve()
 
 
@@ -90,8 +90,10 @@ def test_due_is_above_the_bar_untriaged_not_failed_twice_best_first(tmp_path):
     record_failures(conn, [ids[2]], phash, "no valid line", "t")
     due = [int(r["cand_id"]) for r in inputs.due_rows(conn, VERSION, phash, {ids[3]})]
     assert due == [ids[1], ids[4]]
-    # Under another prompt hash (a new skill version) everything above the bar is due again.
-    assert len(inputs.due_rows(conn, VERSION, inputs.prompt_hash("other"), set())) == 5
+    # Under another prompt hash (a new skill version) a verdict stands: the triaged one is not due again, while
+    # failure counts start over.
+    again = [int(r["cand_id"]) for r in inputs.due_rows(conn, VERSION, inputs.prompt_hash("other", "0.3.0"), set())]
+    assert again == [ids[1], ids[2], ids[3], ids[4]]
 
 
 def test_prompt_hash_follows_the_skill_not_the_hubs():
@@ -233,3 +235,23 @@ def test_one_batch_api_reply():
     other = Checked()
     assert not check_reply(_line(6), 5, HUB_NAMES, other) and other.dropped == ["cand_id 6 is not in the batch"]
     assert not check_reply("not json", 7, HUB_NAMES, other)
+
+
+def test_the_output_schema_follows_the_skill_version():
+    assert inputs.output_schema(inputs.verdicts_for("0.3.0"))["properties"]["verdict"]["enum"] == ["read", "not"]
+    assert inputs.OUTPUT_SCHEMA["properties"]["verdict"]["enum"] == ["close", "adjacent", "not"]
+    assert inputs.prompt_hash("a", "0.3.0") != inputs.prompt_hash("a", "0.2.1") == inputs.prompt_hash("a")
+
+
+def test_old_verdicts_count_close_as_read_and_adjacent_as_not(tmp_path):
+    from zotwise.discovery.backlog.windows import verdict_counts
+    cfg = make_config(tmp_path)
+    ids = add_candidates(cfg, 5)
+    conn = open_store(store_path(cfg.data_dir))
+    ensure_tables(conn)
+    prov = Provenance("m", "e", "subscription", "0.2.1", "old", "r1")
+    write_verdicts(conn, [Verdict(ids[0], "close", "r"), Verdict(ids[1], "adjacent", "r"),
+                          Verdict(ids[2], "not", "r")], prov, "b", {}, "t1")
+    new = Provenance("m", "e", "subscription", "0.3.0", "new", "r2")
+    write_verdicts(conn, [Verdict(ids[3], "read", "r")], new, "b", {}, "t2")
+    assert verdict_counts(conn, ids, "new") == (2, 0, 2, 1)

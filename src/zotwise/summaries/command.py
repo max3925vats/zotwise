@@ -23,7 +23,7 @@ from typing import List, Optional, Set, TextIO
 from ..cli_args import Parser, no_options
 from ..config import Config, ConfigError, load_config
 from ..console import is_verbose
-from ..run_options import add_fallback_option, add_model_options, add_route_options, add_session_options, route_options, \
+from ..run_options import with_poll, add_fallback_option, add_model_options, add_route_options, add_session_options, route_options, \
     session_options
 from .due import due_concepts, name_problems
 from .keys import carried_explainer, carried_summary, outside_corpus
@@ -161,7 +161,7 @@ def summaries_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     except ConfigError as exc:
         logger.error("%s", exc)
         return 1
-    return run_summaries(cfg, SummaryOptions(args.dry_run, args.limit, tuple(args.concepts), args.explainers,
+    return run_summaries(with_poll(cfg, args), SummaryOptions(args.dry_run, args.limit, tuple(args.concepts), args.explainers,
                                              args.every, args.model, args.effort, args.split_refused,
                                              args.no_render, **session_options(args),
                                              **route_options(args), no_fallback=args.no_fallback), out=out)

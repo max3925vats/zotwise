@@ -13,10 +13,12 @@ papers) and `enriched_at`. A DOI OpenAlex does not know gets `enriched_at` and k
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
-from typing import AbstractSet, Any, Dict, List
+from typing import AbstractSet, Any, Callable, Dict, List, Optional
 
+from ..console import say
 from ..net.http import JsonClient
 from .library_oa import BatchStats, fetch_batches
+from .progress import Ticker
 from .records import OPENALEX, language_code, openalex_retracted, short_openalex_id
 from .store import ALERT_SNIPPET
 from .vectors import rebuild_abstract
@@ -85,16 +87,23 @@ def _apply(conn: sqlite3.Connection, ids: Dict[str, int], group: List[str], work
 
 
 def enrich(client: JsonClient, conn: sqlite3.Connection, model_version: str, library_ids: AbstractSet[str],
-           now: datetime, skip: AbstractSet[int] = frozenset()) -> EnrichStats:
-    """Look up and fill every candidate due; each batch is committed as it lands."""
-    return enrich_ids(client, conn, due(conn, model_version, skip), library_ids, now)
+           now: datetime, skip: AbstractSet[int] = frozenset(), live: bool = False) -> EnrichStats:
+    """Look up and fill every candidate due; each batch is committed as it lands. `live` (the discovery run)
+    prints a progress line every 100 candidates or 5 minutes, and the step's requests at its end."""
+    ids = due(conn, model_version, skip)
+    if not live:
+        return enrich_ids(client, conn, ids, library_ids, now)
+    ticker = Ticker("enrichment", "looked up", len(ids))
+    stats = enrich_ids(client, conn, ids, library_ids, now, ticker.tick)
+    say(ticker.done_line())
+    return stats
 
 
 def enrich_ids(client: JsonClient, conn: sqlite3.Connection, ids: Dict[str, int], library_ids: AbstractSet[str],
-               now: datetime) -> EnrichStats:
+               now: datetime, tick: Optional[Callable[[int, int], None]] = None) -> EnrichStats:
     """Look up and fill exactly these candidates (DOI -> cand_id): the learned fit's labelled ones."""
     stats = EnrichStats()
     stamp = now.isoformat()
     fetch_batches(client, list(ids), SELECT, "candidate enrichment (OpenAlex)", stats,
-                  lambda group, works: _apply(conn, ids, group, works, library_ids, stamp, stats))
+                  lambda group, works: _apply(conn, ids, group, works, library_ids, stamp, stats), tick)
     return stats

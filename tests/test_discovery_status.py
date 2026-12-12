@@ -32,6 +32,8 @@ def test_status_on_a_fresh_library_creates_nothing(tmp_path, monkeypatch):
         "  title only: 2",
         "Vectors cached (fake/letters): title and abstract 0 of 1, title only 0 of 3",
         "Candidates in the store: 0",
+        "Reference collections: none (discovery_reference_collections is empty)",
+        'Ticked papers: added to "zotwise discovery"; 0 added so far, 0 were in Zotero already',
         "Cuts on: none",
         "Scholar Alerts: off (scholar_imap_user not set)",
         "Backlog candidates: none",

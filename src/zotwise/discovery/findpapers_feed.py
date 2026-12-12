@@ -23,14 +23,14 @@ import os
 import sqlite3
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence
 
 from ..net.services import contact_agent
 from .feeds.common import FeedResult, Window
 from .lists import Query
-from .recent_seeds import Seed, record_ok, years_back
-from .records import NOT_RETRACTED, _split_name, language_code, title_text
+from .recent_seeds import Seed, record_ok
+from .records import NOT_RETRACTED, _split_name, arxiv_of, language_code, pmid_of, title_text
 from .store import Candidate, normalize_doi
 from .worktypes import findpapers_type
 
@@ -117,11 +117,23 @@ def to_candidate(paper: "Paper") -> Optional[Candidate]:
     work_type, is_preprint = findpapers_type(str(paper.paper_type) if paper.paper_type else None,
                                              set(paper.found_in or ()), doi)
     authors = tuple(_split_name(a.name) for a in paper.authors or [] if a.name and a.name.strip())
+    ids = _url_ids(paper.url)
     return Candidate(title=title, doi=doi, abstract=abstract, abstract_source=ABSTRACT_SOURCE if abstract else None,
                      venue=venue, issns=issns, year=published.year if published else None,
                      pub_date=published.isoformat() if published else None, authors=authors, work_type=work_type,
                      is_preprint=is_preprint, language=language_code(paper.language),
-                     retracted=NOT_RETRACTED if paper.is_retracted is False else None)
+                     retracted=NOT_RETRACTED if paper.is_retracted is False else None,
+                     arxiv_id=ids.get("arxiv_id"), pmid=ids.get("pmid"))
+
+
+def _url_ids(url: Optional[str]) -> Dict[str, Optional[str]]:
+    """The arXiv or PubMed ID in a findpapers paper's link (its arXiv and PubMed sources give no other)."""
+    text = str(url or "")
+    if "arxiv.org/" in text:
+        return {"arxiv_id": arxiv_of(text)}
+    if "pubmed" in text:
+        return {"pmid": pmid_of(text)}
+    return {}
 
 
 @dataclass
@@ -182,9 +194,10 @@ def _failed_sources(found: Any, result: FeedResult) -> bool:
 
 
 def similar_feed(eng: "Engine", conn: sqlite3.Connection, seeds: Sequence[Seed], done: Sequence[str],
-                 now: datetime, result: FeedResult, stats: FindpapersStats, secret: Optional[str] = None) -> None:
-    """`Engine.similar` once per seed not in `done`, publication in the last FIRST_YEARS years; the seed DOI is the
-    sighting detail. Each seed's row is written after its call succeeds."""
+                 now: datetime, result: FeedResult, stats: FindpapersStats, secret: Optional[str] = None,
+                 since: Optional[date] = None) -> None:
+    """`Engine.similar` once per seed not in `done`, publication from `since` (the run's window start; today when
+    not given) to today; the seed DOI is the sighting detail. Each seed's row is written after its call succeeds."""
     from findpapers import Paper
 
     asked = set(done)
@@ -198,7 +211,7 @@ def similar_feed(eng: "Engine", conn: sqlite3.Connection, seeds: Sequence[Seed],
             # Built locally from the library's title and DOI: findpapers anchors similar() on the DOI, no lookup.
             paper = Paper(title=seed.title, abstract="", authors=[], source=None, publication_date=None,
                           doi=seed.doi)
-            found = eng.similar(paper, databases=list(SIMILAR_DATABASES), since=years_back(today), until=today,
+            found = eng.similar(paper, databases=list(SIMILAR_DATABASES), since=since or today, until=today,
                                 **CALL_OPTIONS)
             stats.seconds.append(time.monotonic() - started)
             stats.run += 1

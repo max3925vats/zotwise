@@ -2,11 +2,12 @@
 default and is never written."""
 
 import argparse
+from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from .config import EFFORTS
 
-__all__ = ["MAX_WORKERS", "add_caps_options", "add_fallback_option", "add_model_options", "add_route_options", "add_session_options", "override_lines",
+__all__ = ["MAX_WORKERS", "add_caps_options", "add_poll_option", "with_poll", "add_fallback_option", "add_model_options", "add_route_options", "add_session_options", "override_lines",
            "route_options", "session_options"]
 
 
@@ -77,12 +78,32 @@ def add_route_options(parser: argparse.ArgumentParser, key: str) -> None:
                         help=f"subscription sessions or the Batch API (default {key}); batch_api costs money")
     parser.add_argument("--usd-total", type=_usd, metavar="X",
                         help="batch_api: spend at most X US dollars this run (when lower than api_usd_cap_per_run)")
+    add_poll_option(parser)
 
 
 def add_fallback_option(parser: argparse.ArgumentParser, key: str) -> None:
     """--no-fallback, this run only: refused items go to no model of the step's refusal list (`key`)."""
     parser.add_argument("--no-fallback", action="store_true",
                         help=f"this run only: send refused items to no model of {key} (off by default anyway)")
+
+
+def _minutes(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return value
+
+
+def add_poll_option(parser: argparse.ArgumentParser) -> None:
+    """--poll-minutes, this run only: how often a submitted Batch API batch is checked."""
+    parser.add_argument("--poll-minutes", type=_minutes, metavar="N",
+                        help="batch_api: check a submitted batch every N minutes this run [api_batch_poll_minutes]")
+
+
+def with_poll(cfg: Any, args: argparse.Namespace) -> Any:
+    """The config with this run's --poll-minutes, when given."""
+    minutes = getattr(args, "poll_minutes", None)
+    return cfg if minutes is None else replace(cfg, api_batch_poll_minutes=minutes)
 
 
 def route_options(args: argparse.Namespace) -> Dict[str, Any]:

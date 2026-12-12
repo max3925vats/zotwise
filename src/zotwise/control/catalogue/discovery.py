@@ -32,8 +32,8 @@ _TRIAGE = Action(
     name="discovery.triage", group="discovery", kind="write", words=("discovery", "triage"), locks="discovery",
     model_task="triage", long=True, paid="route", params=(CANDIDATES, BATCH, ROUTE, WORKERS, FIVE_HOUR, WEEKLY),
     line="Judge the due candidates against the library",
-    help="Gives the scored candidates that wait for a verdict to a model in batches, which judges each close, "
-         "adjacent or not and names the hubs it bears on. A batch of 25 takes a few minutes. Verdicts are added "
+    help="Gives the scored candidates that wait for a verdict to a model in batches, which judges each read or "
+         "not and names the hubs it bears on. A batch of 25 takes a few minutes. Verdicts are added "
          "to the store; a candidate already judged is not judged again.")
 _TRIAL = Action(
     name="discovery.triage_trial", group="discovery", kind="write", words=("discovery", "triage-trial"),
@@ -105,6 +105,17 @@ DISCOVERY: List[Action] = [
            fixed=("--score",), line="Score the triage trial against your ticks",
            help="Compares each configuration's verdicts in the triage trial with the candidates you ticked and "
                 "prints the scores. Reads only."),
+    Action(name="discovery.add_ticked", group="discovery", kind="write", words=("discovery", "add-ticked"),
+           locks="both", network=True, cli=("discovery", "add-ticked"),
+           line="Add the papers ticked in Discovery notes to Zotero",
+           help="Reads the ticked boxes in the weekly Discovery notes and adds each paper to Zotero, in the "
+                "discovery_add_collection collection, skipping papers already in Zotero. Zotero must be open (it "
+                "is opened if not) and allowed to take writes. Takes under a minute; the weekly and discovery "
+                "runs do the same at their start."),
+    Action(name="discovery.add_ticked.dry_run", group="discovery", kind="read", words=("discovery", "add-ticked"),
+           fixed=("--dry-run",), line="Which ticked papers would be added to Zotero",
+           help="Lists the ticked papers the next add would create in Zotero and those already there, from the "
+                "last Zotero snapshot. Writes nothing."),
     Action(name="discovery.labels.sync", group="discovery", kind="write", words=("discovery", "labels", "sync"),
            locks="both", line="Refresh the inventory and write the labels",
            help="Refreshes the Zotero snapshot (Zotero must be open) and records which candidates you saved, as "
