@@ -22,7 +22,7 @@ from ...zotero.api import Fetch
 from ...zotero.localwrite import LocalWriter, Send, ZoteroNotAnswering, server_id, urllib_send, writer
 from .. import sunday
 from ..reference import CollectionError, from_inventory
-from ..store import open_store, store_path
+from ..store import open_store, open_store_readonly, store_path
 from .command import AddResult, add_ticked
 
 ZOTERO_WAIT_S = 120
@@ -78,8 +78,12 @@ def _collections(cfg: Config) -> List[Mapping[str, Any]]:
 
 def ticks_step(cfg: Config, items: Sequence[Mapping[str, Any]], out: Optional[TextIO], deps: Deps,
                dry_run: bool = False) -> AddResult:
-    """The ticks against the inventory just read (its collections from inventory.json)."""
-    conn = open_store(store_path(cfg.data_dir))
+    """The ticks against the inventory just read (its collections from inventory.json). A dry run opens the store
+    read-only: it neither migrates nor writes it, and so needs no lock."""
+    conn = open_store_readonly(store_path(cfg.data_dir)) if dry_run else open_store(store_path(cfg.data_dir))
+    if conn is None:
+        say("Ticked papers: no discovery store yet", out)
+        return AddResult()
     try:
         def make_writer() -> LocalWriter:
             return writer(deps.send, deps.runner)

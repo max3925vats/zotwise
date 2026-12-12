@@ -65,16 +65,27 @@ def ticked_line_count(folder: Path) -> int:
     return count
 
 
-def mark_lines(marks: Mapping[Path, Mapping[int, str]]) -> List[Path]:
-    """Appends each mark to its line (by index) and rewrites each changed note atomically. A line that no longer
-    holds a ticked box (the note was edited since it was read) is left alone. Returns the notes rewritten."""
+def _holds(line: str, cand_id: int) -> bool:
+    """A ticked, unmarked line of this paper."""
+    if not _TICKED.match(line) or _marked(line):
+        return False
+    m = _CAND.search(line)
+    return m is not None and int(m.group(1) or m.group(2)) == cand_id
+
+
+def mark_lines(marks: Mapping[Path, Mapping[int, Tuple[int, str]]]) -> List[Path]:
+    """Appends each mark to its paper's line and rewrites each changed note atomically. The line is found by
+    its index when it still holds that paper's tag, else by the tag (the note was edited since it was read); a
+    paper whose ticked line is gone is left alone. Returns the notes rewritten."""
     changed = []
     for path, by_line in marks.items():
         lines = path.read_text(encoding="utf-8").split("\n")
         touched = False
-        for i, mark in by_line.items():
-            if i < len(lines) and _TICKED.match(lines[i]) and not _marked(lines[i]):
-                lines[i] = f"{lines[i].rstrip()} {mark}"
+        for i, (cand_id, mark) in by_line.items():
+            at = i if i < len(lines) and _holds(lines[i], cand_id) else \
+                next((j for j, line in enumerate(lines) if _holds(line, cand_id)), None)
+            if at is not None:
+                lines[at] = f"{lines[at].rstrip()} {mark}"
                 touched = True
         if touched:
             write_atomic(path, "\n".join(lines))
@@ -82,11 +93,11 @@ def mark_lines(marks: Mapping[Path, Mapping[int, str]]) -> List[Path]:
     return changed
 
 
-def group_marks(pairs: List[Tuple[Tick, str]]) -> Dict[Path, Dict[int, str]]:
-    """[(Tick, mark)] -> note -> line -> mark."""
-    out: Dict[Path, Dict[int, str]] = {}
+def group_marks(pairs: List[Tuple[Tick, str]]) -> Dict[Path, Dict[int, Tuple[int, str]]]:
+    """[(Tick, mark)] -> note -> line read -> (paper, mark)."""
+    out: Dict[Path, Dict[int, Tuple[int, str]]] = {}
     for tick, mark in pairs:
-        out.setdefault(tick.note, {})[tick.line] = mark
+        out.setdefault(tick.note, {})[tick.line] = (tick.cand_id, mark)
     return out
 
 

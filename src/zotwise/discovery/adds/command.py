@@ -61,6 +61,14 @@ def _record(conn: sqlite3.Connection, cand_id: int, item_key: str, outcome: str,
                  "VALUES (?,?,?,?,?)", (cand_id, item_key, outcome, now, note))
 
 
+def _recorded(conn: sqlite3.Connection, cand_id: int) -> Optional[Tuple[Any, ...]]:
+    """The tick's earlier outcome, if any; none on a store opened read-only from before the table (a dry run)."""
+    try:
+        return conn.execute("SELECT item_key FROM zotero_adds WHERE cand_id = ?", (cand_id,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+
+
 def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[str, Any]],
                collections: Sequence[Mapping[str, Any]], make_writer: Callable[[], LocalWriter],
                crossref: Optional[JsonClient], today: date, out: Optional[TextIO] = None,
@@ -83,7 +91,7 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
             result.unknown.append(tick.cand_id)
             continue
         rel = str(PurePosixPath(cfg.discovery_dir) / tick.note.name)
-        done = conn.execute("SELECT item_key FROM zotero_adds WHERE cand_id = ?", (tick.cand_id,)).fetchone()
+        done = _recorded(conn, tick.cand_id)
         there = done[0] if done else existing_key(conn, row, library)
         if there:
             result.already += 1
@@ -134,6 +142,7 @@ def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3
             continue
         rel = str(PurePosixPath(cfg.discovery_dir) / tick.note.name)
         _record(conn, tick.cand_id, key, ADDED, rel, stamp)
+        conn.commit()       # at once: an item made in Zotero is never made again, whatever stops the run later
         library.add(row["doi"], row["title_key"], key)
         marks.append((tick, added_mark(today.isoformat())))
         result.added.append(str(row["title"]))

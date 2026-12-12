@@ -41,11 +41,22 @@ class ZoteroNotAnswering(LocalWriteError):
     """Nothing answers on the local API port."""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is answered as it is, never followed: the key goes to the local port and nowhere else."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+# No proxy, whatever the environment says (an HTTP_PROXY would otherwise receive the key), and no redirects.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
 def urllib_send(method: str, url: str, headers: Mapping[str, str], body: Optional[bytes],
                 timeout: float) -> Tuple[int, Mapping[str, str], str]:
     request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as resp:     # noqa: S310 (a fixed local URL)
+        with OPENER.open(request, timeout=timeout) as resp:     # noqa: S310 (a fixed local URL)
             return resp.status, dict(resp.headers.items()), resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         return exc.code, dict(exc.headers.items()) if exc.headers else {}, exc.read().decode("utf-8", "replace")
@@ -100,12 +111,21 @@ def authorize(send: Send = urllib_send, runner: Callable[..., Any] = subprocess.
         raise LocalWriteError("Zotero is limiting authorization requests; wait a minute and try again")
     if status >= 300:
         raise LocalWriteError(f"Zotero answered HTTP {status} to the authorization request")
-    answer = json.loads(body)
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        raise LocalWriteError("Zotero's answer to the authorization request was not JSON") from None
     if not answer.get("remember"):
         return False
-    # -U updates an existing item; the key goes to `security` alone, never to the output.
-    runner(["security", "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w",
-            str(answer["key"])], capture_output=True, text=True, check=True)
+    key = str(answer["key"])
+    if not key.isalnum():
+        raise LocalWriteError("Zotero's key has characters the Keychain command cannot take")
+    # Through `security -i` on stdin, so the key is never on a command line that `ps` shows; -U updates an
+    # existing item. `security -i` exits 0 even when a command fails, so the key is read back to check.
+    runner(["security", "-i"], input=f"add-generic-password -U -s {KEYCHAIN_SERVICE} -a {KEYCHAIN_ACCOUNT} "
+                                     f"-w {key}\n", capture_output=True, text=True, check=True)
+    if keychain_key(runner) != key:
+        raise LocalWriteError("the Keychain did not keep the key")
     return True
 
 
@@ -126,7 +146,11 @@ class LocalWriter:
             raise LocalWriteError(f"Zotero refused the local API key; {STORE_HINT}")
         if status >= 300:
             raise LocalWriteError(f"Zotero answered HTTP {status} to a write: {' '.join(body.split())[:200]}")
-        answer = json.loads(body)
+        try:
+            answer = json.loads(body)
+        except ValueError:
+            # The item may exist now: the tick waits, and the next run's inventory finds it if it does.
+            raise LocalWriteError("Zotero's answer to a write was not JSON") from None
         return answer if isinstance(answer, dict) else {}
 
     def _one(self, path: str, record: Mapping[str, Any]) -> str:

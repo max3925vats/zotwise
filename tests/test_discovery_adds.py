@@ -1,6 +1,8 @@
 """Ticked papers in weekly Discovery notes, added to Zotero through a fake local API. No network."""
 
 import json
+
+import pytest
 from dataclasses import replace
 from datetime import date
 
@@ -335,9 +337,14 @@ def test_authorize_stores_a_lasting_key_and_never_prints_it(capsys):
         return 200, {}, json.dumps({"key": "SECRETKEY", "remember": True})
 
     def runner(args, **kw):
-        stored.append(args)
+        stored.append((args, kw.get("input")))
+
+        class Done:
+            returncode, stdout = 0, "SECRETKEY\n"
+        return Done()
     assert run_authorize(send, runner) == 0
-    assert stored[0][:6] == ["security", "add-generic-password", "-U", "-s", "zotwise-zotero-local", "-a"]
+    assert stored[0][0] == ["security", "-i"]
+    assert stored[0][1].startswith("add-generic-password -U -s zotwise-zotero-local -a zotwise -w ")
     assert "SECRETKEY" not in capsys.readouterr().out
 
 
@@ -372,3 +379,110 @@ def test_status_counts_held_ticked_reference_and_bare_candidates(tmp_path):
                                 "reference_papers", "add_collection")} == {
         "held_for_explore": 1, "no_identifier": 1, "ticked_added": 1, "ticked_already": 0, "reference_papers": 1,
         "add_collection": "zotwise discovery"}
+
+
+# Review fixes: the key never goes through a proxy or onto a command line; the dry run never writes the store;
+# a mark follows its paper's tag; each add is committed as it is made.
+
+def test_local_writes_never_use_a_proxy_or_follow_a_redirect(monkeypatch):
+    import socket
+    import urllib.request
+    from zotwise.zotero import localwrite
+    # A proxy from the environment would receive the key: the request must still go straight to the port.
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:1")
+    monkeypatch.setenv("http_proxy", "http://proxy.invalid:1")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with pytest.raises(localwrite.ZoteroNotAnswering) as exc:
+        localwrite.urllib_send("GET", f"http://127.0.0.1:{port}/api/", {}, None, 2)
+    assert "proxy.invalid" not in str(exc.value) and "refused" in str(exc.value).lower()
+    redirects = [h for h in localwrite.OPENER.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    assert redirects and all(type(h) is not urllib.request.HTTPRedirectHandler for h in redirects)
+
+
+def test_authorize_keeps_the_key_off_the_command_line():
+    from zotwise.zotero.command import run_authorize
+    calls = []
+
+    def send(method, url, headers, body, timeout):
+        if method == "GET":
+            return 200, {"Zotero-Server-ID": SID}, "{}"
+        return 200, {}, json.dumps({"key": "SECRETKEY", "remember": True})
+
+    def runner(args, **kw):
+        calls.append((args, kw.get("input")))
+
+        class Done:
+            returncode, stdout = 0, "SECRETKEY\n"
+        return Done()
+    assert run_authorize(send, runner) == 0
+    assert all("SECRETKEY" not in " ".join(args) for args, _ in calls)
+    assert any(stdin and "SECRETKEY" in stdin for _, stdin in calls)
+
+
+def test_dry_run_command_leaves_an_old_store_untouched(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    conn.execute("DROP TABLE zotero_adds")
+    conn.execute("PRAGMA user_version = 12")
+    conn.commit()
+    conn.close()
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": [], "collections": []}))
+    from zotwise.discovery.store import store_path
+    before = store_path(cfg.data_dir).read_bytes()
+    code, text = _main(cfg, monkeypatch, ["add-ticked", "--dry-run"], Deps(send=FakeZotero(), runner=_keychain,
+                                                                           crossref=FakeCrossref()))
+    assert code == 0 and "would add: Paper" in text
+    assert store_path(cfg.data_dir).read_bytes() == before
+
+
+def test_a_mark_follows_its_paper_when_the_note_changed(tmp_path):
+    from zotwise.discovery.adds.ticks import added_mark, group_marks, mark_lines, read_ticks
+    cfg = config(tmp_path)
+    note = _note(cfg, "2026-11-22 Discovery.md", ["- [x] **A** <!-- cand_id: 1 -->", "- [x] **B** <!-- cand_id: 2 -->"])
+    (tick_a, _tick_b) = read_ticks(note.parent)
+    # Edited while Zotero was asked: a line above, so A's line index now holds nothing of A's.
+    note.write_text(note.read_text().replace("## Read\n", "## Read\n\nA new line.\n"))
+    mark_lines(group_marks([(tick_a, added_mark("2026-12-13"))]))
+    text = note.read_text()
+    assert "**A** <!-- cand_id: 1 --> added to Zotero" in text and "cand_id: 2 --> added" not in text
+
+
+def test_each_add_is_committed_as_it_is_made(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "One", doi="10.9/a"), "One", "x", "10.9/a"),
+                                           _line(add(conn, "Two", doi="10.9/b"), "Two", "x", "10.9/b")])
+    zot = FakeZotero()
+    real = zot.__call__
+    seen = []
+
+    def flaky(method, url, headers, body, timeout):
+        if method == "POST" and url.endswith("/items") and seen:
+            raise RuntimeError("killed mid-run")
+        got = real(method, url, headers, body, timeout)
+        if method == "POST" and url.endswith("/items"):
+            seen.append(1)
+        return got
+    try:
+        _run(cfg, conn, flaky)
+    except RuntimeError:
+        pass
+    conn.rollback()
+    assert conn.execute("SELECT COUNT(*) FROM zotero_adds").fetchone()[0] == 1
+
+
+def test_a_non_json_answer_leaves_the_tick_waiting(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+
+    def garbled(method, url, headers, body, timeout):
+        if method == "GET":
+            return 200, {"Zotero-Server-ID": SID}, "{}"
+        return 200, {}, "<html>not json</html>"
+    result = _run(cfg, conn, garbled)
+    assert result.waiting == 1 and result.added == []
