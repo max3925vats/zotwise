@@ -9,6 +9,8 @@ The first public release.
 - Integrity checks of every record against its PDF, with calibration.
 - Paper notes and concept pages rendered by code, concept merges with review, cited concept summaries and labelled
   explainers, equations transcribed from page images.
+- A concept map: areas, groups and hubs as Obsidian index notes, grouped by code, named by the `map-concepts`
+  skill, kept current at every render, with your edits in `data/concept_map.yaml` and regroups as proposals.
 - A citation graph from OpenAlex and Crossref, and related papers from SPECTER2 embeddings and shared references.
 - `zotwise mcp`, a read-only tool server for asking questions from the Claude app, with the `ask-library` skill
   and an evaluation.

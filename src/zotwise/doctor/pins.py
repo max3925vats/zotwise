@@ -13,6 +13,7 @@ PINNED_HASHES: Dict[str, str] = {
     "paper-triage-v0.2.1": "67c0cebbb06ee57876e9af0203a355b8b359caa15e070c95d6c2eaf55486f2c0",
     "paper-triage-v0.3.0": "ff5593d40d1ef16d590a3f4825da9fd41afe6761b5f2d461eae7566a0c765deb",
     "summarize-concepts-v0.1.1": "c5924a794e88c696926b6de81030cc2c8f14b959fae5845d3e8679f83ed3caaf",
+    "map-concepts-v0.1.0": "4ef836f3258fa1d1c30abd196447751279daed071d4af78cef9a63e165910f0a",
     "transcribe-equations-v0.1.0": "b52d10b8b6f5bd561b1360ca13d78cf26e4e4b4b4a70a3a991b9f0503a2a0a34",
     # Not pinned in this repository; shipped in the public export and run from the folders config.toml names.
     "ask-library-v0.1.3": "a2c92bf4f8aa7ef5cfe497f1e454b47f755902a0a9152d6b7e419a6fcb3c98f3",

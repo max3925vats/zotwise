@@ -144,9 +144,10 @@ def name_taken(names: List[str], target: str, old: Optional[str]) -> bool:
 
 def _render_hub(entry: Dict[str, Any], stem: str, rows: List[PaperRow], briefing: Optional[str],
                 existing: Optional[Path], target: Path, concept_key: str, read: Callable[[Path], str],
-                layout: VaultLayout = DEFAULT_LAYOUT, connections: str = "", summary: str = "") -> str:
+                layout: VaultLayout = DEFAULT_LAYOUT, connections: str = "", summary: str = "",
+                map_line: str = "") -> str:
     keys = hub_keys(entry, stem, rows, concept_key)
-    block = hub_block(entry, stem, rows, briefing, layout, connections, summary)
+    block = hub_block(entry, stem, rows, briefing, layout, connections, summary, map_line)
     check_generated({"hub": block}, target)
     if existing is None:
         return new_hub(merge(None, keys, target, HUB_TAG_PREFIX, ()), block)
@@ -232,7 +233,7 @@ def _write_hubs(vault: Path, entries: List[Dict[str, Any]], rows: Dict[str, List
                 names: List[str], dry_run: bool, report: HubReport, read: Callable[[Path], str],
                 layout: VaultLayout = DEFAULT_LAYOUT,
                 often: Optional[Dict[str, List[Tuple[str, int]]]] = None,
-                summaries: Optional[SummaryContext] = None) -> None:
+                summaries: Optional[SummaryContext] = None, map_lines: Optional[Dict[str, str]] = None) -> None:
     """`names` is both hub folders' top level, as vault-relative paths, as it stands after the orphans
     went (under --dry-run, as it would stand), kept current through the renames and moves, so a dry run
     refuses exactly what a real run does."""
@@ -276,7 +277,8 @@ def _write_hubs(vault: Path, entries: List[Dict[str, Any]], rows: Dict[str, List
             key = index.concept_key(entry["canonical"])
             carrying = rows.get(entry["canonical"], [])
             content = _render_hub(entry, stem, carrying, see_also, old, target, key, read, layout, section,
-                                  hub_summary(summaries, key, [r.stem for r in carrying], cite))
+                                  hub_summary(summaries, key, [r.stem for r in carrying], cite),
+                                  (map_lines or {}).get(key, ""))
         except RenderError as exc:
             report.failed.append(stem)
             logger.error("FAILED hub %s: %s", stem, exc)
@@ -313,9 +315,11 @@ def _write_hubs(vault: Path, entries: List[Dict[str, Any]], rows: Dict[str, List
 
 def pass_c(corpus: Corpus, vault: Path, entries: List[Dict[str, Any]], notenames: Dict[str, str],
            snapshot: Optional[Snapshot] = None, dry_run: bool = False,
-           layout: VaultLayout = DEFAULT_LAYOUT, summaries: Optional[SummaryContext] = None) -> HubReport:
+           layout: VaultLayout = DEFAULT_LAYOUT, summaries: Optional[SummaryContext] = None,
+           map_lines: Optional[Dict[str, str]] = None) -> HubReport:
     """Render every hub, then handle orphans. Whole-pass checks run before anything is written.
-    `summaries` is the stored text; None renders no Summary section."""
+    `summaries` is the stored text; None renders no Summary section. `map_lines`: concept key -> the hub's
+    line in the concept map (none without a map)."""
     check_paths(vault, layout)
     index = ConceptIndex(entries, layout)
     rows = collect_rows(as_paths(corpus), index, notenames, snapshot or {})
@@ -332,7 +336,8 @@ def pass_c(corpus: Corpus, vault: Path, entries: List[Dict[str, Any]], notenames
     if summaries is not None:
         summaries = summaries.resolved([(index.concept_key(e["canonical"]), [e["canonical"], *(e.get("aliases") or [])],
                                          [r.stem for r in rows.get(e["canonical"], [])]) for e in entries])
-    _write_hubs(vault, entries, rows, stems, found, index, names, dry_run, report, read, layout, often, summaries)
+    _write_hubs(vault, entries, rows, stems, found, index, names, dry_run, report, read, layout, often, summaries,
+                map_lines)
     logger.info("pass C%s: %d hubs, %d written, %d renamed, %d moved, %d orphans deleted, %d parked, %d blocked, "
                 "%d failed, %d foreign, %d see-also, %d shadowed", " (dry run)" if dry_run else "", report.total,
                 len(report.written), len(report.renamed), len(report.moved), len(report.deleted), len(report.parked),

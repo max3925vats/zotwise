@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Optional, Tuple, Type, Union, overload
 
-from .render.paths import (ANSWERS_DIR, BRIEFING_CONCEPTS_DIR, DEFAULT_LAYOUT, DISCOVERY_DIR, HUB_DIR, PAPER_DIR,
-                           RUNS_DIR, LayoutError, VaultLayout, check_answers_dir, check_discovery_dir, check_layout,
+from .render.paths import (ANSWERS_DIR, BRIEFING_CONCEPTS_DIR, DEFAULT_LAYOUT, DISCOVERY_DIR, HUB_DIR, MAP_DIR,
+                           PAPER_DIR, RUNS_DIR, LayoutError, VaultLayout, check_answers_dir, check_discovery_dir, check_layout, check_map_dir,
                            check_runs_dir)
 from . import subscription_only
 from .control.settings import ControlCaps, ControlError, parse_control
@@ -94,6 +94,8 @@ KNOWN_KEYS = frozenset({
     "summary_effort",
     # Equations fill.
     "equations_model", "equations_effort",
+    # The concept map: its note folder, the share a new hub's best group needs, the naming session.
+    "map_dir", "map_place_min_share", "map_model", "map_effort",
     # The ask tool server.
     "answers_dir",
     # The ask evaluation's question file, skill folder, model and effort. The two old usage keys still
@@ -226,6 +228,12 @@ class Config:
     # The equations fill session's model and effort.
     equations_model: str = DEFAULT_CONSOLIDATE_MODEL
     equations_effort: str = DEFAULT_EFFORT
+    # The concept map's notes, beside the hub folder, and how a new hub is placed without a model.
+    map_dir: PurePosixPath = MAP_DIR
+    map_place_min_share: float = 0.4
+    map_model: str = DEFAULT_CONSOLIDATE_MODEL
+    map_effort: str = DEFAULT_EFFORT
+    map_refusal_models: Tuple[Tuple[str, str], ...] = ()
     # The one folder `save_answer` writes, kept apart from the other vault folders.
     answers_dir: PurePosixPath = ANSWERS_DIR
     # `zotwise ask eval` defaults. None: not set (the paths then must come as options; the
@@ -350,6 +358,14 @@ class Config:
         return self.data_dir / "concepts_merges.yaml"
 
     @property
+    def map_path(self) -> Path:
+        return self.data_dir / "concept_map.yaml"
+
+    @property
+    def map_proposal_path(self) -> Path:
+        return self.data_dir / "concept_map_proposal.md"
+
+    @property
     def refs_dir(self) -> Path:
         return self.data_dir / "refs"
 
@@ -471,9 +487,21 @@ def _settings(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
         runs_dir = check_runs_dir(runs, layout, answers_dir)
         discovery_dir = check_discovery_dir(_text(raw, "discovery_dir", path, str(DISCOVERY_DIR)), layout,
                                             answers_dir, runs_dir)
+        map_dir = check_map_dir(_text(raw, "map_dir", path, str(MAP_DIR)), layout,
+                                (("answers_dir", answers_dir), ("runs_dir", runs_dir), ("discovery_dir", discovery_dir)))
     except LayoutError as exc:
         raise ConfigError(f"{path}: {exc}") from None
+    m_model = raw.get("map_model", DEFAULT_CONSOLIDATE_MODEL)
+    if not isinstance(m_model, str) or not m_model.strip():
+        raise ConfigError(f"{path}: map_model must be a non-empty string")
+    m_effort = raw.get("map_effort", DEFAULT_EFFORT)
+    if m_effort not in EFFORTS:
+        raise ConfigError(f"{path}: map_effort {m_effort!r} unknown; allowed: {', '.join(EFFORTS)}")
+    share = raw.get("map_place_min_share", 0.4)
+    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 <= share <= 1:
+        raise ConfigError(f"{path}: map_place_min_share must be a number from 0 to 1")
     return dict(effort=effort, effort_missing="effort" not in raw,
+                map_dir=map_dir, map_place_min_share=float(share), map_model=m_model, map_effort=m_effort,
                 consolidate_model=c_model, consolidate_effort=c_effort,
                 summary_min_papers=s_min, explainer_long_min_papers=long_min,
                 summary_refresh_min_added=_int(raw, "summary_refresh_min_added", path, 2),
@@ -830,7 +858,8 @@ def _refusals(raw: Dict[str, Any], path: Path, model: Optional[str], s: Dict[str
     mains = {"extract_refusal_models": (model, s["effort"]),
              "summary_refusal_models": (s["summary_model"], s["summary_effort"]),
              "equations_refusal_models": (s["equations_model"], s["equations_effort"]),
-             "consolidate_refusal_models": (s["consolidate_model"], s["consolidate_effort"])}
+             "consolidate_refusal_models": (s["consolidate_model"], s["consolidate_effort"]),
+             "map_refusal_models": (s["map_model"], s["map_effort"])}
     try:
         return refusal_lists(raw, path, EFFORTS, mains)
     except RunKeyError as exc:

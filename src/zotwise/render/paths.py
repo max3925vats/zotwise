@@ -26,6 +26,9 @@ ANSWERS_DIR = PurePosixPath("Literature/Answers")
 RUNS_DIR = PurePosixPath("Literature/Runs")
 # The discovery notes and the triage trial note.
 DISCOVERY_DIR = PurePosixPath("Literature/Discovery")
+# The concept map's index notes: beside the hub folder, never inside it, so the hub passes and their orphan
+# sweep never see them.
+MAP_DIR = PurePosixPath("Literature/Connections/Map")
 
 # Read only the head of a note when looking for paper notes and hubs outside the configured folders.
 _HEAD_BYTES = 4096
@@ -149,6 +152,20 @@ def check_discovery_dir(discovery_dir: str, layout: VaultLayout, answers_dir: Pu
     folder = _apart("discovery_dir", discovery_dir, layout)
     _overlap(("discovery_dir", "answers_dir"), folder, answers_dir)
     _overlap(("discovery_dir", "runs_dir"), folder, runs_dir)
+    return folder
+
+
+def check_map_dir(map_dir: str, layout: VaultLayout,
+                  others: Tuple[Tuple[str, PurePosixPath], ...] = ()) -> PurePosixPath:
+    """The concept map folder under the same rules, and apart from the other note folders (`others`, name and
+    folder): the map's orphan handling deletes and moves files there, so no other notes may share it.
+
+    Raises:
+        LayoutError: On the first rule that fails.
+    """
+    folder = _apart("map_dir", map_dir, layout)
+    for name, other in others:
+        _overlap(("map_dir", name), folder, other)
     return folder
 
 

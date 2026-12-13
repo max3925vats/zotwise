@@ -28,8 +28,10 @@ from ..render.corpus import newest_per_key
 from ..render.errors import RenderError
 from ..render.format_version import RENDER_FORMAT_VERSION
 from ..render.hubs import pass_c
+from ..conceptmap.model import MapError
+from ..conceptmap.step import prepare as map_prepare, write as map_write
 from ..render.passes import INDEX_NAME, _load_yaml, load_notenames, pass_a, render_notes
-from ..render.paths import DEFAULT_LAYOUT, check_paths
+from ..render.paths import DEFAULT_LAYOUT, MAP_DIR, check_paths
 from ..render.related_block import RelatedContext, load_related
 from ..refs.graph import RefsView, openalex_digest
 from ..render.summary_block import SummaryContext, extracted_at_map, load_context
@@ -113,6 +115,13 @@ def fingerprint_for(cfg: Config, inventory: Dict[str, Any], refs: Optional[RefsV
              "briefing_concepts_dir": (str(cfg.layout.briefing_dir), str(DEFAULT_LAYOUT.briefing_dir)),
              "summary_min_papers": (cfg.summary_min_papers, 3)}
     extra += [[k, v] for k, (v, default) in shown.items() if v != default]
+    # The concept map: hubs show their place in it and the map notes render from it. Added only once the file
+    # exists, as above.
+    concept_map = _file_digest(cfg.map_path)
+    if concept_map is not None:
+        extra += ["concept_map", concept_map]
+        if cfg.map_dir != MAP_DIR or cfg.map_place_min_share != 0.4:
+            extra += ["map_settings", str(cfg.map_dir), cfg.map_place_min_share]
     # The check store is a render input (notes show check flags), added the same way.
     checks = checks_digest(cfg.checks_path)
     if checks is not None:
@@ -166,10 +175,13 @@ def render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Option
         related = related_context(cfg, snapshot)
         notes = render_notes(paths, cfg.vault_root, cfg.index_dir, snapshot, refs, related, cfg.layout,
                              read_fills(cfg.equations_path), held, current_outcomes(cfg.checks_path))
+        # The concept map: new hubs placed (from the database just built) before pass C shows their Map: line.
+        concept_map = map_prepare(cfg)
         entries = _load_yaml(cfg.index_dir / INDEX_NAME) or []
         hubs = pass_c(corpus, cfg.vault_root, entries, load_notenames(cfg.index_dir), snapshot, layout=cfg.layout,
-                      summaries=summary_context(cfg))
-    except RenderError as exc:
+                      summaries=summary_context(cfg), map_lines=concept_map.hub_lines())
+        map_write(cfg, concept_map)
+    except (RenderError, MapError) as exc:
         logger.error("render failed: %s", exc)
         return {"failed": [str(exc)]}
     except (OSError, ValueError) as exc:
@@ -187,5 +199,10 @@ def render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Option
         "concepts_removed": sorted({e["canonical"] for e in before} - {e["canonical"] for e in after}),
         "canonical_changes": canonical_changes(before, after),
         "database": db.line(),
-        "failed": [*notes.failed, *hubs.failed, *([] if db.ok else [f"corpus database: {db.reason}"])],
+        # The weekly run note's map line reads these; absent without a map.
+        **({"map_placed": len(concept_map.placed), "map_unplaced": len(concept_map.unplaced),
+            "map_notes": concept_map.notes.line() if concept_map.notes else None}
+           if concept_map.view is not None else {}),
+        "failed": [*notes.failed, *hubs.failed, *(f"map note {n}" for n in (concept_map.notes.failed
+                                                                           if concept_map.notes else [])), *([] if db.ok else [f"corpus database: {db.reason}"])],
     }

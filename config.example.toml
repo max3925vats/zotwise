@@ -44,6 +44,14 @@ summary_refresh_min_added = 2
 summary_model = "claude-opus-5-5"
 summary_effort = "high"
 
+# The concept map: areas, groups and hubs in data/concept_map.yaml, rendered as index notes in map_dir.
+# Every render places new hubs in the group they share the most papers with, once that share (shared papers over
+# the smaller hub's papers) reaches map_place_min_share; below it a hub waits as unplaced. Naming groups is one
+# session (`zotwise map name`) on this model and effort.
+map_place_min_share = 0.4
+map_model = "claude-opus-5-5"
+map_effort = "high"
+
 # Equations fill pass: the session that transcribes null equations from page images.
 equations_model = "claude-opus-5-5"
 equations_effort = "high"
@@ -129,11 +137,13 @@ extract_refusal_models = []            # ingest
 summary_refusal_models = []            # zotwise summaries
 equations_refusal_models = []          # zotwise equations fill
 consolidate_refusal_models = []        # zotwise consolidate
+map_refusal_models = []                # zotwise map name
 # Optional, off by default: to switch a step on, replace its line above, for example
 #   extract_refusal_models = ["claude-opus-5:high"]
 #   summary_refusal_models = ["claude-opus-5:high"]
 #   equations_refusal_models = ["claude-opus-5:high"]
 #   consolidate_refusal_models = ["claude-opus-5:high"]
+#   map_refusal_models = ["claude-opus-5:high"]
 
 # References. Your email, sent to Crossref only (mailto= and User-Agent) for its
 # polite pool; nothing else is sent. Leave empty to run without it (Crossref's slower public pool).
@@ -317,6 +327,9 @@ answers_dir = "Literature/Answers"
 # The folder of the weekly run notes (`Weekly run YYYY-MM-DD.md`), machine-written,
 # replaced when the same day runs twice. Same rules as the folders above, and apart from answers_dir.
 runs_dir = "Literature/Runs"
+# The concept map's index notes: Map.md, one note per area and one per group. Same rules as the folders above,
+# and apart from answers_dir, runs_dir and the Discovery folder.
+map_dir = "Literature/Connections/Map"
 
 # Logs. false (the default): each session transcript drops the PDF pages and files its tools returned once
 # its run has read them, keeping everything zotwise reads back; true keeps them whole. Ask eval transcripts
@@ -348,8 +361,8 @@ time = ""                  # 24-hour, local time; "" is 06:00
 # max_wait_hours, and stop at the weekly cap. [usage] holds the defaults; each task may have its own sub-table
 # holding any of the three keys, the rest inherited: [usage.ingest] (and its reruns), [usage.summaries],
 # [usage.equations], [usage.consolidate], [usage.triage] (discovery run, backlog and backfill triage),
-# [usage.ask_eval], [usage.experiment]. To take one run past the caps, add `--weekly-max 100` (and
-# `--five-hour-max 100`) to its command. Batch API routes read no subscription usage, so the caps do not apply.
+# [usage.ask_eval], [usage.experiment], [usage.map] (naming the concept map). To take one run past the caps,
+# add `--weekly-max 100` (and `--five-hour-max 100`) to its command. Batch API routes read no subscription usage, so the caps do not apply.
 [usage]
 five_hour_max = 90         # wait for (scripts) or stop at (by hand) the 5-hour window at or over this percent
 weekly_max = 60            # stop at this percent, leaving the rest of the week for interactive use

@@ -23,6 +23,8 @@ dependencies = [
     "findpapers",
     "rapidfuzz>=3.14.6",
     "fonttools>=4.69.1",
+    # Community detection for the concept map's groups (Louvain with a fixed seed); already in the lock through torch.
+    "networkx==3.6.1",
 ]
 
 [project.optional-dependencies]
@@ -64,7 +66,7 @@ python_version = "3.11"
 
 # adapters (SPECTER2 heads) ships no type hints or py.typed marker; every other import resolves under uv run.
 [[tool.mypy.overrides]]
-module = ["adapters", "adapters.*"]
+module = ["adapters", "adapters.*", "networkx", "networkx.*"]
 ignore_missing_imports = true
 
 [tool.uv.sources]

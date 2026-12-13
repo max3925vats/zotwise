@@ -1,7 +1,7 @@
 # Skills
 
 Every model step in zotwise is a Claude Code skill: a folder with a `SKILL.md` and its reference files, telling the
-session exactly what to read, what to write and in what format. Eight ship with zotwise.
+session exactly what to read, what to write and in what format. Nine ship with zotwise.
 
 | Skill | Version | What it does | Run by |
 |---|---|---|---|
@@ -9,6 +9,7 @@ session exactly what to read, what to write and in what format. Eight ship with 
 | `consolidate` | 0.2.1 | Decides which concept names are the same concept, which is a kind of which, and which only look alike | `zotwise consolidate` |
 | `summarize-concepts` | 0.1.1 | Writes a cited library summary and a labelled background explainer for each of a batch of concepts | `zotwise summaries` |
 | `transcribe-equations` | 0.1.0 | Transcribes equations an extraction left empty from images of their PDF pages into LaTeX | `zotwise equations fill` |
+| `map-concepts` | 0.1.0 | Names the groups of the concept map, describes each in a sentence and puts it in an area | `zotwise map build`, `zotwise map name` |
 | `paper-triage` | 0.3.0 | Judges a batch of new papers against your library: read or not, with a reason and the concept pages it bears on | `zotwise discovery run` |
 | `ask-library` | 0.1.3 | Answers questions about your library through the `zotwise mcp` tools, citing every claim | You, in the Claude app |
 | `md-paper-extract` | 0.1.0, **experimental** | Extracts a paper from its Docling Markdown instead of the PDF | `zotwise ingest` with `extract_input = "md"` |

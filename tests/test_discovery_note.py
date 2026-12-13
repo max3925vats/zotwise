@@ -188,3 +188,39 @@ def test_a_paper_held_for_explore_is_never_listed(tmp_path):
     conn.commit()
     text = _write(cfg, conn).path.read_text()
     assert "Held paper" not in text and "Held stuck" not in text
+
+
+def _items(hubs_per_item):
+    from zotwise.discovery.note import Item
+    return [Item(cand_id=i, title=f"P{i}", venue=None, year=2026, first_author="Lee", more_authors=False, doi=None,
+                 why="w", verdict="read", hubs=hubs, feeds=("topic",), title_only=False, score=None)
+            for i, hubs in enumerate(hubs_per_item)]
+
+
+def test_a_long_section_is_grouped_by_the_concept_map(tmp_path):
+    from zotwise.conceptmap.model import Area, ConceptMap, Group
+    from zotwise.conceptmap.store import save
+    from zotwise.discovery.note import READ, section_lines
+    from zotwise.discovery.note_groups import NO_GROUP, map_grouper
+
+    cfg = config(tmp_path)
+    cmap = ConceptMap(areas=(Area("sep", "Separations"), Area("other", "Other")),
+                      groups=(Group(id="g-a", name="Ion exchange", area="sep"),
+                              Group(id="g-b", name="Membranes", area="sep")),
+                      hubs={"ion exchange": ("g-a",), "salt gradient": ("g-a",), "ultrafiltration": ("g-b",)})
+    save(cfg.map_path, cmap)
+    place = map_grouper(cfg)
+    assert place is not None
+    hubs = [["ultrafiltration"], ["ion exchange", "ultrafiltration", "salt gradient"], ["nothing here"]]
+    items = _items([hubs[i % 3] for i in range(GROUP_OVER + 1)])
+    lines = section_lines(READ, items, str, place)
+    heads = [x for x in lines if x.startswith("#")]
+    # Map order (areas, then groups), papers in the group most of their hubs sit in, the rest last.
+    assert heads == ["## " + lines[0][3:], "### Separations", "#### Ion exchange", "#### Membranes", f"### {NO_GROUP}"]
+    # At or under the bar there are no headings at all.
+    assert not [x for x in section_lines(READ, items[:GROUP_OVER], str, place) if x.startswith("###")]
+
+
+def test_without_a_map_there_is_no_grouper(tmp_path):
+    from zotwise.discovery.note_groups import map_grouper
+    assert map_grouper(config(tmp_path)) is None

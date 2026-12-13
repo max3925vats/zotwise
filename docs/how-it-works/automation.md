@@ -23,7 +23,7 @@ flowchart TD
     E -->|yes| EQ[Equations fill]
     E -->|no| K
     EQ --> K[Integrity checks<br/>on the new papers]
-    K --> R[Render everything]
+    K --> R[Render everything,<br/>placing new hubs on the map]
     R --> N[Weekly note in the vault,<br/>macOS notification]
 ```
 

@@ -178,6 +178,20 @@
   "ok": false,
   "error": "LibraryError: index/concepts.yaml missing: run `zotwise all` first"
  },
+ "map": {
+  "ok": true,
+  "value": {
+   "exists": true,
+   "areas": 7,
+   "groups": 24,
+   "named": 22,
+   "user": 3,
+   "hubs_placed": 878,
+   "unplaced": 4,
+   "proposal": true,
+   "proposal_text": "# Regroup proposal\n\n## Kept (20)\n\n- Resin ligands\n\n## New (2)\n\n- g-buffer-exchange (9 hubs)\n\n## Retired (1)\n\n- g-old-group\n"
+  }
+ },
  "discovery": {
   "ok": true,
   "value": {

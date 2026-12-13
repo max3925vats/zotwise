@@ -21,7 +21,7 @@ RETIRED_KEYS = ("consolidate_route", "consolidate_fallback")
 # The models a step tries, in order, after its own model refuses. Each a list of "MODEL:EFFORT", empty by
 # default: with an empty list nothing goes to another model.
 REFUSAL_KEYS = ("extract_refusal_models", "summary_refusal_models", "equations_refusal_models",
-                "consolidate_refusal_models")
+                "consolidate_refusal_models", "map_refusal_models")
 # The steps whose refusal holds or marks are per model, not per model and effort.
 PER_MODEL_KEYS = ("extract_refusal_models", "summary_refusal_models", "equations_refusal_models")
 KEYS = frozenset({*ROUTE_KEYS, *FALLBACK_KEYS, *RETIRED_KEYS, *REFUSAL_KEYS, "session_workers",

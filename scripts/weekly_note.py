@@ -46,6 +46,9 @@ class Week:
     fallback: Dict[str, Dict[str, List[int]]] = field(default_factory=dict)
     # Papers refused this week and then extracted, with the model that extracted them.
     after_refusal: Dict[str, str] = field(default_factory=dict)
+    # The concept map: hubs placed by this run's renders, and the hubs unplaced after the last one (None: no map).
+    map_placed: int = 0
+    map_unplaced: Optional[int] = None
 
 
 def read_lines(run_log: Path) -> List[Dict[str, Any]]:
@@ -92,6 +95,9 @@ def week_of(lines: Sequence[Dict[str, Any]], since: str) -> Week:
             w.summaries += _int(e.get("summaries"))
             w.explainers += _int(e.get("explainers"))
             w.summaries_run_ids.append(str(e.get("run_id")))
+        elif kind == "map-place":
+            w.map_placed += _int(e.get("placed"))
+            w.map_unplaced = _int(e.get("unplaced"))
         elif kind == "check":
             w.check_ran = True
             w.new_suspects += [k for k in _keys(e.get("new_suspects")) if k not in w.new_suspects]
@@ -256,6 +262,9 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
         lines += ["", "## Batch API batches still open", "", *open_batches]
     lines += ["", "## Consolidate", "", f"Merges applied: {w.merges_applied}; pending review: {w.merges_pending}"
               + (" (`uv run zotwise merges review`)" if w.merges_pending else ""), *fallback_lines(w, "consolidate"),
+              *([] if w.map_unplaced is None else
+                ["", "## Concept map", "", f"Map: {w.map_placed} new hubs placed, {w.map_unplaced} unplaced"
+                 + (" (listed in Map.md)" if w.map_unplaced else "")]),
               "", "## Summaries", "", f"Summaries written: {w.summaries}; explainers written: {w.explainers}",
               *fallback_lines(w, "summaries")]
     if refused_lines:

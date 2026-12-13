@@ -12,8 +12,9 @@ collapsed callout; left out when the setting is 0 or none qualify), then the foo
 no DOI links its listing's target URL (the host name as text) and says `No DOI found; from the alert.`; past-note
 updating never moves it, since it has no DOI line. Read is ordered by how many hubs a paper bears on, then by
 `library_cites` (how many library papers it cites), then by score, all highest first; every other section by score,
-highest first. A section of more than 15 items is grouped under hub headings (an item under its first hub, hubs in
-the order of their best item, items with no hub last; within a hub the section's order). Every paper line opens
+highest first. A section of more than 15 items is grouped by the concept map, area headings then group headings (a
+paper in the group most of its hubs sit in, note_groups.py), or, with no map, under hub headings (an item under its
+first hub, hubs in the order of their best item, items with no hub last); within a heading the section's order. Every paper line opens
 with a tick box: a ticked paper is added to Zotero (discovery/adds), its line then marked.
 
 Item lines carry `<!-- cand_id: N -->`; every listed item is recorded in `shown` with its DOI and the note's
@@ -39,6 +40,7 @@ from ..render.errors import RenderError
 from ..render.passes import INDEX_NAME
 from . import library_preprints
 from .feeds import BUILT
+from .note_groups import Grouper, grouped, map_grouper
 from .labels import ALERTS, CLOSE, ADJACENT, NOT_LIKE_SQL, NOT_TRIAGED, PREPRINT, READ, READ_LIKE_SQL, TOP_NOT
 from .bars import NOT_LEARNED
 from .store import NOT_HELD, WEEKLY_SIGHTING, set_state, state_value
@@ -252,7 +254,10 @@ def _grouped(items: Sequence[Item]) -> "OrderedDict[str, List[Item]]":
     return OrderedDict((g, groups[g]) for g in named + ([NO_HUB] if NO_HUB in groups else []))
 
 
-def section_lines(section: str, items: Sequence[Item], link: Callable[[str], str]) -> List[str]:
+def section_lines(section: str, items: Sequence[Item], link: Callable[[str], str],
+                  place: Optional[Grouper] = None) -> List[str]:
+    """One section. Over GROUP_OVER items it is grouped: by concept map area and group when there is a map
+    (`place`), else under each item's first hub."""
     lines = [f"## {TITLES[section]}", ""]
     if not items:
         return lines + [NONE_LINE, ""]
@@ -260,6 +265,16 @@ def section_lines(section: str, items: Sequence[Item], link: Callable[[str], str
         for item in items:
             lines += item_lines(item, link, box=True)
         return lines + [""]
+    if place is not None:
+        for area, groups in grouped(items, place):
+            lines += [f"### {area}", ""]
+            for group, members in groups:
+                if group:
+                    lines += [f"#### {group}", ""]
+                for item in members:
+                    lines += item_lines(item, link, box=True)
+                lines.append("")
+        return lines
     for hub, members in _grouped(items).items():
         lines += [f"### {hub}", ""]
         for item in members:
@@ -315,7 +330,8 @@ def passed_over_lines(items: Sequence[Item], link: Callable[[str], str]) -> List
 
 
 def note_text(run_id: str, day: date, window: Sequence[str], sections: Mapping[str, Sequence[Item]],
-              footer: Sequence[str], link: Callable[[str], str], extra: Sequence[str] = ()) -> str:
+              footer: Sequence[str], link: Callable[[str], str], extra: Sequence[str] = (),
+              place: Optional[Grouper] = None) -> str:
     lines = ["---", "type: discovery", f"run_id: {run_id}", f"date: {day.isoformat()}", f"from: {window[0]}",
              f"to: {window[1]}", "---", f"# Discovery {day.isoformat()}", "",
              "Tick a paper's box to add it to Zotero on the next run, or click its DOI link and save it with the "
@@ -323,7 +339,7 @@ def note_text(run_id: str, day: date, window: Sequence[str], sections: Mapping[s
     for section in TITLES:
         if section in OMIT_WHEN_EMPTY and not sections.get(section):
             continue
-        lines += section_lines(section, sections.get(section, ()), link)
+        lines += section_lines(section, sections.get(section, ()), link, place)
     lines += list(extra) + passed_over_lines(sections.get(TOP_NOT, ()), link)
     return "\n".join(lines + list(footer)).rstrip("\n") + "\n"
 
@@ -367,7 +383,7 @@ def write_note(cfg: Config, conn: sqlite3.Connection, run_id: str, day: date, co
     from .adds.command import pdf_lines, waiting_for_pdf    # adds imports write_atomic from here
     waiting = pdf_lines(waiting_for_pdf(conn, _snapshot_items(cfg)), cfg.discovery_add_collection)
     text = note_text(run_id, day, window, sections, footer_lines(counts, triaged, shown), hub_linker(cfg),
-                     library_preprints.lines(published) + waiting)
+                     library_preprints.lines(published) + waiting, map_grouper(cfg))
     write_atomic(path, text)
     rel = str(PurePosixPath(cfg.discovery_dir) / path.name)
     library_preprints.record_shown(conn, published, day.isoformat(), rel)

@@ -51,6 +51,10 @@ zotwise summaries --dry-run [--workers N] [--route R]
 zotwise summaries status
 zotwise equations fill --dry-run [--workers N] [--route R]
 zotwise equations status
+zotwise map status
+zotwise map build --dry-run
+zotwise map place [--dry-run]
+zotwise map regroup          (writes a proposal only; --accept and --reject are the person's)
 zotwise mcp --print-config
 zotwise discovery status
 zotwise discovery cuts
@@ -81,6 +85,8 @@ network on their behalf. Do not run them; say what they would do and let the per
 
 - `zotwise ingest` without `--dry-run`, `zotwise ingest --refused` and `ingest rerun`: extraction batches.
 - `zotwise consolidate`, `zotwise summaries`, `zotwise equations fill` without `--dry-run`.
+- `zotwise map build` without `--dry-run`, `zotwise map name` (it starts a naming session), and
+  `zotwise map regroup --accept` or `--reject`.
 - `zotwise experiment` other than its `--dry-run` forms and `report`.
 - `zotwise ask eval` without `--dry-run`.
 - `zotwise ask bench paperqa index` and `zotwise ask bench paperqa run` without `--dry-run` (the run sends

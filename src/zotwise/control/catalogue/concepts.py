@@ -50,7 +50,63 @@ _EQUATIONS = Action(
          "model sessions, and the notes are re-rendered. Takes a minute or two per paper. The extraction "
          "records are never changed; the answers live in their own store.")
 
+_MAP_BUILD = Action(
+    name="map.build", group="concepts", kind="destructive", words=("map", "build"), locks="library",
+    model_task="map", long=True,
+    params=(p("no_name", "bool", "Save the groups without naming them (no model).", "--no-name"),
+            MODEL, EFFORT, FIVE_HOUR, WEEKLY, NO_FALLBACK),
+    line="Build the concept map from scratch",
+    help="Groups the concept hubs by the papers they share, keeps every group you renamed, moved, pinned or "
+         "excluded, names the new groups in one model session (the map-concepts skill) and writes the map notes. "
+         "Takes a few minutes.",
+    warning="Machine groups are regrouped at once, without a proposal: groups that no longer hold together are "
+            "retired and new ones appear. Your own groups, pins and exclusions are kept. Propose regroup shows "
+            "the changes first.")
+_MAP_PLACE = Action(
+    name="map.place", group="concepts", kind="write", words=("map", "place"), locks="library",
+    line="Place new hubs in the concept map",
+    help="Puts every new hub into the group it shares most papers with, without a model, leaves the uncertain "
+         "ones unplaced (listed on Map.md) and re-renders the map notes. Every render does this too. Takes "
+         "seconds.")
+
 CONCEPTS: List[Action] = [
+    _MAP_BUILD,
+    dry(_MAP_BUILD, keep=("no_name",),
+        note="This is the dry run: it groups the hubs and prints the counts, writes nothing and starts no model."),
+    Action(name="map.name", group="concepts", kind="write", words=("map", "name"), locks="library",
+           model_task="map", long=True,
+           params=(p("machine", "bool", "Name every machine group again (after a new skill version).",
+                     "--machine"),
+                   p("try_n", "int", "Name only the first N groups into a check file; the map is not changed.",
+                     "--try", minimum=1),
+                   MODEL, EFFORT, FIVE_HOUR, WEEKLY, NO_FALLBACK),
+           line="Name the concept map's groups",
+           help="Names the groups that have no name yet (or, with machine, every group you have not decided) in "
+                "one model session of the map-concepts skill, and re-renders the map notes. Groups you renamed or "
+                "moved are never sent."),
+    _MAP_PLACE,
+    dry(_MAP_PLACE),
+    Action(name="map.regroup", group="concepts", kind="write", words=("map", "regroup"), locks="library",
+           line="Propose a regroup of the concept map",
+           help="Groups the hubs again from scratch and writes a proposal (data/concept_map_proposal.md) listing "
+                "the groups that would appear, split, merge or retire and the hubs that would move. Nothing in "
+                "the map changes until the proposal is accepted. Takes seconds."),
+    Action(name="map.regroup.accept", group="concepts", kind="destructive", words=("map", "regroup"),
+           fixed=("--accept",), cli=("map", "regroup"), locks="library",
+           line="Accept the regroup proposal",
+           help="Folds the waiting proposal into the map as it stands now (edits you made since still win) and "
+                "re-renders the map notes. New groups have no name until Name the concept map's groups runs.",
+           warning="Machine groups change as the proposal lists: some retire, some appear, hubs move between "
+                   "groups, and their map notes are renamed, moved to _orphaned or deleted. Your own groups, pins "
+                   "and exclusions are kept. Read the proposal first; there is no undo but another regroup."),
+    Action(name="map.regroup.reject", group="concepts", kind="write", words=("map", "regroup"),
+           fixed=("--reject",), cli=("map", "regroup"), locks="library",
+           line="Reject the regroup proposal",
+           help="Drops the waiting proposal; the map is unchanged. Takes seconds."),
+    Action(name="map.status", group="concepts", kind="read", words=("map", "status"),
+           line="The concept map's counts",
+           help="Areas, groups (named, and decided by you), hubs placed and unplaced, and whether a regroup "
+                "proposal waits. Reads only."),
     _CONSOLIDATE,
     dry(_CONSOLIDATE, keep=("model", "effort"),
         note="This is the dry run: it builds the inputs and prints their size, and writes nothing."),

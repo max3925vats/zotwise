@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional, Tuple
 __all__ = ["BUILT_IN", "BUILT_IN_SOURCE", "CAP_KEYS", "TASKS", "Caps", "UsageError", "UsageTable", "caps_for", "parse_usage"]
 
 # The tasks that start subscription sessions, each with its own optional sub-table.
-TASKS = ("ingest", "summaries", "equations", "consolidate", "triage", "ask_eval", "experiment")
+TASKS = ("ingest", "summaries", "equations", "consolidate", "triage", "ask_eval", "experiment", "map")
 CAP_KEYS = ("five_hour_max", "weekly_max", "max_wait_hours")
 # 60 weekly leaves the rest of the week's usage for the user's own Claude use; 6 hours covers one 5-hour window
 # and its margin.

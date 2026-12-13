@@ -329,3 +329,15 @@ def test_the_note_names_the_logs_size_and_unslimmed_transcripts(tmp_path, monkey
 def test_the_logs_line_is_left_out_when_not_given():
     w = wn.week_of(LINES, SINCE)
     assert "## Logs\n\n- `/d/a.log`" in wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, ["/d/a.log"])
+
+
+def test_the_note_gives_the_concept_map_line():
+    lines = [*LINES, {"type": "map-place", "started": "2026-11-25T00:30:00Z", "placed": ["a", "b"], "unplaced": 1},
+             {"type": "map-place", "started": "2026-11-25T00:50:00Z", "placed": ["c"], "unplaced": 0}]
+    w = wn.week_of(lines, SINCE)
+    assert (w.map_placed, w.map_unplaced) == (3, 0)
+    text = wn.note_text(SINCE, "2026-11-25T01:00:00Z", STEPS_OK, w, {}, [], {}, {}, [])
+    assert "Map: 3 new hubs placed, 0 unplaced" in text
+    # A week without a render on a map says nothing about the map.
+    assert "## Concept map" not in wn.note_text(SINCE, "2026-11-25T01:00:00Z", STEPS_OK, wn.week_of(LINES, SINCE),
+                                               {}, [], {}, {}, [])

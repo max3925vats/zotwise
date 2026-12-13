@@ -52,6 +52,8 @@ never set this way, because the value would stay in your shell history: type tho
 | `explainer_long_min_papers` | 5 | Papers a concept needs for a long explainer |
 | `summary_refresh_min_added` | 2 | New papers that make a summary due again |
 | `equations_model`, `equations_effort` | `claude-opus-5-5`, `high` | Equations fill |
+| `map_model`, `map_effort` | `claude-opus-5-5`, `high` | Naming the [concept map](how-it-works/concept-map.md)'s groups |
+| `map_place_min_share` | 0.4 | How much a new hub must share with a group (shared papers over the smaller hub's papers) to be placed in it at a render; below it the hub waits as unplaced |
 | `triage_model`, `triage_effort` | `claude-opus-5`, `medium` | Discovery triage |
 | `ask_model`, `ask_effort` | empty: `model` and `effort` | The ask evaluation only |
 | `ask_eval_file`, `ask_skill_dir` | `""` | The evaluation's questions file and the skill folder it tests; or `--questions-file`, `--skill-dir` |
@@ -71,7 +73,7 @@ never set this way, because the value would stay in your shell history: type tho
 | `api_batch_poll_minutes` | 5 | How often a Batch API run asks whether its batch has ended (at least 1); `--poll-minutes N` sets it for one run |
 | `api_usd_cap_per_run` | 20 | The most one Batch API run may spend, in US dollars |
 | `check_workers` | 0 | Processes for the checks; 0 is the core count minus one |
-| `extract_refusal_models`, `summary_refusal_models`, `equations_refusal_models`, `consolidate_refusal_models`, `triage_refusal_models` | `[]` | Opt-in [refusal fallback](how-it-works/automation.md#refusal-fallback-opt-in), as `"MODEL:EFFORT"`; empty is off |
+| `extract_refusal_models`, `summary_refusal_models`, `equations_refusal_models`, `consolidate_refusal_models`, `map_refusal_models`, `triage_refusal_models` | `[]` | Opt-in [refusal fallback](how-it-works/automation.md#refusal-fallback-opt-in), as `"MODEL:EFFORT"`; empty is off |
 | `docling_page_marker` | `""` | The page marker in Markdown attachments, a regex whose one group is the page number |
 
 ## Services
@@ -147,6 +149,7 @@ All relative to `vault_root`; none may sit inside another.
 | `hub_sparse_dir` | `Literature/Connections/Concepts/Sparse` |
 | `answers_dir` | `Literature/Answers` (the only folder `zotwise mcp` writes) |
 | `runs_dir` | `Literature/Runs` |
+| `map_dir` | `Literature/Connections/Map` (the concept map's index notes) |
 | `briefing_concepts_dir` | `Concepts`: another tool's folder, never written; its file names are read for "See also" links |
 
 Changing a folder setting moves nothing: move the folder in Obsidian first, then change the setting.
@@ -161,7 +164,7 @@ Changing a folder setting moves nothing: move the folder in Obsidian first, then
 | `[weekly_run] max_papers` | 40 | Papers ingested per week at most |
 | `[discovery_run] weekday`, `time` | empty: two days before the weekly run, 06:00 | When the discovery run starts; install again after a change |
 | `[usage] five_hour_max`, `weekly_max`, `max_wait_hours` | 90, 60, 6 | See [usage caps](how-it-works/automation.md#usage-caps-and-waits) |
-| `[usage.<task>]` | inherits `[usage]` | Per-task caps: ingest, summaries, equations, consolidate, triage, ask_eval, experiment |
+| `[usage.<task>]` | inherits `[usage]` | Per-task caps: ingest, summaries, equations, consolidate, triage, ask_eval, experiment, map |
 
 ## Control limits
 

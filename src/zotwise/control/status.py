@@ -256,6 +256,15 @@ def concepts(cfg: Config) -> Dict[str, Any]:
             "null_equations": len(equations.nulls), "merges_pending": len(read_entries(review_path(cfg)))}
 
 
+def concept_map(cfg: Config) -> Dict[str, Any]:
+    """The concept map's counts, from the map file alone, and the regroup proposal's text when one waits."""
+    from ..conceptmap.status import counts
+    out = counts(cfg)
+    if out.get("proposal"):
+        out["proposal_text"] = cfg.map_proposal_path.read_text(encoding="utf-8")
+    return out
+
+
 def discovery(cfg: Config) -> Dict[str, Any]:
     from ..discovery.store import open_store_readonly, store_path
     conn = open_store_readonly(store_path(cfg.data_dir))
@@ -398,7 +407,7 @@ def notes(cfg: Config) -> Dict[str, Optional[str]]:
 
 SECTIONS: Dict[str, Callable[[Config], Any]] = {
     "locks": locks, "jobs": jobs, "last_runs": last_runs, "usage": usage, "corpus": corpus, "concepts": concepts,
-    "discovery": discovery, "holds": holds, "merges": merges, "schedules": schedules, "notes": notes}
+    "map": concept_map, "discovery": discovery, "holds": holds, "merges": merges, "schedules": schedules, "notes": notes}
 
 
 def snapshot(cfg: Config, only: Optional[List[str]] = None) -> Dict[str, Any]:

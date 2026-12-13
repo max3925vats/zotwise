@@ -16,6 +16,7 @@ flowchart TB
         SU[Summaries]
         EQ[Equations fill]
         TR[Discovery triage]
+        MN[Map naming]
     end
     subgraph Stores in data/
         J[(JSON record<br/>per paper)]
@@ -27,6 +28,7 @@ flowchart TB
     subgraph Vault
         PN[Paper notes]
         HB[Concept pages]
+        MP[Concept map notes]
         DN[Discovery and<br/>weekly notes]
     end
     Z --> X --> J
@@ -35,6 +37,7 @@ flowchart TB
     W --> ST
     J & ST & SIDE --> CDB
     CDB --> PN & HB
+    CDB --> MN --> CM[(concept_map.yaml)] --> MP & HB
     W --> DS
     DS --> TR --> DS --> DN
     CDB --> ASK[zotwise mcp:<br/>ask from the Claude app]
@@ -58,7 +61,7 @@ are enough to build them again.
 
 ## Two kinds of steps
 
-**Model steps** start Claude Code sessions: extraction, consolidate, summaries, equations fill and discovery triage.
+**Model steps** start Claude Code sessions: extraction, consolidate, summaries, equations fill, map naming and discovery triage.
 Each runs a pinned skill in its own working folder, writes a file of structured output, and code validates that
 output before anything is stored.
 
@@ -70,6 +73,7 @@ rendering and the ask tool server. A change to how notes look is a re-render fro
 - [Ingest and extraction](ingest.md): from a Zotero item to a validated JSON record.
 - [Integrity checks](checks.md): the record against its PDF.
 - [Notes and concept pages](notes-and-concepts.md): rendering, concept merges and summaries.
+- [The concept map](concept-map.md): areas, groups and hubs as index notes.
 - [Equations](equations.md): empty equations transcribed from page images.
 - [References and related papers](references.md): the citation graph and similar papers.
 - [Ask](ask.md): the tool server and the `ask-library` skill.

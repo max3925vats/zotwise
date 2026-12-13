@@ -1,0 +1,302 @@
+"""The concept map: the map file, grouping, placement, regroup, naming replies and the index notes."""
+
+import json
+from dataclasses import replace
+from pathlib import PurePosixPath
+
+import pytest
+
+from map_fakes import make_db
+from zotwise.conceptmap import store
+from zotwise.conceptmap.grouping import group_hubs, place_sparse
+from zotwise.conceptmap.inputs import first_sentence, read_inputs
+from zotwise.conceptmap.model import USER, ConceptMap, Group, MapError
+from zotwise.conceptmap.naming import Named, apply_names, check_reply, due, write_inputs
+from zotwise.conceptmap.note_files import write_notes
+from zotwise.conceptmap.notes import all_notes, hub_map_lines, view
+from zotwise.conceptmap.place import fold_in, follow_keys, place_new
+from zotwise.conceptmap import regroup as rg
+from zotwise.render.paths import DEFAULT_LAYOUT, LayoutError, check_map_dir
+
+MAP_DIR = PurePosixPath("Literature/Connections/Map")
+
+
+@pytest.fixture
+def inputs(tmp_path):
+    return read_inputs(make_db(tmp_path / "corpus.sqlite"), 3)
+
+
+def _groups_by_member(cmap: ConceptMap):
+    return {k: gid for gid, keys in cmap.members().items() for k in keys}
+
+
+def test_grouping_finds_the_clusters_and_leaves_the_loner_unplaced(inputs):
+    g = group_hubs(inputs)
+    assert len(g.groups) == 3
+    assert g.unplaced == ("lonely hub",)
+    together = {frozenset(x) for x in g.groups}
+    assert frozenset({"monoclonal antibody", "aggregation", "formulation", "viscosity", "developability"}) in together
+
+
+def test_broader_links_put_the_narrower_hub_in_its_parents_group(inputs):
+    g = group_hubs(inputs)
+    home = {k: i for i, grp in enumerate(g.groups) for k in grp}
+    assert home["free energy"] == home["resin"]
+    assert g.moved_by_links == 1
+
+
+def test_building_twice_writes_the_same_file(inputs, tmp_path):
+    for name in ("a.yaml", "b.yaml"):
+        cmap, _ = fold_in(None, group_hubs(inputs), inputs)
+        store.save(tmp_path / name, cmap)
+    assert (tmp_path / "a.yaml").read_bytes() == (tmp_path / "b.yaml").read_bytes()
+    assert store.load(tmp_path / "a.yaml") == cmap
+
+
+def test_bad_edit_stops_with_the_line_and_reason(inputs, tmp_path):
+    path = tmp_path / "concept_map.yaml"
+    store.save(path, fold_in(None, group_hubs(inputs), inputs)[0])
+    text = path.read_text().replace("area: ''", "area: nowhere", 1)
+    path.write_text(text)
+    line = next(i for i, ln in enumerate(text.splitlines(), 1) if "area: nowhere" in ln)
+    with pytest.raises(MapError, match=rf"concept_map.yaml line {line}: .*area 'nowhere' is not one of"):
+        store.load(path)
+
+
+def test_pinned_and_excluded_together_is_refused(inputs, tmp_path):
+    path = tmp_path / "concept_map.yaml"
+    store.save(path, fold_in(None, group_hubs(inputs), inputs)[0])
+    path.write_text(path.read_text().replace("pinned: []", "pinned: [resin]", 1)
+                    .replace("excluded: []", "excluded: [resin]", 1))
+    with pytest.raises(MapError, match="both pinned and excluded"):
+        store.load(path)
+
+
+def test_a_hand_rename_makes_the_group_the_users(inputs, tmp_path):
+    path = tmp_path / "concept_map.yaml"
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    gid = cmap.groups[0].id
+    named = replace(cmap, groups=(replace(cmap.groups[0], name="Old name", area="other"), *cmap.groups[1:]))
+    store.save(path, named)
+    path.write_text(path.read_text().replace("name: Old name", "name: My own name"))
+    loaded = store.load(path)
+    assert loaded.group(gid).decided_by == USER
+    # A naming run never sends it again.
+    assert gid not in {g.id for g in due(loaded, rename_machine=True)}
+
+
+def test_merge_into_folds_a_group_and_retires_its_id(inputs, tmp_path):
+    path = tmp_path / "concept_map.yaml"
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    a, b = cmap.groups[0].id, cmap.groups[1].id
+    store.save(path, cmap)
+    text = path.read_text().replace(f"- id: {a}\n", f"- id: {a}\n  merge_into: {b}\n")
+    path.write_text(text)
+    loaded = store.load(path)
+    assert loaded.group(a) is None and a in loaded.retired
+    assert set(cmap.members()[a]) <= set(loaded.members()[b])
+
+
+def test_regroup_keeps_user_groups_pins_and_exclusions(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    home = _groups_by_member(cmap)
+    mab = home["aggregation"]
+    md = home["molecular dynamics"]
+    chrom = home["resin"]
+    groups = []
+    for g in cmap.groups:
+        if g.id == mab:
+            g = replace(g, name="Antibodies", area="methods", decided_by=USER)
+        if g.id == md:
+            g = replace(g, pinned=("lonely hub",), excluded=("water model",))
+        groups.append(g)
+    # The user moved "viscosity" out of the machine placement into their own group only.
+    hubs = dict(cmap.hubs)
+    edited = replace(cmap, groups=tuple(groups), hubs=hubs)
+    new, changes = fold_in(edited, group_hubs(inputs), inputs)
+    assert new.group(mab) == edited.group(mab)
+    members = new.members()
+    assert "lonely hub" in members[md]
+    assert "water model" not in members[md]
+    assert new.group(chrom) is not None and not changes.gone
+
+
+def test_place_new_uses_the_share_and_never_regroups(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    home = _groups_by_member(cmap)
+    # Forget one hub's placement: it is placed back into its cluster.
+    hubs = {k: v for k, v in cmap.hubs.items() if k != "viscosity"}
+    res = place_new(replace(cmap, hubs=hubs), inputs, 0.4)
+    assert res.placed == ("viscosity",)
+    assert _groups_by_member(res.cmap)["viscosity"] == home["viscosity"]
+    assert [g.id for g in res.cmap.groups] == [g.id for g in cmap.groups]
+    # The loner shares no papers with any group: unplaced, whatever the share.
+    assert "lonely hub" in res.unplaced
+    # A share above 1 places nothing.
+    assert place_new(replace(cmap, hubs=hubs), inputs, 1.01).placed == ()
+
+
+def test_place_new_never_puts_back_an_excluded_hub(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    gid = _groups_by_member(cmap)["viscosity"]
+    groups = tuple(replace(g, excluded=("viscosity",)) if g.id == gid else g for g in cmap.groups)
+    hubs = {k: v for k, v in cmap.hubs.items() if k != "viscosity"}
+    res = place_new(replace(cmap, groups=groups, hubs=hubs), inputs, 0.0)
+    assert "viscosity" not in res.cmap.members()[gid]
+
+
+def test_keys_follow_a_merge(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    hubs = dict(cmap.hubs)
+    hubs["old resin name"] = hubs.pop("resin")
+    groups = tuple(replace(g, pinned=("old resin name",)) if i == 0 else g for i, g in enumerate(cmap.groups))
+    followed = follow_keys(replace(cmap, hubs=hubs, groups=groups), inputs, {"old resin name": "resin"})
+    assert "resin" in followed.hubs and "old resin name" not in followed.hubs
+    assert followed.groups[0].pinned == ("resin",)
+
+
+def test_regroup_proposal_then_accept(inputs, tmp_path):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    md = tmp_path / "concept_map_proposal.md"
+    _, changes = rg.propose(cmap, inputs, md)
+    assert md.exists() and rg.grouping_path(md).exists()
+    assert "No change" in md.read_text()
+    new, _ = rg.accept(cmap, inputs, md)
+    assert new == cmap
+    assert rg.clear(md) == ["concept_map_proposal.md", "concept_map_proposal.json"]
+    with pytest.raises(MapError, match="no regroup proposal"):
+        rg.accept(cmap, inputs, md)
+
+
+def test_sparse_hubs_go_to_the_group_sharing_most_papers(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    placed = place_sparse(inputs, cmap.members())
+    home = _groups_by_member(cmap)
+    assert "sparse resin thing" in placed[home["resin"]]
+    assert "sparse water thing" in placed[home["water model"]]
+
+
+def _reply(groups, **over):
+    rows = [{"id": g.id, "name": f"Group {i}", "description": "What it covers.", "area": "other"}
+            for i, g in enumerate(groups)]
+    data = {"groups": rows, "placements": []}
+    data.update(over)
+    return json.dumps(data)
+
+
+def test_a_good_reply_is_saved_on_machine_groups_only(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    areas = {a.id for a in cmap.areas}
+    named = check_reply(_reply(cmap.groups), cmap.groups, areas, (), {g.id for g in cmap.groups})
+    user = replace(cmap.groups[0], decided_by=USER, name="Mine", area="other")
+    out = apply_names(replace(cmap, groups=(user, *cmap.groups[1:])), named, "map-concepts-v0.1.0")
+    assert out.groups[0].name == "Mine"
+    assert out.groups[1].name == "Group 1" and out.groups[1].named_by == "map-concepts-v0.1.0"
+
+
+@pytest.mark.parametrize("bad, why", [
+    ("not json", "not JSON"),
+    (json.dumps({"groups": []}), "not named"),
+    ("same-names", "share the name"),
+    ("long-name", "must be 1 to 6 words"),
+    ("bad-area", "is not one of"),
+])
+def test_a_bad_reply_stops_with_the_reason(inputs, bad, why):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    groups = cmap.groups
+    if bad == "same-names":
+        bad = json.dumps({"groups": [{"id": g.id, "name": "Same", "description": "d.", "area": "other"}
+                                     for g in groups]})
+    elif bad == "long-name":
+        bad = _reply(groups).replace("Group 0", "one two three four five six seven")
+    elif bad == "bad-area":
+        bad = _reply(groups).replace('"other"', '"nowhere"', 1)
+    with pytest.raises(MapError, match=why):
+        check_reply(bad, groups, {a.id for a in cmap.areas}, (), {g.id for g in groups})
+
+
+def test_naming_inputs_carry_hubs_and_unplaced_candidates(inputs, tmp_path):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    sizes = write_inputs(tmp_path / "in", cmap, cmap.groups, inputs, ["lonely hub"])
+    assert set(sizes) == {"areas.json", "groups.json", "unplaced.json"}
+    groups = json.loads((tmp_path / "in" / "groups.json").read_text())
+    assert groups[0]["hubs"][0]["summary"] == "These papers use " + groups[0]["hubs"][0]["name"].lower() + " a lot."
+
+
+def test_first_sentence_drops_citations():
+    assert first_sentence("A thing [@ABC] and more [@X; @Y]. Then another.") == "A thing and more."
+
+
+def test_notes_render_keep_user_text_and_handle_orphans(inputs, tmp_path):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    cmap = apply_names(cmap, Named({g.id: (f"Group {i}", "Covers things.", "other")
+                                    for i, g in enumerate(cmap.groups)}, {}), "t")
+    folder = tmp_path / "Map"
+    report = write_notes(folder, all_notes(view(cmap, inputs, MAP_DIR)))
+    assert not report.failed and (folder / "Map.md").exists() and (folder / "Group 0.md").exists()
+    text = (folder / "Group 0.md").read_text()
+    assert "type: concept-map" in text and "## Hubs" in text and "Area: [[" in text
+    # User text outside the block survives a rename of the group.
+    (folder / "Group 0.md").write_text(text.replace("## Notes\n", "## Notes\nMy thoughts.\n"))
+    renamed = replace(cmap, groups=(replace(cmap.groups[0], name="Renamed"), *cmap.groups[1:]))
+    report = write_notes(folder, all_notes(view(renamed, inputs, MAP_DIR)))
+    assert report.renamed == ["Group 0.md -> Renamed.md"]
+    assert "My thoughts." in (folder / "Renamed.md").read_text()
+    # A group that goes: touched note parked, untouched note deleted.
+    fewer = replace(renamed, groups=renamed.groups[:1])
+    report = write_notes(folder, all_notes(view(fewer, inputs, MAP_DIR)))
+    assert sorted(report.deleted) == ["Group 1.md", "Group 2.md"]
+    # A hand-made note in the folder is never touched.
+    (folder / "Mine.md").write_text("my own note\n")
+    write_notes(folder, all_notes(view(replace(fewer, groups=()), inputs, MAP_DIR)))
+    assert (folder / "_orphaned" / "Renamed.md").exists()
+    assert (folder / "Mine.md").read_text() == "my own note\n"
+
+
+def test_hub_map_line(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    cmap = replace(cmap, groups=tuple(replace(g, name=f"G{i}", area="methods") for i, g in enumerate(cmap.groups)))
+    lines = hub_map_lines(view(cmap, inputs, MAP_DIR))
+    assert lines["resin"].startswith("**Map:** [[Literature/Connections/Map/Methods used as tools|Methods used as "
+                                     "tools]] › [[Literature/Connections/Map/G")
+    assert "sparse resin thing" in lines
+
+
+def test_layout_guard_refuses_a_map_dir_inside_the_hub_folder():
+    with pytest.raises(LayoutError, match="overlap"):
+        check_map_dir("Literature/Connections/Concepts/Map", DEFAULT_LAYOUT)
+    assert check_map_dir("Literature/Connections/Map", DEFAULT_LAYOUT) == MAP_DIR
+
+
+def test_group_ids_are_never_reused(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    gone = cmap.groups[0].id
+    retired = replace(cmap, groups=cmap.groups[1:], retired=(gone,),
+                      hubs={k: v for k, v in cmap.hubs.items() if gone not in v})
+    new, changes = fold_in(retired, group_hubs(inputs), inputs)
+    assert gone not in {g.id for g in new.groups}
+    assert changes.appear and all(gid != gone for gid in changes.appear)
+
+
+def test_status_needs_no_database(tmp_path, monkeypatch, inputs):
+    from zotwise.conceptmap.status import counts
+    from zotwise.config import Config
+    cfg = Config(vault_root=tmp_path / "v", data_dir=tmp_path)
+    assert counts(cfg) == {"exists": False, "proposal": False}
+    store.save(cfg.map_path, fold_in(None, group_hubs(inputs), inputs)[0])
+    c = counts(cfg)
+    assert c["groups"] == 3 and c["unplaced"] == 1 and c["named"] == 0
+
+
+def test_a_group_without_name_shows_its_top_hub(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    v = view(cmap, inputs, MAP_DIR)
+    assert all(stem.startswith("Unnamed group (") for nid, stem in v.stems.items() if nid.startswith("group/"))
+
+
+def test_groups_of_lists_every_group(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    g0 = cmap.groups[0]
+    cmap = replace(cmap, groups=(replace(g0, pinned=("lonely hub",)), *cmap.groups[1:]))
+    assert cmap.groups_of()["lonely hub"] == [g0.id]
+    assert isinstance(Group("g-x").named, bool)

@@ -64,6 +64,11 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise summaries status` | Coverage and what is due | |
 | `zotwise equations fill` | Transcribe empty equations from page images | **model** |
 | `zotwise equations status` | Empty equations and stored answers | |
+| `zotwise map build` | Group the hubs into the [concept map](how-it-works/concept-map.md), name the groups, write the notes (`--no-name`, `--dry-run`) | **model** |
+| `zotwise map name` | Name the unnamed groups (`--machine`: every machine group; `--try N`: a check file only) | **model** |
+| `zotwise map place` | Place new hubs and write the map notes | |
+| `zotwise map regroup` | Propose a regroup; `--accept` or `--reject` it | |
+| `zotwise map status` | The map's counts | |
 
 ## Ask
 

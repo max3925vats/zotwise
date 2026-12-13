@@ -69,6 +69,18 @@ DESCRIBE: Dict[str, str] = {
     "concepts.equations_due": "Equations an equations fill would transcribe now.",
     "concepts.null_equations": "Equations an extraction left empty, due or not.",
     "concepts.merges_pending": "Concept merge proposals waiting for review.",
+    "map.exists": "Whether data/concept_map.yaml exists; the other map counts are absent without it.",
+    "map.areas": "Top-level areas in the concept map.",
+    "map.groups": "Middle-level groups in the concept map, named or not.",
+    "map.named": "Groups with a name and an area (from the naming skill or written by you).",
+    "map.user": "Groups you renamed or moved, which zotwise never changes.",
+    "map.hubs_placed": "Concept hubs (with enough papers for a main hub) that sit in at least one group. Smaller "
+                       "hubs are placed at render time and not counted here.",
+    "map.unplaced": "Main hubs no group holds: new hubs whose best group held too little of their shared papers "
+                    "(map_place_min_share), listed on Map.md to file by hand.",
+    "map.proposal": "A regroup proposal is waiting for Accept or Reject; nothing in the map changes until then.",
+    "map.proposal_text": "The waiting regroup proposal as written to data/concept_map_proposal.md: the groups "
+                         "that would appear, split, merge or retire and the hubs that would move.",
     "discovery.candidates": "Every candidate paper in discovery.sqlite, triaged or not.",
     "discovery.waiting_for_triage_about": "Candidates scored above the bar, outside the library, with no triage "
                                           "verdict yet; about, since the run also applies its window and limits.",

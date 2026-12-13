@@ -137,9 +137,11 @@ def hub_keys(entry: Dict[str, Any], file_stem: str, rows: List[PaperRow], concep
 
 
 def hub_block(entry: Dict[str, Any], file_stem: str, rows: List[PaperRow], briefing: Optional[str],
-              layout: VaultLayout = DEFAULT_LAYOUT, connections: str = "", summary: str = "") -> str:
-    """Content of the `hub` machine block. `connections` is the Connections section ('' for none),
-    placed after the body lines; `summary` the stored Summary and Background
+              layout: VaultLayout = DEFAULT_LAYOUT, connections: str = "", summary: str = "",
+              map_line: str = "") -> str:
+    """Content of the `hub` machine block. `map_line` is the hub's place in the concept map ('' for none), last
+    of the label lines, so the reader can climb from any hub to its group; `connections` is the Connections
+    section ('' for none), placed after the body lines; `summary` the stored Summary and Background
     ('' for none), after Connections; then the papers."""
     labels = []
     if entry.get("kinds"):
@@ -151,6 +153,8 @@ def hub_block(entry: Dict[str, Any], file_stem: str, rows: List[PaperRow], brief
     if briefing is not None:
         # The one bridge to the briefing note: read from the filename list, never opened.
         labels.append(f"**See also:** [[{layout.briefing_dir}/{briefing}|{briefing}]] (briefing concept)")
+    if map_line:
+        labels.append(map_line)
     table = papers_table(rows, layout) if rows else NO_PAPERS
     parts = [f"# {esc(entry['canonical'])}", "\n".join(labels), connections, summary, f"## Papers ({len(rows)})", table]
     return "\n\n".join(p for p in parts if p)

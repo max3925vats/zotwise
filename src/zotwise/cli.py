@@ -19,6 +19,7 @@ go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/
     zotwise refs resolve [--limit N] | status  # citation graph: OpenAlex and Crossref
     zotwise consolidate [--dry-run]            # pass 2 merges; takes the library lock
     zotwise merges review | accept ID ... | reject ID ... | revert RUN_ID
+    zotwise map build | name | place | regroup | status   # the concept map; build and name start one model session
     zotwise summaries [--dry-run] [--limit N] [--concepts NAME ...] [--explainers] [--all] [--split-refused] | status
                                                 # concept summaries and explainers; takes the library lock
     zotwise equations fill [--dry-run] [--limit N] [--keys KEY ...] [--redo] [--no-render] | status
@@ -65,6 +66,8 @@ from .db.build import build_database
 from .eligibility import WHY, split
 from .equations.store import read_current as read_fills
 from .ingest.render_step import fingerprint_for, related_context, summary_context
+from .conceptmap.model import MapError
+from .conceptmap.step import MapStep, prepare as map_prepare, write as map_write
 from .lock import LIBRARY, LockHeld, locks
 from .migrate import run_migrate
 from .output_flags import LastLine, refuse_both
@@ -110,7 +113,7 @@ def main(argv: List[str] | None = None) -> int:
 
 
 # Every first word zotwise takes.
-COMMANDS = ("ingest", "refs", "experiment", "consolidate", "merges", "summaries", "equations", "check", "mcp", "ask",
+COMMANDS = ("ingest", "refs", "experiment", "consolidate", "merges", "map", "summaries", "equations", "check", "mcp", "ask",
             "db", "discovery", "related", "logs", "doctor", "index", "render", "hubs", "all", "zotero", "migrate-keys",
             "control", "config")
 
@@ -133,6 +136,10 @@ def _dispatch(argv: List[str]) -> int:
         # The pending list, accept, reject, revert.
         from .consolidate.command import merges_main
         return merges_main(argv[1:])
+    if argv[:1] == ["map"]:
+        # The concept map: build, name, place, regroup, status.
+        from .conceptmap.command import map_main
+        return map_main(argv[1:])
     if argv[:1] == ["summaries"]:
         from .summaries.command import summaries_main
         return summaries_main(argv[1:])
@@ -286,14 +293,22 @@ def _passes(args: argparse.Namespace, cfg: Config, vault: Path, target: Path, in
             status = (1 if notes.failed else 0) or status
         if args.command in ("hubs", "all"):
             entries = _load_yaml(index_dir / INDEX_NAME) or []
+            # The concept map only on the corpus render into the configured vault: a comparison render or
+            # another vault has no map of its own.
+            concept_map = map_prepare(cfg, dry_run=args.dry_run) if in_corpus and vault == cfg.vault_root \
+                else MapStep()
             report = pass_c(corpus, vault, entries, load_notenames(index_dir), snapshot, dry_run=args.dry_run,
-                            layout=cfg.layout, summaries=summary_context(cfg))
+                            layout=cfg.layout, summaries=summary_context(cfg), map_lines=concept_map.hub_lines())
             step(f"Hubs{' (dry run)' if args.dry_run else ''}: {report.total}, {len(report.written)} "
                  f"{'to write' if args.dry_run else 'written'}, {len(report.renamed)} renamed, "
                  f"{len(report.moved)} moved, "
                  f"{len(report.deleted)} orphans deleted, {len(report.parked)} parked, {len(report.failed)} failed")
             status = status or (1 if report.failed else 0)
+            if concept_map.view is not None:
+                map_write(cfg, concept_map, dry_run=args.dry_run)
+                step(f"Map{' (dry run)' if args.dry_run else ''}: {concept_map.line()}")
+                status = status or (1 if concept_map.notes and concept_map.notes.failed else 0)
         return status
-    except RenderError as exc:
+    except (RenderError, MapError) as exc:
         logger.error("%s", exc)
         return 1

@@ -305,6 +305,7 @@ dialog h2{margin:0 0 8px;font-size:1.2rem}
       <div class="head"><h1>History</h1></div>
       <div class="panel" id="h-runs"><div class="phead"><h2>Runs</h2><button class="q" data-help="runs">?</button><span class="right err"></span></div><div class="body"></div></div>
       <div class="panel" id="h-merges"><div class="phead"><h2>Merges to review</h2><button class="q" data-help="merges">?</button><span class="right err"></span></div><div class="body"></div></div>
+      <div class="panel" id="h-regroup"><div class="phead"><h2>Regroup proposal</h2><button class="q" data-help="regroup">?</button><span class="right err"></span></div><div class="body"></div></div>
       <div class="panel" id="h-consolidate"><div class="phead"><h2>Consolidate runs</h2><button class="q" data-help="consolidate">?</button><span class="right err"></span></div><div class="body"></div></div>
     </div>
   </section>
@@ -405,6 +406,7 @@ const HELP = {
   holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
   usage: "Your subscription's two usage windows, read from the newest session log. The mark on each ring is the cap at which zotwise starts no new session for the weekly run's extraction. With no recent reading the dial stays grey: nothing is shown as 0.",
   runs: "The latest weekly run, discovery run and auto run, and the jobs started from this app, a chat or the terminal, newest first. Open note opens the run's note in Obsidian and Open log shows its log; a button is greyed out when the run has none.",
+  regroup: "A regroup groups the concept hubs again from scratch (Propose regroup under Concepts and hubs). Nothing in the concept map changes until you accept: the proposal lists the groups that would appear, split, merge or retire and the hubs that would move. Groups you renamed or moved, pins and exclusions are kept either way. New groups get names when Name the concept map's groups runs.",
   merges: "Concept merges the consolidate step was not sure of wait here for you, medium confidence first, then low; the buttons above the list show one kind at a time. Hover a row for its id and full reason. Accept or reject each after the review that opens; it changes the concept hubs at the next render.",
   consolidate: "Each consolidate run that applied merges on its own (the ones it was sure of), newest first. Revert takes all of one run's applied merges back out; the hubs change at the next render.",
   "s-find": "The app runs zotwise from its repository folder with uv, the Python tool zotwise is installed with. Give the folder that holds zotwise's pyproject.toml; uv is looked for on its own.",
@@ -669,7 +671,7 @@ $("#brand-icon").src = drawIcon(64, false);
 // Only what is hard to take back: work redone from scratch, results rewritten in place, money spent. An edit
 // that is easy to undo or redo (accepting or rejecting a merge, adopting a record, a schedule) shows its warning
 // in the plain dialog instead.
-const STRONG = new Set(["ingest.release", "consolidate", "merges.revert", "logs.slim.apply",
+const STRONG = new Set(["ingest.release", "consolidate", "merges.revert", "logs.slim.apply", "map.build",
   "alerts.rematch.apply", "alerts.rematch.redo", "alerts.rematch.override"]);
 const isRerun = (a) => /\.rerun/.test(a.name) && a.kind !== "read";
 const dangerous = (a, batch) => STRONG.has(a.name) || isRerun(a) || a.paid === "always" || !!batch;
@@ -789,6 +791,7 @@ function nowJob(r) {
 }
 function renderCorpus() {
   const [corpus, cErr] = part("corpus"); const [concepts, kErr] = part("concepts"); const [disc, dErr] = part("discovery");
+  const [cmap, mapErr] = part("map");
   panelErr("p-corpus", cErr);
   const p = corpus?.papers || {};
   const why = (err) => (err ? `Not returned: ${err}` : "");
@@ -801,6 +804,11 @@ function renderCorpus() {
     known(concepts?.summaries_due) ? small("summaries due", concepts.summaries_due, "concepts.summaries_due", kErr) : null,
     known(concepts?.equations_due) ? small("equations due", concepts.equations_due, "concepts.equations_due", kErr) : null,
     known(concepts?.merges_pending) ? small("merges to review", concepts.merges_pending, "concepts.merges_pending", kErr) : null,
+    // The concept map's counts, once a map exists: names and counts only, the file and ids stay in the logs.
+    cmap?.exists && known(cmap.groups) ? small(`concept map groups in ${cmap.areas} areas`, cmap.groups, "map.groups", mapErr) : null,
+    cmap?.exists && known(cmap.hubs_placed) ? small("hubs in the concept map", cmap.hubs_placed, "map.hubs_placed", mapErr) : null,
+    cmap?.exists && known(cmap.unplaced) ? small("hubs unplaced", cmap.unplaced, "map.unplaced", mapErr) : null,
+    cmap?.proposal ? small("regroup proposal waiting", 1, "map.proposal", mapErr) : null,
   ].filter(Boolean);
   const open = S.opened.has("corpus-more");
   const details = el("details", { class: "more-stats", open }, el("summary", { class: "small muted" }, "More"),
@@ -838,7 +846,7 @@ const HOLD_FIX = { "ingest.clear_hold": "Clear hold", "ingest.release": "Release
 const PLAIN = {
   ingest: ["Extracting papers", "Papers extracted"], summaries: ["Writing concept summaries", "Concept summaries written"],
   equations: ["Filling equations", "Equations filled"], consolidate: ["Merging concepts", "Concepts merged"],
-  merges: ["Updating merges", "Merges updated"], db: ["Rebuilding the database", "Database rebuilt"],
+  merges: ["Updating merges", "Merges updated"], map: ["Updating the concept map", "Concept map updated"], db: ["Rebuilding the database", "Database rebuilt"],
   all: ["Rendering notes and hubs", "Notes and hubs rendered"], hubs: ["Rendering hubs", "Hubs rendered"],
   render: ["Rendering notes", "Notes rendered"], refs: ["Resolving references", "References resolved"],
   check: ["Checking extractions", "Extractions checked"], discovery: ["Looking for new papers", "Discovery"],
@@ -945,6 +953,7 @@ async function renderHistory(fetchJobs) {
   const last = S.lastOutput ? el("p", { class: "small", style: "display:flex;gap:10px;align-items:center;margin:0 0 8px" }, el("span", { class: "muted" }, "Last output in this app: "), el("b", { text: S.lastOutput.title }), el("span", { class: "muted", text: when(S.lastOutput.at) }),
     el("button", { class: "btn sm", onclick: () => { Object.assign(RP, { job: null, title: S.lastOutput.title, text: S.lastOutput.text, state: S.lastOutput.state, open: true }); drawPanel(); window.scrollTo(0, 0); } }, "Show output")) : null;
   fill($("#h-runs .body"), last, list.length ? el("div", { class: "grid-rows runrows" }, fiveThenAll(list.map(runRow), "runs")) : el("p", { class: "muted small", text: "No run yet." }));
+  renderRegroup();
   const [m, mErr] = part("merges"); panelErr("h-merges", mErr); panelErr("h-consolidate", mErr);
   if (!m) { for (const id of ["h-merges", "h-consolidate"]) fill($(`#${id} .body`), el("p", { class: "muted small", text: mErr ? "Merges could not be read." : "No merges read yet." })); return; }
   const CONF = ["medium", "low"];
@@ -966,6 +975,20 @@ async function renderHistory(fetchJobs) {
   const runs2 = [...(m.runs || [])].sort((a, b) => String(b.run_id).localeCompare(String(a.run_id))).map((r) => el("div", {}, el("span", { "data-tip": `Run ${r.run_id}` }, el("b", { text: stamp(r.run_id) }), el("span", { class: "small muted" }, ` ${r.applied} merges applied`)),
     dangerButton("Revert this run", "merges.revert", { run_id: r.run_id })));
   fill($("#h-consolidate .body"), runs2.length ? el("div", { class: "grid-rows conrows" }, fiveThenAll(runs2, "consolidate")) : el("p", { class: "muted small", text: "No consolidate run has applied merges." }));
+}
+// The regroup proposal: its counts, the full text folded, Accept (a confirm that shows what changes) and Reject.
+function renderRegroup() {
+  const [cmap, err] = part("map"); panelErr("h-regroup", err);
+  const body = $("#h-regroup .body");
+  if (!cmap?.exists) { fill(body, el("p", { class: "muted small", text: err ? "The concept map could not be read." : "No concept map yet: Build the concept map under Concepts and hubs makes one." })); return; }
+  if (!cmap.proposal) { fill(body, el("p", { class: "muted small", text: "No regroup proposal waits. Propose regroup under Concepts and hubs writes one; nothing changes until you accept it." })); return; }
+  const text = String(cmap.proposal_text || "");
+  const heads = [...text.matchAll(/^## (.+)$/gm)].map((x) => x[1]);
+  const full = el("details", {}, el("summary", { class: "small muted" }, "The whole proposal"), el("pre", { class: "log", text }));
+  fill(body, el("p", { class: "small", text: heads.join(" · ") || "A proposal waits." }), full,
+    el("div", { style: "display:flex;gap:8px;margin-top:8px" },
+      el("button", { class: "btn sm danger", onclick: () => reviewDirect("map.regroup.accept", {}) }, "Accept"),
+      el("button", { class: "btn sm", onclick: () => reviewDirect("map.regroup.reject", {}) }, "Reject")));
 }
 function dangerButton(label, action, params) { return el("button", { class: "btn sm danger", onclick: () => reviewDirect(action, params) }, label); }
 function confirmStop(j) {
@@ -1031,7 +1054,7 @@ window.addEventListener("pagehide", () => {
 // ---------- control: group tiles, then one card per task ----------
 const GROUPS = [
   { id: "papers", title: "Papers", line: "Extract papers, extract again, clear holds.", icon: "paper" },
-  { id: "concepts", title: "Concepts and hubs", line: "Render notes and hubs, merges, summaries, equations.", icon: "hub" },
+  { id: "concepts", title: "Concepts and hubs", line: "Render notes and hubs, merges, the concept map, summaries, equations.", icon: "hub" },
   { id: "discovery", title: "Discovery", line: "The discovery run, feeds, Scholar Alerts, the backlog.", icon: "compass" },
   { id: "checks", title: "Checks and database", line: "Integrity checks, the corpus database, references, doctor.", icon: "shield" },
   { id: "schedules", title: "Schedules", line: "The weekly and discovery runs, auto runs in batches.", icon: "calendar" },
@@ -1041,7 +1064,7 @@ const GROUPS = [
 // The tasks each group shows first; the others are one click away under "All tasks". A group not listed shows all.
 const EVERYDAY = {
   papers: ["ingest", "ingest.refused"],
-  concepts: ["all", "consolidate", "summaries", "equations.fill"],
+  concepts: ["all", "consolidate", "summaries", "equations.fill", "map.place", "map.regroup"],
   checks: ["db.build", "db.status", "refs.resolve", "refs.status", "check", "check.suspects", "zotero.inventory", "doctor"],
   discovery: ["discovery.add_ticked", "discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.status", "discovery.cuts", "discovery.triage", "discovery.labels.sync",
     "discovery.preprints.published.status", "alerts.status", "backlog.triage", "backfill.triage"],
@@ -1329,9 +1352,14 @@ async function review(a, card, given) {
     // The plan's "would run:" line repeats the command just shown; any other message is kept.
     /^would run\b/.test(planned.message || "") ? null : el("p", { class: "small", text: planned.message || "" }));
   const runBtn = el("button", { class: danger ? "btn danger primary" : "btn primary", disabled: danger, onclick: () => go(a, params, batch) }, danger ? runLabel(a, params) : "Run");
+  // Accepting a regroup shows what the proposal changes, from the proposal itself: its headings with their counts.
+  const proposal = a.name === "map.regroup.accept" ? (() => {
+    const heads = [...String(part("map")[0]?.proposal_text || "").matchAll(/^## (.+)$/gm)].map((x) => el("li", { text: x[1] }));
+    return heads.length ? el("ul", { class: "small" }, heads) : el("p", { class: "small muted", text: "The proposal could not be read here; History shows it." });
+  })() : null;
   if (!danger) {
     openDialog(false, el("h2", {}, a.warning ? runLabel(a, params) : "This will run:"),
-      a.warning ? el("p", {}, el("b", {}, "What will change: "), a.warning) : null, summary,
+      a.warning ? el("p", {}, el("b", {}, "What will change: "), a.warning) : null, proposal, summary,
       el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Cancel"), el("button", { class: "btn primary", onclick: () => go(a, params, batch) }, a.warning ? runLabel(a, params) : "Run")));
     return;
   }
@@ -1352,6 +1380,8 @@ async function review(a, card, given) {
 function runLabel(a, params) {
   const n = [].concat(params.ids || []).length;
   if (a.name === "merges.revert") return "Revert this consolidate run";
+  if (a.name === "map.regroup.accept") return "Accept the regroup proposal";
+  if (a.name === "map.regroup.reject") return "Reject the regroup proposal";
   if (a.name === "merges.accept") return n > 1 ? `Accept these ${n} merges` : "Accept this merge";
   if (a.name === "merges.reject") return n > 1 ? `Reject these ${n} merges` : "Reject this merge";
   if (a.name === "ingest.release") return `Release ${[].concat(params.keys || "").join(", ")}`;
