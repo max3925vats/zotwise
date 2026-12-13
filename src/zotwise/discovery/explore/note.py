@@ -94,7 +94,7 @@ def header_lines(run: ExploreRun, counts: Dict[str, int], seeds: Sequence[sqlite
         if s["skipped"] is not None:
             skipped[s["skipped"]] = skipped.get(s["skipped"], 0) + 1
     lines = [f"# Explore: {run.name}", "",
-             f"{run.target_words.capitalize()}; started {run.created_at[:10]}; citers from the last {run.years} "
+             f"{run.target_words[:1].upper()}{run.target_words[1:]}; started {run.created_at[:10]}; citers from the last {run.years} "
              f"year{'s' if run.years != 1 else ''}"
              + ("; no citers" if opts.get("no_citers") else "") + ("; classics' citers included"
                                                                     if opts.get("all_citers") else "")
