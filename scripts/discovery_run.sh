@@ -8,16 +8,25 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/discovery_run.sh [-n | --install | --uninstall] [-q | -v]
+Usage: scripts/discovery_run.sh [-n | --collect-only | --nightly | --install | --uninstall
+                                 | --install-nightly | --uninstall-nightly] [-q | -v]
 
 The discovery run: preconditions, zotwise discovery run (starts model sessions for triage), a notification.
 With no option it runs once now, as the launchd agent does.
 
-  -n, --dry-run    the preconditions, then zotwise discovery run --dry-run; no notification
+  -n, --dry-run    the preconditions, then zotwise discovery run --dry-run (a check that writes nothing)
+  --collect-only   the preconditions, then zotwise discovery run --collect-only: fetch, store and score, no
+                   triage and no note; the weekly window stays where it is
+  --nightly        what the nightly agent runs: Zotero opened if closed, then a quiet collect-only run; one
+                   line a night, a notification only after two failures in a row; nothing when
+                   discovery_collect_nightly is false
   --install        write and load the launchd agent at the day and time of [discovery_run] in config.toml
                    (empty keys follow the weekly run: two days before it, at 06:00); install again after
                    changing them, or the weekly run's day while discovery follows it
   --uninstall      unload the agent and remove its plist
+  --install-nightly    write and load the nightly collect agent (com.zotwise.collect) at
+                       discovery_collect_time; refused while discovery_collect_nightly is false
+  --uninstall-nightly  unload the nightly agent and remove its plist
   -q, --quiet      the end line only; passed on to zotwise
   -v, --verbose    passed on to zotwise
   -h, --help       this help
@@ -38,10 +47,14 @@ for arg in "$@"; do
   [[ -z "$MODE" ]] || { usage >&2; exit 2; }
   case "$arg" in
     --dry-run|-n) MODE=dry ;;
+    --collect-only) MODE=collect ;;
+    --nightly) MODE=nightly ;;
     --install) MODE=install ;;
     --uninstall) MODE=uninstall ;;
+    --install-nightly) MODE=install_nightly ;;
+    --uninstall-nightly) MODE=uninstall_nightly ;;
     -h|--help) usage; exit 0 ;;
-    *) echo "discovery_run.sh: unknown option $arg$(did_you_mean "$arg" --dry-run --install --uninstall --quiet --verbose --help)" >&2
+    *) echo "discovery_run.sh: unknown option $arg$(did_you_mean "$arg" --dry-run --collect-only --nightly --install --uninstall --install-nightly --uninstall-nightly --quiet --verbose --help)" >&2
        exit 2 ;;
   esac
 done
@@ -70,6 +83,9 @@ remove_old_agent() {
   if [[ -f "$OLD_PLIST" ]]; then rm "$OLD_PLIST"; echo "removed the old agent $OLD_PLIST"; fi
 }
 
+NIGHTLY_LABEL="com.zotwise.collect"
+NIGHTLY_PLIST="$HOME/Library/LaunchAgents/$NIGHTLY_LABEL.plist"
+
 # Reads a helper's key=value lines into <prefix><key> variables.
 read_into() {
   local prefix="$1" key value; shift
@@ -82,14 +98,39 @@ read_into S_ "${HELPER[@]}" settings
 DATA_DIR="$S_data_dir"
 LOG_DIR="$DATA_DIR/logs/runs"
 
+# launchd starts agents with a bare PATH: give it the folders of uv and claude, then the usual ones.
+agent_path() {
+  local uv_bin claude_bin p
+  uv_bin="$(command -v uv || true)"
+  claude_bin="$(command -v claude || true)"
+  [[ -n "$uv_bin" ]] || { echo "discovery_run.sh: uv is not on PATH; install it first" >&2; return 1; }
+  [[ -n "$claude_bin" ]] || { echo "discovery_run.sh: claude is not on PATH; install Claude Code first" >&2; return 1; }
+  p="$(dirname "$uv_bin"):$(dirname "$claude_bin"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  printf '%s' "$p" | tr ':' '\n' | awk '!seen[$0]++' | paste -sd: -
+}
+
+if [[ $MODE == install_nightly ]]; then
+  if [[ $S_collect_nightly != on ]]; then
+    echo "discovery_run.sh: discovery_collect_nightly is false in config.toml; set it to true to install the nightly collect" >&2
+    exit 1
+  fi
+  AGENT_PATH="$(agent_path)" || exit 1
+  mkdir -p "$(dirname "$NIGHTLY_PLIST")" "$LOG_DIR"
+  "${HELPER[@]}" plist --nightly --repo "$REPO" --path "$AGENT_PATH" > "$NIGHTLY_PLIST.tmp"
+  mv "$NIGHTLY_PLIST.tmp" "$NIGHTLY_PLIST"
+  launchctl bootout "gui/$UID/$NIGHTLY_LABEL" >/dev/null 2>&1 || true
+  launchctl bootstrap "gui/$UID" "$NIGHTLY_PLIST"
+  echo "installed $NIGHTLY_PLIST: every night at $S_collect_time; one line a night in $LOG_DIR/collect_launchd.log"
+  exit 0
+fi
+if [[ $MODE == uninstall_nightly ]]; then
+  launchctl bootout "gui/$UID/$NIGHTLY_LABEL" >/dev/null 2>&1 || true
+  if [[ -f "$NIGHTLY_PLIST" ]]; then rm "$NIGHTLY_PLIST"; echo "removed $NIGHTLY_PLIST"; else echo "not installed: no $NIGHTLY_PLIST"; fi
+  exit 0
+fi
+
 if [[ $MODE == install ]]; then
-  UV_BIN="$(command -v uv || true)"
-  CLAUDE_BIN="$(command -v claude || true)"
-  [[ -n "$UV_BIN" ]] || { echo "discovery_run.sh: uv is not on PATH; install it first" >&2; exit 1; }
-  [[ -n "$CLAUDE_BIN" ]] || { echo "discovery_run.sh: claude is not on PATH; install Claude Code first" >&2; exit 1; }
-  # launchd starts agents with a bare PATH: give it the folders of uv and claude, then the usual ones.
-  AGENT_PATH="$(dirname "$UV_BIN"):$(dirname "$CLAUDE_BIN"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-  AGENT_PATH="$(printf '%s' "$AGENT_PATH" | tr ':' '\n' | awk '!seen[$0]++' | paste -sd: -)"
+  AGENT_PATH="$(agent_path)" || exit 1
   mkdir -p "$(dirname "$PLIST")" "$LOG_DIR"
   "${HELPER[@]}" plist --repo "$REPO" --path "$AGENT_PATH" > "$PLIST.tmp"
   mv "$PLIST.tmp" "$PLIST"
@@ -125,8 +166,46 @@ notify() {
     || say "the notification could not be shown (osascript failed)"
 }
 
+# The nightly collect: quiet, one line a night (launchd sends it to collect_launchd.log), the run's own log in
+# data/logs/runs as always. The failures in a row are kept in data/discovery/collect_nightly.txt with the last
+# result, which status and the app read; the second failure in a row is the only notification.
+if [[ $MODE == nightly ]]; then
+  STATE="$DATA_DIR/discovery/collect_nightly.txt"
+  stamp() { date '+%Y-%m-%d %H:%M:%S'; }
+  if [[ $S_collect_nightly != on ]]; then
+    echo "$(stamp) collect: off (discovery_collect_nightly is false)"
+    exit 0
+  fi
+  FAILURES=0
+  [[ -f "$STATE" ]] && FAILURES="$(sed -n 's/^failures=//p' "$STATE")"
+  [[ "$FAILURES" =~ ^[0-9]+$ ]] || FAILURES=0
+  CODE=0 RESULT=""
+  if ! zotero_ensure >/dev/null; then
+    CODE=1 RESULT="stopped: $ZOTERO_WHY"
+  else
+    set +e
+    OUT="$("${ZOTWISE[@]}" discovery run --collect-only -q 2>&1)"
+    CODE=$?
+    set -e
+    RESULT="$(printf '%s\n' "$OUT" | awk 'NF { last = $0 } END { print last }')"
+  fi
+  if [[ $CODE -eq 0 ]]; then FAILURES=0; else FAILURES=$((FAILURES + 1)); fi
+  mkdir -p "$(dirname "$STATE")"
+  printf 'last=%s\ncode=%s\nfailures=%s\nresult=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')" "$CODE" \
+    "$FAILURES" "${RESULT//$'\n'/ }" > "$STATE"
+  echo "$(stamp) collect: $([[ $CODE -eq 0 ]] && echo ok || echo "failed (exit $CODE)"): $RESULT"
+  if [[ $FAILURES -eq 2 ]]; then
+    text="Nightly collect failed twice in a row: $RESULT"
+    text="${text//\\/}"
+    text="${text//\"/\'}"
+    osascript -e "display notification \"$text\" with title \"Literature vault\"" >/dev/null 2>&1 || true
+  fi
+  [[ $CODE -eq 0 ]] && exit 0
+  exit 1
+fi
+
 STARTED="$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')"
-say "start: discovery run$([[ $MODE == dry ]] && echo " (dry run)")"
+say "start: discovery run$([[ $MODE == dry ]] && echo " (dry run)")$([[ $MODE == collect ]] && echo " (collect only)")"
 if [[ $MODE == dry ]]; then
   say "schedule: every $S_weekday at $S_time ($S_source; $([[ -f "$PLIST" ]] && echo installed || echo not installed))"
 fi
@@ -165,7 +244,7 @@ lock_report() {
 }
 
 if [[ $MODE == dry ]]; then
-  say "locks: $(lock_report); the real run waits up to 2 hours for each, the dry run stops at a held one"
+  say "locks: $(lock_report); the real run and a collect-only run wait for each"
   # The triage caps ([usage.triage], else [usage], else built in) and the reading now. On the
   # subscription route the real run waits out the 5-hour window and skips triage at the weekly cap.
   T_five_hour_max="" D_action="" D_message=""
@@ -183,6 +262,16 @@ if [[ $MODE == dry ]]; then
   CODE=$?
   set -e
   say "end: zotwise discovery run --dry-run exited $CODE"
+  [[ $CODE -eq 0 ]] && exit 0
+  exit 1
+fi
+
+if [[ $MODE == collect ]]; then
+  set +e
+  "${ZOTWISE[@]}" discovery run --collect-only ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  CODE=$?
+  set -e
+  say "end: zotwise discovery run --collect-only exited $CODE"
   [[ $CODE -eq 0 ]] && exit 0
   exit 1
 fi

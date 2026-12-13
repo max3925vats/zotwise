@@ -78,4 +78,5 @@ rendering and the ask tool server. A change to how notes look is a re-render fro
 - [References and related papers](references.md): the citation graph and similar papers.
 - [Ask](ask.md): the tool server and the `ask-library` skill.
 - [Discovery](discovery.md): new papers each week.
+- [Explore](explore.md): older papers around a collection or your recent additions, on demand.
 - [Automation](automation.md): the scheduled runs, usage caps, routes, parallel sessions and locks.

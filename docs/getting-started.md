@@ -100,6 +100,7 @@ scripts/weekly_run.sh -n           # what each step would do; runs nothing
 scripts/weekly_run.sh --install    # launchd, day and time from [weekly_run] in config.toml
 scripts/discovery_run.sh -n        # preconditions, then the discovery plan
 scripts/discovery_run.sh --install # launchd, day and time from [discovery_run]; empty: two days before the weekly run, 06:00
+scripts/discovery_run.sh --install-nightly # launchd, every night at discovery_collect_time: fetch and score only
 ```
 
 After changing either run's day or time, install it again; `zotwise doctor` warns when an installed run's time

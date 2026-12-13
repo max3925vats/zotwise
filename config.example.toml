@@ -223,6 +223,20 @@ discovery_overlap_days = 7
 # in Zotero and the local API key in the Keychain (`zotwise doctor` says how). Empty turns adding off.
 # Default: "zotwise discovery".
 # discovery_add_collection = "zotwise discovery"
+# A collect-only discovery run every night (fetch, enrich, look up published versions, score; no triage, no note),
+# so the weekly run mostly triages. Installed with scripts/discovery_run.sh --install-nightly. It waits up to
+# discovery_collect_wait_hours for a held lock (the weekly ingest, say), then gives up for the night.
+# Defaults: true, "02:30", 12.
+# discovery_collect_nightly = true
+# discovery_collect_time = "02:30"
+# discovery_collect_wait_hours = 12
+# Explore (`zotwise discovery explore`): citers and similar papers published in the last explore_years years; a
+# seed with more citers than explore_classics_line in that window is a classic (its similar papers are pulled,
+# its citers not); an estimate above explore_max_papers stops before pulling unless --yes.
+# Defaults: 2, 1000, 3000.
+# explore_years = 2
+# explore_classics_line = 1000
+# explore_max_papers = 3000
 # The learned score: each real discovery run fits one once there are 100 positive and
 # 100 negative labels by weight, and uses it after two qualifying fits in a row. "off" keeps the cold score in
 # use whatever the fits say (fits are still made and reported). Default: "auto".

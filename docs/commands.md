@@ -86,10 +86,16 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery status` | Library vectors, candidates, the score in use | |
 | `zotwise discovery run` | The discovery run: feeds, score, triage, note | **model** |
 | `zotwise discovery run --plan` | The requests a run would make; sends none | |
-| `zotwise discovery run -n` | Fetch, store and score; triage nothing, write no note (network) | |
+| `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service; writes nothing | |
+| `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note (what the nightly collect runs) | |
 | `zotwise discovery triage` | Triage the due candidates | **model** |
 | `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
-| `zotwise discovery add-ticked` | Add the papers ticked in weekly Discovery notes to Zotero (opens Zotero when closed); `-n` lists them and writes nothing | |
+| `zotwise discovery add-ticked` | Add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed); `-n` lists them and writes nothing | |
+| `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many and asks first (`--yes` does not ask) | |
+| `zotwise discovery explore (--collection NAME \| --recent DAYS)` | An [explore run](how-it-works/explore.md): the estimate, then the pull, score and note (network); `--estimate` stops after the estimate, `--yes` goes past `explore_max_papers`; `--name`, `--years`, `--all-citers`, `--no-citers` | |
+| `zotwise discovery explore list` / `show NAME` | The explore runs; one run seed by seed | |
+| `zotwise discovery explore triage NAME` | Triage an explore run's papers above the bar, highest first; `--limit`, `--route` | **model** |
+| `zotwise discovery explore migrate` | The held look-back papers become the run "Look-back, Nov to Dec 2026"; `-n` counts only | |
 | `zotwise discovery labels sync` | Labels from your saves and calibration ticks | |
 | `zotwise discovery fit` | A manual learned fit and its report | |
 | `zotwise discovery feeds` | Yield per feed and pruning proposals | |
@@ -131,7 +137,7 @@ See [Control from chat and the terminal](control.md).
 | Script | What it does |
 |---|---|
 | `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now, `--install` and `--uninstall` the schedule |
-| `scripts/discovery_run.sh` | The discovery run; `-n` dry run, `--install` and `--uninstall` the schedule |
+| `scripts/discovery_run.sh` | The discovery run; `-n` a check that writes nothing, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect |
 | `scripts/auto_run.sh` | Any model step in batches within the usage caps; `--check` shows the reading and the plan |
 
 ## Exit codes

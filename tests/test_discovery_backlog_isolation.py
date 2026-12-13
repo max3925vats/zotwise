@@ -133,7 +133,7 @@ def test_a_dry_run_counts_the_same_with_backlog_candidates_in_the_store(tmp_path
             _run_row(conn, "backlog-1", BACKLOG)
             conn.commit()
             conn.close()
-        code, text = _main(["run", "--dry-run", "--feeds", "journal"])
+        code, text = _main(["run", "--collect-only", "--feeds", "journal"])
         assert code == 0, text
         conn = open_store(store_path(cfg.data_dir))
         data = json.loads(conn.execute("SELECT counts FROM runs WHERE kind = 'dry_run'").fetchone()[0])

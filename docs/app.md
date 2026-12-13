@@ -48,7 +48,10 @@ is still in the logs and the terminal output.
   what the dry run reports, and run only after you tick "I understand". Edits that are easy to undo or redo (accepting
   or rejecting a merge, installing or removing a schedule) show what will change in the plain dialog, with no tick.
   Batch API work asks for a dollar limit at or under `api_usd_cap_per_run`. Experiments, the ask eval and adopting
-  experiment runs are not in the app: they run from the terminal only.
+  experiment runs are not in the app: they run from the terminal only. On the Discovery page, an
+  [explore run](how-it-works/explore.md) starts from its card with Estimate first (it asks OpenAlex, so it is not a
+  dry run), then Run...; the runs are listed above the cards, each with its counts, Open note, and Triage... while
+  papers are left (Stop in the running panel stops a triage).
 - **Setup.** Finds your zotwise folder and `uv` (once found, the step is one line, "Found", with Change), creates
   `config.toml` from the template if there is none, and shows a form of its keys in columns (placeholders first,
   each saying it is still the template's example; a key's comment is on hover). Every change shows the exact
@@ -66,7 +69,7 @@ is still in the logs and the terminal output.
 - **Help.** A support centre: one search box over everything, then Getting started, How to (short guides, each with a
   Do it button that opens the task), Troubleshooting (what you see, why, and the fix, for each check and hold
   reason; Setup's fixes link here), FAQ, and All tasks, which lists every task in folding sections by group (Discovery
-  splits again into the run, Scholar Alerts and the backlog), each with its choices, command and full `--help` text.
+  splits again into the run, Explore, Scholar Alerts and the backlog), each with its choices, command and full `--help` text.
 - **Settings.** The menu bar item (off by default), notifications, the theme (system, light or dark), the zotwise
   folder and `uv` path from Setup, and a Permissions button to change what the app may do on this Mac.
 

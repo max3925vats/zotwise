@@ -1,4 +1,4 @@
-"""`discovery run --dry-run`, `--plan`, `library-abstracts` and the window rule, against a fake web."""
+"""`discovery run --collect-only`, `--plan`, `library-abstracts` and the window rule, against a fake web."""
 
 import dataclasses
 import io
@@ -80,10 +80,10 @@ def test_dry_run_with_one_feed_failing(tmp_path, monkeypatch, caplog):
     web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex,
                    "www.ebi.ac.uk": lambda path, params: 400}, headers={"api.openalex.org": BUDGET})
     cfg = _setup(tmp_path, monkeypatch, web)
-    code, text = _main(["run", "--dry-run", "--feeds", "journal,topic,europepmc", "--since", "2026-11-14"])
+    code, text = _main(["run", "--collect-only", "--feeds", "journal,topic,europepmc", "--since", "2026-11-14"])
     assert code == 1
     lines = text.splitlines()
-    assert lines[0].startswith("discovery run (dry run): window 2026-11-14 to ")
+    assert lines[0].startswith("discovery run (collect only): window 2026-11-14 to ")
     assert lines[0].endswith("feeds journal, topic, europepmc")
     assert lines[1] == "Lists: 2 journals, 2 authors, 1 queries (1 journal off, 1 author unconfirmed)"
     assert "Topic list: 1 topics (recomputed)" in lines
@@ -117,7 +117,7 @@ def test_a_crossref_block_fails_journal_and_preprint_only(tmp_path, monkeypatch)
     web = FakeWeb({"api.crossref.org": lambda path, params: 403, "api.openalex.org": _openalex,
                    "www.ebi.ac.uk": lambda path, params: {"resultList": {"result": []}, "nextCursorMark": "*"}})
     cfg = _setup(tmp_path, monkeypatch, web)
-    code, text = _main(["run", "--dry-run", "--feeds", "journal,author,preprint"])
+    code, text = _main(["run", "--collect-only", "--feeds", "journal,author,preprint"])
     assert code == 1
     failed = [ln.split()[0] for ln in text.splitlines() if ln.split()[1:2] == ["failed:"]]
     assert failed == ["journal", "preprint"]
@@ -129,7 +129,7 @@ def test_a_crossref_block_fails_journal_and_preprint_only(tmp_path, monkeypatch)
 def test_plan_lists_requests_and_sends_and_writes_nothing(tmp_path, monkeypatch, verbose):
     web = FakeWeb({})
     cfg = _setup(tmp_path, monkeypatch, web)
-    code, text = _main(["run", "--dry-run", "--plan", "--feeds", "journal", "--since", "2026-11-14"])
+    code, text = _main(["run", "--plan", "--feeds", "journal", "--since", "2026-11-14"])
     assert code == 0 and web.requests == []
     gets = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("GET ")]
     assert gets[0] == ("GET https://api.crossref.org/works?filter=issn:0021-9673,issn:1873-3778,"
@@ -233,7 +233,7 @@ def test_window_rule(tmp_path):
 def test_status_counts_candidates_by_feed_and_in_library(tmp_path, monkeypatch):
     web = FakeWeb({"api.crossref.org": _crossref})
     cfg = _setup(tmp_path, monkeypatch, web)
-    _main(["run", "--dry-run", "--feeds", "journal"])
+    _main(["run", "--collect-only", "--feeds", "journal"])
     cfg2 = dataclasses.replace(cfg)
     monkeypatch.setattr(command, "load_config", lambda: cfg2)
     out = io.StringIO()
@@ -252,7 +252,7 @@ def test_dry_run_logs_and_stores_a_bulk_import_day(tmp_path, monkeypatch):
     bulk = [{"item_key": f"B{i:07d}", "title": f"Bulk {i}", "date_added": f"{today}T09:00:00Z",
              "collections": []} for i in range(51)]
     cfg = _setup(tmp_path, monkeypatch, web, items=LIBRARY + bulk)
-    code, text = _main(["run", "--dry-run", "--feeds", "journal", "--since", "2026-11-14"])
+    code, text = _main(["run", "--collect-only", "--feeds", "journal", "--since", "2026-11-14"])
     line = (f"51 papers were added on {today} outside your Reference collections. If they're for learning only, "
             "move them to Reference.")
     assert code == 0 and line in text.splitlines()

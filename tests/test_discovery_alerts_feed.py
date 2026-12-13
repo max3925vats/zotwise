@@ -69,7 +69,7 @@ def _with_alerts(tmp_path, monkeypatch, user=ALERTS, imap=None):
 
 def test_the_feed_is_off_without_an_account(tmp_path, monkeypatch):
     _with_alerts(tmp_path, monkeypatch, user="")
-    code, text = _main(["run", "--dry-run", "--feeds", "scholar_alert"])
+    code, text = _main(["run", "--collect-only", "--feeds", "scholar_alert"])
     assert code == 0 and "scholar_alert: off, scholar_imap_user not set" in text
     assert "Scholar Alerts:" not in text
 
@@ -80,7 +80,7 @@ def test_an_access_failure_fails_the_feed_alone(tmp_path, monkeypatch):
     def missing(user, **kw):
         raise AlertAccessError(MISSING)
     monkeypatch.setattr(imap_mod, "keychain_password", missing)
-    code, text = _main(["run", "--dry-run", "--feeds", "journal,scholar_alert"])
+    code, text = _main(["run", "--collect-only", "--feeds", "journal,scholar_alert"])
     assert code == 1 and f"scholar_alert failed: {MISSING}" in text
     dois = {r[0] for r in open_store(store_path(tmp_path / "data")).execute("SELECT doi FROM candidates")}
     assert "10.6/new" in dois       # the journal feed ran and stored its works
@@ -94,7 +94,7 @@ def test_records_sightings_links_and_two_alerts_one_candidate(tmp_path, monkeypa
     imap = FakeImap({1: _alert(1, today - timedelta(days=2), [paper, lone]),
                      2: _alert(2, today - timedelta(days=1), [paper])})
     cfg = _with_alerts(tmp_path, monkeypatch, imap=imap)
-    code, text = _main(["run", "--dry-run", "--feeds", "scholar_alert"])
+    code, text = _main(["run", "--collect-only", "--feeds", "scholar_alert"])
     assert code == 0, text
     assert ("Scholar Alerts: 2 messages (0 unparsed), 3 listings, matched doi_in_url 2, other identifiers 0, "
             "crossref 0, unmatched 1, ignored 0") in text
@@ -199,7 +199,7 @@ def test_the_weekly_feed_leaves_the_backlog_alone(tmp_path, monkeypatch):
     conn = open_store(store_path(cfg.data_dir))
     conn.execute("UPDATE alert_listings SET match = 'unmatched' WHERE raw_title = 'A 2021 paper'")
     conn.commit()
-    code, text = _main(["run", "--dry-run", "--feeds", "scholar_alert"])
+    code, text = _main(["run", "--collect-only", "--feeds", "scholar_alert"])
     assert code == 0 and "1 messages (0 unparsed), 1 listings" in text
     titles = {r[0] for r in conn.execute("SELECT title FROM candidates")}
     assert titles == {"A new paper"}

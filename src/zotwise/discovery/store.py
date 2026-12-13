@@ -71,16 +71,18 @@ RETRY_NONE_DAYS = 180     # a library paper OpenAlex had nothing for is asked ag
 RETRY_NONE_SEED_DAYS = 7
 # A Scholar Alert snippet stands in for an abstract; the candidate stays title only.
 ALERT_SNIPPET = "alert_snippet"
-# Runs of these kinds sight candidates the weekly run never takes up (due, enriched, scored, listed).
-BACKLOG_KINDS = ("backlog", "backfill")
+# Runs of these kinds sight candidates the weekly run never takes up (due, enriched, scored, listed): the alert
+# backlog, the backfill, and explore runs (discovery/explore), each of which triages its own.
+BACKLOG_KINDS = ("backlog", "backfill", "explore")
+_NOT_WEEKLY_KINDS = "('backlog', 'backfill', 'explore')"
 # A backfill run id is `backfill-<YYYY-MM>-<feed>-<UTC stamp>`; its month, for a sighting aliased
 # `g`, is this expression. Window membership and the per-month counts read it.
 BACKFILL_RUN_PREFIX = "backfill-"
 BACKFILL_MONTH = f"substr(g.run_id, {len(BACKFILL_RUN_PREFIX) + 1}, 7)"
-# A candidate (aliased `c`) with at least one sighting from a run that is not a backlog or backfill run. A
+# A candidate (aliased `c`) with at least one sighting from a run that is not a backlog, backfill or explore run. A
 # sighting whose run row is not written yet (a weekly run writes its row at the end) counts as weekly.
 WEEKLY_SIGHTING = ("EXISTS (SELECT 1 FROM sightings g_w LEFT JOIN runs r_w ON r_w.run_id = g_w.run_id "
-                   "WHERE g_w.cand_id = c.cand_id AND COALESCE(r_w.kind, '') NOT IN ('backlog', 'backfill'))")
+                   "WHERE g_w.cand_id = c.cand_id AND COALESCE(r_w.kind, '') NOT IN " + _NOT_WEEKLY_KINDS + ")")
 # Dry runs store, score and report what they see, but from the cutover on they never make a paper due: a paper is
 # due only through a sighting of a real run, of a dry run started before the cutover, or of a run whose row is not
 # written yet (a real run writes its row at the end, before triage reads this).
@@ -801,9 +803,9 @@ def library_openalex_ids(conn: Optional[sqlite3.Connection], items: Iterable[Dic
 
 
 def backlog_only(conn: sqlite3.Connection) -> Set[int]:
-    """Candidates with at least one sighting, every one of them from a backlog or backfill run."""
+    """Candidates with at least one sighting, every one of them from a backlog, backfill or explore run."""
     rows = conn.execute("SELECT g.cand_id FROM sightings g LEFT JOIN runs r ON r.run_id = g.run_id GROUP BY g.cand_id "
-                        "HAVING SUM(COALESCE(r.kind, '') NOT IN ('backlog', 'backfill')) = 0")
+                        "HAVING SUM(COALESCE(r.kind, '') NOT IN " + _NOT_WEEKLY_KINDS + ") = 0")
     return {int(r[0]) for r in rows}
 
 

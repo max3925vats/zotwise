@@ -2,10 +2,14 @@
 
 Which candidates: preprints (a preprint DOI prefix, `posted-content`, OpenAlex `preprint`, findpapers' preprint
 flag) with a DOI, not removed by a cut that is on. Library preprints are looked up too: their published version
-is what the "Published version of a preprint in your library" section lists. Three callers choose among them:
+is what the "Published version of a preprint in your library" section lists. Only preprints above the bar under the
+score in use, or in the library, are looked up: most preprints a run brings are below the bar and never shown, and
+the lookups (Crossref title searches above all) are slow. A preprint with no score yet counts as below the bar. One
+left out keeps `published_checked_at` empty, so if a later score or bar lifts it above the bar, the next run,
+recheck or catch-up takes it. Three callers choose among them:
 
-- every discovery run, after enrichment and before scoring: the preprints sighted by this run that were never
-  looked up (`new_due`);
+- every discovery run, after scoring: the preprints sighted by this run that were never looked up (`new_due`);
+  what the lookup creates or merges into is then scored again;
 - the Sunday run: preprints last looked up more than `preprint_recheck_days` ago, oldest first, at most
   `preprint_recheck_per_run`, none posted more than `preprint_recheck_years` ago (`recheck_due`);
 - `discovery preprints published`: every preprint never looked up, the one-time catch-up (`catchup_due`).
@@ -29,7 +33,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..net.http import NetworkError
 from ..net.services import crossref_client, openalex_client
@@ -48,43 +52,70 @@ _PREPRINT = ("(c.is_preprint = 1 OR lower(c.work_type) IN ('posted-content', 'pr
 _PREFIXES = tuple(f"{p}%" for p in PREPRINT_PREFIXES)
 _COLUMNS = "c.cand_id, c.doi, c.title, c.authors, c.year, c.pub_date, c.work_type, c.is_preprint, c.in_library"
 _BASE = f"SELECT {_COLUMNS} FROM candidates c WHERE c.doi IS NOT NULL AND {_PREPRINT}"
+# In the library, or above the bar under the version given (the score in use).
+_WORTH = (" AND (c.in_library = 1 OR EXISTS (SELECT 1 FROM scores s WHERE s.cand_id = c.cand_id "
+          "AND s.model_version = ? AND s.above_bar = 1))")
+
+
+def _worth(version: Optional[str]) -> Tuple[str, Tuple[str, ...]]:
+    """The above-the-bar-or-library filter and its parameter; with no version, library preprints only."""
+    return _WORTH, (version or "",)
 
 
 def _filtered(rows: Sequence[sqlite3.Row], skip: AbstractSet[int]) -> List[sqlite3.Row]:
     return [r for r in rows if int(r["cand_id"]) not in skip]
 
 
-def new_due(conn: sqlite3.Connection, run_id: str, skip: AbstractSet[int] = frozenset()) -> List[sqlite3.Row]:
-    """Preprints sighted by this run and never looked up."""
+def _new(conn: sqlite3.Connection, run_id: str, skip: AbstractSet[int], worth: str,
+         extra: Tuple[str, ...]) -> List[sqlite3.Row]:
     sql = (_BASE + " AND c.published_checked_at IS NULL AND EXISTS (SELECT 1 FROM sightings g WHERE "
-           "g.cand_id = c.cand_id AND g.run_id = ?) ORDER BY c.cand_id")
-    return _filtered(conn.execute(sql, (*_PREFIXES, run_id)).fetchall(), skip)
+           "g.cand_id = c.cand_id AND g.run_id = ?)" + worth + " ORDER BY c.cand_id")
+    return _filtered(conn.execute(sql, (*_PREFIXES, run_id, *extra)).fetchall(), skip)
+
+
+def new_due(conn: sqlite3.Connection, run_id: str, skip: AbstractSet[int] = frozenset(),
+            version: Optional[str] = None) -> List[sqlite3.Row]:
+    """Preprints sighted by this run, never looked up, above the bar under `version` or in the library."""
+    return _new(conn, run_id, skip, *_worth(version))
+
+
+def new_below_bar(conn: sqlite3.Connection, run_id: str, skip: AbstractSet[int] = frozenset(),
+                  version: Optional[str] = None) -> int:
+    """How many preprints this run sighted that `new_due` leaves out for being below the bar."""
+    return len(_new(conn, run_id, skip, "", ())) - len(new_due(conn, run_id, skip, version))
 
 
 def recheck_due(conn: sqlite3.Connection, now: datetime, days: int, years: int, cap: int,
-                skip: AbstractSet[int] = frozenset()) -> List[sqlite3.Row]:
+                skip: AbstractSet[int] = frozenset(), version: Optional[str] = None) -> List[sqlite3.Row]:
     """Preprints last looked up more than `days` ago, oldest first, at most `cap`; one posted more than `years`
     ago (by its date, else its year) is no longer rechecked."""
     if cap <= 0:
         return []
     before = (now - timedelta(days=days)).isoformat()
     oldest = now.date() - timedelta(days=round(365.25 * years))
+    worth, extra = _worth(version)
     sql = (_BASE + " AND c.published_checked_at IS NOT NULL AND c.published_checked_at < ? "
            "AND (CASE WHEN c.pub_date IS NOT NULL AND c.pub_date != '' THEN c.pub_date >= ? "
-           "ELSE c.year IS NULL OR c.year >= ? END) ORDER BY c.published_checked_at, c.cand_id")
-    rows = _filtered(conn.execute(sql, (*_PREFIXES, before, oldest.isoformat(), oldest.year)).fetchall(), skip)
+           "ELSE c.year IS NULL OR c.year >= ? END)" + worth + " ORDER BY c.published_checked_at, c.cand_id")
+    rows = _filtered(conn.execute(sql, (*_PREFIXES, before, oldest.isoformat(), oldest.year, *extra)).fetchall(),
+                     skip)
     return rows[:cap]
 
 
-def all_preprints(conn: sqlite3.Connection, skip: AbstractSet[int] = frozenset()) -> int:
-    """How many preprints the lookup would ever take, looked up or not."""
-    return len(_filtered(conn.execute(_BASE, _PREFIXES).fetchall(), skip))
+def all_preprints(conn: sqlite3.Connection, skip: AbstractSet[int] = frozenset(),
+                  version: Optional[str] = None) -> int:
+    """How many preprints the lookup would ever take, looked up or not: above the bar or in the library."""
+    worth, extra = _worth(version)
+    return len(_filtered(conn.execute(_BASE + worth, (*_PREFIXES, *extra)).fetchall(), skip))
 
 
-def catchup_due(conn: sqlite3.Connection, skip: AbstractSet[int] = frozenset()) -> List[sqlite3.Row]:
-    """Every preprint never looked up, in the order stored."""
-    sql = _BASE + " AND c.published_checked_at IS NULL ORDER BY c.cand_id"
-    return _filtered(conn.execute(sql, _PREFIXES).fetchall(), skip)
+def catchup_due(conn: sqlite3.Connection, skip: AbstractSet[int] = frozenset(),
+                version: Optional[str] = None) -> List[sqlite3.Row]:
+    """Every preprint never looked up that is above the bar under `version` or in the library, in the order
+    stored."""
+    worth, extra = _worth(version)
+    sql = _BASE + " AND c.published_checked_at IS NULL" + worth + " ORDER BY c.cand_id"
+    return _filtered(conn.execute(sql, (*_PREFIXES, *extra)).fetchall(), skip)
 
 
 @dataclass
@@ -101,16 +132,21 @@ class PublishedStats:
     stopped: str = ""
     requests: Counter = field(default_factory=Counter)
     seconds: float = 0.0
+    below_bar: Optional[int] = None   # left out for being below the bar (a run's new preprints); None: not counted
+    published: List[int] = field(default_factory=list)    # candidates created or merged into, to score again
 
     def counts(self) -> Dict[str, Any]:
         return {"checked": self.checked, "found": dict(self.found), "merged": self.merged, "created": self.created,
                 "waiting": self.waiting, "library_flagged": self.library_flagged, "left": self.left,
-                "stopped": self.stopped, "requests": dict(self.requests)}
+                "stopped": self.stopped, "requests": dict(self.requests),
+                **({"below_bar": self.below_bar} if self.below_bar is not None else {})}
 
     def lines(self, label: str) -> List[str]:
         found = sum(self.found.values())
         by = ", ".join(f"{k} {v}" for k, v in sorted(self.found.items()))
-        line = (f"{label}: {self.checked} looked up for a published version; found {found}"
+        looked = (f"{self.checked} above the bar or in the library looked up ({self.below_bar} below the bar "
+                  f"skipped)" if self.below_bar is not None else f"{self.checked} looked up for a published version")
+        line = (f"{label}: {looked}; found {found}"
                 + (f" ({by})" if by else "") + f"; merged into a stored candidate {self.merged}, new published "
                 f"candidates {self.created}, library preprints flagged {self.library_flagged}")
         if self.waiting:
@@ -235,7 +271,9 @@ def look_up(conn: sqlite3.Connection, finder: PreprintFinder, rows: Sequence[sql
     one = _Pass(conn, finder, items, now, stats)
     one.tick = tick
     one.run(rows, after_chunk, clock)
+    stats.published.extend(one.published)
     return stats
 
 
-__all__ = ["CHUNK", "PublishedStats", "all_preprints", "catchup_due", "finder_for", "look_up", "new_due", "recheck_due"]
+__all__ = ["CHUNK", "PublishedStats", "all_preprints", "catchup_due", "finder_for", "look_up", "new_below_bar",
+           "new_due", "recheck_due"]

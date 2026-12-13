@@ -1,10 +1,10 @@
-"""`zotwise discovery run --dry-run`, and the feeds step of a real run.
+"""`zotwise discovery run --collect-only`, and the feeds step of a real run.
 
 Fetches the enabled feeds, stores what they find, marks candidates already in the library, enriches and
 scores the unscored candidates (prefilter.py), and prints per feed: requests made, items returned, new
 candidates, already in the library, with an abstract, title only, above the bar; then totals and the
-OpenAlex budget left. It writes the candidates store and one `runs` row of kind `dry_run`; it triages
-nothing and writes no note. Scoring that cannot run (no embedding model) is one line, and the above-bar
+OpenAlex budget left. It writes the candidates store and one `runs` row of kind `dry_run` (the stored name
+from when this was the dry run); it triages nothing and writes no note. Scoring that cannot run (no embedding model) is one line, and the above-bar
 column shows "-". A feed that fails (network, Crossref's
 block, the OpenAlex budget) is reported in one line and the others go on; the run's outcome names it.
 
@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
 from ..console import alert, say
-from ..net.hosts import requests_by_service
+from ..net.hosts import crossref_429s, format_crossref_429s, requests_by_service
 from ..net.http import Blocked, BudgetExhausted, NetworkError
 from .alerts.imap import AlertAccessError
 from .feeds import BUILT, AlertSource, AlertStats, CitationStats, Clients, FeedResult, S2Stats, Window, \
@@ -33,6 +33,7 @@ from .feeds import BUILT, AlertSource, AlertStats, CitationStats, Clients, FeedR
     scholar_alert_feed, topic_feed
 from .feeds.s2_recs import NO_KEY_LINE
 from .feeds.scholar_alert import OFF_LINE
+from .collect import COLLECT, adopt_nights, feed_window, mark_collected
 from .lookback import release_held
 from .findpapers_feed import KEYWORD, MISSING_LINE, SIMILAR, FindpapersStats, LazyEngine, error_line, \
     keyword_feed, similar_feed
@@ -206,12 +207,12 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
             budget: Callable[[], str], out: Optional[TextIO] = None, scorer: Optional[Scorer] = None,
             cuts: Sequence[str] = (), kind: str = DRY_RUN, exclude: AbstractSet[str] = frozenset(),
             alerts: Optional[AlertSource] = None, s2_key: bool = True, seed: Optional[SeedFeeds] = None,
-            bulk: Sequence[str] = ()) -> int:
+            bulk: Sequence[str] = (), since_given: bool = False) -> int:
     """The dry run proper, on an open store. Returns 0 when every feed was ok, 1 when any failed. With `kind`
     RUN (`discovery run` without --dry-run) the row is of kind `run`, so an ok one moves the window, and triage
     follows (the caller's). `bulk` holds the bulk-import lines (bulk.py): said in the log and kept for the
     note's footer."""
-    say(f"discovery run{' (dry run)' if kind == DRY_RUN else ''}: window {window.start.isoformat()} to {window.end.isoformat()}; "
+    say(f"discovery run{' (collect only)' if kind == DRY_RUN else ''}: window {window.start.isoformat()} to {window.end.isoformat()}; "
         f"feeds {', '.join(feeds)}", out)
     say(f"Lists: {len(lists.journals)} journals, {len(lists.authors)} authors, {len(lists.queries)} queries "
         f"({lists.skipped_line()})", out)
@@ -223,10 +224,18 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
     alert_stats = AlertStats()
     s2_stats = S2Stats()
     seed = seed if seed is not None else SeedFeeds()
+    collected: Dict[str, Any] = {}
+    if kind == RUN:
+        # What the nights collected since the last real run becomes this run's (collect.py).
+        collected = adopt_nights(conn, run_id, last_ok_start(conn))
+        if collected.get("nights"):
+            say(f"Collected over {collected['nights']} nights since the last run: {collected['sightings']:,} "
+                "sightings taken up", out)
     feeds_before, feeds_start = requests_by_service(), time.monotonic()
     for name in feeds:
         started = time.monotonic()
-        result = _harvest(name, window, clients, lists, conn, items, now, notes, set(cuts), exclude, alerts,
+        asked = feed_window(conn, name, window, seed.overlap_days, since_given)
+        result = _harvest(name, asked, clients, lists, conn, items, now, notes, set(cuts), exclude, alerts,
                           alert_stats, s2_stats=s2_stats, s2_key=s2_key, seed=seed)
         dropped[name] = result.dropped_type
         # Read after the harvest: the topic feed's library lookup may just have stored the IDs.
@@ -240,10 +249,12 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
         ids[name] = list(dict.fromkeys(got))
         if result.error:
             errors[name] = result.error
+        else:
+            mark_collected(conn, name, window.end)
         # As each feed finishes, so a long run shows where it is.
         say(feed_line(name, len(result.records), after - before, result.requests, time.monotonic() - started)
             + (" (failed)" if result.error else ""), out)
-    say(step_line("feeds", since(feeds_before), time.monotonic() - feeds_start), out)
+    say(step_line("feeds", since(feeds_before), time.monotonic() - feeds_start) + f"; {format_crossref_429s()}", out)
     if "scholar_alert" in feeds:
         link_listings(conn)     # each matched listing points at its stored candidate
         notes.extend(alert_stats.notes)
@@ -293,21 +304,25 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
     for line in bulk:
         alert(line, out)
     say(budget(), out)
+    # Crossref refuses well below its stated limits; the count per lane is the evidence for the rates.
+    say(format_crossref_429s(), out)
     outcome = "ok" if not errors else f"failed: {', '.join(errors)}"
     conn.execute('INSERT OR REPLACE INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
                  (run_id, kind, now.isoformat(), datetime.now(timezone.utc).isoformat(), outcome,
                   json.dumps({"window": [window.start.isoformat(), window.end.isoformat()],
                               "feeds": {n: vars(c) for n, c in counts.items()}, "total": vars(total),
                               "errors": errors, "model_version": version, "cuts": list(cuts), "scored": scored,
-                              "dropped_by_type": dropped,
+                              "dropped_by_type": dropped, "crossref_429s": crossref_429s(),
                               "scholar_alerts": {k: v for k, v in vars(alert_stats).items() if k != "notes"},
                               **({"s2_recs": vars(s2_stats)} if "s2_recs" in feeds else {}),
                               **({"citation": vars(seed.citation)} if "citation" in feeds else {}),
                               **({SIMILAR: vars(seed.similar)} if SIMILAR in feeds else {}),
                               **({KEYWORD: vars(seed.keyword)} if KEYWORD in feeds else {}),
-                              **({"bulk_imports": list(bulk)} if bulk else {})})))
+                              **({"bulk_imports": list(bulk)} if bulk else {}),
+                              **({COLLECT: True} if kind == DRY_RUN else {}),
+                              **({"collected": collected} if kind == RUN else {})})))
     conn.commit()
-    tail = "nothing triaged, no note written (dry run)" if kind == DRY_RUN else "triage and the note follow"
+    tail = "nothing triaged, no note written (collect only)" if kind == DRY_RUN else "triage and the note follow"
     say(f"Stored {len(every)} candidates from this run; {tail}. Outcome: {outcome}", out)
     return 0 if not errors else 1
 

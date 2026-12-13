@@ -2,8 +2,9 @@
 
 Every paper line of a weekly note starts with a box (`- [ ]`, inside the passed-over callout `> - [ ]`). A box
 ticked (`[x]` or `[X]`) asks for the paper to be added to Zotero. The paper is named by the line's hidden tag:
-`<!-- cand_id: N -->`, or `` `#cN` `` as the reading-tick lists write it. Only weekly notes are read
-(`YYYY-MM-DD Discovery.md`, `... Discovery 2.md`), of any age; backlog, backfill and trial notes are not.
+`<!-- cand_id: N -->`, or `` `#cN` `` as the reading-tick lists write it. Only weekly notes
+(`YYYY-MM-DD Discovery.md`, `... Discovery 2.md`) and explore notes (every note in the `Explore` folder) are read,
+of any age; backlog, backfill and trial notes are not.
 
 A handled line keeps its box ticked and gains a mark at its end: `added to Zotero, YYYY-MM-DD` or
 `already in Zotero`. A marked line is never read again. Notes are rewritten atomically, and only when a line
@@ -31,11 +32,17 @@ class Tick:
     line: int           # 0-based line index in the note
 
 
+EXPLORE_FOLDER = "Explore"
+
+
 def weekly_notes(folder: Path) -> List[Path]:
-    """The weekly notes in the Discovery folder, oldest first."""
+    """The weekly notes in the Discovery folder, oldest first, then the explore notes by name."""
     if not folder.is_dir():
         return []
-    return sorted(p for p in folder.iterdir() if p.is_file() and WEEKLY_NOTE.match(p.name))
+    weekly = sorted(p for p in folder.iterdir() if p.is_file() and WEEKLY_NOTE.match(p.name))
+    explore = folder / EXPLORE_FOLDER
+    found = sorted(p for p in explore.iterdir() if p.is_file() and p.suffix == ".md") if explore.is_dir() else []
+    return weekly + found
 
 
 def _marked(line: str) -> bool:

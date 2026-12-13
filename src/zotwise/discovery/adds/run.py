@@ -1,5 +1,9 @@
 """Running the tick step: inside a real discovery run, and as `zotwise discovery add-ticked [--dry-run]`.
 
+`add-ticked --list NAME` adds instead the papers ticked in a reading-tick list (`discovery ticks import`, the
+`reading_ticks` rows of that list marked read): it says how many it would add and how many are in Zotero already,
+and asks before adding (`--yes` skips the question). Papers already in Zotero are skipped as for note ticks.
+
 A dry run reads the last Zotero snapshot and writes nothing. Otherwise the command opens Zotero the way the scheduled scripts do (once, then waits up to two minutes for its local API),
 takes the library and discovery locks (it writes Zotero, the inventory, the store and the notes), reads the
 inventory afresh and handles the ticks. A real discovery run calls `ticks_step` itself, under its own locks,
@@ -7,10 +11,13 @@ right after its own inventory read.
 """
 
 import json
+import sqlite3
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any, Callable, List, Mapping, Optional, Sequence, TextIO
 
 from ...config import Config
@@ -24,6 +31,7 @@ from .. import sunday
 from ..reference import CollectionError, from_inventory
 from ..store import open_store, open_store_readonly, store_path
 from .command import AddResult, add_ticked
+from .ticks import Tick
 
 ZOTERO_WAIT_S = 120
 ZOTERO_POLL_S = 10
@@ -45,6 +53,17 @@ class Deps:
     fetch: Optional[Fetch] = None
     crossref: Optional[JsonClient] = None
     today: Callable[[], date] = date.today
+    ask: Callable[[str], bool] = lambda question: _ask(question)
+
+
+def _ask(question: str) -> bool:
+    """A yes from the terminal; never a yes without one (a scheduled or piped run)."""
+    if not sys.stdin.isatty():
+        return False
+    try:
+        return input(question).strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
 
 
 def ensure_zotero(deps: Deps, out: Optional[TextIO]) -> bool:
@@ -76,8 +95,18 @@ def _collections(cfg: Config) -> List[Mapping[str, Any]]:
         return []
 
 
+def list_ticks(conn: Any, name: str) -> List[Tick]:
+    """The papers marked read in a reading-tick list, as ticks with no note line."""
+    try:
+        rows = conn.execute("SELECT cand_id FROM reading_ticks WHERE list = ? AND read = 1 ORDER BY cand_id",
+                            (name,)).fetchall()
+    except sqlite3.OperationalError:
+        return []           # no reading ticks imported yet
+    return [Tick(int(r[0]), Path(f"list {name}"), -1) for r in rows]
+
+
 def ticks_step(cfg: Config, items: Sequence[Mapping[str, Any]], out: Optional[TextIO], deps: Deps,
-               dry_run: bool = False) -> AddResult:
+               dry_run: bool = False, tick_list: Optional[str] = None) -> AddResult:
     """The ticks against the inventory just read (its collections from inventory.json). A dry run opens the store
     read-only: it neither migrates nor writes it, and so needs no lock."""
     conn = open_store_readonly(store_path(cfg.data_dir)) if dry_run else open_store(store_path(cfg.data_dir))
@@ -88,19 +117,32 @@ def ticks_step(cfg: Config, items: Sequence[Mapping[str, Any]], out: Optional[Te
         def make_writer() -> LocalWriter:
             return writer(deps.send, deps.runner)
         crossref = deps.crossref if deps.crossref is not None else crossref_client(cfg.crossref_mailto)
-        return add_ticked(cfg, conn, items, _collections(cfg), make_writer, crossref, deps.today(), out, dry_run)
+        if tick_list is None:
+            return add_ticked(cfg, conn, items, _collections(cfg), make_writer, crossref, deps.today(), out, dry_run)
+        ticks = list_ticks(conn, tick_list)
+        say(f"Reading list {tick_list}: {len(ticks)} papers ticked", out)
+        return add_ticked(cfg, conn, items, _collections(cfg), make_writer, crossref, deps.today(), out, dry_run,
+                          ticks=ticks, source=f"reading list {tick_list}")
     finally:
         conn.close()
 
 
-def add_ticked_command(cfg: Config, dry_run: bool, run_id: str, out: Optional[TextIO], deps: Deps) -> int:
-    """`zotwise discovery add-ticked [--dry-run]`."""
+def add_ticked_command(cfg: Config, dry_run: bool, run_id: str, out: Optional[TextIO], deps: Deps,
+                       tick_list: Optional[str] = None, yes: bool = False) -> int:
+    """`zotwise discovery add-ticked [--list NAME [--yes]] [--dry-run]`."""
     if not cfg.discovery_add_collection:
         say("Ticked papers: off (discovery_add_collection is empty)", out)
         return 0
     if dry_run:
         # From the last snapshot: Zotero need not be open, and nothing is written.
-        return _dry(cfg, out, deps)
+        return _dry(cfg, out, deps, tick_list)
+    if tick_list is not None and not yes:
+        # The count first, from the last snapshot, then the question.
+        if _dry(cfg, out, deps, tick_list) != 0:
+            return 1
+        if not deps.ask(f'Add them to the Zotero collection "{cfg.discovery_add_collection}"? [y/N] '):
+            say("Nothing added", out)
+            return 0
     if not ensure_zotero(deps, out):
         alert("Zotero not running (its local API did not answer 2 minutes after opening it); the ticks wait", out)
         return sunday.EXIT_ZOTERO
@@ -111,22 +153,22 @@ def add_ticked_command(cfg: Config, dry_run: bool, run_id: str, out: Optional[Te
             except sunday.InventoryError as exc:
                 alert(str(exc), out)
                 return sunday.EXIT_ZOTERO
-            result = ticks_step(cfg, items, out, deps, dry_run)
+            result = ticks_step(cfg, items, out, deps, dry_run, tick_list)
     except LockHeld as exc:
         alert(str(exc), out)
         return EXIT_LOCK
     return 1 if result.waiting and not dry_run else 0
 
 
-def _dry(cfg: Config, out: Optional[TextIO], deps: Deps) -> int:
+def _dry(cfg: Config, out: Optional[TextIO], deps: Deps, tick_list: Optional[str] = None) -> int:
     try:
         inventory = json.loads((cfg.zotero_out_dir / "inventory.json").read_text(encoding="utf-8"))
         items = from_inventory(cfg.discovery_reference_collections, inventory)
     except (OSError, ValueError, AttributeError, CollectionError) as exc:
         alert(f"No readable Zotero snapshot (run `zotwise zotero inventory`): {exc}", out)
         return 1
-    ticks_step(cfg, items, out, deps, dry_run=True)
+    ticks_step(cfg, items, out, deps, dry_run=True, tick_list=tick_list)
     return 0
 
 
-__all__ = ["Deps", "add_ticked_command", "ensure_zotero", "open_zotero", "ticks_step"]
+__all__ = ["Deps", "add_ticked_command", "ensure_zotero", "list_ticks", "open_zotero", "ticks_step"]

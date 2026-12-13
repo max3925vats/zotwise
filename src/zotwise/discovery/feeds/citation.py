@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from ...net.http import BudgetExhausted
 from ...net.services import OPENALEX_API
 from ..library_oa import _due, lookup
-from ..recent_seeds import Seed, citation_since, last_ok, recent_seeds, record_ok
+from ..recent_seeds import Seed, citation_since, last_ok, pick_recent, record_ok
 from ..records import OPENALEX_SELECT, from_openalex
 from ..store import RETRY_NONE_SEED_DAYS
 from ..worktypes import OPENALEX_TYPE_FILTER, kept_type
@@ -37,6 +37,7 @@ class CitationStats:
     """What the feed did, for its report lines and `runs.counts`."""
 
     seeds: int = 0
+    not_journal: int = 0        # recent additions left out for not being journal articles
     first_run: int = 0          # seeds on their first ok run (from the window start)
     no_id: int = 0              # seeds OpenAlex has no ID for: skipped
     looked_up: int = 0          # seed DOIs asked of the library lookup this run
@@ -46,8 +47,10 @@ class CitationStats:
 
     def lines(self) -> List[str]:
         if not self.seeds:
-            return ["citation: skipped, no library item with a DOI added in the last 90 days"]
-        return [f"citation: seeds {self.seeds} ({self.first_run} first run, {self.no_id} without an OpenAlex ID "
+            return ["citation: skipped, no journal article with a DOI added in the last 90 days"
+                    + (f" ({self.not_journal} not journal articles skipped)" if self.not_journal else "")]
+        skipped = f"{self.not_journal} not journal articles skipped, " if self.not_journal else ""
+        return [f"citation: seeds {self.seeds} ({skipped}{self.first_run} first run, {self.no_id} without an OpenAlex ID "
                 f"skipped; {self.looked_up} IDs looked up); {self.returned} citing works, {self.unattributed} "
                 f"unattributed"]
 
@@ -73,8 +76,9 @@ def citation_feed(clients: Clients, conn: sqlite3.Connection, items: Sequence[Di
                   window_start: Optional[date] = None) -> None:
     """`window_start`: the run's; a seed's first request starts there (today when not given)."""
     today = now.date()
-    seeds = recent_seeds(items, today)
-    stats.seeds = len(seeds)
+    pick = pick_recent(items, today)
+    seeds = pick.seeds
+    stats.seeds, stats.not_journal = len(seeds), pick.not_journal
     if not seeds:
         return
     ids = seed_ids(clients, conn, seeds, now, result, stats)

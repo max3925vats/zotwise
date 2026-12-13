@@ -15,6 +15,7 @@ from .alerts.command import add_arguments as alerts_arguments
 from .backfill import WHATS as BACKFILL_WHATS
 from .backlog.command import WHATS as BACKLOG_WHATS
 from .backlog.command import add_arguments as backlog_arguments
+from .explore.command import WHATS as EXPLORE_WHATS
 from .feeds import BUILT
 from .refresh import REFRESHABLE
 from .title_refresh import TITLES
@@ -30,8 +31,8 @@ WINDOW = ("date_from", "date_to", "usd_cap", "fallback", "redo_month", "no_enric
 ACTIONS: Dict[str, tuple] = {
     "status": ("library abstracts, vectors and candidates, read only", None, (), ["discovery status"]),
     "run": ("the discovery run: fetch the feeds, store and score candidates, triage, write the note (starts model "
-            "sessions)", None, ("dry_run", "plan", "feeds", "since", *SESSION),
-            ["discovery run --plan", "discovery run -n --feeds journal,author"]),
+            "sessions)", None, ("dry_run", "collect_only", "plan", "feeds", "since", *SESSION),
+            ["discovery run -n", "discovery run --collect-only --feeds journal,author"]),
     "library-abstracts": ("OpenAlex abstracts for library papers without one (network)", None, (),
                           ["discovery library-abstracts"]),
     "vectors": ("embed the library vectors that are missing", None, (), ["discovery vectors"]),
@@ -53,7 +54,8 @@ ACTIONS: Dict[str, tuple] = {
               ["discovery ticks import close_papers.md --list close-2026-12",
                "discovery ticks import not_sample.md --list not-sample-2026-12 --all-seen -n"]),
     "add-ticked": ("add the papers ticked in weekly Discovery notes to Zotero (writes new Zotero items)", None,
-                   ("dry_run",), ["discovery add-ticked -n", "discovery add-ticked"]),
+                   ("dry_run", "tick_list", "yes"), ["discovery add-ticked -n",
+                                                     "discovery add-ticked --list close-2026-12 -n"]),
     "labels": ("refresh the inventory and write the labels", ("sync",), (), ["discovery labels sync"]),
     "alerts": ("Scholar Alerts: fetch, parse and match the listings", ALERTS_WHATS,
                ("since", "limit", "account", "until", "reparse", "msg_uid", "n", "apply", "partial", "redo", "override",
@@ -65,6 +67,12 @@ ACTIONS: Dict[str, tuple] = {
     "backfill": ("past months from the feeds: harvest, rank, triage (starts model sessions), notes",
                  tuple(BACKFILL_WHATS), ("feeds", "limit", *WINDOW, "batch", "route", *SESSION),
                  ["discovery backfill status", "discovery backfill harvest --from 2026-01 --to 2026-06"]),
+    "explore": ("older papers around a collection or recent additions: estimate, pull and score (network), list, "
+                "show, triage (starts model sessions), migrate", EXPLORE_WHATS,
+                ("explore_name", "collection", "recent", "explore_run_name", "years", "all_citers", "no_citers",
+                 "estimate", "yes", "route", "limit", "dry_run", *SESSION),
+                ["discovery explore --collection Multimodal --estimate",
+                 "discovery explore triage \"Multimodal 2026-12-13\" -l 100"]),
     "fit": ("a manual learned fit and its report", None, ("no_enrich",), ["discovery fit --no-enrich"]),
     "feeds": ("yield per feed and source, and pruning proposals, read only", None, (), ["discovery feeds"]),
     "preprints": ("published versions of stored preprints: the one-time catch-up (network)", ("published",),
@@ -76,7 +84,9 @@ ACTIONS: Dict[str, tuple] = {
 def _all_options() -> argparse.ArgumentParser:
     """Every discovery option, defined once."""
     p = argparse.ArgumentParser(add_help=False)
-    p.add_argument("--dry-run", action="store_true", help="fetch and store, triage nothing")
+    p.add_argument("--dry-run", action="store_true", help="check the step would work; writes nothing")
+    p.add_argument("--collect-only", action="store_true", help="run: fetch, store and score; triage nothing, "
+                                                               "write no note, leave the window where it is")
     p.add_argument("--plan", action="store_true", help="list the requests, send none")
     p.add_argument("--feeds", help=f"comma-separated, of {', '.join(BUILT)}")
     p.add_argument("--since", type=date.fromisoformat, help="first day, YYYY-MM-DD")
@@ -88,6 +98,18 @@ def _all_options() -> argparse.ArgumentParser:
     p.add_argument("--list", dest="tick_list", help="ticks import: the list's name, e.g. close-2026-12")
     p.add_argument("--all-seen", action="store_true", help="ticks import: every paper line counts as seen, "
                                                            "not only those under a ticked hub box")
+    p.add_argument("--yes", action="store_true", help="explore: pull even over explore_max_papers; add-ticked --list: "
+                                                     "add without asking")
+    p.add_argument("explore_name", nargs="?", metavar="NAME", help="explore show, triage: the run's name")
+    p.add_argument("--collection", help="explore: seeds from this Zotero collection and its sub-collections")
+    p.add_argument("--recent", type=int, metavar="DAYS", help="explore: seeds from the library additions of the "
+                                                               "last DAYS days")
+    p.add_argument("--name", dest="explore_run_name", metavar="NAME", help="explore: the run's name (default: the target and the "
+                                                           "date)")
+    p.add_argument("--years", type=int, help="explore: citers from the last N years (default explore_years)")
+    p.add_argument("--all-citers", action="store_true", help="explore: pull the classics' citers too")
+    p.add_argument("--no-citers", action="store_true", help="explore: similar papers only")
+    p.add_argument("--estimate", action="store_true", help="explore: print the estimate and stop")
     triage_arguments(p)
     alerts_arguments(p)
     backlog_arguments(p)

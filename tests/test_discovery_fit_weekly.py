@@ -139,7 +139,7 @@ def test_a_dry_run_and_discovery_score_never_fit(tmp_path, monkeypatch, no_fitti
     monkeypatch.setattr(command, "learned_step", weekly.learned_step)
     web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex}, headers={"api.openalex.org": BUDGET})
     _setup(tmp_path, monkeypatch, web)
-    code, text = _main(["run", "--dry-run", "--feeds", "journal,topic", "--since", "2026-11-14"])
+    code, text = _main(["run", "--collect-only", "--feeds", "journal,topic", "--since", "2026-11-14"])
     assert code == 0, text
     assert not any(ln.startswith("Score in use") for ln in text.splitlines())
     code, text = _main(["score"])

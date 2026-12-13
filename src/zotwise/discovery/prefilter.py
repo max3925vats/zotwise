@@ -17,7 +17,7 @@ import logging
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -68,19 +68,13 @@ def unscored(conn: sqlite3.Connection, model_version: str) -> List[sqlite3.Row]:
 def score_candidates(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]],
                      client: Optional[JsonClient], now: datetime,
                      factory: Optional[EmbedderFactory] = None,
-                     only: Optional[AbstractSet[int]] = None,
-                     after_enrich: Optional[Callable[[sqlite3.Connection, AbstractSet[int]], List[str]]] = None
-                     ) -> ScoreStats:
+                     only: Optional[AbstractSet[int]] = None) -> ScoreStats:
     """Score every candidate not in the library and not scored under the current version. `client` None
     skips enrichment (`--no-enrich`).
 
     The weekly path (`only` None) leaves backlog-only and unsighted candidates alone: not enriched, not scored,
     not in the bar's centering means. `discovery backlog rank` passes `only`, the backlog-only
     candidates, and scores just those, under the same bar.
-
-    `after_enrich` runs after enrichment and before scoring, given the candidates the cuts remove; its lines go to
-    the stats' notes. The run looks preprints up for a published version there (preprints.py), which merges and
-    creates candidates, so what is skipped is worked out again after it.
 
     Raises:
         ValueError: no embedding model configured, a separator mismatch, or no library vectors at all.
@@ -107,10 +101,6 @@ def score_candidates(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict
         with stage("enrichment (OpenAlex)"):
             stats.enrich = enrich(client, conn, version, library_openalex_ids(conn, items), now, skip,
                                   live=only is None)
-        if after_enrich is not None:
-            stats.notes.extend(after_enrich(conn, removal.union(on)))
-            weekly_skip = not_weekly(conn)
-            outside = (frozenset(c for c in _all_ids(conn) if c not in only) if only is not None else weekly_skip)
         # Enrichment may have learnt primary topics the main topic cut judges by.
         removal = excluded(conn, cfg.data_dir, set(on), frozenset(cfg.topic_exclude), alerts_feed_on(cfg))
         skip = removal.union(on) | outside

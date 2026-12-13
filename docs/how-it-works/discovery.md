@@ -39,15 +39,14 @@ flowchart TD
 | preprint | Crossref posted content | ChemRxiv and bioRxiv |
 | scholar_alert | Your Google Scholar Alert emails | Read over IMAP with read-only commands only: nothing is marked read, moved or deleted. Each listing's paper is found from its link first (a DOI or an identifier such as a PubMed ID), then by title; patents, talks, theses and retracted papers are skipped, a preprint becomes its published version when there is one, and a match whose title and first author both disagree is left unmatched as doubtful |
 | s2_recs | Semantic Scholar recommendations | Your 100 most recent saves as positives, recent "not" ticks as negatives |
-| citation | OpenAlex | New works citing papers you added in the last 90 days |
+| citation | OpenAlex | New works citing papers you added in the last 90 days (journal articles with a DOI, not Reference papers) |
 | s2_similar | Semantic Scholar and PubMed, through [findpapers](https://github.com/jonatasgrosman/findpapers) | The same recent additions |
 | keyword | arXiv and Semantic Scholar, through findpapers | Your query strings |
 
 A feed that fails keeps what it fetched and the others carry on. Each run covers the days since the last good run,
 with a seven-day overlap, and asks only for papers new in that window: the citation and similar-paper feeds start
-at the window's first day rather than reaching back years. Older papers a feed still brings (a look-back
-recommendation, say) are held for an explore pass rather than triaged; a later weekly sighting in its own window
-releases one. While the run works, each feed prints one line as it finishes (items, new, requests, time), and the
+at the window's first day rather than reaching back years. To go back in time around part of your library, start
+an [explore run](explore.md) instead. While the run works, each feed prints one line as it finishes (items, new, requests, time), and the
 preprint lookup and the enrichment print a line every 100 papers or 5 minutes with their requests per service and
 the time left.
 
@@ -119,15 +118,21 @@ and DOI, plus volume, issue, pages and ISSN from Crossref when it answers. A pap
 title and first author, or as its preprint or published twin) is not added twice. The line then reads "added to
 Zotero, YYYY-MM-DD" or "already in Zotero", and the box stays ticked. The new items have no PDF yet: the next note
 lists them with a reminder to select the collection in Zotero, right-click and choose "Find Available PDFs".
+[Explore notes](explore.md#the-note) work the same way, and `zotwise discovery add-ticked --list NAME` adds the
+ticked papers of an imported reading list (it says how many and asks first).
 
 This is the one place zotwise writes to Zotero, and only through Zotero's local API: it creates items and that one
 collection, never changes or deletes anything, and never uses the web API. It needs a Zotero that takes local writes
 and a key: run `zotwise zotero authorize` once and choose Always Allow in the dialog Zotero shows; the key goes into
-the macOS Keychain. `zotwise doctor` checks both, and warns when the collection sits inside a Reference collection or
-outside `scope_collections`. If Zotero is closed, the command opens it and waits; if it does not answer, the ticks
+the macOS Keychain. `zotwise doctor` checks both, notes when the collection sits inside a Reference collection (an
+inbox: discovery learns from a paper once you file it in a collection of your own), and warns when it is outside
+`scope_collections`. If Zotero is closed, the command opens it and waits; if it does not answer, the ticks
 wait for the next run. Empty `discovery_add_collection` turns this off.
 
 ## Catching up on the past
+
+**Explore** goes back around a collection or your recent additions: their citers over the last two years and papers
+like them, each run with an estimate first, its own note and its own triage. See [Explore](explore.md).
 
 **backfill** fills in history at your own pace: past months of the journal, author, topic, Europe PMC and
 preprint feeds, oldest first and resumable, triaged until the share of close and adjacent papers in recent batches

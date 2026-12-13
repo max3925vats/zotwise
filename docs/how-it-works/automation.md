@@ -44,6 +44,23 @@ Zotero inventory, add the papers ticked in Discovery notes, sync labels, fetch t
 note), then a notification. See
 [Discovery](discovery.md).
 
+## The nightly collect
+
+`scripts/discovery_run.sh --install-nightly` installs a second agent, `com.zotwise.collect`, that runs every night
+at `discovery_collect_time` (default 02:30). It does what `zotwise discovery run --collect-only` does: fetch the
+feeds, store and score, with no model and no note. Each dated feed (journals, authors, Europe PMC, preprints,
+topics, keywords) remembers the date it was collected through, so the next night, and the weekly run, fetch only
+from there (with the usual few days of overlap). The weekly window does not move: the discovery run triages
+everything since the last run, the nights' papers included, and its note says how many nights collected for it.
+
+The nightly run takes both locks like any discovery run. When one is held (the weekly ingest, the discovery run,
+explore triage), it waits for it, up to `discovery_collect_wait_hours` (default 12), then gives up for the night;
+a second nightly run never starts while one is waiting. It is quiet: one line a night in
+`data/logs/runs/collect_launchd.log`, the run's own log as usual, and a notification only after two failed nights
+in a row. `zotwise doctor` reports whether it is installed at the configured time, and the app's Schedules page
+shows the last night's result. Set `discovery_collect_nightly = false` to switch it off (the script then does
+nothing, and refuses to install it); `--uninstall-nightly` removes the agent.
+
 ## Usage caps and waits
 
 A Claude subscription has a 5-hour window and a weekly allowance. Before starting each session, every model step

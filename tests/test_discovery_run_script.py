@@ -27,12 +27,16 @@ dr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(dr)
 
 FAKE_ZOTWISE = r"""#!/usr/bin/env bash
-# Fake zotwise: `discovery run [--dry-run]` only. A real run exits $FAKE_DIR/run_code (0) and, when
+# Fake zotwise: `discovery run [--dry-run | --collect-only]` only. A real run exits $FAKE_DIR/run_code (0) and, when
 # $FAKE_DIR/run_counts exists, records a `runs` row of kind run with those counts, as sunday.py does.
 set -euo pipefail
 echo "$*" >> "$FAKE_DIR/calls"
 [[ "$1 $2" == "discovery run" ]] || { echo "fake zotwise: unexpected $*" >&2; exit 9; }
 [[ "${3:-}" == "--dry-run" ]] && exit 0
+if [[ "${3:-}" == "--collect-only" ]]; then
+  echo "collect only: 12 new, 40 seen again"
+  exit "$(cat "$FAKE_DIR/collect_code" 2>/dev/null || echo 0)"
+fi
 code=$(cat "$FAKE_DIR/run_code" 2>/dev/null || echo 0)
 if [[ -f "$FAKE_DIR/run_counts" ]]; then
 python3 - "$FAKE_DATA/discovery/discovery.sqlite" "$FAKE_DIR/run_counts" "$(cat "$FAKE_DIR/run_outcome" 2>/dev/null || echo ok)" <<'EOF'
@@ -162,6 +166,13 @@ def test_dry_run_checks_the_preconditions_and_runs_the_dry_run_without_a_notific
     assert "on the subscription route triage would run" in r["out"]
 
 
+def test_collect_only_runs_the_collect_without_a_notification(fake):
+    r = _run(fake, "--collect-only")
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery run --collect-only"] and r["osascript"] == []
+    assert "end: zotwise discovery run --collect-only exited 0" in r["out"]
+
+
 def test_dry_run_with_a_failed_precondition_sends_no_notification(fake):
     (fake["dir"] / "logged_out").touch()
     r = _run(fake, "--dry-run")
@@ -218,6 +229,59 @@ def test_install_takes_the_configured_day_and_time(fake):
 def test_dry_run_names_the_schedule_and_its_source(fake):
     r = _run(fake, "--dry-run")
     assert "schedule: every Sunday at 06:00 (follows the weekly run; not installed)" in r["out"]
+
+
+def _state(fake) -> Dict[str, str]:
+    path = fake["data"] / "discovery" / "collect_nightly.txt"
+    return dict(line.split("=", 1) for line in path.read_text().splitlines())
+
+
+def test_nightly_is_one_quiet_line_and_records_the_result(fake):
+    r = _run(fake, "--nightly")
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery run --collect-only -q"] and r["osascript"] == [] and r["model"] == []
+    lines = r["out"].strip().splitlines()
+    assert len(lines) == 1 and lines[0].endswith("collect: ok: collect only: 12 new, 40 seen again")
+    state = _state(fake)
+    assert state["code"] == "0" and state["failures"] == "0" and state["result"] == "collect only: 12 new, 40 seen again"
+
+
+def test_nightly_notifies_only_on_the_second_failure_in_a_row(fake):
+    (fake["dir"] / "collect_code").write_text("1")
+    first = _run(fake, "--nightly")
+    assert first["code"] == 1 and first["osascript"] == [] and _state(fake)["failures"] == "1"
+    second = _run(fake, "--nightly")
+    assert len(second["osascript"]) == 1 and "Nightly collect failed twice in a row" in second["osascript"][0]
+    third = _run(fake, "--nightly")
+    assert len(third["osascript"]) == 1 and _state(fake)["failures"] == "3"
+    (fake["dir"] / "collect_code").write_text("0")
+    assert _run(fake, "--nightly")["code"] == 0 and _state(fake)["failures"] == "0"
+
+
+def test_nightly_does_nothing_when_switched_off(fake):
+    config = Path(fake["env"]["AUTO_RUN_CONFIG"])
+    config.write_text(config.read_text() + "discovery_collect_nightly = false\n")
+    r = _run(fake, "--nightly")
+    assert r["code"] == 0 and r["calls"] == [] and "collect: off" in r["out"]
+    refused = _run(fake, "--install-nightly")
+    assert refused["code"] == 1 and refused["launchctl"] == []
+
+
+def test_install_nightly_writes_the_daily_plist_and_uninstall_removes_it(fake):
+    config = Path(fake["env"]["AUTO_RUN_CONFIG"])
+    config.write_text(config.read_text().replace('vault_root', 'discovery_collect_time = "03:15"\nvault_root', 1))
+    plist = fake["home"] / "Library" / "LaunchAgents" / "com.zotwise.collect.plist"
+    r = _run(fake, "--install-nightly")
+    assert r["code"] == 0, r["out"]
+    got = plistlib.loads(plist.read_bytes())
+    assert got["Label"] == "com.zotwise.collect"
+    assert got["StartCalendarInterval"] == {"Hour": 3, "Minute": 15}
+    assert got["ProgramArguments"] == ["/bin/bash", str(SCRIPT), "--nightly"]
+    assert got["StandardOutPath"] == str(fake["data"] / "logs" / "runs" / "collect_launchd.log")
+    uid = os.getuid()
+    assert r["launchctl"] == [f"bootout gui/{uid}/com.zotwise.collect", f"bootstrap gui/{uid} {plist}"]
+    assert "every night at 03:15" in r["out"]
+    assert _run(fake, "--uninstall-nightly")["code"] == 0 and not plist.exists()
 
 
 @pytest.mark.parametrize("args", [["--bogus"], ["--dry-run", "--install"]])

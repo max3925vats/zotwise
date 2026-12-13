@@ -104,9 +104,14 @@ SCRIPTS += [
            help="Runs the discovery run once now: preconditions, the discovery run (feeds, scoring, "
                 "triage in model sessions, the note), then a notification. Takes about an hour."),
     Action(name="discovery_run.dry_run", group="scheduled", kind="read", program=_SUNDAY, fixed=("--dry-run",),
-           long=True, network=True, line="The discovery run's preconditions and a discovery dry run",
-           help="Checks the preconditions and runs the discovery dry run: the feeds are fetched and scored but "
-                "nothing is triaged or stored. Uses the network for several minutes."),
+           network=True, line="Check: the discovery run's preconditions and its check",
+           help="Checks the preconditions, opening Zotero if it is closed. Then runs the discovery check, which "
+                "sends one small request to each service and writes nothing."),
+    Action(name="discovery_run.collect_only", group="scheduled", kind="write", program=_SUNDAY,
+           fixed=("--collect-only",), locks="both", long=True, network=True,
+           line="Collect only, now: the preconditions, then fetch and score",
+           help="Checks the preconditions, then fetches, stores and scores as the discovery run does, without "
+                "triage or a note. The weekly window stays where it is."),
     Action(name="discovery_run.install", group="scheduled", kind="write", program=_SUNDAY, fixed=("--install",),
            line="Install the discovery schedule",
            help="Writes and loads the launchd agent that starts the discovery run at the day and time in the "
@@ -117,6 +122,18 @@ SCRIPTS += [
            fixed=("--uninstall",), line="Remove the discovery schedule",
            help="Unloads the launchd agent of the discovery run and removes its file. Install it again to bring the schedule back.",
            warning=_SCHEDULE_WARNING.format(what="the discovery run")),
+    Action(name="discovery_run.install_nightly", group="scheduled", kind="write", program=_SUNDAY,
+           fixed=("--install-nightly",), line="Install the nightly collect",
+           help="Writes and loads the launchd agent that fetches, stores and scores every night at "
+                "discovery_collect_time, with no model and no note; the weekly run triages what the nights "
+                "collected. Refused while discovery_collect_nightly is false, and needed again after changing the "
+                "time.",
+           warning=_SCHEDULE_WARNING.format(what="the nightly collect")),
+    Action(name="discovery_run.uninstall_nightly", group="scheduled", kind="write", program=_SUNDAY,
+           fixed=("--uninstall-nightly",), line="Remove the nightly collect",
+           help="Unloads the launchd agent of the nightly collect and removes its file. The weekly discovery run "
+                "then fetches the whole week itself.",
+           warning=_SCHEDULE_WARNING.format(what="the nightly collect")),
     Action(name="rematch_run.now", group="scheduled", kind="write", program="scripts/rematch_run.sh",
            locks="discovery", long=True, network=True,
            params=(p("days", "int", "Give up after this many days.", "--days", minimum=1, maximum=30),

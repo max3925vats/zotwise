@@ -19,10 +19,13 @@ def add_model_options(parser: argparse.ArgumentParser, what: str = "model") -> N
 
 def override_lines(model: Optional[str], effort: Optional[str], configured_model: Optional[str],
                    configured_effort: Optional[str]) -> List[str]:
-    """Say when this run's model or effort is not the configured one."""
+    """Say when this run's model or effort is not the configured one.
+
+    A value of None means the option was not given (some callers pass the raw option, not the resolved value),
+    so it says nothing: the run uses config.toml's value."""
     return [f"  {what} {got} for this run only (config.toml: {conf})"
             for what, got, conf in (("model", model, configured_model), ("effort", effort, configured_effort))
-            if conf is not None and got != conf]
+            if got is not None and conf is not None and got != conf]
 
 
 # The most sessions one run starts at once, whichever spelling: more only spends the usage windows faster.

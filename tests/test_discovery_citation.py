@@ -16,7 +16,8 @@ NOW = datetime(2026, 11, 29, 6, tzinfo=timezone.utc)
 
 def item(i, days_ago=5, doi=None):
     return {"key": f"K{i}", "title": f"Library paper {i}", "doi": doi or f"10.5/lib{i}",
-            "date_added": (NOW - timedelta(days=days_ago)).isoformat(), "creators": []}
+            "date_added": (NOW - timedelta(days=days_ago)).isoformat(), "creators": [],
+            "item_type": "journalArticle"}
 
 
 def work(wid, cites, doi=None, wtype="article", title=None):
@@ -163,7 +164,7 @@ def test_no_seed_at_all_sends_nothing(conn):
     fake = FakeOA({})
     result, stats = run(conn, fake, [item(1, days_ago=200)])
     assert fake.calls == [] and result.records == []
-    assert stats.lines() == ["citation: skipped, no library item with a DOI added in the last 90 days"]
+    assert stats.lines() == ["citation: skipped, no journal article with a DOI added in the last 90 days"]
 
 
 def test_budget_stops_the_feed_and_keeps_no_seed_row(conn):

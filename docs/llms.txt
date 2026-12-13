@@ -24,6 +24,7 @@
 - [References and related papers](https://max3925vats.github.io/zotwise/how-it-works/references/): citation graph and embeddings
 - [Ask](https://max3925vats.github.io/zotwise/how-it-works/ask/): the MCP tool server and its evaluation
 - [Discovery](https://max3925vats.github.io/zotwise/how-it-works/discovery/): feeds, scoring, triage, the discovery note
+- [Explore](https://max3925vats.github.io/zotwise/how-it-works/explore/): older papers around a collection on demand, with an estimate, classics and a note per run
 - [Automation](https://max3925vats.github.io/zotwise/how-it-works/automation/): scheduled runs and their times, usage caps, routes, locks
 
 ## Reference

@@ -19,4 +19,8 @@ The first public release.
   Zotero through its local API. Reference collections that discovery ignores, a bulk-import warning, the
   highest-scored passed-over papers in a collapsed list, and live progress lines during the run.
 - The weekly and discovery scheduled runs, each at a day and time you set, usage caps and waits, two writer locks, an opt-in refusal fallback,
-  `zotwise doctor` and `zotwise logs`. Batch API runs poll every `api_batch_poll_minutes` (`--poll-minutes`).
+  `zotwise doctor` and `zotwise logs`.
+- Explore runs (`zotwise discovery explore`): older papers around a collection or recent additions, the citers and
+  similar papers of its journal articles, with an estimate first, classics' citers skipped, a note per run with
+  tick boxes, and triage that keeps clear of the weekly run. A nightly collect run that fetches and scores without
+  triage. Batch API runs poll every `api_batch_poll_minutes` (`--poll-minutes`).

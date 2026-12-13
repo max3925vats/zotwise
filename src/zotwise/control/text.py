@@ -74,6 +74,9 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
     sched = _section(snap, "schedules")
     if sched is not None:
         for name, v in sched.items():
+            if v.get("on") is False and not v["installed"]:
+                out.append(f"schedule {name}: off")
+                continue
             out.append(f"schedule {name}: " + (f"installed, next {v['next']}" if v["installed"]
                                                else f"not installed, no next run (install: {v['fix']})"))
     notes = _section(snap, "notes")

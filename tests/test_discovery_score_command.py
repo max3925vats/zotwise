@@ -1,4 +1,4 @@
-"""`discovery run --dry-run` with scoring, `discovery score [--report]`, `discovery status` and
+"""`discovery run --collect-only` with scoring, `discovery score [--report]`, `discovery status` and
 `discovery topics`, end to end against a fake web and a fake embedder."""
 
 import dataclasses
@@ -100,7 +100,7 @@ def _rows(text):
 def test_dry_run_scores_and_shows_above_bar_then_report_and_status(tmp_path, monkeypatch, caplog):
     web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex}, headers={"api.openalex.org": BUDGET})
     cfg = _setup(tmp_path, monkeypatch, web)
-    code, text = _main(["run", "--dry-run", "--feeds", "journal,topic", "--since", "2026-11-14"])
+    code, text = _main(["run", "--collect-only", "--feeds", "journal,topic", "--since", "2026-11-14"])
     assert code == 0, text
     lines = text.splitlines()
     header = next(ln for ln in lines if ln.startswith("feed "))
@@ -154,7 +154,7 @@ def test_dry_run_scores_and_shows_above_bar_then_report_and_status(tmp_path, mon
 def test_score_without_enrichment_sends_nothing(tmp_path, monkeypatch):
     web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex})
     _setup(tmp_path, monkeypatch, web)
-    _main(["run", "--dry-run", "--feeds", "journal"])
+    _main(["run", "--collect-only", "--feeds", "journal"])
     sent = len(web.requests)
     code, text = _main(["score", "--no-enrich"])
     assert code == 0 and len(web.requests) == sent

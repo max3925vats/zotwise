@@ -52,8 +52,8 @@ def _covered(names: Any, collections: List[Dict[str, Any]], key: str) -> bool:
 
 
 def add_collection(cfg: Config, p: Probes, offline: bool) -> List[Check]:
-    """The add collection's place (never inside a Reference collection, inside scope_collections when that is set)
-    and whether Zotero can take the writes."""
+    """The add collection's place (inside a Reference collection it is an inbox: fine, and said so; inside
+    scope_collections when that is set) and whether Zotero can take the writes."""
     name = cfg.discovery_add_collection
     if not name:
         return [Check(OK, "add ticked", "discovery_add_collection is empty: ticked papers are not added")]
@@ -63,8 +63,9 @@ def add_collection(cfg: Config, p: Probes, offline: bool) -> List[Check]:
     out = []
     if key and cfg.discovery_reference_collections and _covered(cfg.discovery_reference_collections,
                                                                 collections, key):
-        out.append(Check(WARN, "add ticked", f"{name!r} is inside a Reference collection: papers added there "
-                                             "would be ignored by discovery; move it out or rename the setting"))
+        out.append(Check(OK, "add ticked", f"{name!r} is inside a Reference collection, an inbox: discovery learns "
+                                           "from the papers added there once you file them in a collection of "
+                                           "your own"))
     if cfg.scope_collections and not (key and _covered(cfg.scope_collections, collections, key)):
         out.append(Check(WARN, "add ticked", f"{name!r} is not inside scope_collections: ingest will not extract "
                                              "the papers added there"))

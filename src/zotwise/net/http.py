@@ -2,14 +2,16 @@
 
 Errors:
 - 404 is an answer (None): the service has no such record.
-- 429 waits `Retry-After` (a wait over RETRY_AFTER_CAP_S fails the request instead) and halves the
-  host's rate; each quiet stretch with no 429 (limits.RECOVER_AFTER_S) doubles it back toward its start.
+- 429 waits `Retry-After` (a wait over RETRY_AFTER_CAP_S fails the request instead), or the client's backoff when
+  there is none, halves the refused lane's rate and is counted per lane; each quiet stretch with no 429 (the
+  host's `recover_after_s`, limits.RECOVER_AFTER_S by default) doubles it back toward its start.
 - 5xx, transport errors and unreadable bodies retry with doubling backoff.
 - Crossref 403 means zotwise is blocked: Blocked is raised and no further Crossref call is made.
 - OpenAlex below 10 percent of the day's budget: list and search calls raise BudgetExhausted without a
   request; a get by ID still goes.
 A failure is never cached by any caller. Secrets (the OpenAlex and Semantic Scholar keys) travel only
-in headers; URLs are logged without their query, and headers are never logged.
+in headers; URLs are logged without their query. A client built with `log_rate_headers` logs a few named rate
+headers of the first answer of each endpoint kind (RATE_HEADERS, values only); no other header is ever logged.
 """
 
 import http.client
@@ -22,14 +24,27 @@ import urllib.request
 from typing import Any, Callable, Dict, Mapping, Optional, Protocol, cast
 
 from .hosts import BUDGET_FLOOR, HostState
-from .limits import RECOVER_AFTER_S
 
 logger = logging.getLogger(__name__)
 
 TIMEOUT_S = 30
-RETRIES = 4                 # after the first try: waits of 1, 2, 4, 8 seconds (from `backoff_start`) unless
-                            # Retry-After says more
+RETRIES = 4                 # after the first try: waits of 1, 2, 4, 8 seconds (from `backoff_start`; 5, 10,
+                            # 20, 40 for Crossref and arXiv) unless Retry-After says otherwise
 RETRY_AFTER_CAP_S = 300     # a longer Retry-After fails the request instead of waiting
+# The rate headers Crossref sends with each answer: which pool served the request and the limits it states.
+# None of them can carry the query or the contact address.
+RATE_HEADERS = ("x-api-pool", "x-rate-limit-limit", "x-rate-limit-interval", "x-rate-limit-type",
+                "x-concurrency-limit")
+
+
+def _header(headers: Any, name: str) -> str:
+    """One header's value, matched without regard to case (a dict in tests, an HTTPMessage live); `-` if absent."""
+    if not headers:
+        return "-"
+    for key in headers.keys():
+        if key.lower() == name:
+            return str(headers[key])
+    return "-"
 
 
 class NetworkError(Exception):
@@ -89,7 +104,8 @@ class HttpClient:
 
     def __init__(self, host: HostState, headers: Mapping[str, str], base_params: Mapping[str, str],
                  classify: Classify, budget: bool = False, blocks_on_403: bool = False,
-                 sleep: Callable[[float], None] = time.sleep, backoff_start: float = 1.0) -> None:
+                 sleep: Callable[[float], None] = time.sleep, backoff_start: float = 1.0,
+                 log_rate_headers: bool = False) -> None:
         self.host = host
         self.headers = dict(headers)
         self.base_params = dict(base_params)
@@ -98,6 +114,7 @@ class HttpClient:
         self.blocks_on_403 = blocks_on_403
         self.sleep = sleep
         self.backoff_start = backoff_start     # the first retry's wait, doubled after each try
+        self.log_rate_headers = log_rate_headers
 
     @property
     def in_flight(self) -> int:
@@ -123,6 +140,11 @@ class HttpClient:
                 raise
         if self.budget:
             self.host.budget.update(headers)
+        if self.log_rate_headers and self.host.first_answer(kind):
+            # What the service says its limits are, once per kind: the evidence when its 429s and its stated
+            # limits disagree. Values of named headers only, never the URL.
+            logger.info("net-limits %s %s: %s", self.host.profile.name, kind,
+                        ", ".join(f"{name} {_header(headers, name)}" for name in RATE_HEADERS))
         # A web page or an Atom feed is read as text (UTF-8, unreadable bytes replaced); everything else is JSON.
         return raw.decode("utf-8", "replace") if text else json.loads(raw)
 
@@ -175,8 +197,10 @@ class HttpClient:
                 if exc.code == 429:
                     lane = self.host.lane(kind)
                     self.host.halve(lane)
+                    self.host.count_429(lane)
+                    limiter = self.host.limiters[lane]
                     logger.warning("net-rate %s %s: 429, rate halved to %g req/s until %.0fs pass with no 429",
-                                   self.host.profile.name, lane, self.host.limiters[lane].rate, RECOVER_AFTER_S)
+                                   self.host.profile.name, lane, limiter.rate, limiter.recover_after_s)
                 if wait > RETRY_AFTER_CAP_S:
                     raise NetworkError(f"{problem} from {url} with Retry-After {retry_after}s, over the "
                                        f"{RETRY_AFTER_CAP_S}s cap", status=exc.code) from None

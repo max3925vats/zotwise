@@ -12,6 +12,7 @@ import numpy as np
 from ...config import Config
 from ...related import cache
 from ...related.embeddings import EmbedderFactory
+from ..collect import week_start
 from ..bars import Bar
 from ..cuts import alerts_feed_on, excluded
 from ..features import candidate_text, features, label_matrix, profile_matrix, sighting_feeds
@@ -40,10 +41,12 @@ def last_run(conn: sqlite3.Connection) -> Optional[sqlite3.Row]:
 
 
 def week_ids(conn: sqlite3.Connection, run: sqlite3.Row) -> List[int]:
-    """Candidates with a sighting from the run and first seen no earlier than its start, not in the library."""
+    """Candidates with a sighting from the run and first seen no earlier than its week's start (its own start, or
+    the first night that collected for it), not in the library."""
+    start = week_start(conn, str(run["run_id"]), str(run["start"]))
     rows = conn.execute("SELECT DISTINCT c.cand_id FROM candidates c JOIN sightings g USING (cand_id) "
                         "WHERE g.run_id = ? AND c.first_seen >= ? AND c.in_library = 0 ORDER BY c.cand_id",
-                        (run["run_id"], run["start"])).fetchall()
+                        (run["run_id"], start)).fetchall()
     return [int(r[0]) for r in rows]
 
 

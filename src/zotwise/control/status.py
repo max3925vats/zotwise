@@ -14,7 +14,8 @@ import sqlite3
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..config import Config
-from ..launch_agents import AGENTS as LAUNCH_AGENTS, agent_path, configured_when, installed_when
+from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, configured_when, installed_daily,
+                             installed_when, nightly_state)
 from ..lock import DISCOVERY, LIBRARY, held_by, legacy_holder, lock_path
 from ..usage import last_event, local, window
 from ..usage_caps import TASKS, caps_for
@@ -271,7 +272,7 @@ def discovery(cfg: Config) -> Dict[str, Any]:
     extra = {"reference_papers": _reference_papers(cfg), "add_collection": cfg.discovery_add_collection}
     if conn is None:
         return {"candidates": 0, "waiting_for_triage_about": 0, "held_for_explore": 0, "no_identifier": 0,
-                "ticked_added": 0, "ticked_already": 0, **extra}
+                "ticked_added": 0, "ticked_already": 0, "explore_runs": [], **extra}
     try:
         total = int(conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0])
         # Scored above the newest bar, outside the library, with no verdict under any prompt yet: about the triage
@@ -288,10 +289,26 @@ def discovery(cfg: Config) -> Dict[str, Any]:
             bare = 0
         adds = dict(conn.execute("SELECT outcome, COUNT(*) FROM zotero_adds GROUP BY outcome").fetchall()) \
             if _count(conn, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'zotero_adds'") else {}
+        runs = _explore_runs(cfg, conn)
     finally:
         conn.close()
     return {"candidates": total, "waiting_for_triage_about": waiting, "held_for_explore": held, "no_identifier": bare,
-            "ticked_added": int(adds.get("added", 0)), "ticked_already": int(adds.get("already", 0)), **extra}
+            "ticked_added": int(adds.get("added", 0)), "ticked_already": int(adds.get("already", 0)),
+            "explore_runs": runs, **extra}
+
+
+def _explore_runs(cfg: Config, conn: Any) -> List[Dict[str, Any]]:
+    """Each explore run's counts and note (vault-absolute, for the app's open button)."""
+    from ..discovery.bars import active_model
+    from ..discovery.explore.report import runs_summary
+    from ..discovery.explore.tables import has_tables
+    if not has_tables(conn):
+        return []
+    bar = active_model(conn, cfg)
+    runs = runs_summary(conn, bar.model_version if bar else None)
+    for r in runs:
+        r["note"] = str(cfg.vault_root / str(r["note"])) if r["note"] else None
+    return runs
 
 
 def _count(conn: Any, sql: str) -> int:
@@ -394,7 +411,27 @@ def schedules(cfg: Config) -> Dict[str, Any]:
         out[name] = {"installed": installed, "when": when, "source": source, "installed_when": at,
                      "next": _next(start_day, start_time, now) if installed else None,
                      "fix": None if installed and (at is None or at == when) else install}
+    out[NIGHTLY[0]] = nightly_schedule(cfg, now)
     return out
+
+
+def nightly_schedule(cfg: Config, now: datetime) -> Dict[str, Any]:
+    """The nightly collect: the same fields as the weekly agents, `when` a daily HH:MM, plus whether
+    discovery_collect_nightly is on and the last night's result."""
+    plist = agent_path(Path.home(), NIGHTLY[1])
+    installed = plist.exists()
+    when = cfg.discovery_collect_time
+    at = installed_daily(plist) if installed else None
+    start = None
+    if installed:
+        hour, minute = (int(x) for x in (at or when).split(":"))
+        nxt = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        start = (nxt if nxt > now else nxt + timedelta(days=1)).isoformat(timespec="minutes")
+    fix = None if installed and (at is None or at == when) else NIGHTLY[3]
+    if not cfg.discovery_collect_nightly:
+        fix = "scripts/discovery_run.sh --uninstall-nightly" if installed else None
+    return {"installed": installed, "when": when, "source": "config", "installed_when": at, "next": start,
+            "fix": fix, "on": cfg.discovery_collect_nightly, "last": nightly_state(cfg.data_dir)}
 
 
 def notes(cfg: Config) -> Dict[str, Optional[str]]:

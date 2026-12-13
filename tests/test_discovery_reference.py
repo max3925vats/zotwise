@@ -28,6 +28,7 @@ COLLECTIONS = [{"key": "MAIN", "name": "Chromatography", "parent_key": None},
 
 def _item(key, doi, collections, added="2026-12-01"):
     return {"item_key": key, "doi": doi, "title": f"Paper {key}", "date_added": added, "collections": collections,
+            "item_type": "journalArticle",
             "first_author": {"last": "Roe"}, "abstract": f"About {key}."}
 
 

@@ -486,3 +486,38 @@ def test_a_non_json_answer_leaves_the_tick_waiting(tmp_path):
         return 200, {}, "<html>not json</html>"
     result = _run(cfg, conn, garbled)
     assert result.waiting == 1 and result.added == []
+
+
+def _reading_list(cfg, conn):
+    from zotwise.discovery.ticks import TABLE as TICK_TABLES
+    conn.executescript(TICK_TABLES)
+    read, seen, there = add(conn, "Read me", doi="10.9/r"), add(conn, "Seen only", doi="10.9/s"), \
+        add(conn, "Have it", doi="10.9/h")
+    conn.executemany("INSERT INTO reading_ticks (cand_id, list, read, imported_at) VALUES (?, 'close-2026-12', ?, 't')",
+                     [(read, 1), (seen, 0), (there, 1)])
+    conn.commit()
+    conn.close()
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    have = [{"item_key": "H1", "doi": "10.9/h", "title": "Have it"}]
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": have, "collections": []}))
+    return have
+
+
+def test_add_ticked_list_counts_asks_and_skips_papers_in_zotero(tmp_path, monkeypatch):
+    from zotwise.discovery import sunday
+    cfg = config(tmp_path)
+    have = _reading_list(cfg, store(cfg))
+    zot = FakeZotero()
+    asked = []
+    deps = Deps(send=zot, runner=_keychain, crossref=FakeCrossref(), today=lambda: TODAY,
+                ask=lambda q: asked.append(q) or False)
+    code, text = _main(cfg, monkeypatch, ["add-ticked", "--list", "close-2026-12"], deps)
+    assert code == 0 and asked and "Nothing added" in text and zot.created == []
+    assert "Reading list close-2026-12: 2 papers ticked" in text and "1 already in Zotero" in text
+    monkeypatch.setattr(sunday, "refresh_inventory", lambda c, fetch=None: have)
+    import io
+    from zotwise.discovery import command
+    out = io.StringIO()
+    assert command.discovery_main(["add-ticked", "--list", "close-2026-12", "--yes"], out) == 0, out.getvalue()
+    assert [r["title"] for t, r in zot.created if t == "items"] == ["Read me"]
+    assert "Ticked papers: 1 added to Zotero, 1 already in Zotero" in out.getvalue()

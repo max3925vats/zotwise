@@ -26,8 +26,9 @@ PUB_DAY = ("(CASE WHEN length(c.pub_date) >= 10 THEN substr(c.pub_date, 1, 10) "
            "WHEN length(c.pub_date) = 4 THEN c.pub_date || '-01-01' "
            "WHEN c.year IS NOT NULL THEN printf('%04d-01-01', c.year) END)")
 _WINDOW_START = "json_extract(r.counts, '$.window[0]')"
-# Sighting `g` of run `r` is a weekly one (any run but a backlog or backfill run, a missing run row included).
-_WEEKLY = "COALESCE(r.kind, '') NOT IN ('backlog', 'backfill')"
+# Sighting `g` of run `r` is a weekly one (any run but a backlog, backfill or explore run, a missing run row
+# included).
+_WEEKLY = "COALESCE(r.kind, '') NOT IN ('backlog', 'backfill', 'explore')"
 # ... and a look-back one. Every term is true or false, never NULL, so NOT(...) is safe.
 _LOOKBACK = (f"(g.feed IN {_FEEDS} AND COALESCE(r.kind, '') IN ('run', 'dry_run') AND {_WINDOW_START} IS NOT NULL "
              f"AND ({PUB_DAY} IS NULL OR {PUB_DAY} < {_WINDOW_START}))")

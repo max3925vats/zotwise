@@ -70,6 +70,10 @@ KNOWN_KEYS = frozenset({
     # section, and the collection ticked papers are added to.
     "discovery_reference_collections", "discovery_bulk_import_warn", "discovery_note_top_not",
     "discovery_add_collection",
+    # The nightly collect-only run: on or off, its time, and how long it waits for a held lock.
+    "discovery_collect_nightly", "discovery_collect_time", "discovery_collect_wait_hours",
+    # Explore: how far back citers and similar papers go, the classics line, and the size guard.
+    "explore_years", "explore_classics_line", "explore_max_papers",
     "discovery_dir", "triage_mode", "triage_fallback", "triage_model", "triage_effort", "api_usd_cap_per_run",
     "anthropic_key_expires", "triage_refusal_models", "topic_exclude", "triage_interests_file",
     # The monthly recheck of preprints for a published version.
@@ -267,6 +271,17 @@ class Config:
     discovery_note_top_not: int = 20
     # The Zotero collection that papers ticked in a discovery note are added to; empty turns adding off.
     discovery_add_collection: str = "zotwise discovery"
+    # A collect-only run every night at this time (launchd, scripts/discovery_run.sh --install-nightly), so the
+    # weekly run mostly triages; it waits up to this many hours for a held lock, then gives up for the night.
+    discovery_collect_nightly: bool = True
+    discovery_collect_time: str = "02:30"
+    discovery_collect_wait_hours: int = 12
+    # Explore: citers and similar papers published in the last this many years; a seed with more citers than
+    # the classics line in that window keeps its similar papers but not its citers; an estimate above
+    # explore_max_papers stops before pulling unless --yes.
+    explore_years: int = 2
+    explore_classics_line: int = 1000
+    explore_max_papers: int = 3000
     # The Sunday run looks again for a published version of preprints last looked up this many days ago, at most
     # this many a run, and none posted more than this many years ago.
     preprint_recheck_days: int = 30
@@ -523,6 +538,12 @@ def _settings(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
                 discovery_bulk_import_warn=_int(raw, "discovery_bulk_import_warn", path, 50, minimum=0),
                 discovery_note_top_not=_int(raw, "discovery_note_top_not", path, 20, minimum=0),
                 discovery_add_collection=_optional_text(raw, "discovery_add_collection", path, "zotwise discovery"),
+                discovery_collect_nightly=_flag(raw, "discovery_collect_nightly", path, True),
+                discovery_collect_time=_clock(raw, "discovery_collect_time", path, "02:30"),
+                discovery_collect_wait_hours=_int(raw, "discovery_collect_wait_hours", path, 12, minimum=0),
+                explore_years=_int(raw, "explore_years", path, 2),
+                explore_classics_line=_int(raw, "explore_classics_line", path, 1000),
+                explore_max_papers=_int(raw, "explore_max_papers", path, 3000),
                 preprint_recheck_days=_int(raw, "preprint_recheck_days", path, 30),
                 preprint_recheck_per_run=_int(raw, "preprint_recheck_per_run", path, 500, minimum=0),
                 preprint_recheck_years=_int(raw, "preprint_recheck_years", path, 3),
@@ -815,6 +836,26 @@ def _positive(raw: Dict[str, Any], key: str, path: Path, default: float) -> floa
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         raise ConfigError(f"{path}: {key} must be a number above 0")
     return float(value)
+
+
+def _flag(raw: Dict[str, Any], key: str, path: Path, default: bool) -> bool:
+    """true or false; absent is the default."""
+    value = raw.get(key, default)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{path}: {key} must be true or false")
+    return value
+
+
+_CLOCK = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def _clock(raw: Dict[str, Any], key: str, path: Path, default: str) -> str:
+    """A time of day, HH:MM 24-hour, given back zero-padded."""
+    value = raw.get(key, default)
+    found = _CLOCK.match(value.strip()) if isinstance(value, str) else None
+    if found is None:
+        raise ConfigError(f"{path}: {key} {value!r} must be HH:MM, 24-hour (e.g. \"02:30\")")
+    return f"{int(found.group(1)):02d}:{found.group(2)}"
 
 
 def _keep_full(raw: Dict[str, Any], path: Path) -> bool:

@@ -18,16 +18,16 @@ from zotwise.discovery.alerts.registry import Registry
 from zotwise.discovery.library_preprints import due as library_due
 from zotwise.discovery.published import CANDIDATE_ORDER, PreprintFinder
 from zotwise.discovery.store import Candidate, open_store, store_path, upsert
-from zotwise.net.services import openalex_client
 
 from alert_fakes import FakeCrossref, FakeJson, FakeOpenAlex, arxiv_feed, cr_item, oa_work
-from discovery_fakes import KEY, FakeWeb
+from discovery_fakes import FakeWeb
 from related_fakes import FakeFactory
 from test_discovery_prefilter import LIBRARY, _cfg, _oa
 
 NOW = datetime(2026, 12, 8, 6, tzinfo=timezone.utc)
 TITLE = "Learning contact maps for antibody chromatography"
 PUBLISHED = "10.1021/acs.jcim.2c00001"
+V = "cold-v1"                 # the score in use in these tests
 
 
 def _finder(oa=None, cr=None, arxiv=None, biorxiv=None):
@@ -40,9 +40,18 @@ def _store(tmp_path):
 
 
 def _preprint(conn, doi, title=TITLE, run_id="run-1", feed="preprint", work_type="posted-content", year=2026,
-              pub_date=None):
-    return upsert(conn, Candidate(title, doi=doi, authors=({"family": "Holloway"},), year=year, pub_date=pub_date,
-                                  work_type=work_type, is_preprint=True), feed, "10.1101", run_id, NOW)
+              pub_date=None, above=True):
+    """A preprint sighted by `run_id`, scored under V: above the bar by default (only those are looked up)."""
+    cid = upsert(conn, Candidate(title, doi=doi, authors=({"family": "Holloway"},), year=year, pub_date=pub_date,
+                                 work_type=work_type, is_preprint=True), feed, "10.1101", run_id, NOW)
+    _score(conn, cid, above)
+    return cid
+
+
+def _score(conn, cid, above):
+    conn.execute("INSERT OR REPLACE INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
+                 "VALUES (?, ?, '{}', 0.5, ?, ?)", (cid, V, int(above), NOW.isoformat()))
+    conn.commit()
 
 
 def _run(conn, finder, rows, items=()):
@@ -60,7 +69,7 @@ def test_arxiv(tmp_path):
     pre = "10.48550/arxiv.2109.01278"
     _preprint(conn, pre, work_type="preprint")
     arxiv = FakeJson({"https://export.arxiv.org/api/query": arxiv_feed({"2109.01278": PUBLISHED})})
-    stats = _run(conn, _finder(_published_oa(), arxiv=arxiv), pp.new_due(conn, "run-1"))
+    stats = _run(conn, _finder(_published_oa(), arxiv=arxiv), pp.new_due(conn, "run-1", version=V))
     assert stats.found == {"arxiv": 1} and stats.created == 1
     row = conn.execute("SELECT doi, preprint_doi, published_source FROM candidates").fetchone()
     assert tuple(row) == (PUBLISHED, pre, "arxiv")
@@ -72,7 +81,7 @@ def test_biorxiv(tmp_path):
     _preprint(conn, pre)
     biorxiv = FakeJson({f"https://api.biorxiv.org/details/biorxiv/{pre}": {"collection": [
         {"version": "1", "published": PUBLISHED}]}})
-    stats = _run(conn, _finder(_published_oa(), biorxiv=biorxiv), pp.new_due(conn, "run-1"))
+    stats = _run(conn, _finder(_published_oa(), biorxiv=biorxiv), pp.new_due(conn, "run-1", version=V))
     assert stats.found == {"biorxiv": 1}
 
 
@@ -82,7 +91,7 @@ def test_crossref_relation(tmp_path):
     _preprint(conn, pre)
     cr = FakeCrossref({pre: cr_item(pre, title=TITLE, work_type="posted-content",
                                     relation={"is-preprint-of": [{"id-type": "doi", "id": PUBLISHED}]})})
-    assert _run(conn, _finder(_published_oa(), cr), pp.new_due(conn, "run-1")).found == {"crossref relation": 1}
+    assert _run(conn, _finder(_published_oa(), cr), pp.new_due(conn, "run-1", version=V)).found == {"crossref relation": 1}
 
 
 def test_openalex_location_comes_before_the_per_preprint_steps(tmp_path):
@@ -92,7 +101,7 @@ def test_openalex_location_comes_before_the_per_preprint_steps(tmp_path):
     loc = [{"source": {"type": "journal"}, "landing_page_url": f"https://doi.org/{PUBLISHED}"}]
     oa = _published_oa({pre: oa_work(pre, title=TITLE, work_type="preprint", locations=loc)})
     biorxiv = FakeJson({})
-    stats = _run(conn, _finder(oa, biorxiv=biorxiv), pp.new_due(conn, "run-1"))
+    stats = _run(conn, _finder(oa, biorxiv=biorxiv), pp.new_due(conn, "run-1", version=V))
     assert stats.found == {"openalex location": 1} and biorxiv.calls == []     # no bioRxiv request needed
     assert CANDIDATE_ORDER[:2] == ("arxiv", "openalex location")
 
@@ -103,18 +112,18 @@ def test_title_search(tmp_path):
     _preprint(conn, pre, year=2023)
     cr = FakeCrossref({pre: cr_item(pre, title=TITLE, work_type="posted-content", year=2023)},
                       search=lambda q, p: [cr_item(PUBLISHED, title=TITLE, year=2024)])
-    assert _run(conn, _finder(_published_oa(), cr), pp.new_due(conn, "run-1")).found == {"title search": 1}
+    assert _run(conn, _finder(_published_oa(), cr), pp.new_due(conn, "run-1", version=V)).found == {"title search": 1}
 
 
 def test_nothing_found_marks_the_preprint_looked_up(tmp_path):
     conn = _store(tmp_path)
     pre = "10.1101/2021.07.13.452154"
     cid = _preprint(conn, pre)
-    stats = _run(conn, _finder(), pp.new_due(conn, "run-1"))
+    stats = _run(conn, _finder(), pp.new_due(conn, "run-1", version=V))
     assert stats.checked == 1 and not stats.found
     row = conn.execute("SELECT published_checked_at, published_source FROM candidates WHERE cand_id = ?", (cid,)).fetchone()
     assert row[0] == NOW.isoformat() and row[1] is None
-    assert pp.new_due(conn, "run-1") == []
+    assert pp.new_due(conn, "run-1", version=V) == []
 
 
 # Stored and merged, never swapped in place
@@ -130,7 +139,7 @@ def test_a_preprint_merges_into_a_stored_published_version_keeping_its_judgement
     conn.execute("INSERT INTO shown (cand_id, note_date, section) VALUES (?, '2026-11-29', 'close')", (src,))
     conn.commit()
     biorxiv = FakeJson({f"https://api.biorxiv.org/details/biorxiv/{pre}": {"collection": [{"published": PUBLISHED}]}})
-    stats = _run(conn, _finder(_published_oa(), biorxiv=biorxiv), pp.new_due(conn, "run-1"))
+    stats = _run(conn, _finder(_published_oa(), biorxiv=biorxiv), pp.new_due(conn, "run-1", version=V))
     assert stats.merged == 1 and stats.created == 0
     assert conn.execute("SELECT COUNT(*) FROM candidates WHERE cand_id = ?", (src,)).fetchone()[0] == 0
     assert conn.execute("SELECT verdict FROM triage WHERE cand_id = ?", (dst,)).fetchone()[0] == "close"
@@ -151,7 +160,7 @@ def test_a_published_verdict_is_kept_over_the_preprints(tmp_path):
                      [(src, "close"), (dst, "not")])
     conn.commit()
     biorxiv = FakeJson({f"https://api.biorxiv.org/details/biorxiv/{pre}": {"collection": [{"published": PUBLISHED}]}})
-    _run(conn, _finder(_published_oa(), biorxiv=biorxiv), pp.new_due(conn, "run-1"))
+    _run(conn, _finder(_published_oa(), biorxiv=biorxiv), pp.new_due(conn, "run-1", version=V))
     assert [r[0] for r in conn.execute("SELECT verdict FROM triage")] == ["not"]
 
 
@@ -164,7 +173,7 @@ def test_a_new_published_candidate_takes_the_preprint_and_a_library_preprint_is_
     items = [{"doi": pre, "title": "A preprint title that changed before publication",
               "first_author": {"last": "Holloway"}}]
     biorxiv = FakeJson({f"https://api.biorxiv.org/details/biorxiv/{pre}": {"collection": [{"published": PUBLISHED}]}})
-    stats = _run(conn, _finder(_published_oa(), biorxiv=biorxiv), pp.new_due(conn, "run-1"), items)
+    stats = _run(conn, _finder(_published_oa(), biorxiv=biorxiv), pp.new_due(conn, "run-1", version=V), items)
     assert stats.created == 1 and stats.library_flagged == 1
     row = conn.execute("SELECT doi, preprint_doi, in_library, library_has_preprint FROM candidates").fetchone()
     assert tuple(row) == (PUBLISHED, pre, 1, 1)
@@ -174,8 +183,8 @@ def test_a_new_published_candidate_takes_the_preprint_and_a_library_preprint_is_
 def test_a_cut_preprint_is_not_looked_up(tmp_path):
     conn = _store(tmp_path)
     cid = _preprint(conn, "10.1101/2021.07.13.452154")
-    assert pp.new_due(conn, "run-1", skip={cid}) == []
-    assert pp.new_due(conn, "another-run") == []
+    assert pp.new_due(conn, "run-1", skip={cid}, version=V) == []
+    assert pp.new_due(conn, "another-run", version=V) == []
 
 
 # The monthly recheck
@@ -190,19 +199,20 @@ def test_recheck_honours_days_cap_and_age(tmp_path):
         conn.execute("UPDATE candidates SET published_checked_at = ? WHERE cand_id = ?",
                      ((NOW - timedelta(days=checked_days)).isoformat(), ids[name]))
     conn.commit()
-    rows = pp.recheck_due(conn, NOW, days=30, years=3, cap=2)
+    rows = pp.recheck_due(conn, NOW, days=30, years=3, cap=2, version=V)
     assert [r["cand_id"] for r in rows] == [ids["old3"], ids["old2"]]          # oldest first, capped
-    assert {r["cand_id"] for r in pp.recheck_due(conn, NOW, 30, 3, 10)} == {ids["old1"], ids["old2"], ids["old3"]}
-    assert pp.recheck_due(conn, NOW, 30, 3, 0) == []
+    assert {r["cand_id"] for r in pp.recheck_due(conn, NOW, 30, 3, 10, version=V)} == {ids["old1"], ids["old2"],
+                                                                                          ids["old3"]}
+    assert pp.recheck_due(conn, NOW, 30, 3, 0, version=V) == []
 
 
 def test_a_budget_stop_ends_the_pass_with_a_line(tmp_path):
     conn = _store(tmp_path)
     _preprint(conn, "10.1101/a", title="Preprint a")
-    stats = _run(conn, _finder(FakeOpenAlex(budget=True)), pp.new_due(conn, "run-1"))
+    stats = _run(conn, _finder(FakeOpenAlex(budget=True)), pp.new_due(conn, "run-1", version=V))
     assert stats.stopped and stats.checked == 0
     assert any(ln.startswith("  stopped early:") for ln in stats.lines("Preprints"))
-    assert len(pp.new_due(conn, "run-1")) == 1          # still never looked up
+    assert len(pp.new_due(conn, "run-1", version=V)) == 1          # still never looked up
 
 
 # The catch-up
@@ -225,6 +235,7 @@ def test_the_catch_up_resumes_after_a_stop(tmp_path, monkeypatch):
     for i in range(5):
         _preprint(conn, f"10.1101/p{i}", title=f"Preprint number {i}")
     monkeypatch.setattr(pp, "CHUNK", 2)
+    monkeypatch.setattr(pc, "version_in_use", lambda cfg, conn: V)
     monkeypatch.setattr(pc, "wanted_by", lambda *a: None)
     stats, gave_way, done, total = pc.run_catchup(cfg, conn, [], _finder(_BudgetAfter(1)), None, lambda s: None)
     assert stats.stopped and stats.checked == 2 and (done, total) == (2, 5) and gave_way is None
@@ -239,6 +250,7 @@ def test_the_catch_up_gives_way_and_honours_its_limit(tmp_path, monkeypatch):
     for i in range(5):
         _preprint(conn, f"10.1101/p{i}", title=f"Preprint number {i}")
     monkeypatch.setattr(pp, "CHUNK", 2)
+    monkeypatch.setattr(pc, "version_in_use", lambda cfg, conn: V)
     monkeypatch.setattr(pc, "wanted_by", lambda *a: "pid 1 discovery run")
     stats, gave_way, done, _ = pc.run_catchup(cfg, conn, [], _finder(), 4, lambda s: None)
     assert gave_way == "pid 1 discovery run" and stats.checked == 2 and done == 2
@@ -253,6 +265,7 @@ def test_the_command_status_and_dry_run_send_nothing(tmp_path, monkeypatch):
     _preprint(conn, "10.48550/arxiv.2109.01278", work_type="preprint")
     conn.close()
     lines = []
+    monkeypatch.setattr(pc, "version_in_use", lambda cfg, conn: V)
     monkeypatch.setattr(pc, "say", lambda line, out=None: lines.append(line))
     monkeypatch.setattr(pc, "finder_for", lambda cfg: pytest.fail("no network"))
     args = SimpleNamespace(what="published", limit=None, rematch_status=True, dry_run=False, run_id="r")
@@ -261,28 +274,68 @@ def test_the_command_status_and_dry_run_send_nothing(tmp_path, monkeypatch):
     lines.clear()
     dry = SimpleNamespace(**{**vars(args), "rematch_status": False, "dry_run": True})
     assert pc.preprints_command(cfg, [], dry, None, lambda: "budget") == 0
-    assert lines[0].startswith("discovery preprints published (dry run): 1 preprints never looked up")
+    assert lines[0].startswith("discovery preprints published (dry run): 1 preprints above the bar or in the "
+                               "library never looked up")
     assert "arXiv: 1 IDs" in lines[1]
 
 
-# The run's step between enrichment and scoring
+# Which preprints are looked up: above the bar under the score in use, or in the library
 
-def test_the_hook_runs_after_enrichment_and_its_merge_is_scored(tmp_path, monkeypatch):
+def test_only_above_bar_and_library_preprints_are_looked_up(tmp_path):
+    conn = _store(tmp_path)
+    above = _preprint(conn, "10.1101/above", title="Above")
+    below = _preprint(conn, "10.1101/below", title="Below", above=False)
+    unscored = upsert(conn, Candidate("Unscored", doi="10.1101/unscored", authors=({"family": "Roe"},),
+                                      work_type="posted-content", is_preprint=True), "preprint", "x", "run-1", NOW)
+    lib = _preprint(conn, "10.1101/lib", title="In the library", above=False)
+    conn.execute("UPDATE candidates SET in_library = 1 WHERE cand_id = ?", (lib,))
+    conn.commit()
+    assert {r["cand_id"] for r in pp.new_due(conn, "run-1", version=V)} == {above, lib}
+    assert pp.new_below_bar(conn, "run-1", version=V) == 2            # the below-bar one and the unscored one
+    assert {r["cand_id"] for r in pp.new_due(conn, "run-1")} == {lib}  # no score in use: library ones only
+    assert {r["cand_id"] for r in pp.catchup_due(conn, version=V)} == {above, lib}
+    assert pp.all_preprints(conn, version=V) == 2
+    # Left out, it stays never looked up: once a later score lifts it above the bar, it is taken.
+    _run(conn, _finder(), pp.new_due(conn, "run-1", version=V))
+    assert conn.execute("SELECT published_checked_at FROM candidates WHERE cand_id = ?", (below,)).fetchone()[0] is None
+    _score(conn, below, True)
+    assert [r["cand_id"] for r in pp.new_due(conn, "run-1", version=V)] == [below]
+    assert unscored not in {r["cand_id"] for r in pp.catchup_due(conn, version=V)}
 
+
+def test_the_run_line_says_how_many_were_skipped_below_the_bar(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     conn = open_store(store_path(cfg.data_dir))
-    _preprint(conn, "10.1101/2021.07.13.452154", title="Antibody capture on protein A resins")
-    seen = []
+    _preprint(conn, "10.1101/a", title="Preprint a")
+    _preprint(conn, "10.1101/b", title="Preprint b", above=False)
+    monkeypatch.setattr(command, "finder_for", lambda cfg: _finder())
+    counts = {}
+    lines = command._preprint_step(cfg, conn, [], "run-1", NOW, frozenset(), False, counts, V)
+    assert lines[0].startswith("Preprints first seen this run: 1 above the bar or in the library looked up "
+                               "(1 below the bar skipped); found")
+    assert counts["new"]["below_bar"] == 1
 
-    def hook(c, skip):
-        seen.append(c.execute("SELECT enriched_at FROM candidates").fetchone()[0])
-        _run(c, _finder(), pp.new_due(c, "run-1", skip))
-        return ["Preprints first seen this run: 1 looked up"]
 
+def test_what_the_lookup_creates_is_scored_in_the_same_run(tmp_path, monkeypatch):
+    from zotwise.discovery.rescore import rescore
+    cfg = _cfg(tmp_path)
+    conn = open_store(store_path(cfg.data_dir))
     monkeypatch.setattr(urllib.request, "urlopen", FakeWeb({"api.openalex.org": _oa}))
-    stats = pf.score_candidates(cfg, conn, LIBRARY, openalex_client(KEY), NOW, FakeFactory(), after_enrich=hook)
-    assert seen == [NOW.isoformat()]                  # enrichment came first
-    assert "Preprints first seen this run: 1 looked up" in stats.notes and stats.scored == 1
+    stats = pf.score_candidates(cfg, conn, LIBRARY, None, NOW, FakeFactory())
+    pre = _preprint(conn, "10.1101/2021.07.13.452154", title="Antibody capture on protein A resins")
+    _score(conn, pre, True)
+    conn.execute("UPDATE scores SET model_version = ? WHERE cand_id = ?", (stats.bar.model_version, pre))
+    conn.commit()
+    biorxiv = FakeJson({"https://api.biorxiv.org/details/biorxiv/10.1101/2021.07.13.452154": {"collection": [
+        {"version": "1", "published": PUBLISHED}]}})
+    found = _run(conn, _finder(_published_oa(), biorxiv=biorxiv),
+                 pp.new_due(conn, "run-1", version=stats.bar.model_version))
+    new = list(found.published)
+    assert new and found.created + found.merged == 1
+    assert rescore(cfg, conn, LIBRARY, None, NOW, FakeFactory(), new, stats.bar, None, frozenset()) == len(set(new))
+    for cid in new:
+        assert conn.execute("SELECT COUNT(*) FROM scores WHERE cand_id = ? AND model_version = ?",
+                            (cid, stats.bar.model_version)).fetchone()[0] == 1
 
 
 def test_the_run_step_rechecks_only_on_sunday_and_not_after_a_stop(tmp_path, monkeypatch):
@@ -296,15 +349,15 @@ def test_the_run_step_rechecks_only_on_sunday_and_not_after_a_stop(tmp_path, mon
     conn.commit()
     monkeypatch.setattr(command, "finder_for", lambda cfg: _finder())
     counts = {}
-    lines = command._preprint_step(cfg, conn, [], "run-1", NOW, frozenset(), False, counts)
+    lines = command._preprint_step(cfg, conn, [], "run-1", NOW, frozenset(), False, counts, V)
     assert counts["new"]["checked"] == 1 and "recheck" not in counts and len(lines) == 1
     _preprint(conn, "10.1101/new2", title="Another new preprint", run_id="run-2")
     counts = {}
-    lines = command._preprint_step(cfg, conn, [], "run-2", NOW, frozenset(), True, counts)
+    lines = command._preprint_step(cfg, conn, [], "run-2", NOW, frozenset(), True, counts, V)
     assert counts["new"]["checked"] == 1 and counts["recheck"]["checked"] == 1
     assert lines[1].startswith("Preprints rechecked (last looked up over 30 days ago): 1 looked up")
     monkeypatch.setattr(command, "finder_for", lambda cfg: _finder(FakeOpenAlex(budget=True)))
     _preprint(conn, "10.1101/new3", title="A third new preprint", run_id="run-3")
     counts = {}
-    lines = command._preprint_step(cfg, conn, [], "run-3", NOW, frozenset(), True, counts)
+    lines = command._preprint_step(cfg, conn, [], "run-3", NOW, frozenset(), True, counts, V)
     assert lines[-1] == "Preprint recheck skipped: the lookup above stopped early" and "recheck" not in counts

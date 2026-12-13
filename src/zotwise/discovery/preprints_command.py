@@ -1,5 +1,5 @@
 """`discovery preprints published`: the one-time catch-up, every stored preprint never looked up for a published
-version (preprints.py), in the order stored.
+version (preprints.py), in the order stored: those above the bar under the score in use, and library preprints.
 
 - No option: the pass, under the discovery lock. It commits chunk by chunk and is resumable (run again, it carries
   on with the preprints still never looked up). It gives way to a scheduled run waiting for the discovery lock, as
@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, Optional, Sequence, TextIO, Tuple
 from ..config import Config
 from ..console import alert, say
 from ..lock import DISCOVERY, run_locked, wanted_by
+from .bars import active_model
 from .cuts import alerts_feed_on, excluded
 from .preprints import CHUNK, PublishedStats, all_preprints, catchup_due, finder_for, look_up
 from .published import PreprintFinder
@@ -69,11 +70,18 @@ def _skip(cfg: Config, conn: sqlite3.Connection) -> frozenset:
     return frozenset(removal.union(cfg.discovery_cuts))
 
 
+def version_in_use(cfg: Config, conn: sqlite3.Connection) -> Optional[str]:
+    """The score in use (learned or cold), whose above-the-bar papers the catch-up takes; None before any bar."""
+    bar = active_model(conn, cfg)
+    return None if bar is None else bar.model_version
+
+
 def counts(cfg: Config, conn: sqlite3.Connection) -> Tuple[int, int]:
-    """(preprints looked up, preprints in all): those the catch-up would ever take."""
-    skip = _skip(cfg, conn)
-    total = all_preprints(conn, skip)
-    return total - len(catchup_due(conn, skip)), total
+    """(preprints looked up, preprints in all): those the catch-up would ever take (above the bar or in the
+    library)."""
+    skip, version = _skip(cfg, conn), version_in_use(cfg, conn)
+    total = all_preprints(conn, skip, version)
+    return total - len(catchup_due(conn, skip, version)), total
 
 
 def _rate_line(state: Dict[str, Any], due: int) -> str:
@@ -108,10 +116,11 @@ def _dry_run(cfg: Config, args: Any, out: Optional[TextIO]) -> int:
         alert(f"{NAME}: no discovery store yet", out)
         return 1
     try:
-        due = catchup_due(conn, _skip(cfg, conn))
+        due = catchup_due(conn, _skip(cfg, conn), version_in_use(cfg, conn))
         n = len(due) if args.limit is None else min(args.limit, len(due))
         arxiv = sum(1 for r in due[:n] if str(r["doi"]).startswith("10.48550/"))
-        say(f"{NAME} (dry run): {len(due):,} preprints never looked up; this pass would take {n:,}, nothing is sent",
+        say(f"{NAME} (dry run): {len(due):,} preprints above the bar or in the library never looked up; this pass "
+            f"would take {n:,}, nothing is sent",
             out)
         say(f"  OpenAlex: about {-(-n // CHUNK)} batched requests; arXiv: {arxiv:,} IDs in about "
             f"{-(-arxiv // 50)} requests; the others one request per preprint at most (bioRxiv, the Crossref "
@@ -126,7 +135,7 @@ def run_catchup(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str,
                 limit: Optional[int], say_line: Callable[[str], None],
                 clock: Callable[[], float] = time.monotonic) -> Tuple[PublishedStats, Optional[str], int, int]:
     """One pass: (stats, the lock waiter it gave way to, looked up, total)."""
-    rows = catchup_due(conn, _skip(cfg, conn))
+    rows = catchup_due(conn, _skip(cfg, conn), version_in_use(cfg, conn))
     rows = rows if limit is None else rows[:limit]
     before, total = counts(cfg, conn)
     chunks, t0 = [0], clock()

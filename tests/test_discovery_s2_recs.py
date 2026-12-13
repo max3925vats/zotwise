@@ -159,7 +159,7 @@ def _s2_run(tmp_path, monkeypatch, fake, feeds="journal,s2_recs"):
     web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex})
     cfg = _setup(tmp_path, monkeypatch, web)
     monkeypatch.setattr(command, "s2_client", lambda key: fake)
-    code, text = _main(["run", "--dry-run", "--feeds", feeds, "--since", "2026-11-14"])
+    code, text = _main(["run", "--collect-only", "--feeds", feeds, "--since", "2026-11-14"])
     return cfg, code, text, web
 
 
@@ -212,7 +212,7 @@ def test_a_wrong_id_form_fails_the_feed_loudly(tmp_path, monkeypatch):
     web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex})
     _setup(tmp_path, monkeypatch, web, items=lib)
     monkeypatch.setattr(command, "s2_client", lambda key: FakeS2({}))
-    code, text = _main(["run", "--dry-run", "--feeds", "s2_recs"])
+    code, text = _main(["run", "--collect-only", "--feeds", "s2_recs"])
     assert code == 1
     assert ("s2_recs failed: Semantic Scholar knew none of 25 seed DOIs; the DOI: id form may have changed"
             in text.splitlines())

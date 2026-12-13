@@ -1,7 +1,7 @@
 """Readings and decisions for scripts/discovery_run.sh, so they are unit-tested in Python.
 
     uv run python scripts/discovery_report.py settings
-    uv run python scripts/discovery_report.py plist --repo DIR --path DIRS
+    uv run python scripts/discovery_report.py plist --repo DIR --path DIRS [--nightly]
     uv run python scripts/discovery_report.py notify --since ISO --code N
 
 `settings` and `notify` print shell-readable `key=value` lines; `plist` prints the launchd plist. Nothing here
@@ -25,6 +25,7 @@ from zotwise.config import Config, ConfigError  # noqa: E402
 from zotwise.discovery.store import open_store_readonly, store_path  # noqa: E402
 
 LABEL = "com.zotwise.discovery"
+NIGHTLY_LABEL = "com.zotwise.collect"
 # `zotwise discovery run` exit codes, as command.py and triage/run.py give them.
 WHY_BY_CODE = {2: "claude is not logged in, Zotero did not answer, or the API key failed",
                3: "usage limit reached during triage",
@@ -35,7 +36,9 @@ def settings(cfg: Config) -> Dict[str, Any]:
     """The folders the script needs and the schedule `[discovery_run]` resolves to, with where it comes from."""
     run = cfg.discovery_run
     return {"data_dir": cfg.data_dir, "zotero_api": (cfg.zotero_api or weekly_report.ZOTERO_API).rstrip("/"),
-            "weekday": run.weekday, "time": run.time, "source": run.source_words}
+            "weekday": run.weekday, "time": run.time, "source": run.source_words,
+            "collect_nightly": "on" if cfg.discovery_collect_nightly else "off",
+            "collect_time": cfg.discovery_collect_time}
 
 
 def plist(cfg: Config, repo: Path, path: str) -> bytes:
@@ -50,6 +53,22 @@ def plist(cfg: Config, repo: Path, path: str) -> bytes:
         "WorkingDirectory": str(repo),
         "EnvironmentVariables": {"PATH": path},
         "StartCalendarInterval": {"Weekday": run.weekday_number, "Hour": run.hour, "Minute": run.minute},
+        "StandardOutPath": log, "StandardErrorPath": log,
+        "RunAtLoad": False,
+    })
+
+
+def nightly_plist(cfg: Config, repo: Path, path: str) -> bytes:
+    """The nightly collect-only agent: every day at discovery_collect_time (local), the script's --nightly mode,
+    output to <data_dir>/logs/runs/collect_launchd.log (one line a night)."""
+    hour, minute = (int(x) for x in cfg.discovery_collect_time.split(":"))
+    log = str(cfg.data_dir / "logs" / "runs" / "collect_launchd.log")
+    return plistlib.dumps({
+        "Label": NIGHTLY_LABEL,
+        "ProgramArguments": ["/bin/bash", str(repo / "scripts" / "discovery_run.sh"), "--nightly"],
+        "WorkingDirectory": str(repo),
+        "EnvironmentVariables": {"PATH": path},
+        "StartCalendarInterval": {"Hour": hour, "Minute": minute},
         "StandardOutPath": log, "StandardErrorPath": log,
         "RunAtLoad": False,
     })
@@ -123,6 +142,7 @@ def main(argv: List[str]) -> int:
     p = sub.add_parser("plist")
     p.add_argument("--repo", type=Path, required=True)
     p.add_argument("--path", required=True, help="PATH for the agent")
+    p.add_argument("--nightly", action="store_true", help="the nightly collect-only agent")
     n = sub.add_parser("notify")
     n.add_argument("--since", required=True, help="the script's start, ISO")
     n.add_argument("--code", type=int, required=True, help="zotwise discovery run's exit code")
@@ -135,7 +155,8 @@ def main(argv: List[str]) -> int:
     if args.cmd == "settings":
         _print(settings(cfg))
     elif args.cmd == "plist":
-        sys.stdout.write(plist(cfg, args.repo, args.path).decode("utf-8"))
+        make = nightly_plist if args.nightly else plist
+        sys.stdout.write(make(cfg, args.repo, args.path).decode("utf-8"))
     else:
         _print(notification(latest_run(cfg.data_dir, args.since), args.code))
     return 0

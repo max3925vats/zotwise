@@ -54,10 +54,17 @@ DISCOVERY: List[Action] = [
            help="Prints the feeds, dates and queries the discovery run would use, without sending a request or "
                 "writing anything. Takes a few seconds."),
     Action(name="discovery.run.dry_run", group="discovery", kind="read", words=("discovery", "run"),
-           fixed=("--dry-run",), params=(FEEDS, SINCE), locks="both", network=True, long=True,
-           line="Fetch and score without triage or writes",
-           help="Fetches the feeds and scores the candidates as the discovery run would, then stops: no triage, "
-                "nothing stored. Uses the network for several minutes."),
+           fixed=("--dry-run",), params=(FEEDS, SINCE), network=True,
+           line="Check: would the discovery run work",
+           help="Checks config, keys, locks, the store and Zotero, sends one small request to each service the "
+                "feeds use, and says what a real run would do: window, seeds, papers due and held. Writes nothing. "
+                "Takes a few seconds."),
+    Action(name="discovery.run.collect_only", group="discovery", kind="write", words=("discovery", "run"),
+           fixed=("--collect-only",), params=(FEEDS, SINCE), locks="both", network=True, long=True,
+           line="Collect only: fetch and score, no triage",
+           help="Fetches the feeds, stores and scores the candidates and looks up published versions, as the "
+                "discovery run does, then stops: no triage, no note, and the weekly window stays where it is. "
+                "This is what the nightly collect runs. Uses the network, often for half an hour or more."),
     Action(name="discovery.status", group="discovery", kind="read", words=("discovery", "status"),
            line="Library abstracts, vectors and candidates",
            help="Counts the library abstracts and vectors, the stored candidates by stage and verdict, and when "

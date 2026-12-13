@@ -134,7 +134,7 @@ def test_dry_run_with_types_and_primary_topic_on_end_to_end(tmp_path, monkeypatc
     cfg = _setup(tmp_path, monkeypatch, web)
     on = replace(cfg, discovery_cuts=("types", "primary_topic", "centered"))
     monkeypatch.setattr(command, "load_config", lambda: on)
-    code, text = _main(["run", "--dry-run", "--feeds", "journal,topic", "--since", "2026-11-14"])
+    code, text = _main(["run", "--collect-only", "--feeds", "journal,topic", "--since", "2026-11-14"])
     assert code == 0, text
     lines = text.splitlines()
     assert "Dropped by type: journal 0, topic 0; total 0" in lines

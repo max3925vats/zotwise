@@ -91,6 +91,25 @@ The Anthropic API key (for the Batch API routes) and any Scholar Alerts app pass
 in the macOS Keychain, under the services `zotwise-anthropic-api` and `zotwise-scholar-imap`. So is the Zotero
 local API key that adding ticked papers uses: `zotwise zotero authorize` stores it under `zotwise-zotero-local`.
 
+### Crossref limits
+
+With `crossref_mailto` set, zotwise uses Crossref's polite pool. Crossref advertises 3 title searches a second, 3
+at once, for that pool, but in practice refuses (HTTP 429) far below it: a probe got 429s at one search a second
+sent one at a time, DOI lookups sent alongside made searches fail almost at once, and the 429s carried no
+`Retry-After`. About half a search a second holds. So zotwise sends title searches and other lists at 0.5 a
+second, DOI lookups at 5 a second, and only one Crossref request at a time, so the two never overlap. After a
+429 the retries wait 5, 10, 20 and 40 seconds (a `Retry-After`, when Crossref sends one, wins), that kind's rate
+halves (down to a sixteenth of its start at most), and it doubles back only after 5 minutes with no 429. Without
+`crossref_mailto` the slower public pool profile is used. These rates live in code, not in this file.
+
+Two things in the run log show how Crossref is treating zotwise. The first answer of each kind (`single`, `list`)
+logs one `net-limits` line with the pool and limits Crossref states for it: `x-api-pool` (`polite-array` means the
+polite pool), `x-rate-limit-limit` and `x-rate-limit-interval` (requests allowed per interval),
+`x-rate-limit-type` and `x-concurrency-limit` (requests allowed at once); `-` is a header Crossref did not send.
+The line carries no URL, query or email. The 429 counts, `crossref 429s: list N, single N`, are how many
+requests Crossref refused per kind in the run; a few are normal, a steady stream means Crossref is slowing
+zotwise further.
+
 ## Related papers
 
 | Setting | Default | Meaning |
@@ -133,6 +152,12 @@ See [Integrity checks](how-it-works/checks.md#defaults-and-calibrating-your-own)
 | `discovery_bulk_import_warn` | 50 | The weekly note warns about a day with more library items than this added outside the Reference collections; 0 is off |
 | `discovery_note_top_not` | 20 | The weekly note's collapsed list of the highest-scored papers triage passed over; 0 hides it |
 | `discovery_add_collection` | `"zotwise discovery"` | The Zotero collection papers ticked in a weekly note are added to, created when missing; empty turns adding off. See [Ticked papers](how-it-works/discovery.md#ticking-papers-into-zotero) |
+| `discovery_collect_nightly` | `true` | Run a collect-only discovery run every night (installed with `scripts/discovery_run.sh --install-nightly`), so the weekly run mostly triages. See [Automation](how-it-works/automation.md) |
+| `discovery_collect_time` | `"02:30"` | When the nightly collect starts, HH:MM |
+| `discovery_collect_wait_hours` | 12 | How long the nightly collect waits for a held lock before giving up for the night |
+| `explore_years` | 2 | Explore asks for citers and similar papers published in the last this many years (`--years` for one run) |
+| `explore_classics_line` | 1000 | A seed with more citing papers than this in the window is a classic: its similar papers are pulled, its citers not (`--all-citers` for one run). See [Explore](how-it-works/explore.md) |
+| `explore_max_papers` | 3000 | An explore estimate above this stops before pulling unless `--yes` |
 | `anthropic_key_expires` | unset | Warns a week before the API key expires |
 
 The journal, author and query lists are separate files in `data/discovery/`; see

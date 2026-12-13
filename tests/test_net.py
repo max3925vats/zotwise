@@ -48,7 +48,8 @@ def test_profiles_rates_and_in_flight_caps():
         return {n: (lane.rate, lane.in_flight) for n, lane in p.lanes.items()}, p.in_flight
     assert lanes(OPENALEX_WITH_KEY) == ({"all": (10.0, 4)}, 4)
     assert lanes(OPENALEX_NO_KEY) == ({"all": (2.0, 1)}, 1)
-    assert lanes(CROSSREF_POLITE) == ({"single": (8.0, 3), "list": (1.0, 1)}, 3)
+    assert lanes(CROSSREF_POLITE) == ({"single": (5.0, 1), "list": (0.5, 1)}, 1)
+    assert (CROSSREF_POLITE.recover_after_s, CROSSREF_POLITE.min_share) == (300.0, 1 / 16)
     assert lanes(CROSSREF_PUBLIC) == ({"single": (2.0, 1), "list": (0.5, 1)}, 1)
     assert lanes(EUROPE_PMC) == lanes(SEMANTIC_SCHOLAR) == ({"all": (1.0, 1)}, 1)
 
@@ -164,7 +165,7 @@ def test_map_ordered_keeps_input_order():
     assert map_ordered(lambda x: x * 2, list(range(20)), 6) == [x * 2 for x in range(20)]
 
 
-def test_crossref_single_and_list_share_the_cap_of_three(monkeypatch):
+def test_crossref_single_and_list_never_overlap(monkeypatch):
     open_now = {"all": 0, "list": 0, "max_all": 0, "max_list": 0}
     lock = threading.Lock()
 
@@ -186,14 +187,14 @@ def test_crossref_single_and_list_share_the_cap_of_three(monkeypatch):
     urls = [("https://api.crossref.org/works", {"query.bibliographic": f"q{i}"}) if i % 2 else
             (f"https://api.crossref.org/works/10.1%2F{i}", {}) for i in range(40)]
     map_ordered(lambda u: client.get(*u), urls, 12)     # far more threads than the cap
-    assert open_now["max_all"] <= 3 and open_now["max_list"] <= 1 and open_now["max_all"] >= 2
+    assert open_now["max_all"] == 1 and open_now["max_list"] == 1
 
 
 def test_crossref_rates_are_per_kind_under_a_fake_clock():
     state = HostState(CROSSREF_POLITE, clock=lambda: 0.0, sleep=lambda s: None)
     singles = [state.limiters[state.lane("single")].wait() for _ in range(3)]
     lists = [state.limiters[state.lane("list")].wait() for _ in range(3)]
-    assert singles == [0.0, 0.125, 0.25] and lists == [0.0, 1.0, 2.0]
+    assert singles == [0.0, 0.2, 0.4] and lists == [0.0, 2.0, 4.0]
 
 
 # OpenAlex budget, key and mailto
@@ -292,7 +293,7 @@ def test_429_halves_the_host_rate_across_its_clients(monkeypatch):
     assert client.get("https://api.crossref.org/works/10.1%2Fx", {}) == {"ok": 1}
     assert sleeps == [2.0]
     rates = {n: lim.rate for n, lim in crossref_client(MAILTO).host.limiters.items()}
-    assert rates == {"single": 4.0, "list": 1.0}       # only the refused lane is halved
+    assert rates == {"single": 2.5, "list": 0.5}       # only the refused lane is halved
 
 
 def test_crossref_403_blocks_every_further_crossref_call(monkeypatch):
@@ -556,7 +557,7 @@ def test_a_list_429_leaves_the_single_lane_alone(monkeypatch):
     client.sleep = lambda s: None
     client.get("https://api.crossref.org/works", {"query.bibliographic": "a title"})
     rates = {n: lim.rate for n, lim in client.host.limiters.items()}
-    assert rates == {"single": 8.0, "list": 0.5}
+    assert rates == {"single": 5.0, "list": 0.25}
 
 
 def test_halving_stops_at_an_eighth_of_the_start_rate():

@@ -40,6 +40,7 @@ from ..render.errors import RenderError
 from ..render.passes import INDEX_NAME
 from . import library_preprints
 from .feeds import BUILT
+from .collect import nights_line
 from .note_groups import Grouper, grouped, map_grouper
 from .labels import ALERTS, CLOSE, ADJACENT, NOT_LIKE_SQL, NOT_TRIAGED, PREPRINT, READ, READ_LIKE_SQL, TOP_NOT
 from .bars import NOT_LEARNED
@@ -294,8 +295,18 @@ def footer_lines(counts: Mapping[str, Any], triaged: int, shown: int) -> List[st
             f"Found per feed: {per_feed}.",
             f"Scored {counts.get('scored', 0)}, above the bar {'-' if above is None else above}, triaged {triaged}, "
             f"shown {shown}.",
-            f"Dates covered: {window[0]} to {window[1]}.", *_learned_lines(counts), *_skipped_line(counts),
+            f"Dates covered: {window[0]} to {window[1]}.", *_seed_line(counts), *nights_line(counts.get("collected")),
+            *_learned_lines(counts), *_skipped_line(counts),
             *(str(line) for line in counts.get("bulk_imports") or []), ""]
+
+
+def _seed_line(counts: Mapping[str, Any]) -> List[str]:
+    """How many recent additions seeded the citation feed, and how many were not journal articles."""
+    cit = counts.get("citation")
+    if not isinstance(cit, dict) or "seeds" not in cit:
+        return []
+    skipped = int(cit.get("not_journal") or 0)
+    return [f"Seeds: {cit['seeds']}" + (f" ({skipped} not journal articles skipped)." if skipped else ".")]
 
 
 def _skipped_line(counts: Mapping[str, Any]) -> List[str]:

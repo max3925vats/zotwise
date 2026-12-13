@@ -8,7 +8,7 @@ own parsers, so a new command cannot land without a decision about it.
 
 from typing import Dict, List, Optional, Tuple
 
-from .catalogue import alerts, concepts, discovery, experiments, library, scripts
+from .catalogue import alerts, concepts, discovery, experiments, explore, library, scripts
 from .model import Action, Group
 
 __all__ = ["ActionError", "EXCLUDED", "actions", "find", "group", "groups"]
@@ -31,12 +31,12 @@ class ActionError(LookupError):
 
 
 def groups() -> List[Group]:
-    return [*library.GROUPS, *concepts.GROUPS, *discovery.GROUPS, *alerts.GROUPS, *scripts.GROUPS,
+    return [*library.GROUPS, *concepts.GROUPS, *discovery.GROUPS, *explore.GROUPS, *alerts.GROUPS, *scripts.GROUPS,
             *experiments.GROUPS]
 
 
 def actions() -> List[Action]:
-    return [*library.PAPERS, *library.CORPUS, *concepts.CONCEPTS, *discovery.DISCOVERY, *alerts.ALERTS,
+    return [*library.PAPERS, *library.CORPUS, *concepts.CONCEPTS, *discovery.DISCOVERY, *explore.EXPLORE, *alerts.ALERTS,
             *alerts.BACKLOG, *scripts.SCRIPTS, *experiments.EXPERIMENTS]
 
 

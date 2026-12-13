@@ -6,8 +6,9 @@
   Resumable; stops when the OpenAlex budget runs low. `enrich --refresh titles`: stored titles cleaned
   to plain text and their title keys recomputed, locally (title_refresh.py).
 - `vectors`: embeds whatever library title-abstract and title-only vectors are missing.
-- `run --dry-run [--feeds F,...] [--since DATE]`: fetch, store, mark `in_library`, enrich and score, print
-  counts. `run --plan` lists the requests a run would make and sends none.
+- `run --collect-only [--feeds F,...] [--since DATE]`: fetch, store, mark `in_library`, enrich and score, print
+  counts; no triage, no note, the window left where it is. `run --dry-run`: a check that writes nothing
+  (check.py). `run --plan` lists the requests a run would make and sends none.
 - `score [--no-enrich] [--report]`: enrich, embed and score every unscored candidate.
 - `topics [--recompute]`: the topic list with its counts, kept or dropped.
 - `cuts`: for every staged cut, on or off, what it removes or would remove from the stored
@@ -15,7 +16,7 @@
 - `enrich --refresh primary-topic | language`: OpenAlex primary topics, or languages, for stored
   candidates without one.
   Resumable; stops when the OpenAlex budget runs low.
-- `run` (no `--dry-run`): under the library and discovery locks, waiting up to 2 hours for it: refresh the Zotero
+- `run` (no `--dry-run` or `--collect-only`): under the library and discovery locks, waiting up to 2 hours for it: refresh the Zotero
   inventory, labels sync, past notes, then the dry run's steps recorded as kind `run`, triage and the
   Sunday note; sunday.py.
 - `labels sync`: refresh the inventory and write the labels; sunday.py.
@@ -42,7 +43,7 @@ from ..config import Config, ConfigError, load_config
 from ..run_options import with_poll
 from ..console import alert, is_verbose, run_console, run_id_for, say
 from ..ingest.extract import Extractor, run_claude
-from ..lock import BOTH, DISCOVERY, LOCK_WAIT_SECONDS, LockHeld, locks, run_locked
+from ..lock import BOTH, DISCOVERY, LOCK_WAIT_SECONDS, LockHeld, held_by, lock_path, locks, run_locked, wanted_by
 from ..net.hosts import OPENALEX_WITH_KEY, host
 from ..net.services import crossref_client, europepmc_client, openalex_client, s2_client
 from ..related.embeddings import EmbedderFactory
@@ -61,16 +62,25 @@ from .backfill.command import candidate_counts as backfill_counts
 from .alerts.command import alerts_command
 from .alerts.command import status_line as alerts_status_line
 from .cutreport import centered_effect, cuts_lines
-from .preprints import finder_for, look_up, new_due, recheck_due
+from .preprints import finder_for, look_up, new_below_bar, new_due, recheck_due
+from .rescore import rescore
+from .bars import active_model, learned_in_use
+from ..net.hosts import format_crossref_429s
 from .progress import Ticker
 from .preprints_command import preprints_command
 from .cuts import alerts_feed_on, BY_STORED, CENTERED, excluded, on_line
 from .feeds import AlertSource, Clients
 from .library_oa import abstracts_due, ids_due, lookup
 from .lookback import status_line as lookback_status
-from .reference import CollectionError, from_inventory, reference_line
+from .reference import REFERENCE, CollectionError, from_inventory, learning, reference_line
+from .budget_file import keep_saved
+from .budget_file import status_line as budget_status_line
+from .queue import due_line
 from .lists import ListError, lists_dir, load_lists
 from .plan import plan
+from .check import Probes, check_run, window_reader
+from ..zotero.api import ZoteroUnreachable
+from ..zotero.api import http_fetch as zotero_http_fetch
 from .bars import current_bar
 from .fit.command import fit_command, status_lines as fit_status_lines
 from .fit.weekly import safe_learned_step as learned_step
@@ -143,6 +153,17 @@ def _score_lines(conn: Any, outside: int, gone: Set[int], centered: bool) -> Lis
             f"  candidates scored {scored}, above the bar {above}, unscored {outside - int(scored)}"]
 
 
+def _explore_status(cfg: Config, conn: sqlite3.Connection) -> List[str]:
+    """Explore runs with papers above the bar still to triage, when any."""
+    from .explore.report import waiting_line
+    from .explore.tables import has_tables
+    if not has_tables(conn):
+        return []
+    bar = active_model(conn, cfg)
+    line = waiting_line(conn, bar.model_version if bar else None)
+    return [line] if line else []
+
+
 def backlog_status_line(conn: Optional[sqlite3.Connection]) -> str:
     """Backlog-only candidates (left alone by the weekly run), how many are scored and triaged."""
     if conn is None:
@@ -181,9 +202,11 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
     texts: List[PaperText] = library_texts(cfg, items)
     with_abstract = [t for t in texts if t.title_abstract]
     by_source = {s: sum(1 for t in with_abstract if t.abstract_source == s) for s in (ZOTERO, OPENALEX)}
-    untitled = len(items) - len(texts)
-    lines = [f"Library papers: {len(texts)}" + (f" ({untitled} item{'s' if untitled != 1 else ''} without a title "
-                                                "left out)" if untitled else ""),
+    # library_texts leaves out Reference papers and items without a title: two different reasons, counted apart.
+    reference = sum(1 for i in items if i.get(REFERENCE))
+    untitled = len(learning(items)) - len(texts)
+    lines = [f"Library papers used by discovery: {len(texts)} ({reference} Reference paper"
+             f"{'s' if reference != 1 else ''} left out; {untitled} without a title)",
              f"  with an abstract: {len(with_abstract)} (Zotero {by_source[ZOTERO]}, OpenAlex {by_source[OPENALEX]})",
              f"  title only: {len(texts) - len(with_abstract)}"]
     counts = vector_counts(cfg, texts)
@@ -195,8 +218,10 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
     conn = open_store_readonly(store_path(cfg.data_dir))
     try:
         lines.append(f"Candidates in the store: {candidate_count(conn)}")
+        lines.append(due_line(cfg, conn))
         if conn is not None:
             lines.append(lookback_status(conn))
+            lines.extend(_explore_status(cfg, conn))
         lines.append(reference_line(cfg, items))
         lines.append(_adds_line(cfg, conn))
         lines.extend(_candidate_lines(conn, cfg))
@@ -207,7 +232,7 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
     finally:
         if conn is not None:
             conn.close()
-    lines.append(budget_line(cfg.openalex_api_key))
+    lines.append(budget_status_line(cfg.data_dir, cfg.openalex_api_key))
     # A warning from 7 days before the Anthropic API key's date: past it the Batch API route stops at once.
     warning = expiry_warning(cfg.anthropic_key_expires, today or date.today())
     if warning:
@@ -375,28 +400,36 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
         learned: Dict[str, Any] = {}
         published: Dict[str, Any] = {}
 
-        def preprint_step(c: Any, skip: AbstractSet[int]) -> List[str]:
-            return _preprint_step(cfg, c, items, args.run_id, now, skip, not args.dry_run, published)
-
         def scorer(c: Any) -> Any:
             try:
-                stats = score_candidates(cfg, c, items, clients.openalex, now, factory, after_enrich=preprint_step)
+                stats = score_candidates(cfg, c, items, clients.openalex, now, factory)
             except ValueError as exc:
                 return None, [f"Scoring skipped: {exc}"], frozenset()
             assert stats.bar is not None
-            if args.dry_run:
-                return stats.bar.model_version, summary_lines(stats), stats.excluded
-            # A real run fits the learned score and follows the version in use.
-            step = learned_step(cfg, c, items, clients.openalex, now, factory, stats.bar, stats.excluded,
-                                args.run_id)
-            learned.update(step.counts())
-            return step.version, summary_lines(stats) + [step.line, *step.notes], stats.excluded
+            version, lines = stats.bar.model_version, summary_lines(stats)
+            in_use = None
+            if not args.collect_only:
+                # A real run fits the learned score and follows the version in use.
+                step = learned_step(cfg, c, items, clients.openalex, now, factory, stats.bar, stats.excluded,
+                                    args.run_id)
+                learned.update(step.counts())
+                version, lines = step.version, lines + [step.line, *step.notes]
+                in_use = learned_in_use(c, cfg) if step.version != stats.bar.model_version else None
+            # Published versions after scoring, for the preprints above the bar under the score in use.
+            lines += _preprint_step(cfg, c, items, args.run_id, now, stats.excluded, not args.collect_only,
+                                    published, version)
+            again = rescore(cfg, c, items, clients.openalex, now, factory, published.pop("_touched", []),
+                            stats.bar, in_use, stats.excluded)
+            if again:
+                lines.append(f"Scored again after the published-version lookup: {again}")
+            return version, lines, stats.excluded
 
-        if args.dry_run:
+        if args.collect_only:
             code = dry_run(conn, clients, lists, feeds, items, window, args.run_id, now,
                            lambda: budget_line(cfg.openalex_api_key), out, scorer, cfg.discovery_cuts,
                            exclude=frozenset(cfg.topic_exclude), alerts=_alert_source(cfg),
-                           s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg), bulk=bulk)
+                           s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg), bulk=bulk,
+                           since_given=args.since is not None)
             if published:
                 sunday.record_counts(conn, args.run_id, {"preprints": published})
             return code
@@ -404,7 +437,8 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
         code = dry_run(conn, clients, lists, feeds, items, window, args.run_id, now,
                        lambda: budget_line(cfg.openalex_api_key), out, scorer, cfg.discovery_cuts, kind=RUN,
                        exclude=frozenset(cfg.topic_exclude), alerts=_alert_source(cfg),
-                       s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg), bulk=bulk)
+                       s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg), bulk=bulk,
+                           since_given=args.since is not None)
         # The score in use and the pruning proposals, for the note's footer.
         proposals = proposal_count(conn)
         say(f"Feed pruning: {proposals} proposals (discovery feeds)", out)
@@ -420,28 +454,92 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
         conn.close()
 
 
+def _check(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: TextIO) -> int:
+    """`discovery run --dry-run`: check.py. No run log: it writes nothing at all."""
+    try:
+        feeds = choose_feeds(cfg.discovery_feeds, args.feeds)
+    except ValueError as exc:
+        alert(str(exc), out)
+        return 2
+    now = datetime.now(timezone.utc)
+    probes = check_probes(cfg)
+    return check_run(cfg, items, feeds, window_reader(cfg.discovery_overlap_days, now.date(), args.since), now,
+                     probes, out)
+
+
+def check_probes(cfg: Config) -> Probes:
+    """The live probes (tests replace this)."""
+    def zotero_up() -> bool:
+        if not cfg.zotero_api:
+            return False
+        try:
+            zotero_http_fetch(cfg.zotero_api.rstrip("/") + "/items/top?format=json&limit=1")
+            return True
+        except ZoteroUnreachable:
+            return False
+    return Probes(crossref_client(cfg.crossref_mailto), openalex_client(cfg.openalex_api_key), europepmc_client(),
+                  s2_client(cfg.s2_api_key), zotero_up=zotero_up)
+
+
+COLLECT_HOLDER = "discovery run --collect-only"
+
+
+def _collect_busy(cfg: Config) -> Optional[str]:
+    """Another collect-only run waiting for or holding a lock, so this one need not start."""
+    for domain in BOTH:
+        for who in (wanted_by(cfg.data_dir, domain), held_by(lock_path(cfg.data_dir, domain))):
+            if who and COLLECT_HOLDER in who:
+                return who.strip()
+    return None
+
+
+def collect_only(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
+                 factory: Optional[EmbedderFactory]) -> int:
+    """`discovery run --collect-only`: writes the store and the embedding cache (a library file), so it takes both
+    locks. A held lock (the weekly ingest, a real run, explore triage) is waited for, up to
+    discovery_collect_wait_hours, rather than skipped; still held then, it gives up quietly for the night. Never two
+    at once: when another collect-only run is waiting or running, this one stops at once."""
+    busy = _collect_busy(cfg)
+    if busy:
+        say(f"collect only: another collect-only run is waiting or running ({busy}); this one stops", out)
+        return 0
+    try:
+        with locks(cfg.data_dir, BOTH, f"{COLLECT_HOLDER} {args.run_id}", lambda m: say(m, out),
+                   wait=int(cfg.discovery_collect_wait_hours * 3600)):
+            return _run(cfg, items, args, out, factory)
+    except LockHeld as exc:
+        say(f"collect only: gave up for now: {exc}", out)
+        return 0
+
+
 def _preprint_step(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], run_id: str,
-                   now: datetime, skip: AbstractSet[int], recheck: bool, counts: Dict[str, Any]) -> List[str]:
-    """Between enrichment and scoring: the preprints this run first saw looked up for a published version, then,
-    in the Sunday run (`recheck`), the monthly recheck. Their counts go into `counts` for the run's row."""
+                   now: datetime, skip: AbstractSet[int], recheck: bool, counts: Dict[str, Any],
+                   version: Optional[str] = None) -> List[str]:
+    """After scoring: the preprints this run first saw looked up for a published version, those above the bar
+    under `version` (the score in use) or in the library; then, in a real run (`recheck`), the monthly recheck.
+    Their counts go into `counts` for the run's row, and the candidates the lookups created or merged into into
+    `counts["_touched"]`, to be scored again."""
     finder = finder_for(cfg)
     stamp = lambda: datetime.now(timezone.utc)      # noqa: E731
-    due = new_due(conn, run_id, skip)
+    due = new_due(conn, run_id, skip, version)
     ticker = Ticker("preprints", "looked up", len(due))
     new = look_up(conn, finder, due, items, stamp, tick=ticker.tick)
-    say(ticker.done_line())
+    new.below_bar = new_below_bar(conn, run_id, skip, version)
+    say(ticker.done_line() + f"; {format_crossref_429s()}")
     counts["new"] = new.counts()
+    counts["_touched"] = list(new.published)
     lines = new.lines("Preprints first seen this run")
     if not recheck:
         return lines
     if new.stopped:
         return lines + ["Preprint recheck skipped: the lookup above stopped early"]
     rows = recheck_due(conn, now, cfg.preprint_recheck_days, cfg.preprint_recheck_years, cfg.preprint_recheck_per_run,
-                       skip)
+                       skip, version)
     ticker = Ticker("preprint recheck", "looked up", len(rows))
     again = look_up(conn, finder, rows, items, stamp, tick=ticker.tick)
     say(ticker.done_line())
     counts["recheck"] = again.counts()
+    counts["_touched"] += again.published
     return lines + again.lines(f"Preprints rechecked (last looked up over {cfg.preprint_recheck_days} days ago)")
 
 
@@ -492,6 +590,18 @@ def _backfill(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Names
     args.run_id = run_id_for(f"discovery-backfill-{args.what}")
     with run_console(cfg.data_dir, args.run_id, out) as con:
         return backfill_command(cfg, items, args, con.out, deps)
+
+
+def _explore(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
+             factory: Optional[EmbedderFactory], extractor: Extractor, client_factory: Optional[Any]) -> int:
+    """`discovery explore ...`: list and show read only and keep no run log; the others log like any run."""
+    from .explore.command import explore_command      # imported late: explore imports from this package
+    budget = lambda: budget_line(cfg.openalex_api_key)      # noqa: E731
+    if args.what in ("list", "show") or (args.what == "migrate" and args.dry_run):
+        return explore_command(cfg, items, args, out or sys.stdout, factory, budget, extractor, client_factory)
+    args.run_id = run_id_for(f"discovery-explore{'-' + args.what if args.what else ''}")
+    with run_console(cfg.data_dir, args.run_id, out) as con:
+        return explore_command(cfg, items, args, con.out, factory, budget, extractor, client_factory)
 
 
 def _feeds(cfg: Config, out: TextIO) -> int:
@@ -563,6 +673,12 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
         logger.error("%s", exc)
         return 1
     cfg = with_poll(cfg, args)
+    if args.action == "run" and args.dry_run and (args.collect_only or args.plan):
+        logger.error("discovery run: --dry-run is a check on its own; leave out --collect-only and --plan")
+        return 2
+    if args.action not in ("status", "cuts", "feeds") and not (args.action == "run" and (args.plan or args.dry_run)):
+        # Whatever calls OpenAlex leaves its last budget reading for `status`; the read-only actions write nothing.
+        keep_saved(cfg.data_dir)
     sessions.configure(sessions.settings_for(cfg, "triage", args.workers, args.five_hour_max, args.weekly_max))
     if args.action == "alerts":
         return _alerts(cfg, args, out)
@@ -575,7 +691,7 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
     if args.action == "add-ticked":
         args.run_id = run_id_for("discovery-add-ticked")
         with run_console(cfg.data_dir, args.run_id, out) as con:
-            return add_ticked_command(cfg, args.dry_run, args.run_id, con.out, add_deps())
+            return add_ticked_command(cfg, args.dry_run, args.run_id, con.out, add_deps(), args.tick_list, args.yes)
     items = _inventory(cfg)
     if items is None:
         return 1
@@ -588,8 +704,12 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
         return _backlog(cfg, items, args, out, BacklogDeps(factory, extractor, client_factory))
     if args.action == "backfill":
         return _backfill(cfg, items, args, out, BacklogDeps(factory, extractor, client_factory))
+    if args.action == "explore":
+        return _explore(cfg, items, args, out, factory, extractor, client_factory)
+    if args.action == "run" and args.dry_run:
+        return _check(cfg, items, args, out or sys.stdout)
     name = "discovery-" + ("plan" if args.action == "run" and args.plan else
-                           "dry-run" if args.action == "run" and args.dry_run else args.action)
+                           "collect" if args.action == "run" and args.collect_only else args.action)
     args.run_id = run_id_for(name)
     # A plan sends nothing and writes nothing, its log included.
     with run_console(None if args.plan else cfg.data_dir, args.run_id, out) as con:
@@ -616,12 +736,10 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
                     say(budget_line(cfg.openalex_api_key), con.out)
             elif args.action == "triage-trial":
                 code = trial_command(cfg, items, args, con.out, extractor, client_factory)
-            elif args.action == "run" and not (args.dry_run or args.plan):
+            elif args.action == "run" and not (args.collect_only or args.plan):
                 code = _real_run(cfg, items, args, con.out, factory, extractor, client_factory)
-            elif args.action == "run" and args.dry_run and not args.plan:
-                # A dry run writes the store and the embedding cache (library), so it takes both locks.
-                code = run_locked(cfg.data_dir, BOTH, f"discovery run --dry-run {args.run_id}",
-                                  lambda: _run(cfg, items, args, con.out, factory), lambda m: alert(m, con.out))
+            elif args.action == "run" and args.collect_only and not args.plan:
+                code = collect_only(cfg, items, args, con.out, factory)
             else:
                 code = _run(cfg, items, args, con.out, factory)
         except (ListError, ValueError) as exc:

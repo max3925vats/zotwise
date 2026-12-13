@@ -187,7 +187,7 @@ def test_optional_pieces_warn_naming_what_they_enable(tmp_path):
     assert "weekly_run.sh --install" in text and "discovery_run.sh --install" in text
     agents = tmp_path / "home" / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
-    for _, label, _, _ in c.LAUNCH_AGENTS:
+    for _, label, _, _ in (*c.LAUNCH_AGENTS, c.NIGHTLY):
         (agents / f"{label}.plist").write_text("<plist/>")
     assert all(x.status == c.OK for x in c.optional(cfg, probes(tmp_path)))
     no_alerts = c.optional(load_config(write_config(tmp_path)), probes(tmp_path))
@@ -267,14 +267,16 @@ def test_add_collection_off_and_ok(tmp_path):
     assert [(x.status, x.detail) for x in found] == [("ok", "Zotero takes local writes and the key is stored")]
 
 
-def test_add_collection_inside_reference_or_outside_scope_warns(tmp_path):
+def test_add_collection_inside_reference_is_an_ok_inbox_outside_scope_warns(tmp_path):
     _inventory_with(tmp_path, [{"key": "REF", "name": "Learning", "parent_key": None},
                                {"key": "ADD", "name": "zotwise discovery", "parent_key": "REF"},
                                {"key": "WORK", "name": "Work", "parent_key": None}])
     found = _add_checks(tmp_path, 'discovery_reference_collections = ["Learning"]\nscope_collections = ["Work"]\n')
-    details = [x.detail for x in found if x.status == "warn"]
-    assert any("inside a Reference collection" in d for d in details)
-    assert any("not inside scope_collections" in d for d in details)
+    warned = [x.detail for x in found if x.status == "warn"]
+    ok = [x.detail for x in found if x.status == "ok"]
+    assert any("inside a Reference collection, an inbox" in d for d in ok)
+    assert not any("Reference" in d for d in warned)
+    assert any("not inside scope_collections" in d for d in warned)
 
 
 def test_local_writes_unavailable_or_no_key_warns(tmp_path):

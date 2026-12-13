@@ -75,7 +75,7 @@ def test_journal_waits_out_a_429_and_halves_the_rate(monkeypatch):
     journal_feed(WINDOW, clients, [Journal("J", ("0021-9673",), "close")], result)
     assert [c.doi for c, _ in result.records] == ["10.1/a"]
     assert len(web.requests) == 2 and result.requests == 1     # the retry is the same request
-    assert clients.crossref.host.limiters["list"].rate == 0.5  # 1 req/s halved
+    assert clients.crossref.host.limiters["list"].rate == 0.25  # 0.5 req/s halved
 
 
 def test_journal_with_an_empty_window(monkeypatch):

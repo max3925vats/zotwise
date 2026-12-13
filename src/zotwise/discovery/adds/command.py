@@ -72,15 +72,18 @@ def _recorded(conn: sqlite3.Connection, cand_id: int) -> Optional[Tuple[Any, ...
 def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[str, Any]],
                collections: Sequence[Mapping[str, Any]], make_writer: Callable[[], LocalWriter],
                crossref: Optional[JsonClient], today: date, out: Optional[TextIO] = None,
-               dry_run: bool = False) -> AddResult:
-    """Handles every waiting tick (module docstring). `items` and `collections` are the inventory just read."""
+               dry_run: bool = False, ticks: Optional[Sequence[Tick]] = None, source: Optional[str] = None
+               ) -> AddResult:
+    """Handles every waiting tick (module docstring). `items` and `collections` are the inventory just read.
+    `ticks` and `source`: ticks from elsewhere than the notes (a reading-tick list), recorded under `source`; no
+    note line is marked for them."""
     result = AddResult()
     name = cfg.discovery_add_collection
     if not name:
         say("Ticked papers: off (discovery_add_collection is empty)", out)
         return result
     folder = cfg.vault_root / cfg.discovery_dir
-    ticks = read_ticks(folder)
+    ticks = read_ticks(folder) if ticks is None else ticks
     library = Library.of(items)
     stamp = datetime.now(timezone.utc).isoformat()
     marks: List[Tuple[Tick, str]] = []
@@ -90,7 +93,7 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
         if row is None:
             result.unknown.append(tick.cand_id)
             continue
-        rel = str(PurePosixPath(cfg.discovery_dir) / tick.note.name)
+        rel = source or _rel(cfg, tick)
         done = _recorded(conn, tick.cand_id)
         there = done[0] if done else existing_key(conn, row, library)
         if there:
@@ -112,8 +115,10 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
         _report(result, out)
         return result
     if to_add:
-        _add(cfg, conn, to_add, collections, make_writer, crossref, today, stamp, library, marks, result, out)
-    result.notes_changed = len(mark_lines(group_marks(marks)))
+        _add(cfg, conn, to_add, collections, make_writer, crossref, today, stamp, library, marks, result, out,
+             source)
+    if source is None:
+        result.notes_changed = len(mark_lines(group_marks(marks)))
     conn.commit()
     _report(result, out)
     return result
@@ -122,7 +127,8 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
 def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3.Row]],
          collections: Sequence[Mapping[str, Any]], make_writer: Callable[[], LocalWriter],
          crossref: Optional[JsonClient], today: date, stamp: str, library: Library,
-         marks: List[Tuple[Tick, str]], result: AddResult, out: Optional[TextIO]) -> None:
+         marks: List[Tuple[Tick, str]], result: AddResult, out: Optional[TextIO], source: Optional[str] = None
+         ) -> None:
     try:
         writer = make_writer()
         target = collection_key(collections, cfg.discovery_add_collection)
@@ -140,12 +146,20 @@ def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3
             result.waiting += 1
             result.why_waiting = str(exc)
             continue
-        rel = str(PurePosixPath(cfg.discovery_dir) / tick.note.name)
-        _record(conn, tick.cand_id, key, ADDED, rel, stamp)
+        _record(conn, tick.cand_id, key, ADDED, source or _rel(cfg, tick), stamp)
         conn.commit()       # at once: an item made in Zotero is never made again, whatever stops the run later
         library.add(row["doi"], row["title_key"], key)
         marks.append((tick, added_mark(today.isoformat())))
         result.added.append(str(row["title"]))
+
+
+def _rel(cfg: Config, tick: Tick) -> str:
+    """The note a tick came from, vault-relative (an explore note sits one folder down)."""
+    folder = cfg.vault_root / cfg.discovery_dir
+    try:
+        return str(PurePosixPath(cfg.discovery_dir) / tick.note.relative_to(folder).as_posix())
+    except ValueError:
+        return str(PurePosixPath(cfg.discovery_dir) / tick.note.name)
 
 
 def _report(result: AddResult, out: Optional[TextIO]) -> None:

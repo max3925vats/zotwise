@@ -47,12 +47,18 @@ def crossref_kind(url: str, params: Mapping[str, str]) -> str:
     return "single" if len(parts) >= 2 and parts[0] == "works" else "list"
 
 
+# Crossref's 429s come with no Retry-After, and a retry a second later is refused again: retries after a 429 wait
+# 5, 10, 20 and 40 s.
+CROSSREF_BACKOFF_S = 5.0
+
+
 def crossref_client(mailto: Optional[str]) -> HttpClient:
-    """Crossref's polite pool: the contact as `mailto` on the query and in the User-Agent, nothing else."""
+    """Crossref's polite pool: the contact as `mailto` on the query and in the User-Agent, nothing else. The first
+    answer of each kind logs the pool and limits Crossref states (no URL, no contact)."""
     agent = contact_agent(mailto)
     return HttpClient(host(CROSSREF_POLITE if mailto else CROSSREF_PUBLIC), {"User-Agent": agent},
                       {"mailto": mailto} if mailto else {},
-                      crossref_kind, blocks_on_403=True)
+                      crossref_kind, blocks_on_403=True, backoff_start=CROSSREF_BACKOFF_S, log_rate_headers=True)
 
 
 def openalex_client(api_key: Optional[str]) -> HttpClient:

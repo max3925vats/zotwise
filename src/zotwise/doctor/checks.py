@@ -25,7 +25,8 @@ from typing import Callable, List, Optional, Sequence, Tuple
 from ..config import CONFIG_PATH, REPO_ROOT, Config, ConfigError, account_tag, load_config
 from ..discovery_schedule import too_close
 from ..experiment.plan import skill_hash
-from ..launch_agents import AGENTS as LAUNCH_AGENTS, agent_path, configured_when, installed_when
+from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, configured_when, installed_daily,
+                             installed_when, nightly_state)
 from ..legacy_names import OLD_AGENT_LABELS, keychain_services, resave_line
 from ..lock import LEGACY_LOCK, LOCK_FILES
 from ..logs.inventory import any_unslimmed, size_text, total_size
@@ -291,7 +292,7 @@ def optional(cfg: Config, p: Probes) -> List[Check]:
         else:
             out.append(Check(WARN, "scholar alerts", f"account {tag}: no app password in the Keychain "
                                                      f"(service {IMAP_SERVICE})", IMAP_STORE))
-    return out + launchd(cfg, p.home)
+    return out + launchd(cfg, p.home) + nightly(cfg, p.home)
 
 
 def _keychain_service(p: Probes, service: str, account: str = "") -> str:
@@ -325,4 +326,27 @@ def launchd(cfg: Config, home: Path) -> List[Check]:
     close = too_close(cfg.weekly_run, cfg.discovery_run)
     if close:
         out.append(Check(WARN, "launchd", close))
+    return out
+
+
+def nightly(cfg: Config, home: Path) -> List[Check]:
+    """The nightly collect agent against discovery_collect_nightly and its time, and two failed nights in a row."""
+    _key, label, what, install = NIGHTLY
+    plist = agent_path(home, label)
+    if not cfg.discovery_collect_nightly:
+        if plist.is_file():
+            remove = "scripts/discovery_run.sh --uninstall-nightly"
+            return [Check(WARN, "launchd", f"{what} is installed but discovery_collect_nightly is false: `{remove}`",
+                          remove)]
+        return [Check(OK, "launchd", f"{what} off (discovery_collect_nightly = false)")]
+    if not plist.is_file():
+        return [Check(WARN, "launchd", f"{what} not installed: `{install}` schedules it", install)]
+    got, want = installed_daily(plist), cfg.discovery_collect_time
+    if got is not None and got != want:
+        return [Check(WARN, "launchd", f"{what} installed for {got}, config says {want}: `{install}`", install)]
+    out = [Check(OK, "launchd", f"{what} installed, every night at {want}")]
+    state = nightly_state(cfg.data_dir)
+    if state and state["failures"] >= 2:
+        out.append(Check(WARN, "launchd", f"{what} failed {state['failures']} nights in a row; last: "
+                                          f"{state['result'] or 'exit ' + str(state['code'])}"))
     return out

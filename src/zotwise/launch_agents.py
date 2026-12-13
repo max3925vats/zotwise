@@ -1,4 +1,4 @@
-"""The two launchd agents (the weekly run and the discovery run): where their plists are, and the day and time an
+"""The launchd agents (the weekly run, the discovery run and the nightly collect): where their plists are, and the day and time an
 installed one actually starts at.
 
 launchd never rereads config.toml: an agent keeps the time it was installed with until it is installed again. So
@@ -7,16 +7,22 @@ doctor and the control status read the installed time from the plist itself and 
 
 import plistlib
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from .config import Config
 from .weekly_settings import WEEKDAYS
 
-__all__ = ["AGENTS", "agent_path", "configured_when", "installed_when"]
+__all__ = ["AGENTS", "NIGHTLY", "agent_path", "configured_when", "installed_daily", "installed_when",
+           "nightly_state"]
 
 # Status key, launchd label, what people call it, the command that installs it.
 AGENTS = (("weekly", "com.zotwise.weekly", "the weekly run", "scripts/weekly_run.sh --install"),
           ("sunday", "com.zotwise.discovery", "the discovery run", "scripts/discovery_run.sh --install"))
+
+# The nightly collect-only run: daily, so kept apart from the two weekly agents above.
+NIGHTLY = ("collect", "com.zotwise.collect", "the nightly collect", "scripts/discovery_run.sh --install-nightly")
+# Written by the script's --nightly mode after each night: last, code, failures (in a row), result.
+NIGHTLY_STATE = "collect_nightly.txt"
 
 
 def agent_path(home: Path, label: str) -> Path:
@@ -48,3 +54,33 @@ def configured_when(cfg: Config, key: str) -> str:
     """`<Weekday> HH:MM` the config gives the agent of status key `key`."""
     run = cfg.weekly_run if key == "weekly" else cfg.discovery_run
     return f"{run.weekday} {run.time}"
+
+
+def installed_daily(plist: Path) -> Optional[str]:
+    """`HH:MM` from a daily agent's StartCalendarInterval, or None when missing or unreadable."""
+    try:
+        data = plistlib.loads(plist.read_bytes())
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return None
+    interval = data.get("StartCalendarInterval") if isinstance(data, dict) else None
+    if not isinstance(interval, dict):
+        return None
+    hour, minute = interval.get("Hour"), interval.get("Minute", 0)
+    if not (type(hour) is int and type(minute) is int and 0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
+def nightly_state(data_dir: Path) -> Optional[Dict[str, Any]]:
+    """The last night's result as the script recorded it, or None before the first night."""
+    try:
+        text = (data_dir / "discovery" / NIGHTLY_STATE).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    raw = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+    def number(key: str) -> int:
+        value = raw.get(key, "")
+        return int(value) if value.isdigit() else 0
+    return {"last": raw.get("last") or None, "code": number("code"), "failures": number("failures"),
+            "result": raw.get("result", "")}

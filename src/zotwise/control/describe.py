@@ -84,6 +84,9 @@ DESCRIBE: Dict[str, str] = {
     "discovery.candidates": "Every candidate paper in discovery.sqlite, triaged or not.",
     "discovery.waiting_for_triage_about": "Candidates scored above the bar, outside the library, with no triage "
                                           "verdict yet; about, since the run also applies its window and limits.",
+    "discovery.explore_runs": "Each explore run (`zotwise discovery explore`): its target, papers pulled, above "
+                              "the bar, triaged, read, still to triage (above the bar, not yet triaged) and its "
+                              "note.",
     "discovery.held_for_explore": "Papers an old look-back pulled in, held out of weekly triage and notes until a "
                                   "later weekly sighting releases them.",
     "discovery.no_identifier": "Candidates outside the library with no DOI, arXiv, PubMed or PMC ID, or ISBN: what "
@@ -109,6 +112,10 @@ DESCRIBE: Dict[str, str] = {
     "schedules.sunday": "The discovery run's launchd agent, the same fields: when is [discovery_run]'s day and "
                         "time, with source config, or weekly run when both keys are empty and follow the weekly "
                         "run (two days before it, at 06:00).",
+    "schedules.collect": "The nightly collect-only run's launchd agent: the same fields, when a daily HH:MM "
+                         "(discovery_collect_time); on is discovery_collect_nightly; last is the last night's "
+                         "result (last, an ISO time; code; failures, the failed nights in a row; result, the run's "
+                         "last line), null before the first night. It fetches, stores and scores, with no model.",
     "notes.weekly": "The newest note in the vault's runs folder.",
     "notes.sunday": "The newest note in the vault's discovery folder.",
 }

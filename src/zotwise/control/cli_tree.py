@@ -14,7 +14,7 @@ import contextlib
 import io
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
-__all__ = ["Path_", "HIDDEN", "cli_paths", "help_text", "parser_for", "parses"]
+__all__ = ["Path_", "HIDDEN", "RUNS_BARE", "cli_paths", "help_text", "parser_for", "parses"]
 
 Path_ = Tuple[str, ...]
 
@@ -26,6 +26,9 @@ def _hidden() -> Dict[Path_, Tuple[str, ...]]:
 
 
 HIDDEN = _hidden
+# Commands that also run with none of their choice words: `discovery explore --collection X` starts a run, while
+# `discovery explore list` and the others are its subcommands. (Most commands with choice words need one.)
+RUNS_BARE: Tuple[Path_, ...] = (("discovery", "explore"),)
 
 
 @contextlib.contextmanager
@@ -88,7 +91,7 @@ def _children(parser: argparse.ArgumentParser) -> Tuple[List[Tuple[str, argparse
 def _walk(path: Path_, parser: argparse.ArgumentParser, out: List[Path_]) -> None:
     subs, choices = _children(parser)
     hidden = HIDDEN().get(path, ())
-    if not subs and not choices:
+    if (not subs and not choices) or path in RUNS_BARE:
         out.append(path)
     for name, sub in subs:
         _walk((*path, name), sub, out)

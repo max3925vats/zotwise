@@ -940,7 +940,10 @@ async function renderHistory(fetchJobs) {
   panelErr("h-runs", rErr || (S.jobsErr && `jobs: ${S.jobsErr}`));
   const list = [];
   if (runs?.weekly) list.push({ title: "Weekly run", start: runs.weekly.started, end: runs.weekly.ended, outcome: runs.weekly.outcome || (runs.weekly.ended ? "" : "running"), note: notes?.weekly || runs.weekly.note, log: runs.weekly.log });
-  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: runs.sunday.outcome || "running, or stopped without an outcome", note: notes?.sunday });
+  // Crossref's 429 answers in the run, by lane, shown only when it had any.
+  const c429 = runs?.sunday?.counts?.crossref_429s || {};
+  const c429Text = Object.values(c429).some((n) => n > 0) ? `; crossref 429s: ${Object.entries(c429).map(([k, n]) => `${k} ${n}`).join(", ")}` : "";
+  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: (runs.sunday.outcome || "running, or stopped without an outcome") + c429Text, note: notes?.sunday });
   if (runs?.auto_run) list.push({ title: "Auto run", start: runs.auto_run.started, outcome: String(runs.auto_run.last || "").replace(/^[\d-]+ [\d:]+ (end: )?/, ""), log: runs.auto_run.log });
   for (const j of S.jobs || []) list.push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: j.state === "running" ? "running" : j.exit_code === 0 ? "completed" : j.exit_code === null ? "ended without an exit code" : `failed, exit ${j.exit_code}`, job: j.id });
   list.sort((a, b) => (toDate(b.start) || 0) - (toDate(a.start) || 0));
@@ -1066,14 +1069,14 @@ const EVERYDAY = {
   papers: ["ingest", "ingest.refused"],
   concepts: ["all", "consolidate", "summaries", "equations.fill", "map.place", "map.regroup"],
   checks: ["db.build", "db.status", "refs.resolve", "refs.status", "check", "check.suspects", "zotero.inventory", "doctor"],
-  discovery: ["discovery.add_ticked", "discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.status", "discovery.cuts", "discovery.triage", "discovery.labels.sync",
-    "discovery.preprints.published.status", "alerts.status", "backlog.triage", "backfill.triage"],
+  discovery: ["discovery.add_ticked", "discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.run.collect_only", "discovery.status", "discovery.cuts", "discovery.triage", "discovery.labels.sync",
+    "explore.start", "explore.list", "explore.triage", "discovery.preprints.published.status", "alerts.status", "backlog.triage", "backfill.triage"],
   schedules: ["auto_run.ingest", "auto_run.summaries", "auto_run.equations", "auto_run.backlog_triage", "auto_run.backfill_triage",
     "weekly_run.now", "weekly_run.dry_run", "discovery_run.dry_run"],
 };
 function groupOf(a) {
   if (["all", "index", "render", "hubs", "hubs.dry_run"].includes(a.name) || a.group === "concepts") return "concepts";
-  if (["discovery", "alerts", "backlog"].includes(a.group)) return "discovery";
+  if (["discovery", "explore", "alerts", "backlog"].includes(a.group)) return "discovery";
   if (a.group === "papers") return "papers";
   if (a.group === "scheduled") return "schedules";
   if (a.group === "experiments") return "experiments";
@@ -1184,6 +1187,9 @@ function taskForm(a, preset = {}) {
     a.paid === "config" ? el("label", { class: "check" }, el("input", { type: "checkbox", "data-allow-batch": "1" }), el("span", { class: "small danger-label", text: "Let it use the Batch API where config.toml routes it there (costs money)." })) : null,
     rest.length ? el("details", {}, el("summary", { class: "small" }, `More options (${rest.length})`), rest.map((p) => paramInput(p, preset[p.name], false))) : null);
 }
+// Tasks whose first step is an estimate (it asks a service, so it is no dry run): the card and the dialog offer it
+// first, and the run itself waits behind its review.
+const ESTIMATE = { "explore.start": "explore.estimate", "explore.start.yes": "explore.estimate" };
 // A task with nothing to change and nothing to risk shows its answer straight away.
 const showOnly = (a) => a.kind === "read" && !a.network && !a.model_work && !twinOf(a);
 function taskCard(a) {
@@ -1197,7 +1203,8 @@ function taskCard(a) {
       el("span", { class: "grow" }),
       showOnly(a) ? el("button", { class: "btn sm primary", onclick: open("show") }, a.dry_run ? "Dry run" : "Show")
         : [twin ? el("button", { class: "btn sm", onclick: open("dry") }, "Dry run") : null,
-          el("button", { class: `btn sm ${danger ? "danger" : "primary"}`, onclick: open("run") }, "Run...")]));
+          ESTIMATE[a.name] ? el("button", { class: "btn sm primary", onclick: open("estimate") }, "Estimate") : null,
+          el("button", { class: `btn sm ${danger ? "danger" : ESTIMATE[a.name] ? "" : "primary"}`, onclick: open("run") }, "Run...")]));
 }
 // The start dialog: the choices, then Dry run (output in the running panel) or Run (the check, then the start).
 function taskDialog(a, preset = {}, mode = "run") {
@@ -1207,7 +1214,9 @@ function taskDialog(a, preset = {}, mode = "run") {
   if (showOnly(a)) btns.push(el("button", { class: "btn primary", onclick: () => { const ps = readParams(a, form); closeDialog(); runInPanel(a, ps, false); } }, a.dry_run ? "Dry run" : "Show"));
   else {
     if (twin) btns.push(el("button", { class: `btn ${mode === "dry" ? "primary" : ""}`, onclick: () => { const ps = keepFor(twin, readParams(a, form)); closeDialog(); runInPanel(twin, ps, false, `Dry run: ${cardTitle(a)}`); } }, "Dry run"));
-    btns.push(el("button", { class: `btn ${dangerous(a) ? "danger" : mode === "dry" ? "" : "primary"}`, onclick: () => review(a, form) }, "Run..."));
+    const est = ESTIMATE[a.name] ? byName(ESTIMATE[a.name]) : null;
+    if (est) btns.push(el("button", { class: `btn ${mode !== "run" ? "primary" : ""}`, onclick: () => { const ps = keepFor(est, readParams(a, form)); closeDialog(); runInPanel(est, ps, false, `Estimate: ${cardTitle(a)}`); } }, "Estimate"));
+    btns.push(el("button", { class: `btn ${dangerous(a) ? "danger" : mode === "dry" || (est && mode !== "run") ? "" : "primary"}`, onclick: () => review(a, form) }, "Run..."));
   }
   openDialog(false, el("h2", {}, cardTitle(a)), el("p", { class: "small muted", text: firstSentence(a.help || "") }), form, el("div", { class: "actions" }, btns));
 }
@@ -1288,6 +1297,7 @@ async function renderControl() {
     }
     if (grp) {
       const mine = all.filter((a) => groupOf(a) === grp.id);
+      const runs = grp.id === "discovery" ? exploreRuns() : null;
       // A group opens on its everyday tasks; the rest wait behind "All tasks", unless a task asked for is among them.
       const daily = EVERYDAY[grp.id];
       const allOpen = !daily || S.opened.has(`group-${grp.id}`) || (C.focus && !daily.includes(C.focus) && mine.some((a) => a.name === C.focus));
@@ -1296,7 +1306,7 @@ async function renderControl() {
       const rest = mine.length - shown.length;
       const toggle = daily && mine.length > mine.filter((a) => daily.includes(a.name)).length ? el("button", { class: "btn ghost", style: "margin-top:12px", onclick: () => { const id = `group-${grp.id}`; if (S.opened.has(id)) S.opened.delete(id); else S.opened.add(id); drawList(); } },
         allOpen ? "Show the everyday tasks only" : `All tasks (${rest} more)`) : null;
-      fill(listBox, sub.map((gname) => {
+      fill(listBox, runs, sub.map((gname) => {
         const g = S.catalogue.groups.find((x) => x.name === gname);
         return [sub.length > 1 ? el("h3", { class: "subhead" }, g?.title || gname, " ", g ? q(g.help) : null) : null,
           el("div", { class: "cards" }, shown.filter((a) => a.group === gname).map((a) => taskCard(a)))];
@@ -1310,6 +1320,17 @@ async function renderControl() {
           el("span", {}, el("b", { text: g.title }), el("span", { class: "small muted", text: g.line }))) : null;
       })));
   }
+}
+// The explore runs, each with its note and a triage start for what is left; nothing when there are none.
+function exploreRuns() {
+  const [disc] = part("discovery"); const runs = disc?.explore_runs || [];
+  if (!runs.length) return null;
+  const n = (v) => Number(v || 0).toLocaleString();
+  return el("section", { class: "explore-runs" }, el("h3", { class: "subhead" }, "Explore runs ", q(meaning("discovery.explore_runs"))),
+    runs.map((r) => el("div", { class: "row", style: "display:flex;gap:8px;align-items:center;margin:4px 0" },
+      el("span", { class: "grow" }, el("b", { text: r.name }), el("span", { class: "small muted", text: ` ${r.target}; ${n(r.papers)} papers, ${n(r.above_bar)} above the bar, ${n(r.triaged)} triaged, ${n(r.read)} to read, ${n(r.to_triage)} still to triage` })),
+      r.note ? el("button", { class: "btn sm", onclick: () => obsidian(r.note) }, "Open note") : null,
+      r.to_triage ? el("button", { class: "btn sm primary", onclick: () => openTask("explore.triage", { name: r.name }) }, "Triage...") : null)));
 }
 function openSearch() { show("control"); setTimeout(() => $("#ctl-q")?.focus(), 0); }
 // From anywhere: open the card that holds this action (its own, or the one it is the dry run of), filled in.
@@ -1748,11 +1769,34 @@ async function renderSchedules() {
       drift ? el("p", { class: "small warn", style: "margin:0 0 8px" }, `Installed for ${s.installed_when}, config says ${s.when}: install it again to move it.`) : null, extra,
       el("div", { class: "push" }, el("button", { class: `btn sm${drift ? " primary" : ""}`, onclick: () => reviewDirect(inst, {}) }, drift ? "Install again" : "Install"), el("button", { class: "btn sm", onclick: () => reviewDirect(uninst, {}) }, "Remove")));
   };
+  // The nightly collect: on or off (discovery_collect_nightly), its time, and the last night's result.
+  const nc = sc.collect;
+  const nOn = el("input", { type: "checkbox", checked: nc ? nc.on !== false : true });
+  const nTime = el("input", { type: "time", value: nc?.when || "02:30", style: "width:auto" });
+  const nOut = el("pre", { class: "log", hidden: true });
+  const nSave = el("button", { class: "btn primary sm", onclick: async () => {
+    const changed = [["discovery_collect_nightly", nOn.checked ? "true" : "false", nc?.on !== false], ["discovery_collect_time", nTime.value, nc?.when]]
+      .filter(([k, v, was]) => (k === "discovery_collect_nightly" ? (v === "true") !== was : v !== was));
+    nOut.hidden = false; nOut.textContent = "";
+    if (!changed.length) { nOut.textContent = "Nothing changed, so config.toml was left as it is."; return; }
+    for (const [k, v] of changed) { const r = await call.configSet(k, v, true); nOut.textContent += `${(r.stdout + r.stderr).trim().split("\n").filter((l) => !l.startsWith("+") && !l.startsWith("-") && !l.startsWith("@")).join("\n")}\n`; }
+    if (nc?.installed && !nOn.checked) nOut.textContent += "Remove the nightly collect below too; while it is off the agent does nothing.";
+    else if (nc?.installed && nTime.value !== nc.when) nOut.textContent += "Install the nightly collect again (Install below) so launchd uses the new time.";
+    else if (!nc?.installed && nOn.checked) nOut.textContent += "Install the nightly collect below to start it.";
+    S.status.schedules.ok = false; S.config = null; setTimeout(renderSchedules, 1500);
+  } }, "Save");
+  const last = nc?.last;
+  const nLast = el("p", { class: `small${last && last.failures >= 2 ? " warn" : " muted"}`, style: "margin:0 0 8px" },
+    !nc ? "This zotwise does not report the nightly collect." : !last ? "No night collected yet."
+      : `Last night: ${when(last.last)}, ${last.code === 0 ? "ok" : `failed (exit ${last.code})`}${last.result ? `: ${last.result}` : ""}${last.failures >= 2 ? `; ${last.failures} failed nights in a row` : ""}`);
   fill(body, el("div", { class: "groups" },
     agent("Weekly run", sc.weekly, "weekly_run.install", "weekly_run.uninstall",
       el("div", {}, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" }, field("Day", dayIn), field("Time", timeIn), save), weeklyNote, out)),
     agent("Discovery run", sc.sunday, "discovery_run.install", "discovery_run.uninstall",
-      el("div", {}, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" }, field("Day", dDayIn), field("Time", dTimeIn), dSave), dOut))));
+      el("div", {}, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" }, field("Day", dDayIn), field("Time", dTimeIn), dSave), dOut)),
+    agent("Nightly collect", nc, "discovery_run.install_nightly", "discovery_run.uninstall_nightly",
+      el("div", {}, nLast, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" },
+        el("label", { class: "f", style: "margin:0;flex-direction:row;gap:6px;align-items:center" }, nOn, el("span", {}, "On")), field("Time", nTime), nSave), nOut))));
 }
 
 // ---------- an embedded terminal: the fix command is typed, the person presses Return ----------

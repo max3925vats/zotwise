@@ -21,7 +21,7 @@ from test_discovery_run import _crossref, _main, _no_waiting, _openalex, _setup 
 
 RECENT = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
 SEEDED = [{"item_key": f"K{i}", "title": f"Seed paper {i}", "abstract": None, "doi": f"10.5/seed{i}",
-           "first_author": {"last": "Doe"}, "date_added": RECENT} for i in range(2)]
+           "first_author": {"last": "Doe"}, "date_added": RECENT, "item_type": "journalArticle"} for i in range(2)]
 SEEDED.append({"item_key": "KOLD", "title": "Old addition", "abstract": None, "doi": "10.5/old",
                "first_author": {"last": "Roe"}, "date_added": "2020-01-01T00:00:00Z"})
 
@@ -38,7 +38,7 @@ def _oa(path, params):
     return _openalex(path, params)
 
 
-def _run(tmp_path, monkeypatch, eng, feeds="citation,s2_similar,keyword", argv=("--dry-run",)):
+def _run(tmp_path, monkeypatch, eng, feeds="citation,s2_similar,keyword", argv=("--collect-only",)):
     web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _oa})
     cfg = _setup(tmp_path, monkeypatch, web, items=SEEDED)
     built = []
@@ -83,7 +83,7 @@ def test_the_key_reaches_the_engine_only(tmp_path, monkeypatch):
     monkeypatch.setattr(command, "load_config", lambda: replace(cfg, s2_api_key="s2-secret"))
     built = []
     monkeypatch.setattr(fpf, "engine", lambda key: built.append(key) or FakeEngine(papers=[]))
-    code, text = _main(["run", "--dry-run", "--feeds", "s2_similar"])
+    code, text = _main(["run", "--collect-only", "--feeds", "s2_similar"])
     assert code == 0 and built == ["s2-secret"] and "s2-secret" not in text
 
 
@@ -91,7 +91,7 @@ def test_s2_similar_asks_a_seed_once(tmp_path, monkeypatch):
     eng = FakeEngine(papers=[])
     _run(tmp_path, monkeypatch, eng, feeds="s2_similar")
     assert len(eng.calls) == 2
-    code, text = _main(["run", "--dry-run", "--feeds", "s2_similar"])
+    code, text = _main(["run", "--collect-only", "--feeds", "s2_similar"])
     assert len(eng.calls) == 2 and "s2_similar: seeds run 0, 2 already asked or without a title" in text
 
 
@@ -168,7 +168,7 @@ def test_an_engine_that_cannot_be_built_fails_both_feeds_not_the_run(tmp_path, m
     def broken(key):
         raise ValueError("bad configuration")
     monkeypatch.setattr(fpf, "engine", broken)
-    code, text = _main(["run", "--dry-run", "--feeds", "citation,s2_similar,keyword"])
+    code, text = _main(["run", "--collect-only", "--feeds", "citation,s2_similar,keyword"])
     assert code == 1
     lines = text.splitlines()
     assert "s2_similar failed: ValueError: bad configuration" in lines

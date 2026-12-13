@@ -198,32 +198,40 @@ def similar_feed(eng: "Engine", conn: sqlite3.Connection, seeds: Sequence[Seed],
                  since: Optional[date] = None) -> None:
     """`Engine.similar` once per seed not in `done`, publication from `since` (the run's window start; today when
     not given) to today; the seed DOI is the sighting detail. Each seed's row is written after its call succeeds."""
-    from findpapers import Paper
-
     asked = set(done)
     today = now.date()
     for seed in seeds:
         if seed.doi in asked or seed.title is None:
             stats.skipped += 1
             continue
-        started = time.monotonic()
-        try:
-            # Built locally from the library's title and DOI: findpapers anchors similar() on the DOI, no lookup.
-            paper = Paper(title=seed.title, abstract="", authors=[], source=None, publication_date=None,
-                          doi=seed.doi)
-            found = eng.similar(paper, databases=list(SIMILAR_DATABASES), since=since or today, until=today,
-                                **CALL_OPTIONS)
-            stats.seconds.append(time.monotonic() - started)
-            stats.run += 1
-            result.requests += 1
-            n = _take(found.papers, seed.doi, result, stats)
-        except Exception as exc:  # noqa: BLE001  any findpapers failure fails this feed only
-            result.error = error_line(exc, secret)
-            return
-        stats.returned += n
-        if _failed_sources(found, result):
+        n = similar_one(eng, seed.doi, seed.title, since or today, today, result, stats, secret)
+        if n is None:
             return      # not recorded: the seed is asked again next run
         record_ok(conn, seed.doi, SIMILAR, now, n)
+
+
+def similar_one(eng: "Engine", doi: str, title: str, since: date, until: date, result: FeedResult,
+                stats: FindpapersStats, secret: Optional[str] = None) -> Optional[int]:
+    """`Engine.similar` for one seed, the seed DOI as the sighting detail; the papers returned, or None when the
+    call or one of its sources failed (`result.error` says which). The weekly feed and explore both use it."""
+    from findpapers import Paper
+
+    started = time.monotonic()
+    try:
+        # Built locally from the library's title and DOI: findpapers anchors similar() on the DOI, no lookup.
+        paper = Paper(title=title, abstract="", authors=[], source=None, publication_date=None, doi=doi)
+        found = eng.similar(paper, databases=list(SIMILAR_DATABASES), since=since, until=until, **CALL_OPTIONS)
+        stats.seconds.append(time.monotonic() - started)
+        stats.run += 1
+        result.requests += 1
+        n = _take(found.papers, doi, result, stats)
+    except Exception as exc:  # noqa: BLE001  any findpapers failure fails this feed only
+        result.error = error_line(exc, secret)
+        return None
+    stats.returned += n
+    if _failed_sources(found, result):
+        return None
+    return n
 
 
 def keyword_feed(eng: "Engine", queries: Sequence[Query], window: Window, result: FeedResult,
