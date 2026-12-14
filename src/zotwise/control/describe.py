@@ -16,41 +16,68 @@ DESCRIBE: Dict[str, str] = {
                        "it is free.",
     "locks.legacy": "A lock file left by a run started before the library and discovery locks existed, or null.",
     "jobs": "Control jobs (actions started from the app, a chat dry run or `zotwise control start`) still "
-            "running. Scheduled runs started by launchd are not listed here unless they took a lock.",
+            "running. Scheduled runs started by launchd are never listed here; one holding a lock shows under "
+            "locks.",
     "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its "
-                        "outcome and its note. Null when the log has no run yet.",
-    "last_runs.sunday": "The newest discovery run recorded in discovery.sqlite, with its outcome and counts. "
-                        "An empty outcome means it is still running or was stopped.",
+                        "outcome and its note. Null when the log has no run yet. A null outcome (no end line) means "
+                        "it is still running or was stopped; a stopped run writes no note.",
+    "last_runs.sunday": "The newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone "
+                        "(written when they finish, which moves the weekly window); parts gives the feeds, the "
+                        "triage and the note apart, with parts.text the line to show (for example: feeds ok, "
+                        "triage stopped at 72 of 310, no note). A triage of 'not finished' is still running or was "
+                        "stopped before it wrote its record; triaged then counts the verdicts stored so far. note "
+                        "is this run's own note, null when it wrote none; log is its run log.",
     "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
-    "usage.state": "current: a subscription usage reading whose window resets in the future. stale: the newest "
-                   "reading has passed its reset time or has none, so it says nothing about usage now. none: no "
-                   "session log holds a reading. Only a current reading gives percentages.",
+    "usage.state": "current: a subscription usage reading at least one of whose windows resets in the future. "
+                   "stale: every window of the newest reading has passed its reset time, so it says nothing about "
+                   "usage now. none: no session log holds a reading. Only a current reading gives percentages.",
     "usage.status": "The status field of that reading as the service sent it (allowed, allowed_warning, "
                     "rejected), or none; it describes the moment of the reading, so it is stale with it.",
-    "usage.rejected": "True only when the reading is a rejection whose window has not reset yet.",
+    "usage.rejected": "True only when the reading is a rejection whose window has not reset yet; rejected_until "
+                      "says when it lifts.",
+    "usage.rejected_until": "When the rejection in the reading lifts (its reset time), or null when the reading is "
+                            "not a current rejection.",
     "usage.five_hour.resets": "When the 5-hour window resets, from a current reading; null otherwise.",
     "usage.weekly.resets": "When the weekly window resets, from a current reading; null otherwise.",
     "usage.five_hour.pct": "Percent of the 5-hour subscription window used, from a current reading; null when the "
-                           "reading is stale or there is none (never 0 for an unknown).",
+                           "window has reset since the reading (a new window the reading cannot speak for: "
+                           "reset_since_reading is true), or the reading is stale or missing (never 0 for an "
+                           "unknown).",
     "usage.weekly.pct": "Percent of the weekly subscription window used, from a current reading; null when the "
-                        "reading is stale or there is none (never 0 for an unknown).",
-    "usage.from_log": "The session log the reading came from, its kind (a production or an experiment log) and "
-                      "when it was written. An experiment log counts only when it is newer than every production "
-                      "session log.",
+                        "window has reset since the reading (reset_since_reading is true), or the reading is stale "
+                        "or missing (never 0 for an unknown).",
+    "usage.five_hour.reset_since_reading": "True when the reading had this window and its reset time has passed "
+                                           "since: the window started anew after the reading.",
+    "usage.weekly.reset_since_reading": "True when the reading had this window and its reset time has passed "
+                                        "since: the window started anew after the reading.",
+    "usage.from_log": "The log the reading came from: its kind (production or experiment), its source (what "
+                      "wrote it: map, summaries, extraction and so on), when it was written and its age in hours. "
+                      "An experiment log counts only while it is newer than every other log outside "
+                      "experiments/, for this status and every cap check alike.",
+    "usage.over": "For each task, the windows whose reading is at or over that task's cap, so no new session of "
+                  "that task starts until the window resets (at the caps in config.toml; a run's own -H or -W can "
+                  "go past them).",
     "usage.caps": "The usage caps in force for each task (percent of each window at which no new session starts) "
                   "and where each value comes from (built-in, [usage] or the task's own table).",
     "corpus.papers.on_hold_by_kind": "on_hold split by reason: failures, refusals, wrong_pdf (the PDF looks like "
                                      "another paper) and shared_pdf (the same PDF on another item).",
-    "corpus.papers.extracted": "Papers with a kept extraction JSON at any skill version.",
+    "corpus.papers.extracted": "Papers the ingest counts as extracted: a valid JSON from a kept extraction at the "
+                               "current skill version, or a valid JSON at another skill version. The same set "
+                               "keeps extracted papers out of on_hold.",
+    "corpus.papers.inventory_age_hours": "How old the Zotero snapshot (inventory.json) that waiting is read from "
+                                         "is, in hours; null when there is none.",
+    "corpus.papers.state_age_hours": "How old the state database that on_hold and the refusals are read from is, "
+                                     "in hours; null when there is none.",
     "corpus.papers.waiting": "Papers the next ingest would queue, by the queue's own rule on the last saved Zotero "
                              "inventory; null when there is no inventory yet.",
     "corpus.papers.on_hold": "Papers not extracted that are held now, for any reason (by_kind splits them). "
                              "Extracted papers are never counted, even if an old hold flag is still set on them.",
-    "corpus.papers.refused_waiting": "Papers a model refused at the current skill version that have not been "
-                                     "extracted since. Held ones among them are also in on_hold.",
-    "corpus.papers.refused_then_extracted": "Papers a model refused at the current skill version that were "
-                                            "extracted afterwards, by any model and any route. It does not say "
-                                            "which route.",
+    "corpus.papers.refused_waiting": "Papers a model refused at the current skill version that are not extracted "
+                                     "now. Held ones among them are also in on_hold; unheld ones are queued again, "
+                                     "so they are also in waiting.",
+    "corpus.papers.refused_then_extracted": "Papers a model refused at the current skill version that count as "
+                                            "extracted now (at any skill version, by any model and any route). "
+                                            "It does not say which came first, nor which route.",
     "corpus.papers.ever_refused": "Every paper with a refusal count at the current skill version: "
                                   "refused_waiting plus refused_then_extracted.",
     "corpus.papers.extracted_with_other_model": "Papers whose newest extraction requested a model other than the "
@@ -64,10 +91,21 @@ DESCRIBE: Dict[str, str] = {
     "corpus.papers.refusal_fallback": "The models the refusal fallback sends refused papers to "
                                       "(extract_refusal_models); empty means the fallback is off.",
     "corpus.database.built": "When data/corpus.sqlite was last written.",
-    "corpus.render.last": "When the last `zotwise all` or render run log was written.",
-    "concepts.summaries_due": "Concept hubs whose summary is missing or out of date.",
+    "corpus.render.last": "When the configured vault was last rendered successfully, as every render step records "
+                          "it (the plain all, render and hubs, and the corpus render of ingest, summaries and the "
+                          "weekly run); null before the first recorded one. A failed render does not count.",
+    "corpus.render.by": "Which step did that render (all, render, hubs, or corpus render for ingest, summaries "
+                        "and the weekly run).",
+    "concepts.summaries_due": "Concept hubs whose summary is missing or out of date, not counting hubs held as "
+                              "refused on the summary model (summaries_refused; summaries status lists them).",
+    "concepts.summaries_refused": "Hubs whose summary is due but held back as refused on the summary model, or "
+                                  "sent straight to the refusal fallback.",
     "concepts.equations_due": "Equations an equations fill would transcribe now.",
-    "concepts.null_equations": "Equations an extraction left empty, due or not.",
+    "concepts.null_equations": "Equations an extraction left empty in the JSONs, whatever became of them: due, "
+                               "with a stored answer, held as refused, or without a page or PDF.",
+    "concepts.equations_stored": "Of null_equations, those with a stored answer from an equations fill.",
+    "concepts.equations_no_page_or_pdf": "Of null_equations, those a fill cannot reach: no page given, or no PDF "
+                                         "found.",
     "concepts.merges_pending": "Concept merge proposals waiting for review.",
     "map.exists": "Whether data/concept_map.yaml exists; the other map counts are absent without it.",
     "map.areas": "Top-level areas in the concept map.",
@@ -82,13 +120,24 @@ DESCRIBE: Dict[str, str] = {
     "map.proposal_text": "The waiting regroup proposal as written to data/concept_map_proposal.md: the groups "
                          "that would appear, split, merge or retire and the hubs that would move.",
     "discovery.candidates": "Every candidate paper in discovery.sqlite, triaged or not.",
-    "discovery.waiting_for_triage_about": "Candidates scored above the bar, outside the library, with no triage "
-                                          "verdict yet; about, since the run also applies its window and limits.",
+    "discovery.waiting_for_triage": "The weekly triage queue itself, the number discovery status prints: "
+                                    "candidates above the bar in use (or weekly Scholar Alert items) outside the "
+                                    "library, not cut, not held out of weekly triage, not in a pending batch, "
+                                    "with no verdict and not failed twice, sighted by a weekly run. Null when it "
+                                    "cannot be told (no store, no bar, no triage tables).",
     "discovery.explore_runs": "Each explore run (`zotwise discovery explore`): its target, papers pulled, above "
                               "the bar, triaged, read, still to triage (above the bar, not yet triaged) and its "
                               "note.",
-    "discovery.held_for_explore": "Papers an old look-back pulled in, held out of weekly triage and notes until a "
-                                  "later weekly sighting releases them.",
+    "discovery.held_out_of_weekly": "Papers an old look-back pulled in, held out of weekly triage and the weekly "
+                                    "note; since the migrate they belong to an explore run (held_explore_run), "
+                                    "which triages them. A later weekly sighting releases one.",
+    "discovery.held_above_bar": "Of held_out_of_weekly, those above the bar in use.",
+    "discovery.held_explore_run": "The explore run the held papers belong to, or null before the migrate.",
+    "discovery.explore_only": "Candidates outside the library seen only by explore runs: each explore run "
+                              "triages its own, and they are never in the weekly queue.",
+    "discovery.backlog_only": "Candidates outside the library seen only by Scholar Alert backlog or backfill runs "
+                              "(an explore sighting beside it allowed): their own triage reaches them, never the "
+                              "weekly queue.",
     "discovery.no_identifier": "Candidates outside the library with no DOI, arXiv, PubMed or PMC ID, or ISBN: what "
                                "the no_identifier cut removes (whether or not it is on).",
     "discovery.ticked_added": "Papers ticked in Discovery notes and added to Zotero so far.",
@@ -116,8 +165,13 @@ DESCRIBE: Dict[str, str] = {
                          "(discovery_collect_time); on is discovery_collect_nightly; last is the last night's "
                          "result (last, an ISO time; code; failures, the failed nights in a row; result, the run's "
                          "last line), null before the first night. It fetches, stores and scores, with no model.",
-    "notes.weekly": "The newest note in the vault's runs folder.",
-    "notes.sunday": "The newest note in the vault's discovery folder.",
+    "notes.weekly": "The note the last weekly run wrote, as its own block of data/weekly_run.log names it; null "
+                    "when that run wrote none (stopped, or still running). Never just the newest file in the folder.",
+    "notes.weekly_state": "written, the last run wrote no note, or no weekly run yet.",
+    "notes.sunday": "The note the last discovery run wrote, from its own record (counts.note.file); null when that "
+                    "run wrote none (stopped at a cap or in triage, or still running). Never just the newest file "
+                    "in the folder, which can be a trial note or an older run's.",
+    "notes.sunday_state": "written, the last run wrote no note, or no discovery run yet.",
 }
 
 

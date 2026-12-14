@@ -1,7 +1,7 @@
 """`zotwise discovery ...`: the discovery subcommands and what each does.
 
 - `status`: reads only (the Zotero snapshot, the embedding cache and the candidates store, each opened
-  read-only, nothing created); no network call and no model load.
+  read-only, nothing created); no network call and no model load; status.py.
 - `library-abstracts`: OpenAlex abstracts for library papers with a DOI and no Zotero abstract.
   Resumable; stops when the OpenAlex budget runs low. `enrich --refresh titles`: stored titles cleaned
   to plain text and their title keys recomputed, locally (title_refresh.py).
@@ -34,7 +34,7 @@ import json
 import logging
 import sqlite3
 import sys
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, Set, TextIO, Tuple
 
 from . import args as discovery_args
@@ -53,37 +53,30 @@ from .alerts.matching import more_clients
 from .backlog.command import Deps as BacklogDeps
 from .backlog.command import backlog_command
 from .ticks import ticks_command
-from .adds import add_counts
 from .adds.run import Deps as AddDeps
 from .adds.run import add_ticked_command, ticks_step
 from .backfill import backfill_command
 from .bulk import bulk_import_lines, snapshot_collection_names
-from .backfill.command import candidate_counts as backfill_counts
 from .alerts.command import alerts_command
-from .alerts.command import status_line as alerts_status_line
 from .cutreport import centered_effect, cuts_lines
 from .preprints import finder_for, look_up, new_below_bar, new_due, recheck_due
 from .rescore import rescore
-from .bars import active_model, learned_in_use
+from .bars import learned_in_use
 from ..net.hosts import format_crossref_429s
 from .progress import Ticker
 from .preprints_command import preprints_command
 from .note_command import note_command
-from .cuts import alerts_feed_on, BY_STORED, CENTERED, excluded, on_line
+from .cuts import BY_STORED, CENTERED
 from .feeds import AlertSource, Clients
 from .library_oa import abstracts_due, ids_due, lookup
-from .lookback import status_line as lookback_status
-from .reference import REFERENCE, CollectionError, from_inventory, learning, reference_line
+from .reference import CollectionError, from_inventory
 from .budget_file import keep_saved
-from .budget_file import status_line as budget_status_line
-from .queue import due_line
 from .lists import ListError, lists_dir, load_lists
 from .plan import plan
 from .check import Probes, check_run, window_reader
 from ..zotero.api import ZoteroUnreachable
 from ..zotero.api import http_fetch as zotero_http_fetch
-from .bars import current_bar
-from .fit.command import fit_command, status_lines as fit_status_lines
+from .fit.command import fit_command
 from .fit.weekly import safe_learned_step as learned_step
 from .pruning import proposal_count, report_lines as pruning_lines
 from .prefilter import score_candidates, summary_lines
@@ -94,13 +87,13 @@ from .refresh import due as refresh_due
 from .report import report_lines, topic_names
 from .findpapers_feed import LazyEngine
 from .run import RUN, SeedFeeds, choose_feeds, dry_run, window_for
-from .store import backlog_only, candidate_count, open_store, open_store_readonly, store_path
+from .store import open_store, open_store_readonly, store_path
+from .status import status_lines
 from .topics import topics_command
-from .triage.apikey import expiry_warning
 from .triage import triage_command, trial_command
 from .sunday_usage import sunday_triage
 from . import sunday
-from .vectors import OPENALEX, ZOTERO, PaperText, embed_library, library_matrices, library_texts, vector_counts
+from .vectors import embed_library, library_matrices
 
 logger = logging.getLogger(__name__)
 EXIT_LOCK = 4          # the library or discovery lock was still held after the 2-hour wait
@@ -114,131 +107,6 @@ def budget_line(api_key: Optional[str]) -> str:
     if budget.remaining is None or not budget.limit:
         return "OpenAlex budget left today: unknown until a call is made"
     return f"OpenAlex budget left today: {budget.remaining:g} of {budget.limit:g}"
-
-
-def _candidate_lines(conn: Any, cfg: Config) -> List[str]:
-    if conn is None:
-        return [on_line(cfg.discovery_cuts)]
-    by_feed = dict(conn.execute("SELECT feed, COUNT(DISTINCT cand_id) FROM sightings GROUP BY feed").fetchall())
-    in_lib = int(conn.execute("SELECT COUNT(*) FROM candidates WHERE in_library = 1").fetchone()[0])
-    lines = [f"  in the library: {in_lib}, not in the library: {candidate_count(conn) - in_lib}"]
-    if by_feed:
-        lines.append("  by feed: " + ", ".join(f"{f} {by_feed[f]}" for f in sorted(by_feed)))
-    removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude), alerts_feed_on(cfg))
-    gone = removal.union(cfg.discovery_cuts)
-    lines.append(on_line(cfg.discovery_cuts))
-    counted = [f"{n} {len(removal.removed[n])}" for n in cfg.discovery_cuts if n in removal.removed]
-    if counted:
-        # Retired candidates are counted here, as is what each other cut removes.
-        lines.append("  removed (not scored or triaged): " + ", ".join(counted) + f"; {len(gone)} in all")
-    if cfg.topic_exclude and "retired" in removal.removed:
-        lines.append(f"  retired because their topics are in topic_exclude ({', '.join(cfg.topic_exclude)}): "
-                     f"{len(removal.by_exclusion)}")
-    lines.extend(f"  {n}" for n in removal.notes)
-    return lines + _score_lines(conn, candidate_count(conn) - in_lib - len(gone), gone, CENTERED in cfg.discovery_cuts)
-
-
-def _score_lines(conn: Any, outside: int, gone: Set[int], centered: bool) -> List[str]:
-    """The current model (the newest stored bar), its bars, and candidates scored, above it and unscored,
-    leaving out candidates a cut that is on removes."""
-    bar = current_bar(conn, centered)
-    if bar is None:
-        return ["Model: none yet (run `discovery score`)"]
-    rows = conn.execute("SELECT s.cand_id, s.above_bar FROM scores s JOIN candidates c USING (cand_id) "
-                        "WHERE s.model_version = ? AND c.in_library = 0", (bar.model_version,)).fetchall()
-    kept = [int(r[1] or 0) for r in rows if int(r[0]) not in gone]
-    scored, above = len(kept), sum(kept)
-    fmt = lambda v: "-" if v is None else f"{v:.4f}"   # noqa: E731
-    return [f"Model {bar.model_version}: bar title and abstract {fmt(bar.title_abstract)}, title only "
-            f"{fmt(bar.title_only)}",
-            f"  candidates scored {scored}, above the bar {above}, unscored {outside - int(scored)}"]
-
-
-def _explore_status(cfg: Config, conn: sqlite3.Connection) -> List[str]:
-    """Explore runs with papers above the bar still to triage, when any."""
-    from .explore.report import waiting_line
-    from .explore.tables import has_tables
-    if not has_tables(conn):
-        return []
-    bar = active_model(conn, cfg)
-    line = waiting_line(conn, bar.model_version if bar else None)
-    return [line] if line else []
-
-
-def backlog_status_line(conn: Optional[sqlite3.Connection]) -> str:
-    """Backlog-only candidates (left alone by the weekly run), how many are scored and triaged."""
-    if conn is None:
-        return "Backlog candidates: none"
-    try:
-        ids = backlog_only(conn)
-        scored = {int(r[0]) for r in conn.execute("SELECT DISTINCT cand_id FROM scores")}
-        triaged = {int(r[0]) for r in conn.execute("SELECT DISTINCT cand_id FROM triage")}
-    except sqlite3.OperationalError:
-        return "Backlog candidates: none"     # a read-only store from before these tables
-    return (f"Backlog candidates (not in the weekly run): {len(ids)}, scored {len(ids & scored)}, "
-            f"triaged {len(ids & triaged)}")
-
-
-def backfill_status_line(conn: Optional[sqlite3.Connection]) -> str:
-    """Backfill-only candidates not in the library, how many are scored and triaged."""
-    if conn is None:
-        return "Backfill candidates: none"
-    try:
-        n, scored, triaged = backfill_counts(conn)
-    except sqlite3.OperationalError:
-        return "Backfill candidates: none"    # a read-only store from before these tables
-    return f"Backfill candidates (not in the weekly run): {n}, scored {scored}, triaged {triaged}"
-
-
-def _adds_line(cfg: Config, conn: Optional[sqlite3.Connection]) -> str:
-    """The tick step's setting and what it has done."""
-    if not cfg.discovery_add_collection:
-        return "Ticked papers: off (discovery_add_collection is empty)"
-    done = add_counts(conn) if conn is not None else {}
-    return (f'Ticked papers: added to "{cfg.discovery_add_collection}"; {done.get("added", 0)} added so far, '
-            f'{done.get("already", 0)} were in Zotero already')
-
-
-def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[date] = None) -> List[str]:
-    texts: List[PaperText] = library_texts(cfg, items)
-    with_abstract = [t for t in texts if t.title_abstract]
-    by_source = {s: sum(1 for t in with_abstract if t.abstract_source == s) for s in (ZOTERO, OPENALEX)}
-    # library_texts leaves out Reference papers and items without a title: two different reasons, counted apart.
-    reference = sum(1 for i in items if i.get(REFERENCE))
-    untitled = len(learning(items)) - len(texts)
-    lines = [f"Library papers used by discovery: {len(texts)} ({reference} Reference paper"
-             f"{'s' if reference != 1 else ''} left out; {untitled} without a title)",
-             f"  with an abstract: {len(with_abstract)} (Zotero {by_source[ZOTERO]}, OpenAlex {by_source[OPENALEX]})",
-             f"  title only: {len(texts) - len(with_abstract)}"]
-    counts = vector_counts(cfg, texts)
-    if counts is None:
-        lines.append("Vectors cached: none (no embedding_model configured)")
-    else:
-        lines.append(f"Vectors cached ({cfg.embedding_model}): title and abstract {counts['title_abstract']} of "
-                     f"{len(with_abstract)}, title only {counts['title_only']} of {len(texts)}")
-    conn = open_store_readonly(store_path(cfg.data_dir))
-    try:
-        lines.append(f"Candidates in the store: {candidate_count(conn)}")
-        lines.append(due_line(cfg, conn))
-        if conn is not None:
-            lines.append(lookback_status(conn))
-            lines.extend(_explore_status(cfg, conn))
-        lines.append(reference_line(cfg, items))
-        lines.append(_adds_line(cfg, conn))
-        lines.extend(_candidate_lines(conn, cfg))
-        lines.append(alerts_status_line(cfg, conn))
-        lines.append(backlog_status_line(conn))
-        lines.append(backfill_status_line(conn))
-        lines.extend(fit_status_lines(conn, cfg))
-    finally:
-        if conn is not None:
-            conn.close()
-    lines.append(budget_status_line(cfg.data_dir, cfg.openalex_api_key))
-    # A warning from 7 days before the Anthropic API key's date: past it the Batch API route stops at once.
-    warning = expiry_warning(cfg.anthropic_key_expires, today or date.today())
-    if warning:
-        lines.append(warning)
-    return lines
 
 
 def _library_abstracts(cfg: Config, items: Sequence[Dict[str, Any]], out: Optional[TextIO]) -> int:
@@ -451,7 +319,7 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
         tri = sunday_triage(cfg, conn, items, args.run_id, out, extractor, client_factory,
                             version=learned.get("version"), wait=bool(getattr(args, "scheduled", False)))
         if tri.hand_stop:
-            return sunday.hand_stop(conn, args.run_id, before, tri.code, tri.stopped, out)
+            return sunday.hand_stop(cfg, conn, args.run_id, before, tri.code, tri.stopped, out)
         return sunday.after_triage(cfg, conn, args.run_id, now, before, code, tri.code, tri.stopped, out,
                                    skipped=tri.skipped)
     finally:

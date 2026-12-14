@@ -12,8 +12,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-STEPS = ("preconditions", "ingest", "consolidate", "summaries", "equations", "check", "render")
-TITLES = {"preconditions": "Preconditions", "ingest": "Ingest", "consolidate": "Consolidate",
+# Adding the ticked papers comes first after the preconditions, so this week's ingest sees them. It never stops
+# the run: when it fails its status is `failed` and the ticks wait for the next run.
+STEPS = ("preconditions", "add_ticked", "ingest", "consolidate", "summaries", "equations", "check", "render")
+TITLES = {"preconditions": "Preconditions", "add_ticked": "Add ticked papers", "ingest": "Ingest",
+          "consolidate": "Consolidate",
           "summaries": "Summaries", "equations": "Equations fill", "check": "Check", "render": "Render"}
 # Equation fill statuses and confidences, in the order the note lists them.
 EQ_STATUSES = ("transcribed", "ambiguous", "not_on_page", "unreadable")

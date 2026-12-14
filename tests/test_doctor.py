@@ -187,12 +187,27 @@ def test_optional_pieces_warn_naming_what_they_enable(tmp_path):
     assert "weekly_run.sh --install" in text and "discovery_run.sh --install" in text
     agents = tmp_path / "home" / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
-    for _, label, _, _ in (*c.LAUNCH_AGENTS, c.NIGHTLY):
-        (agents / f"{label}.plist").write_text("<plist/>")
+    _install_agents_at_config_times(cfg, agents)
     assert all(x.status == c.OK for x in c.optional(cfg, probes(tmp_path)))
     no_alerts = c.optional(load_config(write_config(tmp_path)), probes(tmp_path))
     assert by_name(no_alerts, "scholar alerts")[0].status == c.WARN
     assert [x.status for x in c.optional(cfg, probes(tmp_path, macos=False))] == [c.WARN]
+
+
+def _install_agents_at_config_times(cfg, agents):
+    """Plists that start each agent at the time the config gives it, as the install scripts write them."""
+    import plistlib
+
+    from zotwise.weekly_settings import WEEKDAYS
+    for key, label, _, _ in c.LAUNCH_AGENTS:
+        day, hhmm = c.configured_when(cfg, key).split()
+        hour, minute = (int(x) for x in hhmm.split(":"))
+        interval = {"Weekday": WEEKDAYS.index(day), "Hour": hour, "Minute": minute}
+        (agents / f"{label}.plist").write_bytes(plistlib.dumps({"Label": label, "StartCalendarInterval": interval}))
+    hour, minute = (int(x) for x in cfg.discovery_collect_time.split(":"))
+    label = c.NIGHTLY[1]
+    (agents / f"{label}.plist").write_bytes(plistlib.dumps(
+        {"Label": label, "StartCalendarInterval": {"Hour": hour, "Minute": minute}}))
 
 
 def test_checks_needing_a_config_are_skipped_without_one(tmp_path):
@@ -264,7 +279,7 @@ def test_add_collection_off_and_ok(tmp_path):
     found = _add_checks(tmp_path, 'discovery_add_collection = ""\n')
     assert [(x.status, x.name) for x in found] == [("ok", "add ticked")]
     found = _add_checks(tmp_path, "")
-    assert [(x.status, x.detail) for x in found] == [("ok", "Zotero takes local writes and the key is stored")]
+    assert [(x.status, x.detail) for x in found] == [("ok", "Zotero takes local writes and a key is in the Keychain (not tried)")]
 
 
 def test_add_collection_inside_reference_is_an_ok_inbox_outside_scope_warns(tmp_path):
@@ -284,3 +299,62 @@ def test_local_writes_unavailable_or_no_key_warns(tmp_path):
     assert "not answer" in _add_checks(tmp_path, "", writes="down")[-1].detail
     nokey = _add_checks(tmp_path, "", keychain=False)[-1]
     assert nokey.status == "warn" and nokey.fix == "zotwise zotero authorize"
+
+
+# What each ok line claims, worded so a reader takes it the way the code means it.
+
+def test_the_add_collection_note_says_to_move_a_paper_out_once_its_pdf_arrives(tmp_path):
+    """A paper in any Reference collection stays a Reference paper whatever else it is in, so filing it in a
+    second collection is not enough: it has to leave the add collection."""
+    _inventory_with(tmp_path, [{"key": "REF", "name": "Reference", "parent_key": None},
+                               {"key": "ADD", "name": "Pending Imports", "parent_key": "REF"}])
+    found = _add_checks(tmp_path, 'discovery_reference_collections = ["Reference"]\n'
+                                  'discovery_add_collection = "Pending Imports"\n')
+    note = [x for x in found if x.name == "add ticked"]
+    assert len(note) == 1 and note[0].status == "ok"
+    assert "move" in note[0].detail and "out of 'Pending Imports'" in note[0].detail
+    assert "PDF" in note[0].detail
+    assert "stays a Reference paper" in note[0].detail
+    assert "file them in a collection of your own" not in note[0].detail
+
+
+def test_zotero_writes_says_the_key_is_in_the_keychain_and_was_not_tried(tmp_path):
+    """Doctor only finds the Keychain item; it never sends a request with the key, so a revoked key still passes."""
+    found = _add_checks(tmp_path, "")[-1]
+    assert found.status == "ok" and found.name == "zotero writes"
+    assert "a key is in the Keychain (not tried)" in found.detail
+
+
+def test_a_lock_held_by_a_live_process_names_its_holder_and_stays_ok(tmp_path):
+    cfg = load_config(write_config(tmp_path))
+    (cfg.data_dir / "library.lock").write_text("pid 4242 ingest since 2026-01-01\n")
+    found = c.stale_locks(cfg.data_dir, probes(tmp_path, alive=True))
+    assert [x.status for x in found] == [c.OK]
+    assert found[0].detail == "library.lock held by pid 4242 ingest since 2026-01-01"
+    # No lock file at all: nothing held and nothing stale.
+    (cfg.data_dir / "library.lock").unlink()
+    assert [x.detail for x in c.stale_locks(cfg.data_dir, probes(tmp_path))] == ["none held, none left by a dead "
+                                                                                 "process"]
+
+
+def test_logs_say_transcripts_are_kept_in_full_when_that_setting_is_on(tmp_path):
+    """With keep_full_transcripts on, nothing is slimmed, so the line must not claim the transcripts are."""
+    found = c.logs(load_config(write_config(tmp_path, "keep_full_transcripts = true\n")))
+    assert [x.status for x in found] == [c.OK]
+    assert "transcripts kept in full (keep_full_transcripts)" in found[0].detail
+    assert "slimmed" not in found[0].detail
+    assert "transcripts slimmed" in c.logs(load_config(write_config(tmp_path)))[0].detail
+
+
+def test_an_installed_agent_whose_time_cannot_be_read_warns(tmp_path):
+    """An unreadable plist says nothing about when launchd starts the run, so the config's time is not printed as
+    though it were installed."""
+    cfg = load_config(write_config(tmp_path))
+    agents = tmp_path / "home" / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    for _, label, _, _ in (*c.LAUNCH_AGENTS, c.NIGHTLY):
+        (agents / f"{label}.plist").write_text("not a plist")
+    found = c.launchd(cfg, tmp_path / "home") + c.nightly(cfg, tmp_path / "home")
+    assert [x.status for x in found] == [c.WARN, c.WARN, c.WARN]
+    assert all("start time cannot be read" in x.detail for x in found)
+    assert found[0].fix == "scripts/weekly_run.sh --install"

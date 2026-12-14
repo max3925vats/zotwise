@@ -126,10 +126,35 @@ ticked papers of an imported reading list (it says how many and asks first).
 This is the one place zotwise writes to Zotero, and only through Zotero's local API: it creates items and that one
 collection, never changes or deletes anything, and never uses the web API. It needs a Zotero that takes local writes
 and a key: run `zotwise zotero authorize` once and choose Always Allow in the dialog Zotero shows; the key goes into
-the macOS Keychain. `zotwise doctor` checks both, notes when the collection sits inside a Reference collection (an
-inbox: discovery learns from a paper once you file it in a collection of your own), and warns when it is outside
-`scope_collections`. If Zotero is closed, the command opens it and waits; if it does not answer, the ticks
+the macOS Keychain. `zotwise doctor` checks both, notes when the collection sits inside a Reference collection, and
+warns when it is outside `scope_collections`. Such a collection (Pending Imports, say) is an inbox: once a paper's
+PDF arrives, move the paper out of it into a collection of your own. Copying it is not enough: a paper in any
+Reference collection stays a Reference paper whatever else it is in, so discovery would never learn from it. If Zotero is closed, the command opens it and waits; if it does not answer, the ticks
 wait for the next run. Empty `discovery_add_collection` turns this off.
+
+## Reading a run and `discovery status`
+
+A run's outcome comes in three parts, because they finish hours apart: the feeds, the triage and the note. The run
+prints it as its last line, and `discovery status`, the control status, the app and the notification show the same
+words, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. "feeds ok" alone never means the
+whole run finished. The next run's window moves once the feeds finish without error, whatever happens to triage and
+the note: the fetched papers are stored, and what triage did not reach stays due. The notification names the note
+the run itself wrote (or says "no note") and counts its sections: read, preprints, Scholar Alerts when there are
+any, could not triage, and the papers added to the library.
+
+`discovery status` counts the weekly queue on one line, "Due for weekly triage", with the same query triage uses, so
+every screen agrees. Papers outside that queue each have a line of their own and are never in it:
+
+- **Held out of weekly triage**: the papers the weekly run's old two-year look-back pulled in. `explore migrate`
+  made them one explore run, which the line names; they stay held so they never come back into weekly triage.
+- **Explore only**: papers outside the library that only explore runs found. Each explore run triages its own.
+- **Backlog and backfill candidates**: papers outside the library that only the Scholar Alert backlog or the
+  backfill found.
+
+Every "above the bar" on the screen means the bar in use (the learned score once it is on), as triage uses it. The
+first line dates the Zotero snapshot the library counts read; the feed counts are sightings across every run, so a
+paper found by two feeds counts in both; and the unscored count says how many of those papers the weekly run never
+scores (backlog, backfill or explore only) and how many it will.
 
 ## Catching up on the past
 
@@ -144,7 +169,7 @@ There is also `zotwise discovery backlog`, a one-time catch-up tool for old Scho
 development.
 
 ```bash
-zotwise discovery status          # library vectors, candidates, the score in use
+zotwise discovery status          # the queue, the last run in parts, the score in use
 zotwise discovery run --plan      # the requests a run would make; sends none
 zotwise discovery cuts            # what each cut removes
 zotwise discovery labels sync     # labels from your saves and ticks

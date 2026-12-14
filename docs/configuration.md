@@ -24,6 +24,25 @@ warns when the two runs would start under 12 hours apart. The secret keys and th
 never set this way, because the value would stay in your shell history: type those into `config.toml` yourself.
 `config show` masks them.
 
+For a key you have not set, `config show` prints the value zotwise actually runs with, marked `(default)`. That is
+not always the template's value: the template suggests a `model`, a `zotero_api` and the related-paper cut-offs, but
+left out of `config.toml` the code has none, so the line says what that means (`not set: ingest refuses`). Where an
+empty value turns a feature off (the embedding model, the related-paper cut-offs, a refusal fallback list, the
+discovery cuts) the line reads `off`; where empty means something else it says so (`none: the whole library` for
+`scope_collections`). A value taken from elsewhere is shown resolved, such as `ask_model` from `model`. A key you set
+to an empty value also shows what the code makes of it, such as `discovery_run.weekday = "" (in force: Sunday)`.
+
+Two kinds of old keys still load. A moved key is still used, standing in for its new place until you move it:
+`[weekly_run] five_hour_max` and `weekly_max` (now `[usage]`), `ask_five_hour_max` and `ask_weekly_max` (now
+`[usage.ask_eval]`). A retired key is accepted and ignored: `consolidate_route`, `consolidate_fallback` and
+`alert_title_rule`. `config show` marks each (`warn: moved to ...` or `warn: retired and ignored`) and counts them
+in its last line; `config set` takes neither.
+
+`config show --json` gives the same per key: `value` (as written, or null), `origin` (`config` or `default`),
+`in_force` and `in_force_text` (the value the code uses, and how the line reads it), `off` (true when that value
+turns the feature off), `kind` (`current`, `moved`, `retired` or `unknown`) and `moved_to`, besides the template's
+value and comment, the placeholder flag, doctor's verdict and whether `config set` takes it.
+
 ## Paths
 
 | Setting | Default | Meaning |

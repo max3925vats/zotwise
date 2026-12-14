@@ -256,3 +256,37 @@ def test_dollar_fields_are_prefilled_and_an_auto_runs_total_may_be_any_amount(sc
     # The whole run's total of an auto run is any amount above 0; a one-off run's cap stays at or under the config cap.
     assert "const wholeRun = /auto_run/.test(a.command || \"\");" in script
     assert "Batch API work needs usd total" in script and "usd cap" in script
+
+
+def test_the_review_before_a_real_discovery_or_weekly_run_says_it_adds_ticked_papers_first(script: str) -> None:
+    body = script[script.index("async function review(a, card, given)"):]
+    body = body[:body.index("\n}\n")]
+    assert "TICKS_FIRST.has(a.name)" in body
+    line = re.search(r"const TICKS_FIRST = new Set\(\[([^\]]*)\]\)", script)
+    assert line is not None
+    assert {"discovery.run", "discovery_run.now", "weekly_run.now"} == set(re.findall(r'"([a-z_.]+)"', line.group(1)))
+    assert "first adds the papers ticked in Discovery notes to Zotero" in script
+
+
+def test_the_stop_dialog_says_a_stopped_weekly_or_discovery_run_writes_no_note(script: str) -> None:
+    body = script[script.index("function confirmStop(j)"):]
+    body = body[:body.index("\n}\n")]
+    assert "weekly_run|discovery_run" in body and "writes no note and no notification" in body
+
+
+def _config_row(script: str) -> str:
+    body = script[script.index("async function renderConfig()"):]
+    body = body[body.index("const row = (k) => {"):]
+    return body[:body.index("\n  };\n")]
+
+
+def test_a_setup_key_left_unset_shows_the_value_in_force_as_the_default(script: str) -> None:
+    row = _config_row(script)
+    # config show's in_force_text is what the code uses for an unset key ("off", "none: the whole library").
+    assert 'k.origin === "default"' in row and "k.in_force_text" in row and "(default)" in row
+
+
+def test_a_moved_or_retired_setup_key_says_so(script: str) -> None:
+    row = _config_row(script)
+    assert 'k.kind === "moved"' in row and "k.moved_to" in row and 'k.kind === "retired"' in row
+    assert "retired and ignored" in row

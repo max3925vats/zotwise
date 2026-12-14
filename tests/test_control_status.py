@@ -79,7 +79,8 @@ def test_the_last_weekly_block_is_read(cfg: Config) -> None:
         "2026-12-01 18:31:34 end: completed\n")
     weekly = status.last_runs(cfg)["weekly"]
     assert weekly["started"] == "2026-12-01 18:30:02"
-    assert weekly["outcome"] == "completed" and weekly["note"] == "Runs/2026-12-01.md"
+    # A note the log names relative to the vault is given whole, like the absolute one the script writes.
+    assert weekly["outcome"] == "completed" and weekly["note"] == str(cfg.vault_root / "Runs/2026-12-01.md")
 
 
 def test_no_logs_means_no_last_runs(cfg: Config) -> None:
@@ -173,16 +174,13 @@ def test_schedules_report_installed_from_the_launch_agents(cfg: Config, tmp_path
     assert value["weekly"]["next"]
 
 
-def test_notes_are_the_newest_in_each_folder(cfg: Config) -> None:
+def test_notes_are_the_runs_own_never_the_newest_file(cfg: Config) -> None:
     runs = cfg.vault_root / str(cfg.runs_dir)
     runs.mkdir(parents=True)
-    old, new = runs / "2026-11-24.md", runs / "2026-12-01.md"
-    old.write_text("a")
-    new.write_text("b")
-    import os
-    os.utime(old, (1, 1))
-    assert status.notes(cfg)["weekly"] == str(new)
-    assert status.notes(cfg)["sunday"] is None
+    (runs / "2026-12-01.md").write_text("b")
+    notes = status.notes(cfg)
+    assert notes["weekly"] is None and notes["weekly_state"] == "no weekly run yet"
+    assert notes["sunday"] is None and notes["sunday_state"] == "no discovery run yet"
 
 
 def test_running_control_jobs_only(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:

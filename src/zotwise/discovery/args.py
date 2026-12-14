@@ -30,8 +30,9 @@ WINDOW = ("date_from", "date_to", "usd_cap", "fallback", "redo_month", "no_enric
 # action: (one line on what it does, (what choices or None), the options it reads (by dest), up to two examples)
 ACTIONS: Dict[str, tuple] = {
     "status": ("library abstracts, vectors and candidates, read only", None, (), ["discovery status"]),
-    "run": ("the discovery run: fetch the feeds, store and score candidates, triage, write the note (starts model "
-            "sessions)", None, ("dry_run", "collect_only", "plan", "feeds", "since", "scheduled", *SESSION),
+    "run": ("the discovery run (starts model sessions): a real run first adds the ticked papers to Zotero (into "
+            "discovery_add_collection), then fetches the feeds, stores and scores candidates, triages and writes "
+            "the note", None, ("dry_run", "collect_only", "plan", "feeds", "since", "scheduled", *SESSION),
             ["discovery run -n", "discovery run --collect-only --feeds journal,author"]),
     "library-abstracts": ("OpenAlex abstracts for library papers without one (network)", None, (),
                           ["discovery library-abstracts"]),

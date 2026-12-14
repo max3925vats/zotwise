@@ -78,19 +78,40 @@ def last_event(log: Optional[Path]) -> Optional[Dict[str, Any]]:
     return found
 
 
-def newest_event(root: Path) -> Tuple[Optional[Path], Optional[Dict[str, Any]]]:
-    """The newest log that contains a `rate_limit_event`, and its last event; (None, None) when none does.
-    Logs are read newest first, each once, stopping at the first with an event, so a large logs tree costs
-    one stat per file and reads only the eventless logs newer than the reading (an eventless log is skipped,
-    never read as 0)."""
+EXPERIMENTS = "experiments"
+
+
+def newest_reading(root: Path) -> Tuple[Optional[Path], Optional[Dict[str, Any]], Optional[str]]:
+    """The log the reading comes from, its last event and its kind ("production" or "experiment"), or
+    (None, None, None).
+
+    Logs are read newest first, each once, stopping at the first with an event, so a large logs tree costs one
+    stat per file and reads only the eventless logs newer than the reading (an eventless log is skipped, never
+    read as 0). An experiment's session log holds a real reading too, but an experiment can run at any time on
+    another model, so its reading stands only while it is newer than every other log here (outside experiments/,
+    with a reading or not): once production work has logged since, the experiment says nothing current. The
+    status and every cap check read through this one rule."""
+    experiments = root / EXPERIMENTS
+    production_seen = False
     for log in _candidates(root):
+        is_experiment = experiments in log.parents
+        if is_experiment and production_seen:
+            continue
         try:
             info = last_event(log)
         except OSError:
             continue        # removed or unreadable since the listing: not a reading
+        if not is_experiment:
+            production_seen = True
         if info is not None:
-            return log, info
-    return None, None
+            return log, info, "experiment" if is_experiment else "production"
+    return None, None, None
+
+
+def newest_event(root: Path) -> Tuple[Optional[Path], Optional[Dict[str, Any]]]:
+    """The reading's log and its last event (newest_reading without the kind)."""
+    log, info, _ = newest_reading(root)
+    return log, info
 
 
 def newest_log(root: Path) -> Optional[Path]:

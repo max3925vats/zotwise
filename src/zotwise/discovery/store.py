@@ -809,6 +809,14 @@ def backlog_only(conn: sqlite3.Connection) -> Set[int]:
     return {int(r[0]) for r in rows}
 
 
+def explore_only(conn: sqlite3.Connection) -> Set[int]:
+    """Candidates with at least one sighting, every one of them from an explore run: each explore run triages its
+    own, so these are counted apart from the backlog and backfill ones."""
+    rows = conn.execute("SELECT g.cand_id FROM sightings g LEFT JOIN runs r ON r.run_id = g.run_id GROUP BY g.cand_id "
+                        "HAVING SUM(COALESCE(r.kind, '') <> 'explore') = 0")
+    return {int(r[0]) for r in rows}
+
+
 def backfill_only(conn: sqlite3.Connection) -> Set[int]:
     """Backlog-only candidates with at least one sighting from a backfill run."""
     rows = conn.execute("SELECT DISTINCT g.cand_id FROM sightings g JOIN runs r ON r.run_id = g.run_id "

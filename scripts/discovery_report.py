@@ -7,7 +7,8 @@
 `settings` and `notify` print shell-readable `key=value` lines; `plist` prints the launchd plist. Nothing here
 writes. The config is config.toml at the repo root, or the file AUTO_RUN_CONFIG names (the tests' temp one).
 `notify` reads the candidates store read-only: the run of kind `run` started at or after `--since`, and the
-counts the run recorded there (sunday.py).
+counts the run recorded there (sunday.py). It gives the run's outcome in parts (feeds, triage, note) and names the
+note the run itself recorded, or says "no note".
 """
 
 import argparse
@@ -22,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import weekly_report  # noqa: E402  (a sibling script, not a package)
 
 from zotwise.config import Config, ConfigError  # noqa: E402
+from zotwise.discovery.outcome import run_outcome  # noqa: E402
 from zotwise.discovery.store import open_store_readonly, store_path  # noqa: E402
 
 LABEL = "com.zotwise.discovery"
@@ -101,22 +103,29 @@ def latest_run(data_dir: Path, since: str) -> Optional[Dict[str, Any]]:
 
 
 def _counts(counts: Dict[str, Any]) -> str:
+    """The note's own counts, keyed by its sections: read (paper-triage 0.3.0's one positive verdict), preprint,
+    scholar_alert (only when the note has that section), could_not_triage; and the papers added to the library."""
     note = counts.get("note") or {}
     moved = (counts.get("past_notes") or {}).get("moved", 0)
-    # The note's counts are keyed by its sections: read (paper-triage 0.3.0's one positive verdict), preprint,
-    # could_not_triage.
-    return (f"{note.get('name', 'no note')}: read {note.get('read', 0)}, "
-            f"preprints {note.get('preprint', 0)}, could not triage {note.get('could_not_triage', 0)}, "
-            f"added to library {moved}")
+    alerts = f", Scholar Alerts {note['scholar_alert']}" if "scholar_alert" in note else ""
+    return (f"read {note.get('read', 0)}, preprints {note.get('preprint', 0)}{alerts}, could not triage "
+            f"{note.get('could_not_triage', 0)}, added to library {moved}")
+
+
+def _parts(run: Dict[str, Any]) -> str:
+    """The run's outcome in parts (feeds, triage, note), the note named by the run's own record, then the note's
+    counts when there is one: the `runs` row's outcome alone only speaks for the feeds."""
+    counts = run.get("counts") or {}
+    text = run_outcome(run.get("outcome") or "", counts)["text"]
+    return f"{text}: {_counts(counts)}" if counts.get("note") else text
 
 
 def notification(run: Optional[Dict[str, Any]], code: int) -> Dict[str, str]:
     """The notification line and the outcome (ok or failed). A failed run that still wrote a note says both."""
     counts = (run or {}).get("counts") or {}
-    skipped = (counts.get("triage") or {}).get("skipped")
-    if code == 0 and counts.get("note"):
-        # A triage skipped at a usage cap is no failure, but the notification says so.
-        return {"outcome": "ok", "notification": f"Discovery: {_counts(counts)}" + (f"; {skipped}" if skipped else "")}
+    if run is not None and code == 0 and counts.get("note"):
+        # A triage skipped at a usage cap is no failure; the triage part says it was skipped and why.
+        return {"outcome": "ok", "notification": f"Discovery: {_parts(run)}"}
     reasons: List[str] = []
     stopped = (counts.get("triage") or {}).get("stopped")
     if stopped:
@@ -127,8 +136,8 @@ def notification(run: Optional[Dict[str, Any]], code: int) -> Dict[str, str]:
     if not reasons:
         reasons.append(WHY_BY_CODE.get(code, f"zotwise discovery run exited {code}; see its run log"))
     text = f"Discovery run failed: {'; '.join(reasons)}"
-    if counts.get("note"):
-        text += f" ({_counts(counts)})"
+    if run is not None:
+        text += f" ({_parts(run)})"
     return {"outcome": "failed", "notification": text}
 
 

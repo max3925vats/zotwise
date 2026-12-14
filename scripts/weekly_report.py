@@ -5,6 +5,7 @@
     uv run python scripts/weekly_report.py gates
     uv run python scripts/weekly_report.py auto-step --code N --from-line N
     uv run python scripts/weekly_report.py code-step --step NAME --code N [--since ISO]
+    uv run python scripts/weekly_report.py add-step --code N --since ISO
     uv run python scripts/weekly_report.py plist --repo DIR --path DIRS
     uv run python scripts/weekly_report.py check-gate --since ISO
     uv run python scripts/weekly_report.py report --state FILE
@@ -206,6 +207,59 @@ def consolidate_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
     return {"status": "partial", "why": f"{line.get('parts')}" + (f" ({reason})" if reason else "")}
 
 
+# `zotwise discovery add-ticked` exit codes other than 0, as the note says them.
+ADD_EXITS = {2: "Zotero did not answer", 3: "a lock was held"}
+
+
+def _when(iso: str) -> Optional[datetime]:
+    try:
+        when = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def adds_since(cfg: Config, since: str) -> Dict[str, int]:
+    """Ticked papers recorded since the run began, by outcome (added, already), from the discovery store opened
+    read-only; none when there is no store yet. Compared as times: the store's stamps carry microseconds and an
+    offset, the run's start a Z."""
+    import sqlite3
+    from zotwise.discovery.store import store_path
+    path, start = store_path(cfg.data_dir), _when(since)
+    counts = {"added": 0, "already": 0}
+    if not path.exists() or start is None:
+        return counts
+    try:
+        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+        try:
+            rows = conn.execute("SELECT outcome, added_at FROM zotero_adds").fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return counts
+    for outcome, added_at in rows:
+        when = _when(str(added_at or ""))
+        if outcome in counts and when is not None and when >= start:
+            counts[outcome] += 1
+    return counts
+
+
+def add_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
+    """The add-ticked step: what it added this run, or that it failed (then the ticks wait for the next run,
+    and nothing else stops)."""
+    if not cfg.discovery_add_collection:
+        return {"status": "skipped", "why": "off (discovery_add_collection is empty)"}
+    if code in ADD_EXITS:
+        return {"status": "failed", "why": f"{ADD_EXITS[code]}; the ticks wait for the next run"}
+    n = adds_since(cfg, since)
+    counts = f"{n['added']} added to Zotero, {n['already']} already in Zotero"
+    if code == 0:
+        return {"status": "ok", "why": counts}
+    if code == 1:
+        return {"status": "failed", "why": f"{counts}; the rest wait for the next run (a Zotero write failed)"}
+    return {"status": "failed", "why": f"{counts}; exited {code}, the rest wait for the next run"}
+
+
 def check_gate(cfg: Config, since: str) -> Dict[str, Any]:
     """Step 5b: whether the check thresholds are set, and this run's new extractions (kept
     JSONs: ok or model mismatch), from the paper lines of the ingest runs started since the weekly run began."""
@@ -341,6 +395,9 @@ def main(argv: List[str]) -> int:
     c.add_argument("--step", required=True)
     c.add_argument("--code", type=int, required=True)
     c.add_argument("--since", help="the weekly run's start, ISO UTC: consolidate reads its parts from run_log.jsonl")
+    t = sub.add_parser("add-step")
+    t.add_argument("--code", type=int, required=True)
+    t.add_argument("--since", required=True, help="the weekly run's start, ISO UTC")
     p = sub.add_parser("plist")
     p.add_argument("--repo", type=Path, required=True)
     p.add_argument("--path", required=True, help="PATH for the agent")
@@ -368,6 +425,8 @@ def main(argv: List[str]) -> int:
         log = cfg.data_dir / "auto_run.log"
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
         _print(auto_step(lines[args.from_line:], args.code))
+    elif args.cmd == "add-step":
+        _print(add_step(cfg, args.code, args.since))
     elif args.cmd == "check-gate":
         _print(check_gate(cfg, args.since))
     elif args.cmd == "code-step":

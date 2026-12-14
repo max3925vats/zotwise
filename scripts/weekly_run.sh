@@ -10,7 +10,8 @@ usage() {
   cat <<'EOF'
 Usage: scripts/weekly_run.sh (--now | -n | --install | --uninstall) [-q | -v]
 
-The weekly run: preconditions, ingest, consolidate, summaries and equations when due (starts model
+The weekly run: preconditions, then the papers ticked in Discovery notes added to Zotero (a failure
+there stops nothing; the ticks wait), ingest, consolidate, summaries and equations when due (starts model
 sessions), the check, one render, then a note in runs_dir and a notification.
 
   --now            run once now, in the foreground (what the launchd agent runs)
@@ -272,7 +273,10 @@ if [[ -z "$PRE_WHY" ]]; then
   "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   CODE=$?
   set -e
-  say "add ticked: zotwise discovery add-ticked exited $CODE"
+  read_into R_ "${HELPER[@]}" add-step --code "$CODE" --since "$STARTED"
+  record add_ticked "$R_status" "$R_why"
+else
+  record add_ticked skipped "a precondition failed"
 fi
 
 auto_lines() { if [[ -f "$AUTO_LOG" ]]; then wc -l < "$AUTO_LOG" | tr -d ' '; else echo 0; fi; }

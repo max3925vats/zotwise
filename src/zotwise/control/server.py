@@ -31,11 +31,12 @@ INSTRUCTIONS = (
     "writing nothing. A chat only "
     "looks and dry-runs: real runs, and anything that writes, costs money or starts model work, are started by "
     "the user from the zotwise app or a terminal. When the user asks for one, say which action and parameters "
-    "to start there. holds() says why papers are held and which action clears each; report() returns the latest "
-    "weekly or discovery note; doctor() checks the install. Before explaining a number from status(), read its entry in "
+    "to start there. holds() says why papers are held and which action clears each; report() returns the last "
+    "weekly or discovery run's own note (or why there is none); doctor() checks the install. Before explaining a number from status(), read its entry in "
     "the snapshot's describe block, and never state a cause no field states: for example, do not say a fallback "
-    "model was used unless a field says so. A usage window with pct null means there is no recent reading, not "
-    "0 percent.")
+    "model was used unless a field says so. A usage window with pct null means no reading for that window's "
+    "current period (it reset since the reading, or the reading is stale or missing), not 0 percent; give the "
+    "reading's age from usage.from_log.age_hours whenever you state a usage number.")
 _READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 
 
@@ -59,9 +60,11 @@ def _doctor() -> Dict[str, Any]:
 def _report(cfg: Config, kind: str) -> Dict[str, Any]:
     if kind not in ("weekly", "discovery"):
         raise ToolError("report kind is weekly or discovery")
-    path = status_mod.notes(cfg)["weekly" if kind == "weekly" else "sunday"]
+    notes = status_mod.notes(cfg)
+    key = "weekly" if kind == "weekly" else "sunday"
+    path = notes[key]
     if path is None:
-        return {"schema": 1, "kind": kind, "path": None, "text": None}
+        return {"schema": 1, "kind": kind, "path": None, "text": None, "why": notes.get(f"{key}_state")}
     from pathlib import Path
     return {"schema": 1, "kind": kind, "path": path, "text": Path(path).read_text(encoding="utf-8", errors="replace")}
 

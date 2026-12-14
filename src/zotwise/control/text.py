@@ -14,8 +14,47 @@ def _section(snap: Dict[str, Any], name: str) -> Any:
 
 
 def _pct(w: Dict[str, Any]) -> str:
-    """A window without a current reading is unknown, never 0 percent."""
-    return "unknown" if w["pct"] is None else f"{w['pct']}% (resets {w['resets']})"
+    """A window without a current reading is unknown, never 0 percent; one whose reset has passed since the
+    reading is a new window the reading cannot speak for."""
+    if w["pct"] is not None:
+        return f"{w['pct']}% (resets {w['resets']})"
+    return "reset since the reading" if w.get("reset_since_reading") else "unknown"
+
+
+def age(hours: Any) -> str:
+    """"8 h ago", "2 min ago", "3 days ago": a reading's or a file's age in one short phrase."""
+    if not isinstance(hours, (int, float)):
+        return "at an unknown time"
+    if hours < 1:
+        return f"{max(int(round(hours * 60)), 0)} min ago"
+    if hours < 48:
+        return f"{int(round(hours))} h ago"
+    return f"{int(hours // 24)} days ago"
+
+
+def _old(hours: Any) -> str:
+    """"20 h old": the age of a file a count is read from."""
+    return age(hours).replace(" ago", " old")
+
+
+def _usage(usage: Dict[str, Any]) -> List[str]:
+    src = usage.get("from_log") or {}
+    source = src.get("source") or src.get("kind") or "session"
+    article = "an" if source[:1] in "aeiou" else "a"
+    read = f"read {age(src.get('age_hours'))} from {article} {source} log"
+    ingest = usage["caps"].get("ingest", {})
+    if usage.get("state") == "current":
+        line = f"usage: 5-hour {_pct(usage['five_hour'])}, weekly {_pct(usage['weekly'])}; {read}"
+        line += "".join(f"; over the ingest {'5-hour' if w == 'five_hour' else w} cap"
+                        for w in (usage.get("over") or {}).get("ingest", []))
+    elif usage.get("state") == "stale":
+        line = f"usage: no recent usage reading (the newest was {read}, past its reset)"
+    else:
+        line = "usage: no recent usage reading (no session log holds one)"
+    if usage.get("rejected"):
+        line += f"; rejected until {usage.get('rejected_until') or 'its reset'}"
+    return [line, f"  caps (ingest): 5-hour {ingest.get('five_hour_max')} ({ingest.get('five_hour_source')}), "
+                  f"weekly {ingest.get('weekly_max')} ({ingest.get('weekly_source')})"]
 
 
 def _failed(snap: Dict[str, Any]) -> List[str]:
@@ -35,53 +74,77 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
         out.append("jobs: " + (", ".join(f"{j['id']} (pid {j['pid']})" for j in running) or "none running"))
     usage = _section(snap, "usage")
     if usage is not None:
-        src = usage.get("from_log") or {}
-        if usage.get("state") == "current":
-            out.append(f"usage: 5-hour {_pct(usage['five_hour'])}, weekly {_pct(usage['weekly'])}")
-        elif usage.get("state") == "stale":
-            out.append(f"usage: no recent usage reading (the newest is from a {src.get('kind')} log written "
-                       f"{src.get('written')}, past its reset)")
-        else:
-            out.append("usage: no recent usage reading (no session log holds one)")
-        ingest = usage["caps"].get("ingest", {})
-        out.append(f"  caps (ingest): 5-hour {ingest.get('five_hour_max')} ({ingest.get('five_hour_source')}), "
-                   f"weekly {ingest.get('weekly_max')} ({ingest.get('weekly_source')})")
+        out += _usage(usage)
     corpus = _section(snap, "corpus")
     if corpus is not None:
         p = corpus["papers"]
         kinds = ", ".join(f"{n} {k}" for k, n in p["on_hold_by_kind"].items() if n)
-        out.append(f"papers: {p['extracted']} extracted, {p['waiting'] if p['waiting'] is not None else '?'} "
-                   f"waiting, {p['on_hold']} on hold" + (f" ({kinds})" if kinds else ""))
-        out.append(f"  refusals: {p['refused_waiting']} refused and not extracted, {p['refused_then_extracted']} "
-                   f"refused before and extracted since ({p['ever_refused']} ever refused)")
+        inv, state = p.get("inventory_age_hours"), p.get("state_age_hours")
+        queued = f"{p['waiting'] if p['waiting'] is not None else '?'} waiting" + \
+            (f" (Zotero snapshot {_old(inv)})" if inv is not None else "")
+        on_hold = f"{p['on_hold']} on hold" + (f" (state {_old(state)})" if state is not None else "")
+        out.append(f"papers: {p['extracted']} extracted, {queued}, {on_hold}" + (f"; {kinds}" if kinds else ""))
+        out.append(f"  refusals at this skill version: {p['refused_waiting']} not extracted, "
+                   f"{p['refused_then_extracted']} extracted (at any version) ({p['ever_refused']} in all)")
         out.append(f"  {p['extracted_with_other_model']} extracted with a model other than the configured "
                    f"{p['configured_model']} ({p['extracted_with_other_model_and_refused_before']} of them refused "
                    "before); refusal fallback " + (", ".join(p["refusal_fallback"]) or "off"))
         out.append(f"  database built {corpus['database']['built']}, last render {corpus['render']['last']}")
     concepts = _section(snap, "concepts")
     if concepts is not None:
-        out.append(f"concepts: {concepts['summaries_due']} summaries due, {concepts['equations_due']} equations due "
-                   f"({concepts['null_equations']} null), {concepts['merges_pending']} merges pending")
+        refused = concepts.get("summaries_refused")
+        out.append(f"concepts: {concepts['summaries_due']} summaries due"
+                   + (f" (not counting {refused} refused hubs)" if refused else "")
+                   + f", {concepts['equations_due']} equations due ({concepts['null_equations']} left empty by "
+                     f"extraction: {concepts.get('equations_stored', '?')} with a stored answer, "
+                     f"{concepts.get('equations_no_page_or_pdf', '?')} without a page or PDF), "
+                     f"{concepts['merges_pending']} merges pending")
     disc = _section(snap, "discovery")
     if disc is not None:
-        out.append(f"discovery: {disc['candidates']} candidates, about {disc['waiting_for_triage_about']} "
-                   "waiting for triage")
+        waiting = disc.get("waiting_for_triage")
+        out.append(f"discovery: {disc['candidates']} candidates, "
+                   + (f"{waiting} waiting for triage" if waiting is not None else "waiting for triage unknown "
+                      "(no store, no bar or no triage tables yet)"))
+        held = disc.get("held_out_of_weekly")
+        if held:
+            run = disc.get("held_explore_run")
+            out.append(f"  {held} held out of weekly triage ({disc.get('held_above_bar', 0)} above the bar)"
+                       + (f", in the explore run '{run}'" if run else ""))
+        out.append(f"  {disc.get('explore_only', 0)} explore only, {disc.get('backlog_only', 0)} backlog or "
+                   "backfill only (not in the weekly queue)")
     runs = _section(snap, "last_runs")
     if runs is not None:
         w, s = runs.get("weekly"), runs.get("sunday")
-        out.append("last weekly run: " + (f"{w['started']}, {w['outcome']}" if w else "none"))
-        out.append("last discovery run: " + (f"{s['started']}, {s['outcome'] or 'running or stopped'}" if s else "none"))
+        out.append("last weekly run: " + (f"{w['started']}, {w['outcome'] or 'running or stopped (no end line)'}"
+                                          if w else "none"))
+        if s:
+            when = str(s.get("started_local") or s["started"]).replace("T", " ")[:16]
+            parts = (s.get("parts") or {}).get("text") or s["outcome"]
+            out.append(f"last discovery run: {when}: {parts}")
+        else:
+            out.append("last discovery run: none")
     sched = _section(snap, "schedules")
     if sched is not None:
         for name, v in sched.items():
             if v.get("on") is False and not v["installed"]:
                 out.append(f"schedule {name}: off")
                 continue
-            out.append(f"schedule {name}: " + (f"installed, next {v['next']}" if v["installed"]
-                                               else f"not installed, no next run (install: {v['fix']})"))
+            if not v["installed"]:
+                out.append(f"schedule {name}: not installed, no next run (install: {v['fix']})")
+                continue
+            line = f"schedule {name}: installed, next {v['next']}"
+            if v.get("fix") and v.get("installed_when") and v["installed_when"] != v["when"]:
+                # launchd keeps the time it was installed with until the agent is installed again.
+                line += f" (installed for {v['installed_when']}, config says {v['when']}: run {v['fix']})"
+            elif v.get("fix"):
+                line += f" (fix: {v['fix']})"
+            out.append(line)
     notes = _section(snap, "notes")
     if notes is not None:
-        out += [f"latest {k} note: {v}" for k, v in notes.items() if v]
+        for kind, label in (("weekly", "weekly"), ("sunday", "discovery")):
+            if kind in notes:
+                state = notes.get(f"{kind}_state")
+                out.append(f"latest {label} note: " + (notes[kind] or f"none ({state or 'none written'})"))
     return out + _failed(snap)
 
 

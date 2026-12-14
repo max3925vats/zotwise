@@ -84,8 +84,8 @@ One meaning everywhere, in `zotwise` and the scripts:
 
 | Command | What it does | |
 |---|---|---|
-| `zotwise discovery status` | Library vectors, candidates, the score in use | |
-| `zotwise discovery run` | The discovery run: feeds, score, triage, note. By hand it stops at a usage cap with exit 3 and no note (the fetched papers are stored); only the scheduled run (`--scheduled`, which `scripts/discovery_run.sh` passes) waits | **model** |
+| `zotwise discovery status` | Library vectors, candidates, the score in use; the weekly queue ("Due for weekly triage"), the last run's outcome in parts, and on lines of their own the papers held out of weekly triage (with the explore run they now belong to), explore-only papers and backlog or backfill papers | |
+| `zotwise discovery run` | The discovery run: first adds the ticked papers to Zotero (into `discovery_add_collection`), then feeds, score, triage, note. Its last line gives the outcome in parts, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. By hand it stops at a usage cap with exit 3 and no note (the fetched papers are stored); only the scheduled run (`--scheduled`, which `scripts/discovery_run.sh` passes) waits | **model** |
 | `zotwise discovery run --plan` | The requests a run would make; sends none | |
 | `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service; writes nothing | |
 | `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note (what the nightly collect runs) | |

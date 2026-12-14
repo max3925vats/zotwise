@@ -15,7 +15,7 @@ from ..cli_args import command_parser, subcommand
 from ..config import CONFIG_PATH, REPO_ROOT
 from ..console import alert, result, say
 from .edit import EditError, apply, backup_dir, plan, schedule_warning, validate
-from .show import rows
+from .show import render, rows
 
 __all__ = ["config_main"]
 
@@ -35,8 +35,17 @@ def _json(obj: Dict[str, Any], out: TextIO) -> None:
     out.write(json.dumps({"schema": 1, **obj}, ensure_ascii=False, indent=2) + "\n")
 
 
-def _value(v: Any) -> str:
-    return json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v
+def _line(row: Dict[str, Any]) -> str:
+    """One key: a set value as written (and, when it is empty, what the code makes of it); a key left out shows
+    the value the code uses, marked as the default."""
+    if not row["set"]:
+        verdict = "" if row["verdict"] == "default" else f"   [{row['verdict']}]"
+        return f"  {row['key']} = {row['in_force_text']} (default){verdict}"
+    value = render(row["value"])
+    used = ""
+    if row["value"] in ("", [], {}) and row["in_force"] not in (None, "", [], {}) and row["kind"] == "current":
+        used = f" (in force: {row['in_force_text']})"
+    return f"  {row['key']} = {value}{used}   [{row['verdict']}]"
 
 
 def run_show(as_json: bool, out: TextIO, config_path: Path, example_path: Path) -> int:
@@ -49,13 +58,15 @@ def run_show(as_json: bool, out: TextIO, config_path: Path, example_path: Path) 
     if found["error"]:
         alert(f"config: {found['error']}", out)
     for row in found["keys"]:
-        value = _value(row["value"]) if row["set"] else f"(not set; template: {_value(row['template_value'])})" \
-            if row["template_value"] is not None else "(not set)"
-        say(f"  {row['key']} = {value}   [{row['verdict']}]", out)
+        say(_line(row), out)
         if row["comment"]:
             say(f"      {row['comment'][:160]}", out)
-    bad = [r for r in found["keys"] if r["verdict"].startswith("fail")]
-    _end(f"config: {len(found['keys'])} keys, {sum(r['set'] for r in found['keys'])} set, {len(bad)} failing", out)
+    keys = found["keys"]
+    bad = [r for r in keys if r["verdict"].startswith("fail")]
+    moved, retired = (sum(r["kind"] == k for r in keys) for k in ("moved", "retired"))
+    _end(f"config: {len(keys)} keys, {sum(r['set'] for r in keys)} set, {len(bad)} failing"
+         + (f", {moved} moved (still used)" if moved else "") + (f", {retired} retired (ignored)" if retired else ""),
+         out)
     return 0 if found["error"] is None else 1
 
 

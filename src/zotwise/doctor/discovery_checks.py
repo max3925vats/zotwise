@@ -63,9 +63,12 @@ def add_collection(cfg: Config, p: Probes, offline: bool) -> List[Check]:
     out = []
     if key and cfg.discovery_reference_collections and _covered(cfg.discovery_reference_collections,
                                                                 collections, key):
-        out.append(Check(OK, "add ticked", f"{name!r} is inside a Reference collection, an inbox: discovery learns "
-                                           "from the papers added there once you file them in a collection of "
-                                           "your own"))
+        # A paper in any Reference collection is a Reference paper whatever else it is in, so adding it to a
+        # second collection (Zotero's plain drag) is not enough: it has to leave the add collection.
+        out.append(Check(OK, "add ticked", f"{name!r} is inside a Reference collection, an inbox: once a paper's "
+                                           f"PDF arrives, move it out of {name!r} into a collection of your own "
+                                           "and discovery learns from it (a paper in any Reference collection "
+                                           "stays a Reference paper, whatever else it is in)"))
     if cfg.scope_collections and not (key and _covered(cfg.scope_collections, collections, key)):
         out.append(Check(WARN, "add ticked", f"{name!r} is not inside scope_collections: ingest will not extract "
                                              "the papers added there"))
@@ -88,7 +91,9 @@ def _writes(p: Probes, offline: bool) -> Check:
     if code != 0:
         return Check(WARN, "zotero writes", f"no local API key in the Keychain (service {KEYCHAIN_SERVICE}); "
                                             "ticked papers wait", AUTHORIZE)
-    return Check(OK, "zotero writes", "Zotero takes local writes and the key is stored")
+    # Only the Keychain item's presence is read; no request is sent with the key, so one revoked in Zotero
+    # still passes here.
+    return Check(OK, "zotero writes", "Zotero takes local writes and a key is in the Keychain (not tried)")
 
 
 __all__ = ["add_collection", "reference"]

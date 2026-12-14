@@ -23,19 +23,13 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..cli_args import closest
-from ..config import KNOWN_KEYS, ConfigError, load_config
-from ..control.settings import CAP_KEYS as CONTROL_KEYS
-from ..discovery_schedule import KEYS as DISCOVERY_KEYS, too_close
-from ..usage_caps import CAP_KEYS as USAGE_KEYS, TASKS
-from ..weekly_settings import KEYS as WEEKLY_KEYS
+from ..config import ConfigError, load_config
+from ..discovery_schedule import too_close
+from .keys import MOVED, RETIRED, settable
 from .scan import scan, value_span
 from .show import ADDRESS_KEYS, ADDRESS_TABLES, SECRET_KEYS, hide_addresses
 
 __all__ = ["EditError", "Planned", "apply", "plan", "schedule_warning", "settable"]
-
-TABLES = {"weekly_run": WEEKLY_KEYS, "discovery_run": DISCOVERY_KEYS, "usage": USAGE_KEYS, "control": CONTROL_KEYS,
-          **{f"usage.{task}": USAGE_KEYS for task in TASKS}}
-
 
 class EditError(ValueError):
     """A refused edit, in one line."""
@@ -62,16 +56,14 @@ def _hide(line: str) -> str:
     return str(hide_addresses(line))
 
 
-def settable() -> List[str]:
-    """Every key `config set` takes."""
-    top = [k for k in sorted(KNOWN_KEYS) if k not in TABLES and k not in ADDRESS_TABLES]
-    return top + [f"{t}.{k}" for t, keys in TABLES.items() for k in keys]
-
-
 def _check_name(name: str) -> None:
     if name in SECRET_KEYS or name in ADDRESS_KEYS or name.split(".")[0] in ADDRESS_TABLES:
         raise EditError(f"{name} is not set from a command line (it would stay in the shell's history); "
                         "edit config.toml by hand")
+    if name in MOVED:
+        raise EditError(f"{name} has moved to {MOVED[name]}; set that instead (and remove {name})")
+    if name in RETIRED:
+        raise EditError(f"{name} is retired and ignored; it can be removed from config.toml")
     known = settable()
     if name not in known:
         near = closest(name, known)

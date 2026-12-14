@@ -26,6 +26,7 @@ from ..eligibility import corpus_paths, split
 from ..render.citations import corpus_bibs
 from ..render.corpus import newest_per_key
 from ..render.errors import RenderError
+from ..render import last_render
 from ..render.format_version import RENDER_FORMAT_VERSION
 from ..render.hubs import pass_c
 from ..conceptmap.model import MapError
@@ -158,6 +159,15 @@ def summary_context(cfg: Config) -> Optional[SummaryContext]:
 
 def render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Optional[RefsView] = None,
                   fingerprint: str = "") -> Dict[str, Any]:
+    """The corpus render (below); a render without failures is recorded as the last successful one."""
+    result = _render_corpus(cfg, snapshot, refs, fingerprint)
+    if not result.get("failed"):
+        last_render.record(cfg.data_dir, "corpus render")
+    return result
+
+
+def _render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Optional[RefsView] = None,
+                   fingerprint: str = "") -> Dict[str, Any]:
     """Pass A, the database build, B, C; returns the report's render section. A RenderError is reported,
     not raised: the extractions already happened and the run log must still be written. A failed
     database build keeps the previous database, pass B reads that one, and the render counts as

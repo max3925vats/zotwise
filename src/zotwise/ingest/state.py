@@ -386,9 +386,10 @@ def pdf_changed(conn: sqlite3.Connection) -> List[str]:
 
 
 def status(conn: sqlite3.Connection, version: str, extracted: Optional[Set[str]] = None) -> Dict[str, Any]:
-    """Everything `ingest status` lists. `extracted` (queue.extracted_keys) keeps extracted papers out of both
-    hold lists (holds matter only for papers not extracted); every refusal count is listed all the same, each row saying
-    whether the paper is extracted, so which papers a model refused can always be looked up."""
+    """Everything `ingest status` lists. `extracted` (queue.extracted_keys) keeps extracted papers out of the
+    hold lists, the shared-PDF one included (holds matter only for papers not extracted); every refusal count is
+    listed all the same, each row saying whether the paper is extracted, so which papers a model refused can
+    always be looked up."""
     latest = latest_extractions(conn)
     done = extracted or set()
     q = conn.execute
@@ -411,7 +412,9 @@ def status(conn: sqlite3.Connection, version: str, extracted: Optional[Set[str]]
             "SELECT item_key, metadata_mismatch FROM items WHERE metadata_mismatch IS NOT NULL "
             "AND metadata_mismatch != '[]' ORDER BY item_key")],
         "not_in_zotero": [r["item_key"] for r in q("SELECT item_key FROM items WHERE in_zotero = 0 ORDER BY item_key")],
-        "shared_pdf": [r["item_key"] for r in q("SELECT item_key FROM items WHERE shared_pdf = 1 ORDER BY item_key")],
+        # A hold too, so papers not extracted only, as the hold lists above.
+        "shared_pdf": [r["item_key"] for r in q("SELECT item_key FROM items WHERE shared_pdf = 1 ORDER BY item_key")
+                       if r["item_key"] not in done],
         # Held by the attachment gate, with the title score it got.
         "wrong_pdf": [] if not _has_table(conn, "attachment_holds") else [
             dict(r) for r in q("SELECT item_key, score, checked_at FROM attachment_holds ORDER BY item_key")],

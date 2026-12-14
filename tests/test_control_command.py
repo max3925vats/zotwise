@@ -89,10 +89,14 @@ def test_report_with_no_note_yet(cfg: Config) -> None:
     assert code == 1 and json.loads(text)["path"] is None
 
 
-def test_report_prints_the_latest_note(cfg: Config) -> None:
+def test_report_prints_the_last_runs_own_note(cfg: Config) -> None:
     runs = cfg.vault_root / str(cfg.runs_dir)
     runs.mkdir(parents=True)
-    (runs / "Weekly run 2026-12-01.md").write_text("# Weekly run\nall fine\n")
+    note = runs / "Weekly run 2026-12-01.md"
+    note.write_text("# Weekly run\nall fine\n")
+    (cfg.data_dir / "weekly_run.log").write_text(
+        f"2026-12-01 18:30:02 start: weekly run\n2026-12-01 18:31:34 note: {note}\n"
+        "2026-12-01 18:31:34 end: completed\n")
     code, text = _run(["report", "weekly"])
     assert code == 0 and "all fine" in text
 

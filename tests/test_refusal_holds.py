@@ -242,3 +242,17 @@ def test_extracted_with_parse_only(env, monkeypatch):
     monkeypatch.setattr(command, "load_config", lambda: cfg)
     argv = ["rerun", "--extracted-with", OPUS5, "--limit", "1", "--parse-only"]
     assert command.ingest_main(argv, io.StringIO()) == 0
+
+
+def test_shared_pdf_holds_name_only_papers_not_extracted(env, verbose):
+    """A shared PDF holds a paper back only while it is not extracted, as every other hold list and the control
+    status count it; an extracted paper that shares its PDF is not on hold."""
+    tmp, z, cfg = env
+    z.item("KA")
+    _run(env, FakeExtractor())
+    conn = st.connect(cfg.data_dir / "state.sqlite")
+    conn.execute("INSERT OR IGNORE INTO items (item_key, in_zotero) VALUES ('KB', 1)")
+    conn.execute("UPDATE items SET shared_pdf = 1 WHERE item_key IN ('KA', 'KB')")
+    conn.commit()
+    conn.close()
+    assert "Shared-PDF holds: 1\n  KB\n" in _status(cfg)

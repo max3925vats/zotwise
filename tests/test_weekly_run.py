@@ -217,7 +217,7 @@ def test_full_run(fake):
     assert r["code"] == 0, r["out"]
     assert _commands(r) == ["discovery", "ingest", "ingest", "consolidate", "summaries", "summaries", "check", "all"]
     assert r["calls"][0] == "discovery add-ticked"                     # ticked papers go to Zotero first
-    assert "add ticked: zotwise discovery add-ticked exited 0" in r["log"]
+    assert "add_ticked: ok (0 added to Zotero, 0 already in Zotero)" in r["log"]
     assert "--limit 10" in r["calls"][1] and r["calls"][4].startswith("summaries --no-render --limit 40")
     assert "Outcome: completed." in r["note"]
     assert "[[Note AAAA1111]], [[Note BBBB2222]]" in r["note"] and "Failed: 1 (CCCC3333)" in r["note"]

@@ -143,9 +143,15 @@ def test_a_run_that_skipped_triage_on_a_store_without_triage_tables_still_writes
     from zotwise.discovery.store import open_store
     cfg = config(tmp_path)
     conn = open_store(store_path(cfg.data_dir))
-    conn.execute("INSERT INTO runs (run_id, kind, start, counts) VALUES (?,?,?,?)",
-                 ("r1", "run", "2026-11-22T06:00:00+00:00", json.dumps(COUNTS)))
+    conn.execute("INSERT INTO runs (run_id, kind, start, outcome, counts) VALUES (?,?,?,?,?)",
+                 ("r1", "run", "2026-11-22T06:00:00+00:00", "ok", json.dumps(COUNTS)))
     conn.commit()
+    out = io.StringIO()
     code = sunday.after_triage(cfg, conn, "r1", datetime.now(timezone.utc), sunday.Before(LabelStats(), MoveStats()),
-                               0, 0, "", io.StringIO(), skipped="Triage skipped: weekly usage 95% (cap 60%)")
+                               0, 0, "", out, skipped="Triage skipped: weekly usage 95% (cap 60%)")
     assert code == 0 and list(_folder(cfg).iterdir())
+    # The run records how many it triaged and how many stay due, and its last line gives the outcome in parts.
+    tri = json.loads(conn.execute("SELECT counts FROM runs").fetchone()[0])["triage"]
+    assert tri["triaged"] == 0 and "due_after" in tri
+    last = out.getvalue().splitlines()[-1]
+    assert last.startswith("Outcome: feeds ok · triage skipped (weekly usage 95% (cap 60%)) · note "), last

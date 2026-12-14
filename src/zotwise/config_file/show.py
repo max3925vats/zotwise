@@ -1,25 +1,32 @@
 """`zotwise config show`: every key of config.toml and of its template, with its value, the template's comment
 for it, whether a placeholder is left on its line and doctor's verdict on it.
 
+Each row also carries the value the code runs with (`in_force`, from the loaded config): for a key left out that
+is the code's default, which is not always the template's value. `origin` says which: `config` or `default`.
+`kind` tells current keys from moved ones (still read, as the key named in `moved_to`) and retired ones
+(accepted, ignored).
+
 Secrets are never shown: hf_token, openalex_api_key and s2_api_key read only "set" or "empty". The alerts
 addresses (scholar_imap_user, scholar_imap_backlog_users and the keys of the address-keyed tables) are shown by
 their account tags, as every other output names them.
 """
 
+import json
 import re
 import tomllib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..config import KNOWN_KEYS, Config, ConfigError, account_tag, load_config
+from ..config import Config, ConfigError, account_tag, load_config
 from ..doctor.checks import PLACEHOLDER, writable
+from .defaults import UNKNOWN, fallback_config, in_force, text_for
+from .keys import ADDRESS_TABLES, MOVED, kind
 from .scan import Scan, scan
 
-__all__ = ["ADDRESS", "ADDRESS_KEYS", "ADDRESS_TABLES", "SECRET_KEYS", "hide_addresses", "masked", "rows"]
+__all__ = ["ADDRESS", "ADDRESS_KEYS", "ADDRESS_TABLES", "SECRET_KEYS", "hide_addresses", "masked", "render", "rows"]
 
 SECRET_KEYS = frozenset({"hf_token", "openalex_api_key", "s2_api_key"})
 ADDRESS_KEYS = frozenset({"scholar_imap_user", "scholar_imap_backlog_users"})
-ADDRESS_TABLES = frozenset({"scholar_imap_hosts", "scholar_imap_mailboxes"})
 # An address anywhere in a value (a mailbox folder may be named after one): shown by its account tag.
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 # Folders doctor checks for being writable.
@@ -41,6 +48,11 @@ def hide_addresses(value: Any) -> Any:
 def masked(name: str, value: Any) -> Any:
     """The value as output may show it."""
     return hide_addresses(_masked(name, value))
+
+
+def render(value: Any) -> str:
+    """A value as one line shows it: text as it is, anything else as JSON."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
 def _masked(name: str, value: Any) -> Any:
@@ -75,10 +87,12 @@ def _read(path: Path) -> Optional[str]:
 
 
 def _verdict(name: str, present: bool, placeholder: bool, error: Optional[str], cfg: Optional[Config],
-             known: bool) -> str:
-    if not known:
-        if name.split(".")[0] in KNOWN_KEYS:
-            return "warn: a retired key, still read so an old config loads, and ignored; it can be removed"
+             key_kind: str) -> str:
+    if key_kind == "moved":
+        return f"warn: moved to {MOVED[name]}; still used as that until you move it"
+    if key_kind == "retired":
+        return "warn: retired and ignored, still accepted so an old config loads; the line can be removed"
+    if key_kind == "unknown":
         return "fail: not a key of the template"
     if placeholder:
         return "fail: placeholder left"
@@ -90,6 +104,26 @@ def _verdict(name: str, present: bool, placeholder: bool, error: Optional[str], 
         check = writable(name, getattr(cfg, name))
         return check.status if check.status == "ok" else f"{check.status}: {check.detail}"
     return "ok"
+
+
+def _in_force(name: str, present: bool, key_kind: str, cfg: Optional[Config]) -> Dict[str, Any]:
+    """`origin`, `in_force` (masked as the value is), `in_force_text` and `off` for one key. A key left out is read
+    from the loaded config (its default) or, when config.toml does not load, from a config of every default."""
+    origin = "config" if present else "default"
+    if key_kind == "retired":
+        return {"origin": origin, "in_force": None, "in_force_text": "ignored", "off": False}
+    target = MOVED.get(name, name)
+    if key_kind == "unknown":
+        value: Any = UNKNOWN
+    elif cfg is None:
+        value = UNKNOWN if present else in_force(fallback_config(), target)
+    else:
+        value = in_force(cfg, target)
+    shown = value if value is UNKNOWN else masked(name, value)
+    text, off = text_for(name, shown, render)
+    if key_kind == "moved":
+        text = f"{text} (as {target})"
+    return {"origin": origin, "in_force": None if shown is UNKNOWN else shown, "in_force_text": text, "off": off}
 
 
 def rows(config_path: Path, example_path: Path) -> Dict[str, Any]:
@@ -131,12 +165,16 @@ def rows(config_path: Path, example_path: Path) -> Dict[str, Any]:
                                                if not lines[i].lstrip().startswith("#"))
         example = theirs.example(name)
         default = _lookup(template_raw, name)
+        key_kind = "current" if name in template_names and kind(name) == "unknown" else kind(name)
         out.append({"key": name, "set": present, "value": masked(name, value) if present else None,
                     "template_value": None if default is _MISSING or name in SECRET_KEYS else masked(name, default),
                     "comment": example.comment if example is not None else "",
                     "placeholder": placeholder,
-                    "verdict": _verdict(name, present, placeholder, error, cfg, name in template_names),
+                    "verdict": _verdict(name, present, placeholder, error, cfg, key_kind),
+                    "kind": key_kind, "moved_to": MOVED.get(name),
+                    **_in_force(name, present, key_kind, cfg),
                     # Secrets and addresses are edited by hand: a value typed on a command line stays in history.
-                    "settable": not (name in SECRET_KEYS or name in ADDRESS_KEYS
-                                     or name.split(".")[0] in ADDRESS_TABLES)})
+                    # Moved and retired keys are not written at all.
+                    "settable": key_kind == "current" and not (name in SECRET_KEYS or name in ADDRESS_KEYS
+                                                               or name.split(".")[0] in ADDRESS_TABLES)})
     return {"config": str(config_path), "exists": text is not None, "error": error, "keys": out}

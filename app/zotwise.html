@@ -404,7 +404,7 @@ const fmt = (v) => (typeof v === "number" ? v.toLocaleString() : String(v));
 const HELP = {
   corpus: "How many papers are extracted, waiting or held, and what the concept layer and discovery have queued. Hover a number to see exactly what it counts. A count zotwise did not return shows n/a, with the reason on hover.",
   holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
-  usage: "Your subscription's two usage windows, read from the newest session log. The mark on each ring is the cap at which zotwise starts no new session for the weekly run's extraction. With no recent reading the dial stays grey: nothing is shown as 0.",
+  usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The mark on each ring is the cap at which zotwise starts no new session for the weekly run's extraction. With no recent reading the dial stays grey: nothing is shown as 0.",
   runs: "The latest weekly run, discovery run and auto run, and the jobs started from this app, a chat or the terminal, newest first. Open note opens the run's note in Obsidian and Open log shows its log; a button is greyed out when the run has none.",
   regroup: "A regroup groups the concept hubs again from scratch (Propose regroup under Concepts and hubs). Nothing in the concept map changes until you accept: the proposal lists the groups that would appear, split, merge or retire and the hubs that would move. Groups you renamed or moved, pins and exclusions are kept either way. New groups get names when Name the concept map's groups runs.",
   merges: "Concept merges the consolidate step was not sure of wait here for you, medium confidence first, then low; the buttons above the list show one kind at a time. Hover a row for its id and full reason. Accept or reject each after the review that opens; it changes the concept hubs at the next render.",
@@ -725,8 +725,12 @@ function running() {
   const [jobs] = part("jobs"); const [locks] = part("locks"); const [runs] = part("last_runs");
   const out = [];
   for (const j of jobs || []) out.push({ job: j, label: j.action, started: j.started, by: j.caller });
+  // A weekly block with no end line is running only while the library lock is held or its job is alive: a stopped
+  // or killed run writes no end line, and must not show as running until the next one.
   const w = runs?.weekly;
-  if (w && w.started && !w.ended) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
+  const weeklyJob = (jobs || []).some((j) => String(j.action || "").startsWith("weekly_run"));
+  const libraryHeld = !!locks?.library?.holder;
+  if (w && w.started && !w.ended && libraryHeld && !weeklyJob) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
   if (!out.length) for (const [d, v] of Object.entries(locks || {})) if (v && v.holder) out.push({ label: `${d} lock held`, started: v.since, by: v.holder });
   return out;
 }
@@ -773,7 +777,13 @@ function renderNow() {
   const next = [["weekly run", sched?.weekly], ["discovery run", sched?.sunday]].filter(([, s]) => s?.installed && toDate(s.next)).sort((a, b) => toDate(a[1].next) - toDate(b[1].next))[0];
   const last = [["weekly run", runs?.weekly], ["discovery run", runs?.sunday]].filter(([, r]) => toDate(r?.started)).sort((a, b) => toDate(b[1].started) - toDate(a[1].started))[0];
   fill(box, el("span", { class: "pulse" }), el("span", {}, el("b", {}, "Idle."), next ? ` Next: ${next[0]} ${when(next[1].next)}.` : " No schedule installed."),
-    last ? el("span", { class: "small", style: "margin-left:auto" }, `Last: ${last[0]} ${rel(last[1].started)}, ${last[1].outcome || "no outcome"}`) : null);
+    last ? el("span", { class: "small", style: "margin-left:auto" }, `Last: ${last[0]} ${rel(last[1].started)}, ${runOutcome(last[1])}`) : null);
+}
+// A run's outcome as people should read it: a discovery run in parts (feeds, triage, note), since its own outcome
+// field is the feeds' alone; a weekly run with no end line is running or stopped.
+function runOutcome(r) {
+  if (r?.parts?.text) return r.parts.text;
+  return r?.outcome || "running or stopped (no end line)";
 }
 function nowJob(r) {
   const prog = el("span", { class: "small muted" });
@@ -814,15 +824,16 @@ function renderCorpus() {
   const details = el("details", { class: "more-stats", open }, el("summary", { class: "small muted" }, "More"),
     el("div", { class: "smallstats" }, more,
       small("refused, not extracted", p.refused_waiting, "corpus.papers.refused_waiting", cErr),
-      small("refused before, extracted since", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr),
+      small("refused, extracted (any version)", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr),
       small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr),
-      small("discovery candidates waiting for triage", disc?.waiting_for_triage_about, "discovery.waiting_for_triage_about", dErr),
-      known(disc?.held_for_explore) ? small("held for explore", disc.held_for_explore, "discovery.held_for_explore", dErr) : null,
+      small("waiting for triage", disc?.waiting_for_triage, "discovery.waiting_for_triage", dErr),
+      known(disc?.held_out_of_weekly) ? el("div", { "data-tip": `${meaning("discovery.held_out_of_weekly")}${disc.held_explore_run ? ` They belong to the explore run "${disc.held_explore_run}".` : ""}${known(disc.held_above_bar) ? ` ${fmt(disc.held_above_bar)} above the bar.` : ""}` }, figure(disc.held_out_of_weekly), "held out of weekly triage") : null,
+      known(disc?.explore_only) && disc.explore_only > 0 ? small("explore only", disc.explore_only, "discovery.explore_only", dErr) : null,
       known(disc?.reference_papers) ? small("Reference papers discovery ignores", disc.reference_papers, "discovery.reference_papers", dErr) : null,
       known(disc?.no_identifier) ? small("candidates without an identifier", disc.no_identifier, "discovery.no_identifier", dErr) : null,
       disc?.add_collection && known(disc?.ticked_added) ? small("ticked papers added to Zotero", disc.ticked_added, "discovery.ticked_added", dErr) : null,
       el("div", { "data-tip": meaning("corpus.database.built") || null }, "database built ", el("b", { class: "plain", text: corpus?.database?.built ? rel(corpus.database.built) : "never" })),
-      el("div", { "data-tip": meaning("corpus.render.last") || null }, "last render ", el("b", { class: "plain", text: corpus?.render?.last ? rel(corpus.render.last) : "never" }))));
+      el("div", { "data-tip": meaning("corpus.render.last") || null }, "last successful render ", el("b", { class: "plain", text: corpus?.render?.last ? rel(corpus.render.last) : "not recorded yet" }))));
   details.addEventListener("toggle", () => { if (details.open) S.opened.add("corpus-more"); else S.opened.delete("corpus-more"); });
   fill($("#p-corpus .body"),
     el("div", { class: "big" },
@@ -882,14 +893,14 @@ function renderHolds() {
   const other = ref.filter((r) => r.extracted_since && (!model || r.extracted_with !== model));
   const open = other.filter((r) => !kept.has(keptId(r)));
   const keptN = other.length - open.length;
-  const settled = ref.filter((r) => r.extracted_since).length - other.length;
+  const settled = new Set(ref.filter((r) => r.extracted_since && !(!model || r.extracted_with !== model)).map((r) => r.key)).size;
   const keep = (r) => { S.settings.kept = [...new Set([...(S.settings.kept || []), keptId(r)])]; saveSettings(); renderHolds(); };
   const refRow = (r) => el("div", {}, paperLink(r.key, r.title, `${r.count} refusal${r.count === 1 ? "" : "s"} on ${r.model}: ${r.reason || "no reason recorded"}`),
     el("span", {}, el("span", { class: `chip ${r.extracted_since ? "ok" : "warn"}`, "data-tip": r.extracted_since ? `extracted on ${r.extracted_with || "another model"}` : null, text: r.extracted_since ? "other model" : "not extracted" })),
     el("button", { class: "btn sm", onclick: () => (r.extracted_since ? openTask("ingest.rerun", { keys: [r.key], limit: 1 }) : openTask("ingest.refused", { items: [r.key], limit: 1 })) }, "Extract again..."),
     r.extracted_since ? el("button", { class: "btn sm ghost", "data-tip": `Keep the extraction on ${r.extracted_with || "that model"} and hide this row`, onclick: () => keep(r) }, "Keep") : el("span"));
   const refused = [...waiting, ...open].map(refRow);
-  const foot = [settled ? `${settled} more were extracted on ${model || "the configured model"} afterwards.` : "", keptN ? `${keptN} kept, so hidden.` : ""].filter(Boolean).join(" ");
+  const foot = [settled ? `${settled} more are extracted on ${model || "the configured model"} (at any skill version).` : "", keptN ? `${keptN} kept, so hidden.` : ""].filter(Boolean).join(" ");
   fill($("#p-holds .body"),
     rows.length ? el("div", { class: "grid-rows holdrows" }, fiveThenAll(rows, "holds")) : el("p", { class: "muted small", text: "No paper is held." }),
     ref.length ? el("h3", { style: "margin:18px 0 4px", "data-tip": meaning("holds.refusals_ever") || null }, "Refused at this skill version") : null,
@@ -897,7 +908,7 @@ function renderHolds() {
     foot || keptN ? el("p", { class: "small muted", style: "margin-top:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, foot,
       keptN ? el("button", { class: "btn sm ghost", onclick: () => { S.settings.kept = []; saveSettings(); renderHolds(); } }, "Show the kept ones again") : null) : null);
 }
-function dial(label, w, cap, key) {
+function dial(label, w, cap, key, none = "no reading") {
   const R = 46, C = 2 * Math.PI * R; const pct = typeof w?.pct === "number" ? w.pct : null;
   const ns = "http://www.w3.org/2000/svg"; const svg = document.createElementNS(ns, "svg"); svg.setAttribute("viewBox", "0 0 120 120");
   const add = (tag, at) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); svg.append(n); return n; };
@@ -909,11 +920,11 @@ function dial(label, w, cap, key) {
     const t = (cap / 100) * 2 * Math.PI - Math.PI / 2;
     add("line", { x1: 60 + (R - 9) * Math.cos(t), y1: 60 + (R - 9) * Math.sin(t), x2: 60 + (R + 9) * Math.cos(t), y2: 60 + (R + 9) * Math.sin(t), stroke: "var(--ink)", "stroke-width": 2.5, "stroke-linecap": "round" });
   }
-  const txt = add("text", { x: 60, y: pct === null ? 64 : 68, "text-anchor": "middle", class: pct === null ? "v none" : "v" }); txt.textContent = pct === null ? "no reading" : `${Math.round(pct)}%`;
-  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: ${pct === null ? "no reading" : `${pct} percent`}${cap ? `, cap ${cap} percent` : ""}`);
+  const txt = add("text", { x: 60, y: pct === null ? 64 : 68, "text-anchor": "middle", class: pct === null ? "v none" : "v" }); txt.textContent = pct === null ? (none === "no reading" ? none : "new window") : `${Math.round(pct)}%`;
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: ${pct === null ? none : `${pct} percent`}${cap ? `, cap ${cap} percent` : ""}`);
   const resets = pct === null ? "" : toDate(w?.resets) ? `resets ${when(w.resets)}` : has(w?.resets) ? `resets ${w.resets}` : "";
   return el("div", { class: "dial", "data-tip": meaning(key) || null }, svg, el("div", { class: "words" }, el("b", { text: label }),
-    resets ? el("span", { class: "small muted", text: resets }) : null,
+    resets ? el("span", { class: "small muted", text: resets }) : pct === null && none !== "no reading" ? el("span", { class: "small muted", text: none }) : null,
     typeof cap === "number" ? el("span", { class: "small muted", text: `weekly run stops new sessions at ${cap}%` }) : null));
 }
 function renderUsage() {
@@ -921,16 +932,31 @@ function renderUsage() {
   if (!u) { fill($("#p-usage .body"), el("div", { class: "dials" }, dial("5-hour window", null), dial("Weekly window", null))); return; }
   const cap = u.caps?.ingest || {};
   const current = u.state === "current";
-  const pct = (w) => (current && typeof w?.pct === "number" ? `${Math.round(w.pct)}%` : "no reading");
+  const fresh = (w) => (w?.reset_since_reading ? "reset since the reading" : "no reading");
+  const pct = (w) => (current && typeof w?.pct === "number" ? `${Math.round(w.pct)}%` : current ? fresh(w) : "no reading");
   $("#usage-sum").textContent = `5-hour ${pct(u.five_hour)}, weekly ${pct(u.weekly)}`;
   const src = u.from_log;
+  const over = (u.over?.ingest || []).map((w) => `over the ingest ${w === "five_hour" ? "5-hour" : w} cap`);
+  const rejected = u.rejected ? [`rejected until ${u.rejected_until || "its reset"}`] : [];
   fill($("#p-usage .body"),
     el("div", { class: "dials" },
-      dial("5-hour window", current ? u.five_hour : null, cap.five_hour_max, "usage.five_hour.pct"),
-      dial("Weekly window", current ? u.weekly : null, cap.weekly_max, "usage.weekly.pct")),
+      dial("5-hour window", current ? u.five_hour : null, cap.five_hour_max, "usage.five_hour.pct", current ? fresh(u.five_hour) : "no reading"),
+      dial("Weekly window", current ? u.weekly : null, cap.weekly_max, "usage.weekly.pct", current ? fresh(u.weekly) : "no reading")),
     el("p", { class: "small muted usage-note" },
-        current ? `Read from a${src?.kind === "experiment" ? "n experiment" : " production"} log written ${rel(src?.written)}. The mark on each ring is the weekly run's cap for extraction.`
-          : u.state === "none" ? "No session log holds a usage reading yet." : `No recent reading: the newest, written ${rel(src?.written)}, is past its reset.`));
+        current ? [`Weekly ${pct(u.weekly)}, ${readAt(src)}`, ...over, ...rejected].join("; ") + ". The mark on each ring is the weekly run's cap for extraction."
+          : u.state === "none" ? "No session log holds a usage reading yet." : `No recent reading: the newest was ${readAt(src)}, past its reset.`));
+}
+
+// "read 8 h ago from a map log": a reading's age and what wrote it, as the status line words it.
+function ago(hours) {
+  if (typeof hours !== "number") return "at an unknown time";
+  if (hours < 1) return `${Math.max(Math.round(hours * 60), 0)} min ago`;
+  if (hours < 48) return `${Math.round(hours)} h ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+function readAt(src) {
+  const what = src?.source || src?.kind || "session";
+  return `read ${ago(src?.age_hours)} from ${/^[aeiou]/.test(what) ? "an" : "a"} ${what} log`;
 }
 
 // ---------- history ----------
@@ -939,19 +965,19 @@ async function renderHistory(fetchJobs) {
   const [runs, rErr] = part("last_runs"); const [notes] = part("notes");
   panelErr("h-runs", rErr || (S.jobsErr && `jobs: ${S.jobsErr}`));
   const list = [];
-  if (runs?.weekly) list.push({ title: "Weekly run", start: runs.weekly.started, end: runs.weekly.ended, outcome: runs.weekly.outcome || (runs.weekly.ended ? "" : "running"), note: notes?.weekly || runs.weekly.note, log: runs.weekly.log });
+  if (runs?.weekly) list.push({ title: "Weekly run", start: runs.weekly.started, end: runs.weekly.ended, outcome: runOutcome(runs.weekly), note: runs.weekly.note, log: runs.weekly.log });
   // Crossref's 429 answers in the run, by lane, shown only when it had any.
   const c429 = runs?.sunday?.counts?.crossref_429s || {};
   const c429Text = Object.values(c429).some((n) => n > 0) ? `; crossref 429s: ${Object.entries(c429).map(([k, n]) => `${k} ${n}`).join(", ")}` : "";
-  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: (runs.sunday.outcome || "running, or stopped without an outcome") + c429Text, note: notes?.sunday });
+  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: runOutcome(runs.sunday) + c429Text, note: runs.sunday.note, log: runs.sunday.log });
   if (runs?.auto_run) list.push({ title: "Auto run", start: runs.auto_run.started, outcome: String(runs.auto_run.last || "").replace(/^[\d-]+ [\d:]+ (end: )?/, ""), log: runs.auto_run.log });
   for (const j of S.jobs || []) list.push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: j.state === "running" ? "running" : j.exit_code === 0 ? "completed" : j.exit_code === null ? "ended without an exit code" : `failed, exit ${j.exit_code}`, job: j.id });
   list.sort((a, b) => (toDate(b.start) || 0) - (toDate(a.start) || 0));
-  const tone = (o) => (o === "running" || /^(completed|ok|end: completed)/.test(o) ? "ok" : /fail|error|stopped/.test(o) ? "fail" : o ? "warn" : "");
+  const tone = (o) => (o === "running" || /^(completed|end: completed)/.test(o) || /triage done .* · note /.test(o) ? "ok" : /fail|error|stopped/.test(o) ? "fail" : o ? "warn" : "");
   const runRow = (r) => el("div", {},
     el("span", { class: `dot ${tone(r.outcome)}` }),
     el("span", { "data-tip": [r.action, r.end ? `took ${span(r.start, r.end)}` : "", r.by ? `started by ${r.by}` : ""].filter(Boolean).join(", ") || null }, el("b", { text: r.title }), el("span", { class: "small muted" }, ` ${when(r.start)}`), el("div", { class: "small", text: r.outcome || "" })),
-    el("button", { class: "btn sm", disabled: !r.note, title: r.note ? "" : "This run writes no note", onclick: () => obsidian(r.note) }, "Open note"),
+    el("button", { class: "btn sm", disabled: !r.note, title: r.note ? "" : r.title === "Weekly run" || r.title === "Discovery run" ? "This run wrote no note" : "This run writes no note", onclick: () => obsidian(r.note) }, "Open note"),
     el("button", { class: "btn sm", disabled: !(r.job || r.log), title: r.job || r.log ? "" : "No log is known for this run", onclick: () => (r.job ? followJob(r.job) : openFile(r.log)) }, "Open log"));
   const last = S.lastOutput ? el("p", { class: "small", style: "display:flex;gap:10px;align-items:center;margin:0 0 8px" }, el("span", { class: "muted" }, "Last output in this app: "), el("b", { text: S.lastOutput.title }), el("span", { class: "muted", text: when(S.lastOutput.at) }),
     el("button", { class: "btn sm", onclick: () => { Object.assign(RP, { job: null, title: S.lastOutput.title, text: S.lastOutput.text, state: S.lastOutput.state, open: true }); drawPanel(); window.scrollTo(0, 0); } }, "Show output")) : null;
@@ -997,6 +1023,7 @@ function dangerButton(label, action, params) { return el("button", { class: "btn
 function confirmStop(j) {
   openDialog(true, el("h2", {}, `Stop ${plainName(j.action).toLowerCase()}?`),
     el("p", {}, "zotwise sends the job a stop signal; it finishes or abandons the paper or step it is on, and everything it completed is kept. A stopped run can be started again later."),
+    /^(weekly_run|discovery_run)/.test(String(j.action || "")) ? el("p", { class: "warnline" }, "A stopped weekly or discovery run writes no note and no notification: its results stay in the stores and its log, and the next run picks up what it left.") : null,
     el("pre", { class: "cmd", text: `zotwise control stop ${j.id}` }),
     el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Cancel"),
       el("button", { class: "btn danger primary", onclick: async (e) => { e.target.disabled = true; const r = await call.stop(j.id).catch((x) => ({ message: x.message })); fill($("#dlg-in"), el("h2", {}, "Stop"), el("p", { text: r.message || r.outcome || "" }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Close"))); refresh(); } }, "Stop")));
@@ -1020,8 +1047,11 @@ async function afterRefresh() {
   const cap = u?.caps?.ingest?.weekly_max;
   if (u && u.state === "current" && typeof u.weekly?.pct === "number" && cap) {
     const over = u.weekly.pct >= cap;
-    if (over && !S.settings.weeklyOver) notify(`week-${u.weekly.resets}`, `Weekly usage ${u.weekly.pct}% crossed the cap of ${cap}%; no new sessions start until it resets ${when(u.weekly.resets)}.`);
+    if (over && !S.settings.weeklyOver) notify(`week-${u.weekly.resets}`, `Weekly usage ${u.weekly.pct}% (${readAt(u.from_log)}) crossed the cap of ${cap}%; no new session starts for ingest at the default caps until it resets ${when(u.weekly.resets)}.`);
     if (over !== !!S.settings.weeklyOver) { S.settings.weeklyOver = over; saveSettings(); }
+  } else if (S.settings.weeklyOver) {
+    // No current reading: the latch is let go, so the next crossing is told again.
+    S.settings.weeklyOver = false; saveSettings();
   }
   setTray();
 }
@@ -1036,15 +1066,18 @@ async function setTray() {
   if (!S.settings.menuBar) return;
   if ((await S.desktop.permissions.state("menu-bar").catch(() => "")) !== "granted") return;
   const run = running(); const [u] = part("usage"); const [notes] = part("notes");
-  const title = run.length ? `${run[0].label} ${span(run[0].started)}${run.length > 1 ? ` +${run.length - 1}` : ""}` : `idle${typeof u?.weekly?.pct === "number" ? `, week ${Math.round(u.weekly.pct)}%` : ""}`;
+  const overWeek = (u?.over?.ingest || []).includes("weekly");
+  const title = run.length ? `${run[0].label} ${span(run[0].started)}${run.length > 1 ? ` +${run.length - 1}` : ""}` : `idle${typeof u?.weekly?.pct === "number" ? `, week ${Math.round(u.weekly.pct)}%${overWeek ? "!" : ""} (${ago(u.from_log?.age_hours)})` : ""}`;
+  // The title is short (the menu bar has little room); the tooltip says it whole.
+  const tip = typeof u?.weekly?.pct === "number" ? `zotwise: weekly usage ${u.weekly.pct}%, ${readAt(u.from_log)}${overWeek ? ", over the ingest weekly cap" : ""}` : "zotwise: the research library pipeline";
   const menu = [
     { label: "Open zotwise", click: () => S.desktop.window.show() },
-    { label: "Latest weekly note", enabled: !!notes?.weekly, click: () => notes?.weekly && obsidian(notes.weekly) },
-    { label: "Latest discovery note", enabled: !!notes?.sunday, click: () => notes?.sunday && obsidian(notes.sunday) },
+    { label: notes?.weekly ? "Last weekly run's note" : "Last weekly run wrote no note", enabled: !!notes?.weekly, click: () => notes?.weekly && obsidian(notes.weekly) },
+    { label: notes?.sunday ? "Last discovery run's note" : "Last discovery run wrote no note", enabled: !!notes?.sunday, click: () => notes?.sunday && obsidian(notes.sunday) },
     { type: "separator" },
     ...(run.length ? run.map((r) => ({ label: `${r.label}, ${span(r.started)}`, enabled: false })) : [{ label: "Nothing running", enabled: false }]),
   ];
-  S.desktop.tray.set({ icon: S.trayIcon, title: title.slice(0, 30), toolTip: "zotwise: the research library pipeline", menu }).catch(console.error);
+  S.desktop.tray.set({ icon: S.trayIcon, title: title.slice(0, 30), toolTip: tip, menu }).catch(console.error);
 }
 // Leaving: the refresh timer, the setup terminal and the menu bar item end with the page. Jobs started through
 // control run detached from the app, so they keep running.
@@ -1355,6 +1388,13 @@ async function reviewDirect(name, params) {
 
 // ---------- the check before a run: what will run, then a confirm (red with a tick when it cannot be undone) ----------
 function configValue(key) { const k = S.config?.keys?.find((x) => x.key === key); return k ? k.value ?? k.template_value : undefined; }
+// A real discovery or weekly run starts by adding the papers ticked in Discovery notes to Zotero, the one place
+// zotwise writes to Zotero; its review says so before anything starts.
+const TICKS_FIRST = new Set(["discovery.run", "discovery_run.now", "weekly_run.now"]);
+function ticksFirstLine() {
+  const into = part("discovery")[0]?.add_collection;
+  return `It first adds the papers ticked in Discovery notes to Zotero${into ? ` (into "${into}")` : ""}, then runs.`;
+}
 async function review(a, card, given) {
   if (!S.config) S.config = await call.configShow().catch(() => null);
   const params = given || readParams(a, card);
@@ -1381,6 +1421,7 @@ async function review(a, card, given) {
   const cost = batch ? "Sends requests to the Batch API, billed to your API key." : a.model_work ? "Starts model sessions on your subscription." : "";
   const summary = el("div", {},
     cost ? el("p", { class: "small", text: cost }) : null,
+    TICKS_FIRST.has(a.name) ? el("p", { class: "small", text: ticksFirstLine() }) : null,
     el("p", { class: "small muted", text: "Command:" }), el("pre", { class: "cmd", text: (planned.argv || []).join(" ") }),
     // The plan's "would run:" line repeats the command just shown; any other message is kept.
     /^would run\b/.test(planned.message || "") ? null : el("p", { class: "small", text: planned.message || "" }));
@@ -1622,7 +1663,9 @@ async function renderConfig() {
     const shown = typeof k.value === "string" ? k.value : has(k.value) ? JSON.stringify(k.value) : "";
     // A key the template leaves commented out has no template value: its comment's "Default: X." stands in.
     const stated = /Default: (.+?)\.?$/.exec(k.comment || "")?.[1] || "";
-    const input = el("input", { type: "text", value: shown, disabled: !k.settable, placeholder: has(k.template_value) ? String(typeof k.template_value === "string" ? k.template_value : JSON.stringify(k.template_value)) : stated });
+    // An unset key shows what the code uses in its place ("off", "none: the whole library"), as config show does.
+    const inForce = k.origin === "default" && k.in_force_text ? `${k.in_force_text} (default)` : "";
+    const input = el("input", { type: "text", value: shown, disabled: !k.settable, placeholder: inForce || (has(k.template_value) ? String(typeof k.template_value === "string" ? k.template_value : JSON.stringify(k.template_value)) : stated) });
     const diff = el("pre", { class: "log", hidden: true });
     const note = el("div", { class: "small" });
     const folder = ["vault_root", "zotero_data_dir"].includes(k.key);
@@ -1638,6 +1681,8 @@ async function renderConfig() {
     };
     input.addEventListener("change", check);
     if (k.placeholder) { note.className = "small warn"; note.textContent = "Still the template's example: set your own."; }
+    if (k.kind === "moved") { note.className = "small warn"; note.textContent = `Moved to ${k.moved_to}: still used as that until you move it in config.toml.`; }
+    if (k.kind === "retired") { note.className = "small warn"; note.textContent = "This key is retired and ignored: remove it from config.toml."; }
     return el("div", { class: "row", style: "display:block", "data-key": k.key }, el("label", { class: "f" }, el("span", { "data-tip": k.comment || null }, el("code", { text: k.key }), k.settable ? null : el("span", { class: "small muted", text: " (edit by hand)" })), input), note, diff);
   };
   saveBtn.addEventListener("click", async () => {

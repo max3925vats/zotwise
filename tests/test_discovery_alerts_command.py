@@ -114,7 +114,7 @@ def test_discovery_status_gains_one_alerts_line(tmp_path, monkeypatch):
     _main(["alerts", "parse"])
     code, text = _main(["status"])
     assert code == 0
-    assert "Scholar Alerts: on; 1 messages cached (0 unparsed), 10 listings (matched 0, not matched yet 10)" in text
+    assert "Scholar Alerts: on; 1 messages cached (0 unparsed), 10 listings (matched 0, unmatched 0, ignored 0, not matched yet 10)" in text
 
 
 def _real_like() -> bytes:

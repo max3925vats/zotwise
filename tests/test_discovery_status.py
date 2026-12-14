@@ -3,6 +3,7 @@
 import dataclasses
 import io
 import json
+from datetime import date
 
 from zotwise.discovery import command
 from zotwise.discovery.store import Candidate, open_store, store_path, upsert
@@ -25,19 +26,22 @@ def _run(cfg, monkeypatch) -> str:
 def test_status_on_a_fresh_library_creates_nothing(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     text = _run(cfg, monkeypatch)
+    today = date.fromtimestamp((cfg.zotero_out_dir / "inventory.json").stat().st_mtime).isoformat()
     assert text.splitlines() == [
         "discovery status",
+        f"Zotero snapshot: {today} (the library counts below read it)",
         "Library papers used by discovery: 3 (0 Reference papers left out; 1 without a title)",
         "  with an abstract: 1 (Zotero 1, OpenAlex 0)",
         "  title only: 2",
         "Vectors cached (fake/letters): title and abstract 0 of 1, title only 0 of 3",
         "Candidates in the store: 0",
         "Due for weekly triage: unknown (no store, no bar or no triage tables yet)",
+        "Last discovery run: none yet",
         "Reference collections: none (discovery_reference_collections is empty)",
         'Ticked papers: added to "zotwise discovery"; 0 added so far, 0 were in Zotero already',
         "Cuts on: none",
         "Scholar Alerts: off (scholar_imap_user not set)",
-        "Backlog candidates: none",
+        "Backlog and backfill candidates: none",
         "Backfill candidates: none",
         "Score in use: cold (no store yet)",
         "OpenAlex budget left today: unknown (no openalex_api_key in config.toml; add one)",
@@ -83,4 +87,114 @@ def test_reference_papers_are_counted_apart_from_untitled(tmp_path, monkeypatch)
     cfg = _cfg(tmp_path)
     items = [dict(ITEMS[0], **{REFERENCE: True}), *ITEMS[1:]]
     lines = command.status_lines(cfg, items)
-    assert lines[0] == "Library papers used by discovery: 2 (1 Reference paper left out; 1 without a title)"
+    assert lines[0] == "Zotero snapshot: none (no inventory.json yet)"
+    assert lines[1] == "Library papers used by discovery: 2 (1 Reference paper left out; 1 without a title)"
+
+
+# The counts beside the weekly queue, each pinned to what it counts.
+
+def _rich_store(tmp_path):
+    """Six weekly candidates scored under the bar in use (4 and 5 under it), two of them held and in the explore run
+    'Look-back'; one explore-only paper; backlog papers, one in the library and one scored only under another
+    version; a newer scoring under another version that is not the bar in use."""
+    from zotwise.discovery.explore.tables import ensure as ensure_explore
+    from triage_fakes import NOW, VERSION, add_candidates, make_config
+    cfg = make_config(tmp_path)
+    ids = add_candidates(cfg, 6, below=(4, 5))
+    conn = open_store(store_path(cfg.data_dir))
+    from zotwise.discovery.triage.store import ensure_tables
+    ensure_tables(conn)
+
+    def run_row(run_id, kind, counts="{}", start=NOW.isoformat()):
+        conn.execute('INSERT INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
+                     (run_id, kind, start, start, "ok", counts))
+
+    def score(cid, version=VERSION, above=1):
+        conn.execute("INSERT INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
+                     "VALUES (?,?,?,?,?,?)", (cid, version, "{}", 0.9, above, "2099-01-01" if version != VERSION
+                                              else NOW.isoformat()))
+
+    run_row("run0", "run", json.dumps({"triage": {"code": 3, "stopped": "usage cap: weekly", "triaged": 1,
+                                                  "due_after": 2}}))
+    for run_id, kind in (("e1", "explore"), ("b1", "backlog")):
+        run_row(run_id, kind)
+    conn.executemany("INSERT INTO held_for_explore (cand_id, reason, held_at) VALUES (?, 'lookback', 't')",
+                     [(ids[3],), (ids[4],)])
+    for cid in ids:
+        score(cid, "other", 0)            # the newest scoring, under a version that is not in use
+    ensure_explore(conn)
+    conn.execute("INSERT INTO explore_runs (name, target, created_at, years, options, counts) VALUES "
+                 "('Look-back', 'recent:730', '2026-12-13', 2, '{}', '{}')")
+    conn.executemany("INSERT INTO explore_papers (name, cand_id, seed_doi, source, dropped) VALUES (?,?,?,?,?)",
+                     [("Look-back", ids[3], "s", "citers", None), ("Look-back", ids[4], "s", "citers", None)])
+    # A verdict on the held paper under the bar: it must not lower the explore run's count still to triage.
+    conn.execute("INSERT INTO triage (cand_id, prompt_hash, verdict, reason, hubs, model, mode, batch_id, time, "
+                 "run_id) VALUES (?,?,?,?,?,?,?,?,?,?)", (ids[4], "h", "not", "r", "[]", "m", "s", "b", "t", "x"))
+    e = upsert(conn, Candidate("Explore only", doi="10.7/e"), "citation", "s", "e1", NOW)
+    score(e)
+    b = upsert(conn, Candidate("Backlog scored", doi="10.7/b"), "scholar_alert", "m", "b1", NOW)
+    score(b)
+    b2 = upsert(conn, Candidate("Backlog scored elsewhere", doi="10.7/b2"), "scholar_alert", "m2", "b1", NOW)
+    score(b2, "other", 1)
+    lib = upsert(conn, Candidate("Backlog in library", doi="10.7/l"), "scholar_alert", "m3", "b1", NOW)
+    conn.execute("UPDATE candidates SET in_library = 1 WHERE cand_id = ?", (lib,))
+    conn.commit()
+    conn.close()
+    return cfg
+
+
+def test_status_lines_beside_the_queue_count_what_they_say(tmp_path):
+    cfg = _rich_store(tmp_path)
+    lines = command.status_lines(cfg, [])
+    at = lines.index("Candidates in the store: 10")
+    # The candidate lines sit right under their parent; the feed counts are sightings, every run kind.
+    assert lines[at + 1] == "  in the library: 1, not in the library: 9"
+    assert lines[at + 2] == ("  sightings by feed (all runs; a paper counts once in each feed that saw it): "
+                             "citation 1, journal 6, scholar_alert 3")
+    # The last real run's outcome in parts, from its triage record.
+    assert "Last discovery run, 2026-11-22: feeds ok · triage stopped at 1 of 3 (usage cap: weekly) · no note" \
+        in lines
+    # Held papers: named by the explore run they became, above the bar in use (not the newest scoring's).
+    assert "Held out of weekly triage: 2 (in the explore run 'Look-back' since the migrate; 1 above the bar)" in lines
+    assert ("Explore only: 1 (outside the library, seen only by explore runs; each explore run triages its own)"
+            in lines)
+    # Triaged counts only among the above-bar papers: the verdict on paper 4 (under the bar) leaves 1 to triage.
+    assert "Explore runs waiting for triage: Look-back (1)" in lines
+    # Backlog and backfill: outside the library, explore-only apart, scores under the bar in use only.
+    assert ("Backlog and backfill candidates (not in the weekly run, outside the library): 2, scored under the bar "
+            "in use 1, triaged 0") in lines
+    model = next(i for i, ln in enumerate(lines) if ln.startswith("Cold model "))
+    # 8 of the 9 outside the library are scored under the bar in use; 6 above it (papers 0 to 3, the explore one,
+    # the backlog one); the one unscored is a backlog paper the weekly run never scores.
+    assert lines[model + 1] == ("  candidates scored 8, above the bar 6, unscored 1 (1 the weekly run never scores: "
+                                "backlog, backfill or explore only, or no sighting; 0 weekly-scorable)")
+
+
+def test_the_last_run_without_a_triage_record_counts_its_verdicts(tmp_path):
+    from triage_fakes import NOW
+    cfg = _rich_store(tmp_path)
+    conn = open_store(store_path(cfg.data_dir))
+    conn.execute('INSERT INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
+                 ("run1", "run", "2026-11-29T06:00:00+00:00", None, "ok", "{}"))
+    conn.execute("INSERT INTO triage (cand_id, prompt_hash, verdict, reason, hubs, model, mode, batch_id, time, "
+                 "run_id) VALUES (1, 'h', 'read', 'r', '[]', 'm', 's', 'b', ?, 'run1')", (NOW.isoformat(),))
+    conn.commit()
+    conn.close()
+    lines = command.status_lines(cfg, [])
+    assert "Last discovery run, 2026-11-29: feeds ok · triage not finished (1 triaged) · no note" in lines
+
+
+def test_the_alerts_line_is_on_only_with_the_feed_and_counts_unmatched_and_ignored(tmp_path):
+    from dataclasses import replace
+    from zotwise.discovery.alerts.command import status_line
+    from triage_fakes import make_config
+    cfg = replace(make_config(tmp_path), scholar_imap_user="someone")
+    conn = open_store(store_path(cfg.data_dir))
+    conn.execute("INSERT INTO alert_messages (msg_uid, account, status) VALUES ('m', 'a1', 'parsed')")
+    conn.executemany("INSERT INTO alert_listings (msg_uid, idx, match) VALUES ('m', ?, ?)",
+                     [(0, "doi_in_url"), (1, "unmatched"), (2, "ignored"), (3, "ignored"), (4, None)])
+    conn.commit()
+    assert status_line(cfg, conn) == ("Scholar Alerts: on; 1 messages cached (0 unparsed), 5 listings (matched 1, "
+                                      "unmatched 1, ignored 2, not matched yet 1)")
+    off = replace(cfg, discovery_feeds=("journal",))
+    assert status_line(off, conn).startswith("Scholar Alerts: off (scholar_alert is not in discovery_feeds); ")

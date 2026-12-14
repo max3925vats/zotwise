@@ -6,7 +6,7 @@ candidates, already in the library, with an abstract, title only, above the bar;
 OpenAlex budget left. It writes the candidates store and one `runs` row of kind `dry_run` (the stored name
 from when this was the dry run); it triages nothing and writes no note. Scoring that cannot run (no embedding model) is one line, and the above-bar
 column shows "-". A feed that fails (network, Crossref's
-block, the OpenAlex budget) is reported in one line and the others go on; the run's outcome names it.
+block, the OpenAlex budget) is reported in one line and the others go on; the feeds outcome names it.
 
 Staged cuts: with `types` on, the feeds ask for the kept work types where the source can filter,
 drop any other type on arrival, and the dry run prints how many each feed dropped; with `primary_topic` on,
@@ -323,7 +323,8 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
                               **({"collected": collected} if kind == RUN else {})})))
     conn.commit()
     tail = "nothing triaged, no note written (collect only)" if kind == DRY_RUN else "triage and the note follow"
-    say(f"Stored {len(every)} candidates from this run; {tail}. Outcome: {outcome}", out)
+    # Only the feeds are done here: a real run's outcome in parts (triage, the note) is its own last line.
+    say(f"Stored {len(every)} candidates from this run; {tail}. Feeds: {outcome}", out)
     return 0 if not errors else 1
 
 

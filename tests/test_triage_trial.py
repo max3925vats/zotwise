@@ -210,8 +210,15 @@ def test_real_run_records_kind_run_then_triages(tmp_path, monkeypatch):
         reset_hosts()
     text = out.getvalue()
     assert "triage and the note follow" in text and "Triage:" in text and "Labels:" in text, text
+    # The feeds stage's line names only the feeds; the run's outcome in parts is its last line, after the note.
+    assert "Feeds: ok" in text and "Outcome: ok" not in text, text
+    lines = [line for line in text.splitlines() if not line.startswith("Log: ")]
+    assert lines[-2].startswith("Note: ")
+    assert lines[-1].startswith("Outcome: feeds ok · triage done (1 triaged) · note "), lines[-1]
     conn = open_store(store_path(cfg.data_dir))
     assert conn.execute("SELECT kind FROM runs").fetchone()[0] == "run"
+    tri = json.loads(conn.execute("SELECT counts FROM runs").fetchone()[0])["triage"]
+    assert tri["triaged"] == 1 and tri["due_after"] == 0
     triaged = conn.execute("SELECT COUNT(*) FROM triage").fetchone()[0]
     assert code == 0 and triaged == 1 and fake.batches[0][0]["title"]
     notes = list(cfg.vault_root.rglob("*Discovery*.md"))                          # the Sunday note
@@ -247,10 +254,15 @@ def test_a_run_by_hand_at_a_cap_stops_with_exit_3_and_no_note(tmp_path, monkeypa
     text = out.getvalue()
     assert code == 3 and fake.calls == [], text
     assert not list(cfg.vault_root.rglob("*Discovery*.md"))
-    last = [line for line in text.splitlines() if not line.startswith("Log: ")][-1]     # the log path comes after
-    assert "zotwise discovery triage" in last and "zotwise discovery note" in last and "no note written" in last
+    lines = [line for line in text.splitlines() if not line.startswith("Log: ")]     # the log path comes after
+    stop, last = lines[-2], lines[-1]
+    assert "zotwise discovery triage" in stop and "zotwise discovery note" in stop and "no note written" in stop
+    # The last line gives the run's outcome in parts: feeds ok never reads as the whole run done.
+    assert last.startswith("Outcome: feeds ok · triage stopped at 0 of ") and last.endswith(" · no note"), last
     conn = open_store(store_path(cfg.data_dir))
     assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "ok"          # the window moves
+    tri = json.loads(conn.execute("SELECT counts FROM runs").fetchone()[0])["triage"]
+    assert tri["triaged"] == 0 and isinstance(tri["due_after"], int) and tri["due_after"] > 0
     assert conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0] > 0
 
 

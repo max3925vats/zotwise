@@ -58,7 +58,7 @@ def test_a_passing_check_writes_nothing_and_says_what_a_run_would_do(tmp_path, m
     assert code == 0, text
     assert "ok    crossref: answers (feeds journal)" in text
     assert "ok    store: schema" in text and "A real run would:" in text
-    assert "seeds: 6 journal articles with a DOI" in text and "held for explore: 0" in text
+    assert "seeds: 6 journal articles with a DOI" in text and "held out of weekly triage: 0" in text
     assert text.rstrip().endswith("Check passed")
 
 

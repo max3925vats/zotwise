@@ -80,7 +80,7 @@ def test_the_text_never_says_fallback_unless_one_is_set(refused_corpus: Config) 
     snap = status.snapshot(refused_corpus, ["corpus"])
     text = "\n".join(status_lines(snap))
     assert "refusal fallback off" in text
-    assert "1 refused and not extracted, 2 refused before and extracted since (3 ever refused)" in text
+    assert "refusals at this skill version: 1 not extracted, 2 extracted (at any version) (3 in all)" in text
 
 
 def _session_log(path: Path, resets: float, when: float, five: float = 0.2, week: float = 0.4) -> None:
@@ -115,17 +115,25 @@ def test_a_reading_with_a_future_reset_is_current(cfg: Config) -> None:
 
 
 def test_an_experiment_reading_counts_only_when_newer_than_every_production_log(cfg: Config) -> None:
+    from zotwise.usage import Thresholds, reading
     now = time.time()
     experiment = cfg.data_dir / "experiments" / "x" / "e.log"
-    _session_log(experiment, now + 3600, now - 600, five=0.9)
+    _session_log(experiment, now + 3600, now - 600, five=0.95)
     assert status.usage(cfg)["from_log"]["kind"] == "experiment"
-    # A production log written later, even one without a reading, retires the experiment's reading.
+    # While it is the newest, the cap check reads it too: 95 percent of the 5-hour window stops a new session.
+    assert reading(cfg.data_dir, now)["log"] == str(experiment)
+    assert Thresholds().stop_reason(cfg.data_dir, now) is not None
+    # A production log written later, even one without a reading, retires the experiment's reading for the
+    # status and for every cap check alike, so a run never stops or starts on a reading the status does not show.
     later = cfg.data_dir / "logs" / "ask" / "today.log"
     later.parent.mkdir(parents=True)
     later.write_text("no reading here\n")
-    _session_log(cfg.data_dir / "logs" / "summaries" / "old.log", now - 3600, now - 7200)
+    old = cfg.data_dir / "logs" / "summaries" / "old.log"
+    _session_log(old, now - 3600, now - 7200)
     u = status.usage(cfg)
     assert u["from_log"]["kind"] == "production" and u["state"] == "stale"
+    assert reading(cfg.data_dir, now)["log"] == str(old)
+    assert Thresholds().stop_reason(cfg.data_dir, now) is None
 
 
 def test_an_uninstalled_agent_has_no_next_run_and_names_its_fix(cfg: Config, tmp_path: Path,

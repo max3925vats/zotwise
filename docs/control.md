@@ -28,8 +28,26 @@ A chat then has these tools:
 | `dry_run` | Runs one of those actions and returns its output; a long one starts as a job |
 | `jobs`, `job_log` | The control jobs, newest first, and the end of one job's log |
 | `holds` | Why each held or refused paper is held, and the action that clears it |
-| `report` | The latest weekly or discovery note |
+| `report` | The last weekly or discovery run's own note, or why there is none (a run stopped before it wrote one) |
 | `doctor` | The install checks |
+
+What the status lines mean, where people misread them most:
+
+- **Last discovery run** is given in parts: the feeds, the triage and the note, for example
+  `feeds ok · triage stopped at 72 of 310 (usage cap: ...) · no note`. "ok" alone is only ever the feeds. A triage
+  that says "not finished" is still running or was stopped before it wrote its record.
+- **Waiting for triage** is the weekly triage queue itself, the number `zotwise discovery status` prints. Papers held
+  out of weekly triage (and the explore run they belong to), explore-only papers and backlog or backfill papers have
+  lines of their own. "Above the bar" always means the bar in use.
+- **Usage** gives the reading's age and what wrote it (`weekly 80.0% ...; read 8 h ago from a map log`), says
+  `over the ingest weekly cap` when a reading is at or over it, and `rejected until <time>` when the service was
+  refusing sessions. A window shown as "reset since the reading" started anew after the reading: there is no
+  number for it yet, which is not 0. An experiment's reading counts only while nothing newer was logged outside
+  `experiments/`, for the status and every cap check alike.
+- **Last successful render** is recorded by every render of the configured vault (`all`, `render`, `hubs`, and
+  the render inside ingest, summaries and the weekly run); it reads "not recorded yet" until the first one after an
+  update.
+- **Notes** are each run's own, from its own record; a run that wrote no note says so.
 
 Ask it things like "what is zotwise doing right now?", "why are these papers on hold?" or "what would the next
 ingest pick up?". A chat only looks and dry-runs. It never starts a run that writes, costs money or starts model
@@ -44,7 +62,7 @@ start from the app or a terminal.
 | `zotwise control actions` | Every action, by group, with markers; `--chat` lists only what a chat may run, `--group G` one group |
 | `zotwise control help [ACTION]` | What an action does, its warning, its choices and its command's `--help`; no name lists the groups |
 | `zotwise control holds` | Every hold and refusal, with the action that clears each |
-| `zotwise control report weekly`, `report discovery` | The latest weekly or discovery note |
+| `zotwise control report weekly`, `report discovery` | The last weekly or discovery run's own note, or why there is none |
 | `zotwise control jobs`, `log JOB` | The control jobs, and the last lines of one job's log (`--lines N`) |
 | `zotwise control start ACTION [--param NAME=VALUE ...]` | Checks the action and prints the command it would run |
 | `zotwise control start ACTION ... --yes` | Runs it; a long one starts as a job |

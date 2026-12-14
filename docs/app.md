@@ -23,14 +23,21 @@ is still in the logs and the terminal output.
   long it has run are on hover). Below it the corpus (papers extracted, waiting and on hold; the other counts under
   More; hover a number for what it counts), holds and refusals by paper title with a one-word reason (the key and
   the full reason on hover; click a title to open the item in Zotero), and the two
-  usage windows as rings with the cap marked on each (this card starts folded; its title line gives both readings). A
+  usage windows as rings with the cap marked on each (this card starts folded; its title line gives both readings;
+  below the rings, how old the reading is and what wrote it, and whether it is over the ingest cap). A window that
+  reset after the reading shows "new window", not 0. The discovery count under More is the weekly triage queue
+  itself, the number `discovery status` prints; papers held out of weekly triage are counted apart, with the explore
+  run they belong to on hover. A
   count zotwise did not return shows n/a with the reason on hover, never a 0, and is left out under More. Under the holds, the refusals at the
   current skill version that still ask for a decision: papers not extracted yet, and papers extracted on a model other
   than the configured one. Extract again opens a dry run in Control. Keep accepts the extraction you have and hides
   the row in this app only; zotwise's record of the refusal stays, and "Show the kept ones again" brings them back.
 - **History.** The latest weekly, discovery and auto runs and the control jobs, newest first, by plain name
   ("Papers extracted", "Database rebuilt"), each with its outcome and Open note and Open log in the same place on
-  every row (greyed out when the run has none; the task, length and who started it are on hover); the merges
+  every row (greyed out when the run has none; the task, length and who started it are on hover). A discovery run's
+  outcome is given in parts, for example "feeds ok · triage stopped at 72 of 310 · no note", and Open note opens
+  that run's own note, never an older one. A weekly run with no end line shows "running or stopped" and counts as
+  running only while it holds the library lock or its job is alive; the merges
   waiting for review, medium confidence first, then low, with a filter by confidence when both are there (accept or
   reject each); and, on their own card, the consolidate runs by date and merges applied (the run id on hover), each
   of which can be reverted.
@@ -51,7 +58,9 @@ is still in the logs and the terminal output.
   run asks for usd total, the spend across the whole run (any amount), and, for backlog and backfill triage, usd
   cap, the cap per batch, prefilled with `api_usd_cap_per_run`; a one-off run asks for its own usd total, prefilled
   the same way and at most that cap. The weekly run now checks your usage caps before it starts, and its dialog
-  says it starts model sessions. On the Discovery page, Write note writes or refreshes the weekly note from the
+  says it starts model sessions. The review before a discovery or weekly run says it first adds the papers ticked
+  in Discovery notes to Zotero. Stopping a weekly or discovery run from the running panel ends it without a note
+  or a notification, and its dialog says so. On the Discovery page, Write note writes or refreshes the weekly note from the
   verdicts already stored (after a run stopped at a usage cap and you triaged later). Experiments, the ask eval and adopting
   experiment runs are not in the app: they run from the terminal only. On the Discovery page, an
   [explore run](how-it-works/explore.md) starts from its card with Estimate first (it asks OpenAlex, so it is not a
@@ -59,7 +68,9 @@ is still in the logs and the terminal output.
   papers are left (Stop in the running panel stops a triage).
 - **Setup.** Finds your zotwise folder and `uv` (once found, the step is one line, "Found", with Change), creates
   `config.toml` from the template if there is none, and shows a form of its keys in columns (placeholders first,
-  each saying it is still the template's example; a key's comment is on hover). Every change shows the exact
+  each saying it is still the template's example; a key's comment is on hover). A key you have not set shows
+  the value the code uses in its place, such as "off (default)"; a moved key says where it moved and a retired
+  one says it is ignored, and both are edited by hand. Every change shows the exact
   edit before anything is written; Save writes it and keeps a copy of the old file. Then it runs `zotwise doctor`
   and says how many things there are to fix, listing only those in groups (sign-ins and keys; Zotero, vault and
   files; schedules; software; "Show all checks" lists the rest), one line each with the rest on hover; a check about
@@ -104,8 +115,8 @@ The page holds no path, name or address of its own: the zotwise folder and the `
 | Permission | What the app uses it for | Without it |
 |---|---|---|
 | Full access (files and programs) | Running `uv run zotwise ...`, reading its settings file, opening Zotero and Obsidian, the setup terminal | The app cannot work and says so |
-| Menu bar | Only once you turn the item on in Settings: what is running (or "idle" with the weekly usage) and the latest notes | No menu bar item |
-| Notifications | A job you started from the app ends, the weekly usage crosses its cap, doctor fails at launch | No notifications |
+| Menu bar | Only once you turn the item on in Settings: what is running (or "idle" with the weekly usage, its age and a "!" when over the ingest weekly cap) and the last runs' own notes | No menu bar item |
+| Notifications | A job you started from the app ends, the weekly usage crosses the ingest cap (at the default caps; told again after a stretch with no current reading), doctor fails at launch | No notifications |
 
 Quitting the app (Cmd+Q) stops its refresh, closes the setup terminal and removes the menu bar item. Jobs started
 from it keep running, since they are separate from the app; while one runs, the sidebar says so, and the dashboard

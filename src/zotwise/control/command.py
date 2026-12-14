@@ -149,12 +149,14 @@ def _start(cfg: Config, rest: List[str], out: TextIO) -> int:
 
 def _report(cfg: Config, kind: str, as_json: bool, out: TextIO) -> int:
     notes = status_mod.notes(cfg)
-    path = notes.get("weekly" if kind == "weekly" else "sunday")
+    key = "weekly" if kind == "weekly" else "sunday"
+    path = notes.get(key)
     if path is None:
+        why = notes.get(f"{key}_state") or "no note yet"
         if as_json:
-            _emit({"kind": kind, "path": None, "text": None}, out)
+            _emit({"kind": kind, "path": None, "text": None, "why": why}, out)
         else:
-            alert(f"control report: no {kind} note yet", out)
+            alert(f"control report: no {kind} note ({why})", out)
         return 1
     text = Path(path).read_text(encoding="utf-8", errors="replace")
     if as_json:

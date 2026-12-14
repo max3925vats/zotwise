@@ -15,7 +15,7 @@ say).
 
 import sqlite3
 from datetime import date
-from typing import Set
+from typing import Optional, Set
 
 SEED_FEEDS = ("citation", "s2_similar")
 REASON = "lookback"
@@ -81,14 +81,17 @@ def held_count(conn: sqlite3.Connection) -> int:
         return 0
 
 
-def held_above_bar(conn: sqlite3.Connection) -> int:
-    """Held papers above the bar under the newest scoring version (the queue they would have joined)."""
+def held_above_bar(conn: sqlite3.Connection, version: Optional[str] = None) -> int:
+    """Held papers above the bar of `version`: the bar in use, as triage uses it (queue.held_out passes it).
+    With no version (the store's migration, which has no config to tell the bar in use), the newest scoring."""
     try:
-        row = conn.execute("SELECT model_version FROM scores ORDER BY scored_at DESC LIMIT 1").fetchone()
-        if row is None:
-            return 0
+        if version is None:
+            row = conn.execute("SELECT model_version FROM scores ORDER BY scored_at DESC LIMIT 1").fetchone()
+            if row is None:
+                return 0
+            version = str(row[0])
         return int(conn.execute("SELECT COUNT(*) FROM held_for_explore h JOIN scores s USING (cand_id) "
-                                "WHERE s.model_version = ? AND s.above_bar = 1", (row[0],)).fetchone()[0])
+                                "WHERE s.model_version = ? AND s.above_bar = 1", (version,)).fetchone()[0])
     except sqlite3.OperationalError:
         return 0
 
@@ -98,10 +101,5 @@ def migration_line(conn: sqlite3.Connection, held: int) -> str:
             f"({held_above_bar(conn):,} above the bar); they leave weekly triage and wait for explore")
 
 
-def status_line(conn: sqlite3.Connection) -> str:
-    held = held_count(conn)
-    return f"Held for explore: {held:,} ({held_above_bar(conn):,} above the bar)" if held else "Held for explore: 0"
-
-
 __all__ = ["LOOKBACK_PAPERS", "PUB_DAY", "held_above_bar", "held_count", "held_ids", "hold_lookback",
-           "lookback_papers", "migration_line", "release_held", "status_line"]
+           "lookback_papers", "migration_line", "release_held"]

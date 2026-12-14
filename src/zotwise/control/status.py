@@ -17,7 +17,7 @@ from ..config import Config
 from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, configured_when, installed_daily,
                              installed_when, nightly_state)
 from ..lock import DISCOVERY, LIBRARY, held_by, legacy_holder, lock_path
-from ..usage import last_event, local, window
+from ..usage import local, window
 from ..usage_caps import TASKS, caps_for
 from . import records
 from .describe import for_sections
@@ -83,7 +83,8 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
     auto_block = _block(auto, " start: ")
     return {
         "weekly": {"started": weekly.get("start_at"), "ended": weekly.get("end_at"), "outcome": weekly.get("end"),
-                   "note": weekly.get("note"), "log": str(cfg.data_dir / "weekly_run.log")} if weekly else None,
+                   "note": _weekly_note(cfg, weekly), "log": str(cfg.data_dir / "weekly_run.log")}
+        if weekly else None,
         "sunday": _sunday_run(cfg),
         "auto_run": {"started": auto_block[0][:19] if auto_block else None, "first": auto_block[0][20:] if auto_block
                      else None, "last": auto[-1] if auto else None, "log": str(cfg.data_dir / "auto_run.log")}
@@ -91,8 +92,20 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
     }
 
 
+def _weekly_note(cfg: Config, fields: Dict[str, str]) -> Optional[str]:
+    """The note the last weekly run's own block names (the script logs it absolute), or None when that run wrote
+    none (yet)."""
+    note = fields.get("note")
+    if not note:
+        return None
+    path = Path(note)
+    return str(path if path.is_absolute() else cfg.vault_root / path)
+
+
 def _sunday_run(cfg: Config) -> Optional[Dict[str, Any]]:
-    import json
+    """The newest real discovery run: its outcome in parts (the row's outcome is the feeds' alone), its own note
+    and its run log."""
+    from ..discovery.outcome import run_outcome
     from ..discovery.store import open_store_readonly, store_path
     conn = open_store_readonly(store_path(cfg.data_dir))
     if conn is None:
@@ -100,60 +113,95 @@ def _sunday_run(cfg: Config) -> Optional[Dict[str, Any]]:
     try:
         row = conn.execute("SELECT run_id, start, outcome, counts FROM runs WHERE kind = 'run' "
                            "ORDER BY start DESC LIMIT 1").fetchone()
+        counts = json.loads(row["counts"] or "{}") if row is not None else {}
+        triaged = None
+        if row is not None and not isinstance(counts.get("triage"), dict):
+            # No triage record yet: still triaging, or stopped before it could write one; its verdicts so far.
+            try:
+                triaged = int(conn.execute("SELECT COUNT(DISTINCT cand_id) FROM triage WHERE run_id = ?",
+                                           (row["run_id"],)).fetchone()[0])
+            except sqlite3.OperationalError:     # a store from before the triage tables
+                triaged = None
     finally:
         conn.close()
     if row is None:
         return None
-    return {"run_id": row["run_id"], "started": row["start"], "outcome": row["outcome"] or "",
-            "counts": json.loads(row["counts"] or "{}")}
+    parts = run_outcome(row["outcome"] or "", counts, triaged)
+    note = parts["note"]
+    return {"run_id": row["run_id"], "started": row["start"], "started_local": _local_iso(row["start"]),
+            "outcome": row["outcome"] or "", "parts": parts, "counts": counts,
+            "note": str(cfg.vault_root / note) if note else None,
+            "log": str(cfg.data_dir / "logs" / "runs" / f"{row['run_id']}.log")}
+
+
+def _local_iso(text: Optional[str]) -> Optional[str]:
+    """A stored UTC ISO time in local time, to the minute, like every other time on the status."""
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text).astimezone().isoformat(timespec="minutes")
+    except ValueError:
+        return text
 
 
 def _usage_event(cfg: Config) -> Tuple[Optional[Path], Optional[Dict[str, Any]], Optional[str]]:
-    """(log, its last rate-limit event, "production" or "experiment"), or (None, None, None).
+    """(log, its last rate-limit event, "production" or "experiment"), or (None, None, None), by the rule every
+    cap check uses (usage.newest_reading), so the status never shows a reading the caps do not act on."""
+    from ..usage import newest_reading
+    return newest_reading(cfg.data_dir)
 
-    An experiment's session log holds a real reading too, but an experiment can be run at any time on another
-    model, so its reading stands only when it is newer than every production session log (any log outside
-    experiments/, reading or not): once production work has logged since, the experiment says nothing current."""
-    from ..usage import _candidates
-    experiments = cfg.data_dir / "experiments"
-    newest_production: Optional[float] = None
-    for log in _candidates(cfg.data_dir):
-        is_experiment = experiments in log.parents
-        if is_experiment and newest_production is not None:
-            continue
-        try:
-            info = last_event(log)
-        except OSError:
-            continue
-        if not is_experiment and newest_production is None:
-            newest_production = _mtime(log)
-        if info is None:
-            continue
-        if is_experiment:
-            return log, info, "experiment"
-        return log, info, "production"
-    return None, None, None
+
+def _log_source(cfg: Config, log: Path, kind: Optional[str]) -> str:
+    """What wrote the log, in a word: "map" for data/logs/map/..., "extraction" for a paper's session log under a
+    skill version's folder, "experiment" for one under experiments/."""
+    if kind == "experiment":
+        return "experiment"
+    try:
+        parts = log.relative_to(cfg.data_dir).parts
+    except ValueError:
+        return "session"
+    if len(parts) > 2 and parts[0] == "logs":
+        name = parts[1]
+        return "extraction" if name[:1].isdigit() else name
+    return parts[0] if len(parts) > 1 else "session"
+
+
+def _reset_passed(info: Optional[Dict[str, Any]], name: str, now: float) -> bool:
+    """The reading had this window, and its reset time has passed since: a new window, not a missing reading."""
+    raw = ((info or {}).get("unifiedWindows") or {}).get(name)
+    at = raw.get("resetsAt") if isinstance(raw, dict) else None
+    return isinstance(at, (int, float)) and not isinstance(at, bool) and at <= now
 
 
 def usage(cfg: Config) -> Dict[str, Any]:
     now = time.time()
     log, info, kind = _usage_event(cfg)
-    windows = {"five_hour": window(info, "five_hour", now), "weekly": window(info, "seven_day", now)}
+    names = {"five_hour": "five_hour", "weekly": "seven_day"}
+    windows = {k: window(info, raw, now) for k, raw in names.items()}
     live = {k: bool(w["resets"]) for k, w in windows.items()}
     state = "none" if info is None else "current" if any(live.values()) else "stale"
     caps = {}
+    over: Dict[str, List[str]] = {}
     for task in TASKS:
         c = caps_for(cfg, task)
         caps[task] = {"five_hour_max": c.five_hour_max, "five_hour_source": c.five_hour_source,
                       "weekly_max": c.weekly_max, "weekly_source": c.weekly_source,
                       "max_wait_hours": c.max_wait_hours, "max_wait_source": c.max_wait_source}
+        # At or over a cap, no new session of this task starts (usage.decide); only a live window counts.
+        over[task] = [k for k, cap in (("five_hour", c.five_hour_max), ("weekly", c.weekly_max))
+                      if live[k] and windows[k]["pct"] >= cap]
     resets = (info or {}).get("resetsAt")
     rejected = (info or {}).get("status") == "rejected" and (not isinstance(resets, (int, float)) or resets > now)
+    written = _mtime(log) if log is not None else None
     return {"state": state, "status": str((info or {}).get("status") or "none"), "rejected": bool(rejected),
-            "from_log": None if log is None else {"path": str(log), "kind": kind, "written": _iso(_mtime(log))},
-            **{k: {"pct": w["pct"] if live[k] else None, "resets": local(w["resets"]) if live[k] else None}
+            "rejected_until": local(int(resets)) if rejected and isinstance(resets, (int, float)) else None,
+            "from_log": None if log is None else {
+                "path": str(log), "kind": kind, "source": _log_source(cfg, log, kind), "written": _iso(written),
+                "age_hours": None if written is None else round((now - written) / 3600, 2)},
+            **{k: {"pct": w["pct"] if live[k] else None, "resets": local(w["resets"]) if live[k] else None,
+                   "reset_since_reading": _reset_passed(info, names[k], now)}
                for k, w in windows.items()},
-            "caps": caps}
+            "caps": caps, "over": over}
 
 
 def _state(cfg: Config) -> Optional[Dict[str, Any]]:
@@ -165,20 +213,33 @@ def _state(cfg: Config) -> Optional[Dict[str, Any]]:
         return None
     try:
         version = skill_version()
-        s = st.status(conn, version, extracted_keys(cfg.out_dir, version, st.verified_keys(conn, version)))
+        done = extracted_keys(cfg.out_dir, version, st.verified_keys(conn, version))
+        s = st.status(conn, version, done)
         latest = st.latest_extractions(conn)
     finally:
         conn.close()
+    s["extracted_keys"] = done
     s["other_model"] = sorted(k for k, r in latest.items() if cfg.model and r["model_requested"]
                               and r["model_requested"] != cfg.model)
     s["latest_extraction_model"] = {k: r["model_requested"] for k, r in latest.items()}
     return s
 
 
+def _age_hours(path: Path) -> Optional[float]:
+    at = _mtime(path)
+    return None if at is None else round((time.time() - at) / 3600, 2)
+
+
 def corpus(cfg: Config) -> Dict[str, Any]:
-    from ..render.corpus import newest_per_key
-    extracted = {p.stem for p in newest_per_key(cfg.out_dir)}
     s = _state(cfg) or {}
+    # One definition of extracted, the ingest's (a valid JSON from a kept extraction, or a valid one at another
+    # skill version), for the count and for every hold filter alike. Without a state database there is no kept
+    # extraction to tell apart, so every JSON on disk counts.
+    if "extracted_keys" in s:
+        extracted = set(s["extracted_keys"])
+    else:
+        from ..render.corpus import newest_per_key
+        extracted = {p.stem for p in newest_per_key(cfg.out_dir)}
     kinds = {"failures": {r["item_key"] for r in s.get("held", [])},
              "refusals": {k for k, _ in s.get("refusal_held", [])},
              "wrong_pdf": {r["item_key"] for r in s.get("wrong_pdf", [])} - extracted,
@@ -194,10 +255,12 @@ def corpus(cfg: Config) -> Dict[str, Any]:
                        "ever_refused": len(ever),
                        "extracted_with_other_model": len(other), "configured_model": cfg.model,
                        "extracted_with_other_model_and_refused_before": len(other & ever),
-                       "refusal_fallback": [m for m, _ in cfg.extract_refusal_models]},
+                       "refusal_fallback": [m for m, _ in cfg.extract_refusal_models],
+                       "inventory_age_hours": _age_hours(cfg.zotero_out_dir / "inventory.json"),
+                       "state_age_hours": _age_hours(cfg.data_dir / "state.sqlite")},
             "database": {"path": str(cfg.data_dir / "corpus.sqlite"),
                          "built": _iso(_mtime(cfg.data_dir / "corpus.sqlite"))},
-            "render": {"last": _iso(_last_render(cfg))}}
+            "render": _last_render(cfg)}
 
 
 def _waiting(cfg: Config, extracted: set, held: set) -> Optional[int]:
@@ -240,11 +303,13 @@ def _waiting(cfg: Config, extracted: set, held: set) -> Optional[int]:
     return waiting
 
 
-def _last_render(cfg: Config) -> Optional[float]:
-    runs = cfg.data_dir / "logs" / "runs"
-    stamps = [_mtime(p) for pattern in ("*-all.log", "*-render.log") for p in runs.glob(pattern)]
-    found = [s for s in stamps if s is not None]
-    return max(found) if found else None
+def _last_render(cfg: Config) -> Dict[str, Optional[str]]:
+    """The last render that succeeded in the configured vault, as every render step records it."""
+    from ..render.last_render import read
+    got = read(cfg.data_dir) or {}
+    at = got.get("at")
+    return {"last": datetime.fromisoformat(at).astimezone().isoformat(timespec="minutes") if at else None,
+            "by": got.get("by")}
 
 
 def concepts(cfg: Config) -> Dict[str, Any]:
@@ -253,8 +318,11 @@ def concepts(cfg: Config) -> Dict[str, Any]:
     summaries = _plan(cfg, SummaryOptions())
     equations = plan(cfg, cfg.equations_model)
     from ..consolidate.store import read_entries, review_path
-    return {"summaries_due": len(summaries[2]), "equations_due": len(equations.due),
-            "null_equations": len(equations.nulls), "merges_pending": len(read_entries(review_path(cfg)))}
+    return {"summaries_due": len(summaries[2]), "summaries_refused": len(summaries[4]) + len(summaries[5]),
+            "equations_due": len(equations.due), "null_equations": len(equations.nulls),
+            "equations_stored": len(equations.stored),
+            "equations_no_page_or_pdf": len(equations.no_page) + len(equations.no_pdf),
+            "merges_pending": len(read_entries(review_path(cfg)))}
 
 
 def concept_map(cfg: Config) -> Dict[str, Any]:
@@ -267,21 +335,21 @@ def concept_map(cfg: Config) -> Dict[str, Any]:
 
 
 def discovery(cfg: Config) -> Dict[str, Any]:
+    """Discovery's counts, each from the reader `discovery status` uses, so the two screens agree: the weekly
+    triage queue itself (queue.due_now), the papers held out of weekly triage and the explore run they belong to,
+    explore-only and backlog-only papers on their own lines, every "above the bar" under the bar in use."""
+    from ..discovery import queue
     from ..discovery.store import open_store_readonly, store_path
     conn = open_store_readonly(store_path(cfg.data_dir))
     extra = {"reference_papers": _reference_papers(cfg), "add_collection": cfg.discovery_add_collection}
     if conn is None:
-        return {"candidates": 0, "waiting_for_triage_about": 0, "held_for_explore": 0, "no_identifier": 0,
+        return {"candidates": 0, "waiting_for_triage": None, "held_out_of_weekly": 0, "held_above_bar": 0,
+                "held_explore_run": None, "explore_only": 0, "backlog_only": 0, "no_identifier": 0,
                 "ticked_added": 0, "ticked_already": 0, "explore_runs": [], **extra}
     try:
         total = int(conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0])
-        # Scored above the newest bar, outside the library, with no verdict under any prompt yet: about the triage
-        # queue (the run itself also applies the weekly window and the failure limit).
-        waiting = int(conn.execute(
-            "SELECT COUNT(*) FROM candidates c JOIN scores s USING (cand_id) WHERE c.in_library = 0 "
-            "AND s.above_bar = 1 AND s.model_version = (SELECT model_version FROM scores ORDER BY rowid DESC LIMIT 1) "
-            "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id)").fetchone()[0])
-        held = _count(conn, "SELECT COUNT(*) FROM held_for_explore")
+        waiting = queue.due_now(cfg, conn)
+        held = queue.held_out(cfg, conn)
         from ..discovery.cuts import no_identifier_ids
         try:
             bare = len(no_identifier_ids(conn))
@@ -290,9 +358,12 @@ def discovery(cfg: Config) -> Dict[str, Any]:
         adds = dict(conn.execute("SELECT outcome, COUNT(*) FROM zotero_adds GROUP BY outcome").fetchall()) \
             if _count(conn, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'zotero_adds'") else {}
         runs = _explore_runs(cfg, conn)
+        explore_only, backlog_only = queue.explore_only(conn), queue.backlog_only(conn)
     finally:
         conn.close()
-    return {"candidates": total, "waiting_for_triage_about": waiting, "held_for_explore": held, "no_identifier": bare,
+    return {"candidates": total, "waiting_for_triage": waiting, "held_out_of_weekly": held["held"],
+            "held_above_bar": held["above_bar"], "held_explore_run": held["explore_run"],
+            "explore_only": explore_only, "backlog_only": backlog_only, "no_identifier": bare,
             "ticked_added": int(adds.get("added", 0)), "ticked_already": int(adds.get("already", 0)),
             "explore_runs": runs, **extra}
 
@@ -435,11 +506,16 @@ def nightly_schedule(cfg: Config, now: datetime) -> Dict[str, Any]:
 
 
 def notes(cfg: Config) -> Dict[str, Optional[str]]:
-    def newest(folder: Path) -> Optional[str]:
-        found = [p for p in folder.glob("*.md") if p.is_file()]
-        return str(max(found, key=lambda p: p.stat().st_mtime)) if found else None
-    return {"weekly": newest(cfg.vault_root / str(cfg.runs_dir)),
-            "sunday": newest(cfg.vault_root / str(cfg.discovery_dir))}
+    """Each last run's own note, from its own record (the weekly log block, the discovery run's row), never the
+    newest file in the folder, which can be a trial note or an older run's; with why there is none."""
+    runs = last_runs(cfg)
+    weekly, sunday = runs.get("weekly"), runs.get("sunday")
+    return {"weekly": weekly["note"] if weekly else None,
+            "weekly_state": "written" if weekly and weekly["note"] else
+            "the last run wrote no note" if weekly else "no weekly run yet",
+            "sunday": sunday["note"] if sunday else None,
+            "sunday_state": "written" if sunday and sunday["note"] else
+            "the last run wrote no note" if sunday else "no discovery run yet"}
 
 
 SECTIONS: Dict[str, Callable[[Config], Any]] = {

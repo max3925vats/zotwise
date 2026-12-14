@@ -375,9 +375,9 @@ def test_status_counts_held_ticked_reference_and_bare_candidates(tmp_path):
         "collections": [{"key": "L", "name": "Learning", "parent_key": None}],
         "items": [dict(item("A"), collections=["L"]), item("B")]}))
     got = status_discovery(cfg)
-    assert {k: got[k] for k in ("held_for_explore", "no_identifier", "ticked_added", "ticked_already",
+    assert {k: got[k] for k in ("held_out_of_weekly", "no_identifier", "ticked_added", "ticked_already",
                                 "reference_papers", "add_collection")} == {
-        "held_for_explore": 1, "no_identifier": 1, "ticked_added": 1, "ticked_already": 0, "reference_papers": 1,
+        "held_out_of_weekly": 1, "no_identifier": 1, "ticked_added": 1, "ticked_already": 0, "reference_papers": 1,
         "add_collection": "zotwise discovery"}
 
 

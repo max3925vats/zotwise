@@ -1,0 +1,63 @@
+"""A discovery run's outcome is given in parts: the feeds, the triage and the note, each on its own, so "ok" for
+the feeds never reads as the whole run done. Every screen (the run's last line, discovery status, control status,
+the notification, the app) builds its words from this one function."""
+
+from zotwise.discovery.outcome import run_outcome
+
+
+def test_feeds_ok_with_no_triage_record_is_not_a_finished_run() -> None:
+    # The row the feeds stage writes, before triage and the note, or of a run killed in triage.
+    out = run_outcome("ok", {"total": {"items": 10}})
+    assert out["feeds"] == "ok" and out["triage"] == "not finished" and out["note"] is None
+    assert out["text"] == "feeds ok · triage not finished · no note"
+
+
+def test_a_run_killed_in_triage_shows_how_far_triage_got() -> None:
+    out = run_outcome("ok", {}, triaged_now=72)
+    assert out["text"] == "feeds ok · triage not finished (72 triaged) · no note"
+
+
+def test_a_triage_stopped_at_a_cap_says_how_far_of_how_many_and_why() -> None:
+    counts = {"triage": {"code": 3, "stopped": "usage cap: 5-hour 91% over 90%", "triaged": 72, "due_after": 238}}
+    out = run_outcome("ok", counts)
+    assert out["triage"] == "stopped" and out["triaged"] == 72 and out["of"] == 310
+    assert out["text"] == "feeds ok · triage stopped at 72 of 310 (usage cap: 5-hour 91% over 90%) · no note"
+
+
+def test_a_skipped_triage_gives_the_short_reason() -> None:
+    counts = {"triage": {"code": 0, "stopped": "", "triaged": 0, "due_after": 300,
+                         "skipped": "Triage skipped: weekly usage 80% (cap 60%); the candidates wait for the next "
+                                    "discovery run"},
+              "note": {"file": "Discovery/2026-12-13 Discovery.md", "name": "2026-12-13 Discovery"}}
+    out = run_outcome("ok", counts)
+    assert out["triage"] == "skipped" and out["note"] == "Discovery/2026-12-13 Discovery.md"
+    assert out["text"] == "feeds ok · triage skipped (weekly usage 80% (cap 60%)) · note 2026-12-13 Discovery"
+
+
+def test_a_whole_run_names_its_note() -> None:
+    counts = {"triage": {"code": 0, "stopped": "", "triaged": 310, "due_after": 0},
+              "note": {"file": "Discovery/2026-12-13 Discovery.md", "name": "2026-12-13 Discovery", "read": 12}}
+    out = run_outcome("ok", counts)
+    assert out["triage"] == "done" and out["triaged"] == 310
+    assert out["text"] == "feeds ok · triage done (310 triaged) · note 2026-12-13 Discovery"
+
+
+def test_a_triage_that_ended_with_an_error_code_is_not_done() -> None:
+    out = run_outcome("ok", {"triage": {"code": 2, "stopped": "the `claude` command is not on PATH", "triaged": 0,
+                                        "due_after": 40}})
+    assert out["triage"] == "stopped"
+    assert out["text"].startswith("feeds ok · triage stopped at 0 of 40 (the `claude` command is not on PATH)")
+
+
+def test_failed_feeds_are_named() -> None:
+    out = run_outcome("failed: journal, topic", {})
+    assert out["feeds"] == "failed: journal, topic"
+    assert out["text"].startswith("feeds failed (journal, topic) · ")
+
+
+def test_an_old_row_without_triage_numbers_still_reads() -> None:
+    # Rows written before the numbers were recorded carry only the code and the reason.
+    out = run_outcome("ok", {"triage": {"code": 3, "stopped": "usage cap: weekly"}})
+    assert out["text"] == "feeds ok · triage stopped (usage cap: weekly) · no note"
+    out = run_outcome("ok", {"triage": {"code": 0, "stopped": ""}, "note": {"file": "D/x.md"}})
+    assert out["text"] == "feeds ok · triage done · note x"

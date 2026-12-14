@@ -39,7 +39,8 @@ from ..backlog.harvest import month_table
 from .imap import AlertAccessError, Source, close_session, fetch, fetch_summary, mailbox_names, open_session
 from .confidence_fill import confidence_command, tiers_line
 from .dry import dry_run
-from .match import MATCHED_KINDS, TitleRule
+from ..cuts import alerts_feed_on
+from .match import IGNORED, MATCHED_KINDS, UNMATCHED, TitleRule
 from .matching import KINDS, match_listings, more_clients
 from .rematch import (REDO_STEPS)
 from .rematch_command import kinds_text, rematch, rematch_status, review_sheet
@@ -303,21 +304,24 @@ def _verdict_lines(conn: sqlite3.Connection) -> List[str]:
 
 
 def status_line(cfg: Config, conn: Optional[sqlite3.Connection]) -> str:
-    """The one Scholar Alerts line of `discovery status`."""
+    """The one Scholar Alerts line of `discovery status`. "on" means the weekly run reads alerts: the account is
+    set and the feed is configured. The listings are counted every way they can end, so they add up."""
     if not cfg.scholar_imap_user:
         head = "Scholar Alerts: off (scholar_imap_user not set)"
+    elif not alerts_feed_on(cfg):
+        head = "Scholar Alerts: off (scholar_alert is not in discovery_feeds)"
     else:
         head = "Scholar Alerts: on"
     if conn is None:
         return head
     try:
         m = conn.execute("SELECT COUNT(*), SUM(status = 'unparsed') FROM alert_messages").fetchone()
-        n = conn.execute("SELECT COUNT(*), SUM(match IS NULL), SUM(match IN (?, ?, ?, ?)) FROM alert_listings",
-                         MATCHED_KINDS).fetchone()
+        n = conn.execute("SELECT COUNT(*), SUM(match IS NULL), SUM(match IN (?, ?, ?, ?)), SUM(match = ?), "
+                         "SUM(match = ?) FROM alert_listings", (*MATCHED_KINDS, UNMATCHED, IGNORED)).fetchone()
     except sqlite3.OperationalError:
         return head     # a store from before alert_messages, opened read-only
     return (f"{head}; {m[0]} messages cached ({int(m[1] or 0)} unparsed), {n[0]} listings (matched {int(n[2] or 0)}, "
-            f"not matched yet {int(n[1] or 0)})")
+            f"unmatched {int(n[3] or 0)}, ignored {int(n[4] or 0)}, not matched yet {int(n[1] or 0)})")
 
 
 def alerts_command(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:

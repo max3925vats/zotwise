@@ -54,6 +54,10 @@ def _counts(conn: sqlite3.Connection, name: str, version: Optional[str]) -> Dict
         "in_library": f"SELECT COUNT(*) FROM candidates WHERE in_library = 1 AND cand_id IN ({kept})",
         "above": f"SELECT COUNT(*) FROM scores WHERE model_version = :v AND above_bar = 1 AND cand_id IN ({kept})",
         "triaged": f"SELECT COUNT(DISTINCT cand_id) FROM triage WHERE cand_id IN ({kept})",
+        # What is still to triage is the above-bar papers less those of them triaged: a verdict on a paper under
+        # the bar must not lower it.
+        "above_triaged": "SELECT COUNT(DISTINCT t.cand_id) FROM triage t JOIN scores s ON s.cand_id = t.cand_id "
+                         f"AND s.model_version = :v AND s.above_bar = 1 WHERE t.cand_id IN ({kept})",
         "read": f"SELECT COUNT(DISTINCT cand_id) FROM triage WHERE verdict IN {READ_LIKE_SQL} AND cand_id IN ({kept})",
     }
     return {k: int(conn.execute(sql, {"n": name, "v": version}).fetchone()[0] or 0) for k, sql in q.items()}
@@ -87,7 +91,7 @@ def _kept_lines(old: str) -> Dict[int, str]:
 
 def header_lines(run: ExploreRun, counts: Dict[str, int], seeds: Sequence[sqlite3.Row], day: date) -> List[str]:
     opts = run.options
-    left = max(0, counts["above"] - counts["triaged"])
+    left = max(0, counts["above"] - counts["above_triaged"])
     seeded = [s for s in seeds if s["skipped"] is None]
     skipped: Dict[str, int] = {}
     for s in seeds:

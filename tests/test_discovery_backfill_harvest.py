@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 import pytest
 
-from zotwise.discovery import command
+from zotwise.discovery import command, status
 from zotwise.discovery.backfill import command as bc
 from zotwise.discovery.backfill import harvest as bh
 from zotwise.discovery.feeds import Clients
@@ -266,5 +266,5 @@ def test_status_reads_months_and_candidates(tmp_path, monkeypatch):
 def test_discovery_status_gains_a_backfill_line(tmp_path):
     conn = _store(tmp_path)
     bh.harvest(conn, _clients(), LISTS, ITEMS, ["2024-03"], FEEDS, NOW)
-    assert command.backfill_status_line(conn) == "Backfill candidates (not in the weekly run): 3, scored 0, triaged 0"
-    assert command.backfill_status_line(None) == "Backfill candidates: none"
+    assert status.backfill_status_line(conn) == "Backfill candidates (not in the weekly run): 3, scored 0, triaged 0"
+    assert status.backfill_status_line(None) == "Backfill candidates: none"

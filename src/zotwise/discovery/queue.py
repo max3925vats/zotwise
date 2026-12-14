@@ -8,12 +8,15 @@ before any bar, it says so by returning None.
 
 import sqlite3
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional, Set
 
 from ..config import Config
 from ..experiment.plan import skill_hash
 from .bars import active_model
 from .cuts import alerts_feed_on, excluded
+from .lookback import held_above_bar, held_count
+from .store import backlog_only as not_weekly_sighted
+from .store import explore_only as explore_sighted
 from .triage.inputs import due_rows, prompt_hash
 from .triage.store import in_pending
 from .triage.subscription import TRIAGE_SKILL_DIR, skill_missing, skill_version
@@ -40,7 +43,77 @@ def due_line(cfg: Config, conn: Optional[sqlite3.Connection]) -> str:
     n = due_now(cfg, conn)
     if n is None:
         return "Due for weekly triage: unknown (no store, no bar or no triage tables yet)"
-    return f"Due for weekly triage: {n:,} (above the bar or a Scholar Alert, not triaged, not held, not backlog-only)"
+    # Every condition of the query, so the line is not read as everything above the bar.
+    return (f"Due for weekly triage: {n:,} (above the bar in use or a weekly Scholar Alert, seen by a weekly run, "
+            f"outside the library, not triaged, not held, not cut, not in a pending batch)")
 
 
-__all__ = ["due_line", "due_now"]
+def _bar_version(cfg: Config, conn: sqlite3.Connection) -> Optional[str]:
+    try:
+        bar = active_model(conn, cfg)
+    except sqlite3.OperationalError:
+        return None
+    return bar.model_version if bar else None
+
+
+def held_explore_run(conn: sqlite3.Connection) -> Optional[str]:
+    """The explore run the held papers became (`explore migrate` makes them one): the run that keeps most of them;
+    None when no explore run holds any."""
+    try:
+        row = conn.execute("SELECT p.name FROM explore_papers p JOIN held_for_explore h USING (cand_id) "
+                           "WHERE p.dropped IS NULL GROUP BY p.name ORDER BY COUNT(DISTINCT p.cand_id) DESC, p.name "
+                           "LIMIT 1").fetchone()
+    except sqlite3.OperationalError:
+        return None         # no explore tables yet, or a store from before the hold
+    return str(row[0]) if row else None
+
+
+def held_out(cfg: Config, conn: Optional[sqlite3.Connection]) -> Dict[str, Any]:
+    """Papers held out of weekly triage: how many, how many above the bar in use (as triage uses it), and the
+    explore run they belong to (None before the migrate). The held rows stay after the migrate, since they are what
+    keeps these papers out of the weekly queue."""
+    if conn is None:
+        return {"held": 0, "above_bar": 0, "explore_run": None}
+    held = held_count(conn)
+    version = _bar_version(cfg, conn) if held else None
+    return {"held": held, "above_bar": held_above_bar(conn, version) if version else 0,
+            "explore_run": held_explore_run(conn) if held else None}
+
+
+def _outside_library(conn: sqlite3.Connection, ids: Set[int]) -> Set[int]:
+    library = {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 1")}
+    return ids - library
+
+
+def explore_only_ids(conn: Optional[sqlite3.Connection]) -> Set[int]:
+    """Candidates outside the library whose every sighting is from an explore run: each explore run triages its
+    own, and an explore sighting never makes a paper due."""
+    if conn is None:
+        return set()
+    try:
+        return _outside_library(conn, explore_sighted(conn))
+    except sqlite3.OperationalError:
+        return set()        # a store from before these tables, opened read-only
+
+
+def backlog_only_ids(conn: Optional[sqlite3.Connection]) -> Set[int]:
+    """Candidates outside the library with no weekly sighting and at least one backlog or backfill one (an explore
+    sighting beside it included: the backlog's triage can reach the paper)."""
+    if conn is None:
+        return set()
+    try:
+        return _outside_library(conn, not_weekly_sighted(conn) - explore_sighted(conn))
+    except sqlite3.OperationalError:
+        return set()
+
+
+def explore_only(conn: Optional[sqlite3.Connection]) -> int:
+    return len(explore_only_ids(conn))
+
+
+def backlog_only(conn: Optional[sqlite3.Connection]) -> int:
+    return len(backlog_only_ids(conn))
+
+
+__all__ = ["backlog_only", "backlog_only_ids", "due_line", "due_now", "explore_only", "explore_only_ids",
+           "held_explore_run", "held_out"]

@@ -239,7 +239,7 @@ def test_status_counts_candidates_by_feed_and_in_library(tmp_path, monkeypatch):
     out = io.StringIO()
     command.discovery_main(["status"], out)
     assert "  in the library: 1, not in the library: 2" in out.getvalue()
-    assert "  by feed: journal 3" in out.getvalue()
+    assert "  sightings by feed (all runs; a paper counts once in each feed that saw it): journal 3" in out.getvalue()
 
 
 def test_first_window_reaches_back_fourteen_days():
@@ -259,3 +259,14 @@ def test_dry_run_logs_and_stores_a_bulk_import_day(tmp_path, monkeypatch):
     conn = open_store(store_path(cfg.data_dir))
     assert json.loads(conn.execute("SELECT counts FROM runs").fetchone()[0])["bulk_imports"] == [line]
     conn.close()
+
+
+def test_run_help_says_a_real_run_first_adds_ticked_papers_to_zotero(capsys):
+    # A real run writes to Zotero before any feed: the ticked papers go into discovery_add_collection.
+    import pytest
+    from zotwise import cli
+    with pytest.raises(SystemExit):
+        cli.main(["discovery", "run", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert "first adds the ticked papers to Zotero (into discovery_add_collection)" in text
+    assert text.index("adds the ticked papers") < text.index("fetches the feeds")

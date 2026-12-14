@@ -32,8 +32,7 @@ from .alerts.imap import AlertAccessError, Source, close_session, open_session
 from .feeds import Window
 from .feeds.europepmc import EUROPEPMC_SEARCH
 from .lists import ListError, lists_dir, load_lists
-from .lookback import held_above_bar, held_count
-from .queue import due_now
+from .queue import due_now, held_out
 from .recent_seeds import SEED_DAYS, pick_recent
 from .reference import counts as reference_counts
 from .s2 import S2_GRAPH
@@ -189,8 +188,10 @@ def check_run(cfg: Config, items: Sequence[Dict[str, Any]], feeds: Sequence[str]
             say(f"  seeds: {len(pick.seeds)} journal articles with a DOI added in the last {SEED_DAYS} days "
                 f"({pick.not_journal} not journal articles skipped); library {total:,} items, {refs:,} Reference",
                 out)
-            say(f"  due for weekly triage now: {'unknown' if due is None else f'{due:,}'}; held for explore: "
-                f"{held_count(conn):,} ({held_above_bar(conn):,} above the bar)", out)
+            held = held_out(cfg, conn)
+            run = f", in the explore run '{held['explore_run']}'" if held["explore_run"] else ""
+            say(f"  due for weekly triage now: {'unknown' if due is None else f'{due:,}'}; held out of weekly "
+                f"triage: {held['held']:,} ({held['above_bar']:,} above the bar in use{run})", out)
             say(f"  triage caps: 5-hour max {caps.five_hour_max:g}% ({caps.five_hour_source}), weekly max "
                 f"{caps.weekly_max:g}% ({caps.weekly_source}), max wait {caps.max_wait_hours:g} h", out)
     finally:

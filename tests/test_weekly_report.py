@@ -341,3 +341,56 @@ def test_the_note_gives_the_concept_map_line():
     # A week without a render on a map says nothing about the map.
     assert "## Concept map" not in wn.note_text(SINCE, "2026-11-25T01:00:00Z", STEPS_OK, wn.week_of(LINES, SINCE),
                                                {}, [], {}, {}, [])
+
+
+# The first step after the preconditions: papers ticked in Discovery notes go to Zotero.
+
+def _adds_store(cfg, rows):
+    import sqlite3
+    from zotwise.discovery.store import store_path
+    path = store_path(cfg.data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE zotero_adds (cand_id INTEGER PRIMARY KEY, item_key TEXT, outcome TEXT, "
+                 "added_at TEXT, note_file TEXT)")
+    conn.executemany("INSERT INTO zotero_adds VALUES (?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+
+
+def test_add_ticked_is_a_step_of_the_note_after_the_preconditions():
+    assert wn.STEPS[:3] == ("preconditions", "add_ticked", "ingest")
+    steps = {**STEPS_OK, "add_ticked": {"status": "ok", "why": "2 added to Zotero, 1 already in Zotero"}}
+    text = wn.note_text(SINCE, "2026-11-25T01:00:00Z", steps, wn.Week(), {}, [], {}, {}, [])
+    assert "- Add ticked papers: ok (2 added to Zotero, 1 already in Zotero)" in text
+
+
+def test_add_ticked_counts_what_this_run_added(tmp_path):
+    cfg = _cfg(tmp_path)
+    _adds_store(cfg, [(1, "K1", "added", "2026-11-24T23:30:00.500000+00:00", "n.md"),
+                      (2, "K2", "already", "2026-11-24T23:31:00+00:00", "n.md"),
+                      (3, "K3", "added", "2026-11-20T10:00:00+00:00", "n.md")])   # an earlier run's
+    assert wr.add_step(cfg, 0, SINCE) == {"status": "ok", "why": "1 added to Zotero, 1 already in Zotero"}
+
+
+def test_a_failed_add_ticked_is_failed_and_does_not_stop_the_run(tmp_path):
+    cfg = _cfg(tmp_path)
+    step = wr.add_step(cfg, 2, SINCE)
+    assert step["status"] == "failed" and "Zotero did not answer" in step["why"] and "wait" in step["why"]
+    assert "a lock was held" in wr.add_step(cfg, 3, SINCE)["why"]
+    _adds_store(cfg, [(1, "K1", "added", "2026-11-25T00:00:00+00:00", "n.md")])
+    some = wr.add_step(cfg, 1, SINCE)
+    assert some["status"] == "failed" and some["why"].startswith("1 added to Zotero, 0 already in Zotero;")
+    steps = {**STEPS_OK, "add_ticked": step}
+    assert wn.outcome(steps)["outcome"] == "completed"
+
+
+def test_add_ticked_off_is_skipped(tmp_path):
+    cfg = _cfg(tmp_path, 'discovery_add_collection = ""\n')
+    assert wr.add_step(cfg, 0, SINCE) == {"status": "skipped", "why": "off (discovery_add_collection is empty)"}
+
+
+def test_the_usage_text_names_the_add_ticked_step():
+    text = (REPO_ROOT / "scripts" / "weekly_run.sh").read_text()
+    usage = text[text.index("Usage: scripts/weekly_run.sh"):text.index("\nEOF")]
+    assert "ticked" in usage and "Zotero" in usage

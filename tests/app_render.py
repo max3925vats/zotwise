@@ -1,0 +1,166 @@
+"""Renders app/zotwise.html in headless Chrome with a recorded status snapshot, so a test can check what the page
+shows, not only its source text.
+
+The page reaches zotwise only by spawning `uv run ... zotwise <words>` through the desktop runtime, so a stub of
+that runtime (window.claude.use("desktop")) answers each call from the fixtures in tests/fixtures/app/ and records
+what the page asks of the menu bar and notifications. After the page has rendered, the harness opens History and
+then puts the recorded calls in the DOM, and Chrome prints the DOM. No network, no real runtime, no zotwise run.
+"""
+
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "app" / "zotwise.html"
+FIXTURES = ROOT / "tests" / "fixtures" / "app"
+# Taken at import, before the test guard replaces Popen: rendering the page is this module's one process.
+REAL_POPEN = subprocess.Popen
+CHROMES = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+           "/Applications/Chromium.app/Contents/MacOS/Chromium")
+
+STUB = r"""
+<script>
+(() => {
+  const F = __FIXTURES__;
+  const calls = { tray: [], notify: [], spawned: [] };
+  window.__calls = calls;
+  const answer = (words) => {
+    const w = words.join(" ");
+    if (w.startsWith("control status")) return F.status;
+    if (w.startsWith("control actions")) return F.actions;
+    if (w.startsWith("control jobs")) return { schema: 1, jobs: F.jobs || [] };
+    if (w.startsWith("control log")) return F.log;
+    if (w.startsWith("doctor")) return F.doctor;
+    if (w.startsWith("config show")) return F.config;
+    return { schema: 1 };
+  };
+  const child = (out) => {
+    const handlers = { stdout: [], stderr: [], close: [], error: [] };
+    setTimeout(() => { handlers.stdout.forEach((h) => h(out)); handlers.close.forEach((h) => h(0)); }, 5);
+    return { stdout: { on: (e, h) => handlers.stdout.push(h) }, stderr: { on: (e, h) => handlers.stderr.push(h) },
+             on: (e, h) => (handlers[e] || []).push(h), kill: () => Promise.resolve() };
+  };
+  const ok = () => Promise.resolve();
+  const desktop = {
+    fs: { readFile: async (p) => { if (String(p).includes("zotwise-app/settings.json")) return JSON.stringify(F.settings); throw new Error("no file"); },
+          writeFile: ok, mkdir: ok, exists: async () => true },
+    os: { homedir: async () => "/home/example" },
+    permissions: { state: async (name) => (name ? (name === "notifications" || name === "menu-bar" ? "granted" : "denied")
+                                                : { "full-access": "granted" }),
+                   request: async () => ({ "full-access": "granted", notifications: "granted" }), manage: ok },
+    childProcess: { spawn: (program, args) => {
+      calls.spawned.push([program, ...args]);
+      if (program === "/bin/zsh") return child(String(args[1]).includes("env") ? ["PATH=/usr/bin:/bin", "HOME=/home/example", ""].join(String.fromCharCode(0)) : "/home/example/.local/bin/uv\n");
+      const i = args.indexOf("zotwise");
+      return child(JSON.stringify(answer(args.slice(i + 1))));
+    } },
+    pty: { spawn: () => ({ onData: () => {}, kill: ok }) },
+    shell: { openPath: ok },
+    notification: { show: async (n) => { calls.notify.push(n.body); } },
+    tray: { set: async (t) => { calls.tray.push(t.title); }, remove: ok },
+    window: { show: ok, setOptions: ok },
+    app: { dock: { setIcon: ok } },
+    Menu: { setApplicationMenu: ok },
+    install: { state: async () => "installed" },
+  };
+  window.claude = { use: async () => desktop };
+  // Once the dashboard has rendered: open History, then leave the recorded calls where the DOM dump shows them.
+  setTimeout(() => { document.querySelector('[data-tab="history"]')?.click(); }, 1500);
+  setTimeout(() => {
+    const pre = document.createElement("pre"); pre.id = "__calls"; pre.textContent = JSON.stringify(calls);
+    document.body.append(pre);
+  }, 3000);
+})();
+</script>
+"""
+
+
+def chrome() -> Optional[str]:
+    """A Chrome or Chromium to run headless, or None when this machine has none."""
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return next((c for c in CHROMES if os.path.exists(c)), None)
+
+
+def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    load = lambda name: json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))  # noqa: E731
+    return {"status": status if status is not None else load("status"), "actions": load("actions"),
+            "log": load("log"), "doctor": load("doctor"), "config": load("config"), "jobs": [],
+            "settings": {"repo": "/home/example/zotwise", "uv": "/home/example/.local/bin/uv", "setupDone": True,
+                         "menuBar": True, "notify": True, **(settings or {})}}
+
+
+def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None) -> str:
+    """The page's DOM after it rendered the snapshot (the fixture by default) and opened History."""
+    exe = chrome()
+    if exe is None:
+        raise FileNotFoundError("no Chrome or Chromium to render the app with")
+    html = APP.read_text(encoding="utf-8")
+    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings)))
+    at = html.index('<script type="module">')
+    with tempfile.TemporaryDirectory() as tmp:
+        page = Path(tmp) / "index.html"
+        page.write_text(html[:at] + stub + html[at:], encoding="utf-8")
+        # Chrome's own background traffic (updates, sync) is turned off; the page itself loads nothing.
+        proc = REAL_POPEN([exe, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
+                           "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
+                           "--disable-sync", "--disable-extensions", f"--user-data-dir={tmp}/profile",
+                           "--virtual-time-budget=6000", "--dump-dom", page.as_uri()],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        out, err = proc.communicate(timeout=120)
+    if proc.returncode != 0:
+        raise RuntimeError(f"chrome exited {proc.returncode}: {err[-500:]}")
+    return out
+
+
+class _ById(HTMLParser):
+    """The text inside the element with one id, nested elements included."""
+
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+    def __init__(self, wanted: str) -> None:
+        super().__init__()
+        self.wanted, self.depth, self.parts = wanted, 0, []   # type: ignore[var-annotated]
+
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        if tag in self.VOID:
+            return
+        if self.depth:
+            self.depth += 1
+        elif dict(attrs).get("id") == self.wanted:
+            self.depth = 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.depth and tag not in self.VOID:
+            self.depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self.depth:
+            self.parts.append(data)
+
+
+def text_of(dom: str, element_id: str) -> str:
+    """The visible words inside the element with this id, spaces squeezed."""
+    p = _ById(element_id)
+    p.feed(dom)
+    return " ".join(" ".join(p.parts).split())
+
+
+def calls(dom: str) -> Dict[str, Any]:
+    """What the page asked of the menu bar, notifications and processes."""
+    return json.loads(html.unescape(text_of(dom, "__calls")) or "{}")
+
+
+def tips(dom: str) -> str:
+    """Every hover text on the page (data-tip and title attributes), for what is shown on hover."""
+    return html.unescape(" ".join(re.findall(r'(?:data-tip|title)="([^"]*)"', dom)))

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import pytest
 
 from zotwise.config import ConfigError, load_config
-from zotwise.discovery import command
+from zotwise.discovery import command, status
 from zotwise.discovery import bars
 from zotwise.discovery import prefilter as pf
 from zotwise.discovery.cuts import removal_sets
@@ -319,6 +319,6 @@ def test_an_excluded_kept_topic_retires_its_only_sighted_candidates(tmp_path):
 def test_status_counts_candidates_retired_by_topic_exclude(tmp_path):
     cfg, conn, ids = _retired_store(tmp_path)
     on = replace(cfg, discovery_cuts=("retired",), topic_exclude=("T1",))
-    lines = command._candidate_lines(conn, on)
+    lines = status.cut_lines(conn, on)
     assert "  removed (not scored or triaged): retired 9; 9 in all" in lines
     assert "  retired because their topics are in topic_exclude (T1): 4" in lines

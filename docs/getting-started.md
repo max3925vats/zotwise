@@ -45,9 +45,13 @@ ignored by git. Edit the file directly, or change one value at a time with `uv r
 uv run zotwise doctor
 ```
 
-One line per check: Python and the packages, `config.toml` and its placeholders, Claude Code, each pinned skill's
-hash, the vault and data folders, Zotero's local API, stale locks, and on macOS the optional Keychain entries and
-scheduled runs. Fix anything marked fail and run it again.
+One line per check: Python and the packages, `config.toml` and its placeholders, Claude Code and whether it is
+signed in (`claude login`), each pinned skill's hash, the vault and data folders, Zotero's local API, the Reference
+collections (`reference`), the collection ticked discovery papers go to (`add ticked`) and whether Zotero takes
+those writes with a key in the Keychain (`zotero writes`), locks (a stale one, or who holds a live one), the logs'
+size and unslimmed transcripts (`logs`), and on macOS the optional Keychain entries and the scheduled runs, the
+nightly collect included. Fix anything marked fail and run it again. A warn names what it leaves off, such as ticked
+papers waiting until Zotero takes writes, or the Batch API route until its key is stored; fix it when you want that.
 
 ## A first ingest on a few papers
 

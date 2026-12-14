@@ -28,7 +28,7 @@ def _per_seed(conn: sqlite3.Connection, name: str, version: Optional[str]) -> Di
 
 def run_line(conn: sqlite3.Connection, run: ExploreRun, version: Optional[str]) -> str:
     c = _counts(conn, run.name, version)
-    left = max(0, c["above"] - c["triaged"])
+    left = max(0, c["above"] - c["above_triaged"])
     return (f"{run.name}: {run.target_words}; {run.created_at[:10]}; papers {c['papers']:,}, above the bar "
             f"{c['above']:,}, triaged {c['triaged']:,}, read {c['read']:,}, still to triage {left:,}")
 
@@ -47,7 +47,7 @@ def runs_summary(conn: sqlite3.Connection, version: Optional[str]) -> List[Dict[
         c = _counts(conn, run.name, version)
         out.append({"name": run.name, "target": run.target_words, "created": run.created_at[:10],
                     "papers": c["papers"], "above_bar": c["above"], "triaged": c["triaged"], "read": c["read"],
-                    "to_triage": max(0, c["above"] - c["triaged"]), "note": run.note_file})
+                    "to_triage": max(0, c["above"] - c["above_triaged"]), "note": run.note_file})
     return out
 
 
@@ -56,7 +56,7 @@ def waiting_line(conn: sqlite3.Connection, version: Optional[str]) -> Optional[s
     waiting = []
     for run in all_runs(conn):
         c = _counts(conn, run.name, version)
-        left = max(0, c["above"] - c["triaged"])
+        left = max(0, c["above"] - c["above_triaged"])
         if left:
             waiting.append(f"{run.name} ({left:,})")
     return ("Explore runs waiting for triage: " + ", ".join(waiting)) if waiting else None

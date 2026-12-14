@@ -64,6 +64,7 @@ from .db.build import build_database
 from .eligibility import WHY, split
 from .equations.store import read_current as read_fills
 from .ingest.render_step import fingerprint_for, related_context, summary_context
+from .render import last_render
 from .conceptmap.model import MapError
 from .conceptmap.step import MapStep, prepare as map_prepare, write as map_write
 from .lock import LIBRARY, LockHeld, locks
@@ -274,7 +275,11 @@ def _command(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Con
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
         try:
             with locks(cfg.data_dir, (LIBRARY,), f"{args.command} (render)"):
-                return _passes(args, cfg, vault, target, index_dir)
+                code = _passes(args, cfg, vault, target, index_dir)
+                if code == 0 and args.command != "index" and _same(vault, cfg.vault_root):
+                    # The status's `last render` is the last one that worked in the configured vault.
+                    last_render.record(cfg.data_dir, args.command)
+                return code
         except LockHeld as exc:
             logger.error("%s", exc)
             return 1

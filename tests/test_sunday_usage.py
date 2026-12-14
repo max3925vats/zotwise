@@ -199,10 +199,13 @@ def test_a_candidate_sighted_this_week_and_not_triaged_is_due_next_week(env):
 
 def test_the_note_footer_and_the_notification_say_triage_was_skipped():
     line = "Triage skipped: weekly usage 62% (cap 60%); the candidates wait for the next discovery run"
-    counts = {"triage": {"code": 0, "stopped": "", "skipped": line}, "note": {"name": "Discovery 2026-12-06"}}
+    counts = {"triage": {"code": 0, "stopped": "", "skipped": line},
+              "note": {"name": "Discovery 2026-12-06", "file": "Literature/Discovery/Discovery 2026-12-06.md"}}
     assert f"{line}." in footer_lines(counts, 0, 0)
     said = report.notification({"counts": counts, "outcome": "ok"}, 0)
-    assert said["outcome"] == "ok" and said["notification"].endswith(f"; {line}")
+    # The triage part of the outcome says it was skipped and why; the run's own note is named.
+    assert said["outcome"] == "ok" and said["notification"].startswith(
+        "Discovery: feeds ok · triage skipped (weekly usage 62% (cap 60%)) · note Discovery 2026-12-06: read 0")
 
 
 # A discovery run typed by hand, or started from the app, does not wait: it stops at a cap with exit 3.

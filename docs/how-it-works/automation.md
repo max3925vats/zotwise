@@ -28,8 +28,10 @@ flowchart TD
 ```
 
 Each model step is skipped when its weekly cap is already reached, and a stopped model step skips the ones after
-it; the render runs whatever happened before it. The note, `Literature/Runs/Weekly run YYYY-MM-DD.md`, lists each
-step's status, the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
+it; the render runs whatever happened before it. Adding the ticked papers never stops the run: when Zotero cannot
+take them, the step is marked failed and the ticks wait for the next run. The note,
+`Literature/Runs/Weekly run YYYY-MM-DD.md`, lists each step's status (the add-ticked step with how many papers it
+added and how many were already in Zotero), the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
 and after, open Batch API batches and the logs' size.
 
 ## The discovery run

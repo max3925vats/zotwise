@@ -56,7 +56,8 @@ COUNTS = {"note": {"name": "2026-11-22 Discovery", "file": "Literature/Discovery
                    "read": 5, "preprint": 3, "could_not_triage": 1, "top_not": 4},
           "past_notes": {"moved": 2, "notes_changed": ["x"], "missing": []},
           "triage": {"code": 0, "stopped": ""}}
-SUCCESS = ("Discovery: 2026-11-22 Discovery: read 5, preprints 3, could not triage 1, "
+# The run's outcome in parts, the note named by the run's own record, then the note's own counts.
+SUCCESS = ("Discovery: feeds ok · triage done · note 2026-11-22 Discovery: read 5, preprints 3, could not triage 1, "
            "added to library 2")
 
 
@@ -115,8 +116,9 @@ def test_a_failed_run_says_why_and_still_names_the_note(fake):
     _counts(fake, {**COUNTS, "triage": {"code": 3, "stopped": "usage or rate limit at batch 4: resets 9pm"}}, code=3)
     r = _run(fake)
     assert r["code"] == 1
-    assert ("Discovery run failed: triage stopped: usage or rate limit at batch 4: resets 9pm (2026-11-22 Discovery: "
-            "read 5") in r["osascript"][0]
+    assert ("Discovery run failed: triage stopped: usage or rate limit at batch 4: resets 9pm (feeds ok · triage "
+            "stopped (usage or rate limit at batch 4: resets 9pm) · note 2026-11-22 Discovery: read 5") \
+        in r["osascript"][0]
 
 
 def test_a_run_that_stopped_before_recording_says_why_from_its_exit_code(fake):
@@ -299,6 +301,33 @@ def test_notification_texts():
     assert dr.notification(None, 2)["notification"] == ("Discovery run failed: claude is not logged in, Zotero did not "
                                                         "answer, or the API key failed")
     assert "exited 9; see its run log" in dr.notification(None, 9)["notification"]
+
+
+def test_the_notification_counts_the_notes_real_sections_and_names_the_runs_own_note():
+    counts = {**COUNTS, "note": {"file": "Literature/Discovery/2026-11-29 Discovery.md", "read": 7, "preprint": 2,
+                                 "scholar_alert": 4, "could_not_triage": 0}}
+    text = dr.notification({"outcome": "ok", "counts": counts}, 0)["notification"]
+    # Named from the run's record (no name stored: the file's), never the newest file in the folder.
+    assert text == ("Discovery: feeds ok · triage done · note 2026-11-29 Discovery: read 7, preprints 2, Scholar "
+                    "Alerts 4, could not triage 0, added to library 2")
+    assert "close" not in text and "adjacent" not in text
+
+
+def test_a_run_with_no_note_says_so_with_how_far_triage_got():
+    counts = {"triage": {"code": 3, "stopped": "usage cap: 5-hour", "triaged": 72, "due_after": 238}}
+    got = dr.notification({"outcome": "ok", "counts": counts}, 3)
+    assert got["outcome"] == "failed"
+    assert got["notification"] == ("Discovery run failed: triage stopped: usage cap: 5-hour (feeds ok · triage "
+                                   "stopped at 72 of 310 (usage cap: 5-hour) · no note)")
+
+
+def test_a_skipped_triage_is_ok_and_its_reason_is_in_the_parts():
+    counts = {**COUNTS, "triage": {"code": 0, "stopped": "", "triaged": 0, "due_after": 40,
+                                   "skipped": "Triage skipped: weekly usage 80% (cap 60%); the candidates wait"}}
+    got = dr.notification({"outcome": "ok", "counts": counts}, 0)
+    assert got["outcome"] == "ok"
+    assert got["notification"].startswith("Discovery: feeds ok · triage skipped (weekly usage 80% (cap 60%)) · note "
+                                          "2026-11-22 Discovery: read 5")
 
 
 def test_latest_run_takes_only_a_run_started_since(tmp_path):

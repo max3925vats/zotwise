@@ -2,7 +2,7 @@
 
 Every check only reads, except the writable-folder checks, which create one temporary file and remove it at
 once. Nothing here reaches the network beyond Zotero's local API on localhost, and nothing starts a model
-session: `claude --version` is the only call to claude. Outside processes and the local API go through Probes,
+session: `claude --version` and `claude auth status --json` are the only calls to claude. Outside processes and the local API go through Probes,
 so tests replace them with fakes.
 """
 
@@ -237,6 +237,9 @@ def zotero(cfg: Config, p: Probes, offline: bool) -> Check:
 
 
 def stale_locks(data_dir: Path, p: Probes) -> List[Check]:
+    """A lock left by a dead process warns; a lock held by a live one is fine but named with its holder, so an ok
+    line is never read as "no lock held" while a run holds one. A file without a process id counts as held, as
+    the next writer treats it."""
     out = []
     for name in (*LOCK_FILES.values(), LEGACY_LOCK):
         path = data_dir / name
@@ -248,7 +251,9 @@ def stale_locks(data_dir: Path, p: Probes) -> List[Check]:
         if match and not p.alive(int(match.group(1))):
             out.append(Check(WARN, "locks", f"{name} is left by a process that is gone; the next command that "
                                             f"takes it removes it (for example `zotwise db build`)"))
-    return out or [Check(OK, "locks", "none left by a dead process")]
+        else:
+            out.append(Check(OK, "locks", f"{name} held by {text.strip() or 'an empty lock file'}"))
+    return out or [Check(OK, "locks", "none held, none left by a dead process")]
 
 
 def logs(cfg: Config) -> List[Check]:
@@ -259,7 +264,9 @@ def logs(cfg: Config) -> List[Check]:
                                        f"`zotwise logs status` shows what slimming would save"))
     if not cfg.keep_full_transcripts and any_unslimmed(cfg.data_dir):
         out.append(Check(WARN, "logs", "some transcripts are not slimmed: `zotwise logs slim --apply`"))
-    return out or [Check(OK, "logs", f"{size_text(size)}, transcripts slimmed")]
+    # With keep_full_transcripts on, the slim test is skipped, so the line must not claim they are slimmed.
+    kept = "transcripts kept in full (keep_full_transcripts)" if cfg.keep_full_transcripts else "transcripts slimmed"
+    return out or [Check(OK, "logs", f"{size_text(size)}, {kept}")]
 
 
 def optional(cfg: Config, p: Probes) -> List[Check]:
@@ -314,7 +321,11 @@ def launchd(cfg: Config, home: Path) -> List[Check]:
             out.append(Check(WARN, "launchd", f"{what} not installed: `{install}` schedules it", install))
             continue
         want, got = configured_when(cfg, key), installed_when(plist)
-        if got is not None and got != want:
+        if got is None:
+            # Installed, but when launchd starts it is unknown: the config's time would be a guess.
+            out.append(Check(WARN, "launchd", f"{what} installed, but its start time cannot be read from {plist}: "
+                                              f"`{install}` writes it again", install))
+        elif got != want:
             out.append(Check(WARN, "launchd", f"{what} installed for {got}, config says {want}: `{install}`", install))
         else:
             out.append(Check(OK, "launchd", f"{what} installed, {want}"))
@@ -342,7 +353,10 @@ def nightly(cfg: Config, home: Path) -> List[Check]:
     if not plist.is_file():
         return [Check(WARN, "launchd", f"{what} not installed: `{install}` schedules it", install)]
     got, want = installed_daily(plist), cfg.discovery_collect_time
-    if got is not None and got != want:
+    if got is None:
+        return [Check(WARN, "launchd", f"{what} installed, but its start time cannot be read from {plist}: "
+                                       f"`{install}` writes it again", install)]
+    if got != want:
         return [Check(WARN, "launchd", f"{what} installed for {got}, config says {want}: `{install}`", install)]
     out = [Check(OK, "launchd", f"{what} installed, every night at {want}")]
     state = nightly_state(cfg.data_dir)
