@@ -3,7 +3,8 @@
 Only the key's own line (or lines, for a value over several) changes; every other line, comment and blank stays.
 A key the file lacks is added under its table, with the comment the template has for it. The new text must parse
 as TOML and load as a config before anything is written, and it is written only with --apply, after a copy of the
-old file is kept beside it as config.toml.bak-<UTC time>.
+old file is kept as <data_dir>/config-backups/config.toml.bak-<UTC time>: the copy holds the keys, so it goes
+where git ignores it, never beside config.toml in the repository.
 
 Secrets and alerts addresses are never set here: a value typed on a command line is kept in the shell's history,
 so those are edited in config.toml by hand.
@@ -173,12 +174,24 @@ def schedule_warning(new: str) -> Optional[str]:
     return too_close(cfg.weekly_run, cfg.discovery_run)
 
 
-def apply(planned: Planned, config_path: Path, now: Optional[datetime] = None) -> Path:
-    """Keep a copy of the old file beside it, then write the new one in its place. Returns the copy's path.
-    A config.toml that is a link is written through to the file it points to."""
+def backup_dir(new: str, config_path: Path) -> Path:
+    """`<data_dir>/config-backups` of the file as it is now, or, when it does not load, of the new text (which
+    always does: `validate` refuses it otherwise). A relative data_dir is read against config.toml's folder, as
+    every command reads it."""
+    try:
+        return load_config(config_path).data_dir / "config-backups"
+    except ConfigError:
+        data_dir = Path(str(tomllib.loads(new)["data_dir"])).expanduser()
+        return (data_dir if data_dir.is_absolute() else config_path.parent / data_dir) / "config-backups"
+
+
+def apply(planned: Planned, config_path: Path, backups: Path, now: Optional[datetime] = None) -> Path:
+    """Keep a copy of the old file in `backups` (made when missing), then write the new one in its place. Returns
+    the copy's path. A config.toml that is a link is written through to the file it points to."""
     target = config_path.resolve()
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
-    backup = target.with_name(f"{target.name}.bak-{stamp}")
+    backups.mkdir(parents=True, exist_ok=True)
+    backup = backups / f"{config_path.name}.bak-{stamp}"
     shutil.copy2(target, backup)
     tmp = target.with_name(f".{target.name}.tmp")
     tmp.write_text(planned.new, encoding="utf-8")

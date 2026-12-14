@@ -83,6 +83,9 @@ def map_main(argv: List[str], out: Optional[TextIO] = None, extractor: Extractor
     name = f"map-{args.action}" + ("-dry-run" if getattr(args, "dry_run", False) else "")
     with run_console(cfg.data_dir, run_id_for(name), out):
         try:
+            if getattr(args, "dry_run", False):
+                # A dry run writes nothing, so it needs no lock and may look while another run holds it.
+                return _run(cfg, args, out, extractor)
             with locks(cfg.data_dir, (LIBRARY,), f"map {args.action}", lambda m: say(m, out)):
                 return _run(cfg, args, out, extractor)
         except LockHeld as exc:

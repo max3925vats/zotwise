@@ -1,6 +1,7 @@
 """Fakes for the Sunday run's tests (labels, note, past notes): a candidates store under tmp_path with candidates,
 sightings, scores and triage rows written directly, and inventory items. No network, no model."""
 
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -56,7 +57,7 @@ def give_up(conn, cid: int, reason: str = "refused by every model") -> None:
     conn.commit()
 
 
-def show(conn, cid: int, days_ago: int, section: str = "close", doi: Optional[str] = None,
+def show(conn, cid: int, days_ago: int, section: str = "read", doi: Optional[str] = None,
          note_file: Optional[str] = None) -> None:
     day = (NOW - timedelta(days=days_ago)).date().isoformat()
     conn.execute("INSERT INTO shown (cand_id, note_date, section, doi, note_file) VALUES (?,?,?,?,?)",
@@ -67,9 +68,11 @@ def show(conn, cid: int, days_ago: int, section: str = "close", doi: Optional[st
 def item(title: str, doi: Optional[str] = None, surname: str = "Lee", added_days_ago: int = 1,
          pdf: bool = True) -> Dict[str, Any]:
     added = (NOW - timedelta(days=added_days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    atts = [{"is_pdf": True, "link_mode": "imported_file", "path": "/x.pdf"}] if pdf else []
-    return {"item_key": f"K{abs(hash(title)) % 10**7:07d}", "title": title, "doi": doi,
-            "first_author": {"last": surname}, "date_added": added, "attachments": atts}
+    key = f"K{int(hashlib.sha256(title.encode('utf-8')).hexdigest(), 16) % 10**7:07d}"
+    atts = [{"attachment_key": f"A{key[1:]}", "is_pdf": True, "link_mode": "imported_file", "path": "/x.pdf",
+             "sha256": hashlib.sha256(key.encode("utf-8")).hexdigest()}] if pdf else []
+    return {"item_key": key, "title": title, "doi": doi, "first_author": {"last": surname}, "collections": [],
+            "date_added": added, "date_modified": added, "attachments": atts}
 
 
 def labels(conn) -> Dict[int, tuple]:

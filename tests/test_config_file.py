@@ -149,6 +149,7 @@ def test_an_invalid_value_is_refused_and_nothing_written(files: tuple[Path, Path
     assert code == 1 and "refused, nothing written" in text
     assert config.read_text() == before
     assert not list(config.parent.glob("config.toml.bak-*"))
+    assert not (config.parent / "data" / "config-backups").exists()
 
 
 def test_without_apply_only_the_diff(files: tuple[Path, Path]) -> None:
@@ -167,17 +168,32 @@ def test_the_diff_hides_secrets_and_addresses(files: tuple[Path, Path]) -> None:
     assert "hf_secretvalue123" not in diff and "someone@example.org" not in diff
 
 
-def test_apply_keeps_a_backup_and_writes_through_a_link(files: tuple[Path, Path], tmp_path: Path) -> None:
+def test_apply_keeps_a_backup_in_the_data_folder_and_writes_through_a_link(files: tuple[Path, Path],
+                                                                          tmp_path: Path) -> None:
     config, example = files
     real = tmp_path / "real.toml"
     real.write_text(config.read_text())
     config.unlink()
     config.symlink_to(real)
     planned = plan(config.read_text(), "ingest_limit", "7", example.read_text())
-    backup = apply(planned, config, datetime(2026, 12, 8, 15, 2, tzinfo=timezone.utc))
-    assert backup.name == "real.toml.bak-20261208T150200Z"
+    backups = tmp_path / "data" / "config-backups"
+    backup = apply(planned, config, backups, datetime(2026, 12, 8, 15, 2, tzinfo=timezone.utc))
+    # The copy holds the keys, so it goes under the data folder (git ignores it), never beside config.toml.
+    assert backup == backups / "config.toml.bak-20261208T150200Z"
     assert "ingest_limit = 5" in backup.read_text()
+    assert not list(tmp_path.glob("*.bak-*"))
     assert config.is_symlink() and "ingest_limit = 7" in real.read_text()
+
+
+def test_set_apply_backs_up_into_data_dir_and_says_the_copy_holds_the_keys(files: tuple[Path, Path]) -> None:
+    config, _ = files
+    code, text = _run(["set", "ingest_limit", "8", "--apply"], files)
+    assert code == 0 and "ingest_limit = 8" in config.read_text()
+    copies = list((config.parent / "data" / "config-backups").glob("config.toml.bak-*"))
+    assert len(copies) == 1 and "hf_secretvalue123" in copies[0].read_text()
+    assert not list(config.parent.glob("config.toml.bak-*"))
+    assert str(copies[0]) in text
+    assert "it holds your keys, so do not share it" in text
 
 
 def test_init_copies_the_template_only_when_there_is_no_config(files: tuple[Path, Path]) -> None:

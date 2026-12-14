@@ -189,9 +189,10 @@ class BatchRoute:
                           MAX_WAIT_SECONDS if max_wait is None else max_wait, self.poll_minutes)
 
     def collect(self, batch_id: str, cand_ids: Sequence[int], options: Options,
-                aliases: Optional[Mapping[int, int]] = None) -> ApiResult:
+                aliases: Optional[Mapping[int, int]] = None, *, verdicts: Sequence[str]) -> ApiResult:
         """Every result of an ended batch, by custom_id. A candidate without a result counts as failed. With
-        `aliases` (alias -> cand_id, the batch's stored map), each reply must carry its own request's alias."""
+        `aliases` (alias -> cand_id, the batch's stored map), each reply must carry its own request's alias.
+        `verdicts` are those of the skill version the batch was sent under, the ones its output schema allowed."""
         out = ApiResult()
         alias_of = {c: a for a, c in (aliases or {}).items()}
         wanted = {custom_id(c): c for c in cand_ids}
@@ -220,7 +221,7 @@ class BatchRoute:
                 continue
             text = "".join(_get(b, "text") or "" for b in (_get(message, "content") or [])
                            if _get(b, "type") == "text")
-            if not check_reply(text, cid, options, out.checked, alias_of.get(cid) if aliases else None):
+            if not check_reply(text, cid, options, out.checked, alias_of.get(cid) if aliases else None, verdicts):
                 out.failed[cid] = "no valid reply"
         for cid in cand_ids:
             if cid not in seen:

@@ -125,6 +125,16 @@ def test_usage_caps_reached_refuse_model_work(cfg: Config, launch: Launch) -> No
     assert start(cfg, "db.status", {}, "app", launch=launch).outcome == "ran"
 
 
+def test_weekly_run_now_checks_the_usage_caps_at_its_start(cfg: Config, launch: Launch) -> None:
+    resets = time.time() + 3600 * 24
+    event = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
+        "five_hour": {"utilization": 0.1, "resetsAt": resets}, "seven_day": {"utilization": 0.7, "resetsAt": resets}}}}
+    (cfg.data_dir / "logs").mkdir()
+    (cfg.data_dir / "logs" / "session.log").write_text(json.dumps(event) + "\n")
+    out = start(cfg, "weekly_run.now", {}, "app", launch=launch)
+    assert out.outcome == "refused" and "weekly cap reached" in out.message
+
+
 # ---- routes and the subscription-only environment ----------------------------------------------------------------
 
 def test_model_start_without_batch_is_forced_to_the_subscription(cfg: Config, launch: Launch) -> None:
@@ -256,3 +266,23 @@ def test_every_start_refusal_and_stop_is_logged_and_old_lines_pruned(cfg: Config
     assert [(e["caller"], e["action"], e["outcome"]) for e in entries] == [
         ("app", "ingest", "refused"), ("chat", "db.status", "ran"), ("app", "stop", "refused")]
     assert entries[0]["params"] == {"limit": 99}
+
+
+def test_a_check_without_yes_writes_nothing_to_the_action_log(cfg: Config, launch: Launch) -> None:
+    # A start without --yes is a check: a planned start and a refused one both leave actions.jsonl untouched,
+    # and an old line is not pruned either.
+    log = cfg.data_dir / "logs" / "control" / "actions.jsonl"
+    log.parent.mkdir(parents=True)
+    old = json.dumps({"time": "2020-01-01T00:00:00+00:00", "caller": "cli", "action": "x"}) + "\n"
+    log.write_text(old)
+    assert start(cfg, "ingest", {"limit": 2}, "cli", execute=False, launch=launch).outcome == "planned"
+    assert start(cfg, "no.such.action", {}, "cli", execute=False, launch=launch).outcome == "refused"
+    assert log.read_text() == old
+
+
+def test_a_chat_dry_run_records_nothing_and_runs_to_its_end(cfg: Config, launch: Launch) -> None:
+    # The chat's dry run is read-only: no action line, no job record, even for a long action.
+    out = start(cfg, "weekly_run.dry_run", {}, "chat", launch=launch, record=False)
+    assert out.outcome == "ran" and out.code == 0 and out.job_id is None
+    assert not records.job_dir(cfg.data_dir).exists()
+    assert not (cfg.data_dir / "logs" / "control").exists()

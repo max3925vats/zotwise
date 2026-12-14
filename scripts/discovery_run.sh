@@ -277,7 +277,8 @@ if [[ $MODE == collect ]]; then
 fi
 
 set +e
-"${ZOTWISE[@]}" discovery run ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+# --scheduled: this run waits out a 5-hour usage cap and skips triage at the weekly one; a run by hand stops at either.
+"${ZOTWISE[@]}" discovery run --scheduled ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
 CODE=$?
 set -e
 read_into N_ "${HELPER[@]}" notify --since "$STARTED" --code "$CODE"

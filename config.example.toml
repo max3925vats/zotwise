@@ -110,6 +110,8 @@ extract_fallback = "none"              # ingest: the rest of the queue and the l
 summary_fallback = "none"              # summaries: the concepts not yet stored, one request each
 equations_fallback = "none"            # equations fill: the equations not yet stored, one request per paper
 triage_fallback = "batch_api"          # triage: the remaining candidates (a login or a refusal never goes)
+# triage_fallback also covers the scheduled discovery run: after a real usage-limit rejection (not a usage cap,
+# where it waits or skips), the rest goes to the Batch API, within api_usd_cap_per_run.
 # Optional, off by default: to send what a usage limit leaves to the Batch API, change a line above, e.g.
 #   extract_fallback = "batch_api"
 # Parallelism and limits.
@@ -149,6 +151,12 @@ map_refusal_models = []                # zotwise map name
 # polite pool; nothing else is sent. Leave empty to run without it (Crossref's slower public pool).
 crossref_mailto = ""
 # crossref_mailto = "<your email address>"   # optional: replace the line above
+
+# Your email, sent to arXiv only, as the contact in its User-Agent. arXiv refuses clients that do not
+# identify themselves, so leaving it empty sends no address and arXiv may then refuse. It may be the
+# same address as crossref_mailto: each key goes to its one service only.
+arxiv_mailto = ""
+# arxiv_mailto = "<your email address>"   # optional: replace the line above
 
 # OpenAlex API key (free, from openalex.org account settings).
 # A secret: sent only to OpenAlex as an Authorization header, never in a URL, never printed or logged.

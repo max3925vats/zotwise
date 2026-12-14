@@ -114,13 +114,15 @@ def check_lines(text: str, batch: AbstractSet[int], hubs: Options, aliases: Opti
     return out
 
 
-def check_reply(text: Optional[str], cand_id: int, hubs: Options, out: Checked, alias: Optional[int] = None) -> bool:
+def check_reply(text: Optional[str], cand_id: int, hubs: Options, out: Checked, alias: Optional[int] = None,
+                verdicts: Sequence[str] = VERDICTS) -> bool:
     """One Batch API reply for `cand_id` into `out`; True when it gave a valid verdict. With `alias`, the reply
-    must carry that alias, the one its request was sent under."""
+    must carry that alias, the one its request was sent under. `verdicts` are those of the skill version the
+    request ran under (inputs.verdicts_for): a reply is checked against the verdicts its own schema allowed."""
     try:
         obj = json.loads(text or "")
     except json.JSONDecodeError:
         out.dropped.append(f"cand_id {cand_id}: reply does not parse: {_cut(text or '')}")
         return False
-    check_object(obj, {cand_id}, hubs, out, text or "", None if alias is None else {alias: cand_id})
+    check_object(obj, {cand_id}, hubs, out, text or "", None if alias is None else {alias: cand_id}, verdicts)
     return cand_id in out.verdicts

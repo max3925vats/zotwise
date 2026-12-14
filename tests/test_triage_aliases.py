@@ -6,7 +6,7 @@ import json
 
 from zotwise.discovery.store import SCHEMA_VERSION, open_store, store_path
 from zotwise.discovery.triage.batch import BatchRoute
-from zotwise.discovery.triage.inputs import ALIAS_HIGH, ALIAS_LOW, aliased, aliases
+from zotwise.discovery.triage.inputs import ALIAS_HIGH, ALIAS_LOW, aliased, aliases, verdicts_for
 from zotwise.discovery.triage.store import BatchRecord, ensure_tables, pending_batches, record_batch
 from zotwise.discovery.triage.validate import check_lines, check_reply, Checked
 
@@ -76,8 +76,9 @@ def test_a_resumed_batch_uses_its_stored_aliases_and_an_older_batch_its_real_ids
     system = BatchRoute.system("skill")
     bid = route.submit("m", "medium", system, [(3, "a message")])
     client.known[bid] = dict(client.created)[bid]
-    assert set(route.collect(bid, [3], {3: frozenset({HUB})}).checked.verdicts) == {3}
-    assert route.collect(bid, [3], {3: frozenset({HUB})}, {900000: 3}).failed == {3: "no valid reply"}
+    read = verdicts_for("0.3.0")
+    assert set(route.collect(bid, [3], {3: frozenset({HUB})}, verdicts=read).checked.verdicts) == {3}
+    assert route.collect(bid, [3], {3: frozenset({HUB})}, {900000: 3}, verdicts=read).failed == {3: "no valid reply"}
 
 
 def test_a_version_9_store_gains_alias_map_with_its_batches_kept(tmp_path):

@@ -24,3 +24,8 @@ The first public release.
   similar papers of its journal articles, with an estimate first, classics' citers skipped, a note per run with
   tick boxes, and triage that keeps clear of the weekly run. A nightly collect run that fetches and scores without
   triage. Batch API runs poll every `api_batch_poll_minutes` (`--poll-minutes`).
+- `zotwise discovery note` writes or refreshes the weekly note from the stored verdicts, with no network or model.
+  A discovery run by hand stops at a usage cap (exit 3) instead of waiting; only the scheduled run waits. Every
+  discovery dry run, explore and Scholar Alerts included, writes nothing. A version render needs both other
+  folders, config backups go to `<data_dir>/config-backups/`, and arXiv gets its own contact address
+  (`arxiv_mailto`).

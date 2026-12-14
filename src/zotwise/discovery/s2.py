@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
 from ..net.http import JsonClient, NetworkError
-from .labels import NEG, POS, POS_WEIGHT, SAVE
+from .labels import EXPLORE, NEG, POS, POS_WEIGHT, SAVE
 from .library_oa import _due
 from .reference import learning
 from .store import normalize_doi
@@ -66,8 +66,8 @@ def seeds(conn: Optional[sqlite3.Connection], items: Sequence[Dict[str, Any]], n
         saves = [str(r[0]) for r in conn.execute(
             "SELECT c.doi FROM labels l JOIN candidates c ON c.cand_id = l.cand_id "
             "WHERE l.label = ? AND l.source = ? AND c.doi IS NOT NULL "
-            "AND EXISTS (SELECT 1 FROM shown s WHERE s.cand_id = l.cand_id) "
-            "ORDER BY l.time DESC, l.cand_id DESC", (POS, SAVE))]
+            "AND EXISTS (SELECT 1 FROM shown s WHERE s.cand_id = l.cand_id AND s.section IS NOT ?) "
+            "ORDER BY l.time DESC, l.cand_id DESC", (POS, SAVE, EXPLORE))]
         negative = [str(r[0]) for r in conn.execute(
             "SELECT c.doi FROM labels l JOIN candidates c ON c.cand_id = l.cand_id "
             "WHERE l.label = ? AND l.weight >= ? AND c.doi IS NOT NULL ORDER BY l.time DESC, l.cand_id DESC",

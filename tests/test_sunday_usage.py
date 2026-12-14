@@ -203,3 +203,30 @@ def test_the_note_footer_and_the_notification_say_triage_was_skipped():
     assert f"{line}." in footer_lines(counts, 0, 0)
     said = report.notification({"counts": counts, "outcome": "ok"}, 0)
     assert said["outcome"] == "ok" and said["notification"].endswith(f"; {line}")
+
+
+# A discovery run typed by hand, or started from the app, does not wait: it stops at a cap with exit 3.
+
+def _by_hand(cfg, monkeypatch, step, sleeps):
+    monkeypatch.setattr(sunday_usage, "triage_step_why", step)
+    out = io.StringIO()
+    res = sunday_triage(cfg, None, [], "run1", out, sleep=sleeps.append, wait=False)
+    return res, out.getvalue()
+
+
+@pytest.mark.parametrize("five, week", [(0.95, 0.2), (0.2, 0.62)])
+def test_by_hand_a_cap_before_triage_stops_at_once_with_exit_3(cfg, monkeypatch, five, week):
+    usage_log(cfg.data_dir, five, week)
+    step, sleeps = Step([]), []
+    res, text = _by_hand(cfg, monkeypatch, step, sleeps)
+    assert step.calls == [] and sleeps == [] and res.code == 3 and res.skipped == ""
+    assert res.stopped.startswith("usage cap: ") and res.hand_stop
+
+
+def test_by_hand_a_cap_reached_during_triage_stops_with_exit_3(cfg, monkeypatch):
+    usage_log(cfg.data_dir, 0.2, 0.3)
+    step = Step([(3, "usage threshold: 5-hour cap reached (5-hour 91% >= 90%)")],
+                [lambda: usage_log(cfg.data_dir, 0.91, 0.3)])
+    res, _ = _by_hand(cfg, monkeypatch, step, [])
+    assert len(step.calls) == 1 and res.code == 3 and res.hand_stop
+    assert "5-hour cap reached" in res.stopped

@@ -3,7 +3,7 @@ unknown ids refused, and an import repeated with the same file changes nothing."
 
 import io
 
-from zotwise.discovery.store import open_store, store_path
+from zotwise.discovery.store import open_store, open_store_readonly, store_path
 from zotwise.discovery.ticks import import_ticks, parse, stored
 
 from triage_fakes import add_candidates, make_config
@@ -69,11 +69,13 @@ def test_import_stores_counts_and_is_idempotent(tmp_path):
 def test_dry_run_writes_nothing(tmp_path):
     cfg = make_config(tmp_path)
     ids = add_candidates(cfg, 5)
-    conn = open_store(store_path(cfg.data_dir))
+    # Read-only, as the command opens it for a dry run: any write, a CREATE TABLE included, would fail.
+    conn = open_store_readonly(store_path(cfg.data_dir))
     out = io.StringIO()
     assert import_ticks(conn, _file(tmp_path, CLOSE, ids), "x", True, True, out) == 0
     assert "would import x (5 papers, 3 read)" in out.getvalue()
     assert stored(conn, "x") == {}
+    assert conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'reading_ticks'").fetchone()[0] == 0
     conn.close()
 
 

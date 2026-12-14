@@ -74,6 +74,38 @@ def test_triaged_not_and_never_shown_are_never_labels(tmp_path):
     assert labels(conn) == {}
 
 
+# Explore notes look back more widely than the weekly run, so a listing there is not a note save.
+
+def test_an_explore_listing_never_dates_a_save(tmp_path):
+    conn = store(config(tmp_path))
+    cid = add(conn, "Listed in explore first", doi=None)
+    show(conn, cid, days_ago=20, section="explore")
+    show(conn, cid, days_ago=5)
+    # Added between the two listings: after the explore one but before the weekly one, so another paper.
+    sync_labels(conn, [item("Listed in explore first", added_days_ago=10)], NOW)
+    assert labels(conn) == {}
+
+
+def test_an_explore_listing_never_starts_the_unsaved_clock(tmp_path):
+    conn = store(config(tmp_path))
+    cid = add(conn, "Listed in explore long ago", doi="10.9/e")
+    show(conn, cid, days_ago=40, section="explore")
+    show(conn, cid, days_ago=10)
+    sync_labels(conn, [], NOW)
+    assert labels(conn) == {}
+
+
+def test_a_paper_saved_from_an_explore_note_is_an_ordinary_library_positive(tmp_path):
+    conn = store(config(tmp_path))
+    saved = add(conn, "Saved from explore", doi="10.9/s")
+    left = add(conn, "Left unticked in explore", doi="10.9/u")
+    show(conn, saved, days_ago=40, section="explore")
+    show(conn, left, days_ago=40, section="explore")
+    # In the library by the in-library rule, like any library paper; the unticked one is never a negative.
+    sync_labels(conn, [item("Saved from explore", doi="10.9/s", added_days_ago=60)], NOW)
+    assert labels(conn) == {saved: ("pos", 1.0, "zotero_save")}
+
+
 def test_labels_sync_command_refreshes_the_inventory_and_reports(tmp_path, monkeypatch):
     cfg = config(tmp_path)
     conn = store(cfg)

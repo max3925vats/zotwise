@@ -6,8 +6,9 @@
   without a contact, the public pool's slower profile.
 - Europe PMC: no key and no contact address (`crossref_mailto` goes to Crossref only, never to another service).
 - Semantic Scholar: `s2_api_key` as the `x-api-key` header when set, never in a URL; no email.
-- arXiv's API: `crossref_mailto` as the contact in the User-Agent, when set. arXiv asks clients to identify
-  themselves and refuses a bare User-Agent (HTTP 403), so this is the one service besides Crossref that gets it.
+- arXiv's API: `arxiv_mailto` as the contact in the User-Agent, when set; never `crossref_mailto`. arXiv asks
+  clients to identify themselves and refuses a bare User-Agent (HTTP 403), so it has a contact key of its own;
+  empty sends the bare User-Agent.
 - DataCite, bioRxiv's API and publisher article pages: no key and no contact address, the User-Agent only.
 """
 
@@ -99,7 +100,8 @@ ARXIV_BACKOFF_S = 5.0
 
 
 def arxiv_client(contact: Optional[str] = None) -> HttpClient:
-    """arXiv's API (Atom, read with get_text) at one request every three seconds, the contact in the User-Agent."""
+    """arXiv's API (Atom, read with get_text) at one request every three seconds, the contact (`arxiv_mailto`)
+    in the User-Agent."""
     return HttpClient(host(ARXIV_API), {"User-Agent": contact_agent(contact)}, {}, lambda url, params: "get",
                       backoff_start=ARXIV_BACKOFF_S)
 

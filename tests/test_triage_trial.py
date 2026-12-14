@@ -87,12 +87,12 @@ def _by_model(verdicts):
 
 
 class PerModel(FakeTriage):
-    """Opus says `not` on even cand_ids; Sonnet says close throughout."""
+    """Opus says `not` on even cand_ids; Sonnet says read throughout."""
 
     def __call__(self, argv, cwd, log_path):
         self.model = argv[argv.index("--model") + 1]
         opus = self.model == "claude-opus-5-5"
-        self.write = _by_model(lambda r: "not" if opus and r["cand_id"] % 2 == 0 else "close")
+        self.write = _by_model(lambda r: "not" if opus and r["cand_id"] % 2 == 0 else "read")
         return super().__call__(argv, cwd, log_path)
 
 
@@ -112,16 +112,17 @@ def test_trial_runs_each_configuration_and_writes_the_note(env):
     for heading in ("## Verdicts per configuration", "## Agreement between configurations", "## Cost",
                     "## Disagreements"):
         assert heading in body
-    assert "| claude-sonnet-5-5:medium (subscription, skill 0.1.0) | no | " in body
-    assert "| claude-opus-5-5:medium (subscription, skill 0.1.0) | claude-sonnet-5-5:medium (subscription, skill 0.1.0) | 30 | 15 (50%) | " \
+    assert "| claude-sonnet-5-5:medium (subscription, skill 0.3.0) | no | " in body
+    assert "| claude-opus-5-5:medium (subscription, skill 0.3.0) | claude-sonnet-5-5:medium (subscription, skill 0.3.0) | 30 | 15 (50%) | " \
            "15 (50%) |" in body
-    assert "| claude-sonnet-5-5:high (subscription, skill 0.1.0) | claude-sonnet-5-5:medium (subscription, skill 0.1.0) | 30 | 30 (100%) |" in body
+    assert "| claude-sonnet-5-5:high (subscription, skill 0.3.0) | claude-sonnet-5-5:medium (subscription, skill 0.3.0) | 30 | 30 (100%) |" in body
     tick_lines = [line for line in body.splitlines() if "<!-- cand_id:" in line]
-    # Three task lines per paper, one box each, every line carrying the comment.
-    assert len(tick_lines) == 45 and all(len(BOX.findall(line)) == 1 and line.startswith("- [ ] ")
+    # One task line per verdict of paper-triage 0.3.0 (read, not), one box each, every line carrying the comment.
+    assert len(tick_lines) == 30 and all(len(BOX.findall(line)) == 1 and line.startswith("- [ ] ")
                                          for line in tick_lines)
-    assert [line.split()[3] for line in tick_lines[:3]] == ["close", "adjacent", "not"]
-    assert "  - claude-opus-5-5:medium (subscription, skill 0.1.0): not. HIC resin" in body
+    assert [line.split()[3] for line in tick_lines[:2]] == ["read", "not"]
+    assert "| Configuration | Title only | read | not | could not triage |" in body
+    assert "  - claude-opus-5-5:medium (subscription, skill 0.3.0): not. HIC resin" in body
     # A second run reuses the sample, sends nothing already judged, and writes a second note.
     fake2 = PerModel()
     code, text = _trial(cfg, skill_dir, "--configs", THREE, extractor=fake2)
@@ -141,14 +142,14 @@ def test_score_reads_the_ticks_by_cand_id(env, verbose):
             continue
         if m.group(1) not in papers:
             papers.append(m.group(1))
-        call = "not" if papers.index(m.group(1)) < 4 else "close"      # four agree with Opus, the rest with Sonnet
+        call = "not" if papers.index(m.group(1)) < 4 else "read"      # four agree with Opus, the rest with Sonnet
         lines[i] = line.replace(f"- [ ] {call} ", f"- [x] {call} ")
     note.write_text("\n".join(lines) + "\n")
     code, text = _trial(cfg, skill_dir, "--score")
     assert code == 0, text
     assert "Calls ticked: 15" in text
-    assert "| claude-opus-5-5:medium (subscription, skill 0.1.0) | 15 | 4 (27%) | 4 (27%) |" in text
-    assert "| claude-sonnet-5-5:medium (subscription, skill 0.1.0) | 15 | 11 (73%) | 11 (73%) |" in text
+    assert "| claude-opus-5-5:medium (subscription, skill 0.3.0) | 15 | 4 (27%) | 4 (27%) |" in text
+    assert "| claude-sonnet-5-5:medium (subscription, skill 0.3.0) | 15 | 11 (73%) | 11 (73%) |" in text
     assert "Cost" in text and "| Configuration | Candidates |" in text
 
 
@@ -171,15 +172,15 @@ def test_priced_check_on_the_batch_api_takes_the_first_n(env):
     assert sorted(int(r["custom_id"][1:]) for r in requests) == sorted(first)
     assert "Batch API estimate (claude-sonnet-5-5, batch prices)" in text
     body = (cfg.vault_root / cfg.discovery_dir / "Triage trial 2026-11-23.md").read_text()
-    assert "| claude-sonnet-5-5:medium (batch_api, skill 0.1.0) | 10 | 1 | 10 | 10 (100%) | 95% | 42000 | 1500 |" in body
+    assert "| claude-sonnet-5-5:medium (batch_api, skill 0.3.0) | 10 | 1 | 10 | 10 (100%) | 95% | 42000 | 1500 |" in body
 
 
 def test_title_only_split_in_the_trial_note(env):
     cfg, skill_dir, ids = env
     _trial(cfg, skill_dir, "--configs", "claude-sonnet-5-5:medium", extractor=FakeTriage())
     body = (cfg.vault_root / cfg.discovery_dir / "Triage trial 2026-11-23.md").read_text()
-    assert "| claude-sonnet-5-5:medium (subscription, skill 0.1.0) | no | 23 | 0 | 0 | 0 |" in body
-    assert "| claude-sonnet-5-5:medium (subscription, skill 0.1.0) | yes | 7 | 0 | 0 | 0 |" in body
+    assert "| claude-sonnet-5-5:medium (subscription, skill 0.3.0) | no | 23 | 0 | 0 |" in body
+    assert "| claude-sonnet-5-5:medium (subscription, skill 0.3.0) | yes | 7 | 0 | 0 |" in body
     assert "title only" in body and "above the bar" in body
 
 
@@ -217,6 +218,40 @@ def test_real_run_records_kind_run_then_triages(tmp_path, monkeypatch):
     assert len(notes) == 1 and "type: discovery" in notes[0].read_text()
     assert json.loads(conn.execute("SELECT counts FROM runs").fetchone()[0])["note"]["name"] == notes[0].stem
     assert json.loads(conn.execute("SELECT counts FROM runs").fetchone()[0])["model_version"]
+
+
+def test_a_run_by_hand_at_a_cap_stops_with_exit_3_and_no_note(tmp_path, monkeypatch):
+    # Only the scheduled run waits at a cap; by hand the fetched papers are stored, the window moves, and the run
+    # says to triage and write the note later.
+    import test_discovery_score_command as sc
+    from test_sunday_usage import usage_log
+    from zotwise.discovery import command
+    from zotwise.net import reset_hosts
+    from discovery_fakes import FakeWeb
+    from related_fakes import FakeFactory
+    reset_hosts(clock=lambda: 0.0, sleep=lambda s: None)
+    try:
+        web = FakeWeb({"api.crossref.org": sc._crossref, "api.openalex.org": sc._openalex},
+                      headers={"api.openalex.org": sc.BUDGET})
+        cfg = sc._setup(tmp_path, monkeypatch, web)
+        write_hubs(cfg)
+        usage_log(cfg.data_dir, 0.2, 0.95)                    # over the weekly cap
+        from zotwise.discovery import sunday
+        library = json.loads((cfg.zotero_out_dir / "inventory.json").read_text())["items"]
+        monkeypatch.setattr(sunday, "refresh_inventory", lambda c, fetch=None: library)
+        fake = FakeTriage(model="claude-opus-5")
+        out = io.StringIO()
+        code = command.discovery_main(["run", "--feeds", "journal"], out, FakeFactory(), fake)
+    finally:
+        reset_hosts()
+    text = out.getvalue()
+    assert code == 3 and fake.calls == [], text
+    assert not list(cfg.vault_root.rglob("*Discovery*.md"))
+    last = [line for line in text.splitlines() if not line.startswith("Log: ")][-1]     # the log path comes after
+    assert "zotwise discovery triage" in last and "zotwise discovery note" in last and "no note written" in last
+    conn = open_store(store_path(cfg.data_dir))
+    assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "ok"          # the window moves
+    assert conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0] > 0
 
 
 FIVE = ("claude-sonnet-5-5:medium,claude-sonnet-5-5:high,claude-opus-5-5:medium,claude-opus-5:medium,"

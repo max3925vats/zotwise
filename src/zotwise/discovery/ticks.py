@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, TextIO, Tuple
 
 from ..console import alert, current, examples, result, say
 from ..lock import DISCOVERY, run_locked
-from .store import open_store, store_path
+from .store import open_store, open_store_readonly, store_path
 
 TABLE = """
 CREATE TABLE IF NOT EXISTS reading_ticks (
@@ -94,6 +94,9 @@ def parse(text: str, all_seen: bool) -> Parsed:
 
 
 def stored(conn: sqlite3.Connection, name: str) -> Dict[int, int]:
+    """The list as stored; empty before the first import made the table (a dry run never makes it)."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reading_ticks'").fetchone() is None:
+        return {}
     return {int(r[0]): int(r[1]) for r in conn.execute("SELECT cand_id, read FROM reading_ticks WHERE list = ?",
                                                        (name,))}
 
@@ -121,7 +124,6 @@ def import_ticks(conn: sqlite3.Connection, path: Path, name: str, all_seen: bool
         alert(f"ticks import: no paper in {path.name} counts as seen"
               + ("" if all_seen else " (no hub box ticked; --all-seen counts every paper)"), out)
         return 1
-    ensure_table(conn)
     missing = unknown_ids(conn, sorted(got.ticks))
     if missing:
         alert(f"ticks import: {len(missing)} id(s) in {path.name} are not candidates, nothing imported: "
@@ -142,6 +144,7 @@ def import_ticks(conn: sqlite3.Connection, path: Path, name: str, all_seen: bool
         _last(f"ticks import --dry-run: would {'replace' if before else 'import'} {name} "
                f"({len(got.ticks)} papers, {read} read); nothing written", out)
         return 0
+    ensure_table(conn)
     stamp = now or datetime.now(timezone.utc).isoformat()
     conn.execute("DELETE FROM reading_ticks WHERE list = ?", (name,))
     conn.executemany("INSERT INTO reading_ticks (cand_id, list, read, imported_at) VALUES (?,?,?,?)",
@@ -158,15 +161,22 @@ def ticks_command(data_dir: Path, args: object, run_id: str, out: Optional[TextI
         alert("discovery ticks: give `ticks import PATH --list NAME [--all-seen] [--dry-run]`", out)
         return 2
 
+    dry_run = bool(getattr(args, "dry_run", False))
+
     def body() -> int:
-        conn = open_store(store_path(data_dir))
+        # A dry run opens the store read-only, so it can neither create the store nor its table.
+        conn = open_store_readonly(store_path(data_dir)) if dry_run else open_store(store_path(data_dir))
+        if conn is None:
+            alert("ticks import --dry-run: no discovery store yet; nothing to import into", out)
+            return 1
         try:
-            return import_ticks(conn, Path(paths[0]), str(name), bool(getattr(args, "all_seen", False)),
-                                bool(getattr(args, "dry_run", False)), out)
+            return import_ticks(conn, Path(paths[0]), str(name), bool(getattr(args, "all_seen", False)), dry_run, out)
         finally:
             conn.close()
 
-    # Even the dry run takes the lock: it opens the store, which a run holding the lock may be writing.
+    if dry_run:
+        # No lock: it only reads, and SQLite lets a reader in while a writer works.
+        return body()
     return run_locked(data_dir, (DISCOVERY,), f"discovery ticks import {run_id}", body, lambda m: alert(m, out))
 
 

@@ -65,7 +65,7 @@ def test_write_note_reads_the_version_from_the_run_counts(tmp_path, monkeypatch)
     a, b = _two(conn)
     seen = {}
     real = note.gather
-    monkeypatch.setattr(note, "gather", lambda c, version=None, top_not=0: seen.setdefault("v", version) and real(c, version))
+    monkeypatch.setattr(note, "gather", lambda c, version=None, top_not=0, refresh=None: seen.setdefault("v", version) and real(c, version))
     cfg = _cfg(tmp_path / "cfg")
     note.write_note(cfg, conn, "week-1", NOW.date(), {"model_version": LEARNED}, 2)
     assert seen["v"] == LEARNED

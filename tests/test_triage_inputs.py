@@ -180,6 +180,42 @@ def test_options_and_examples_from_real_vectors(tmp_path):
     assert sorted(options) == ["Ion exchange", "Water"] and options[0] == "Ion exchange"
 
 
+def test_an_explore_listing_never_makes_a_saved_example(tmp_path):
+    """Explore looks back more widely than the weekly run, so a paper's explore listing cannot date a save and
+    turn it into a `saved` example; a save from a weekly note still does."""
+    from datetime import timedelta
+    from zotwise.discovery.bars import current_bar
+    from zotwise.discovery.features import candidate_text
+    from zotwise.discovery.labels import sync_labels
+    from zotwise.discovery.vectors import embed_texts, separator_for
+    from related_fakes import FAKE_MODEL, FAKE_REVISION, FakeFactory
+    from triage_fakes import NOW
+    cfg = make_config(tmp_path, embedding_model=FAKE_MODEL, embedding_revision=FAKE_REVISION)
+    explored, weekly = add_candidates(cfg, 2)
+    conn = open_store(store_path(cfg.data_dir))
+    ensure_tables(conn)
+
+    def day(n: int) -> str:
+        return (NOW - timedelta(days=n)).date().isoformat()
+
+    conn.executemany("INSERT INTO shown (cand_id, note_date, section) VALUES (?,?,?)",
+                     [(explored, day(20), "explore"), (explored, day(5), "read"), (weekly, day(5), "read")])
+    conn.commit()
+    added = (NOW - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # The explored paper matches a library item by title and first author only, added between its explore
+    # listing and its weekly one: an older item of that title is another paper.
+    items = [{"item_key": "K1", "title": "Paper 0 on chromatography", "doi": None, "first_author": {"last": "Lee"},
+              "collections": [], "date_added": added},
+             {"item_key": "K2", "title": "Paper 1 on chromatography", "doi": "10.9/p1", "first_author": {"last": "Lee"},
+              "collections": [], "date_added": added}]
+    sync_labels(conn, items, NOW)
+    rows = conn.execute("SELECT * FROM candidates ORDER BY cand_id").fetchall()
+    embed_texts(cfg, {f"c{r['cand_id']}": candidate_text(r, separator_for(FAKE_MODEL)) for r in rows},
+                FakeFactory())
+    examples = ex.load_examples(cfg, conn, [], current_bar(conn))
+    assert [r["title"] for r in examples.saved.shown] == ["Paper 1 on chromatography"]
+
+
 def test_short_abstract():
     assert ex.short(" ".join(["w"] * 70)).endswith(" ...") and ex.short(None) is None
 
@@ -255,3 +291,13 @@ def test_old_verdicts_count_close_as_read_and_adjacent_as_not(tmp_path):
     new = Provenance("m", "e", "subscription", "0.3.0", "new", "r2")
     write_verdicts(conn, [Verdict(ids[3], "read", "r")], new, "b", {}, "t2")
     assert verdict_counts(conn, ids, "new") == (2, 0, 2, 1)
+
+
+def test_a_read_reply_from_skill_0_3_0_is_kept_on_the_batch_api():
+    # paper-triage 0.3.0 answers read or not; the Batch API's reply check must take the verdicts of the skill
+    # that ran, or every read is lost as "no valid reply".
+    out = Checked()
+    assert check_reply(_line(5, "read"), 5, HUB_NAMES, out, verdicts=inputs.verdicts_for("0.3.0"))
+    assert out.verdicts[5].verdict == "read" and not out.dropped
+    old = Checked()
+    assert not check_reply(_line(6, "adjacent"), 6, HUB_NAMES, old, verdicts=inputs.verdicts_for("0.3.0"))

@@ -517,9 +517,18 @@ def test_s2_without_a_key_sends_no_key_header():
     assert s2_client("").headers == {"User-Agent": "zotwise/1.0"}
 
 
-def test_arxiv_user_agent_carries_the_contact():
+def test_arxiv_user_agent_carries_the_arxiv_contact(tmp_path):
+    from zotwise.config import load_config
     from zotwise.net.services import arxiv_client
-    assert arxiv_client(MAILTO).headers == {"User-Agent": f"zotwise/1.0 (mailto:{MAILTO})"}
+    # arXiv gets arxiv_mailto, its own key, and never crossref_mailto, which goes to Crossref only.
+    path = tmp_path / "config.toml"
+    path.write_text(f'vault_root = "v"\ndata_dir = "d"\ncrossref_mailto = "crossref-{MAILTO}"\n'
+                    f'arxiv_mailto = "{MAILTO}"\n')
+    cfg = load_config(path)
+    assert arxiv_client(cfg.arxiv_mailto).headers == {"User-Agent": f"zotwise/1.0 (mailto:{MAILTO})"}
+    # Empty sends no address at all, the bare User-Agent.
+    path.write_text(f'vault_root = "v"\ndata_dir = "d"\ncrossref_mailto = "crossref-{MAILTO}"\n')
+    assert arxiv_client(load_config(path).arxiv_mailto).headers == {"User-Agent": "zotwise/1.0"}
     assert arxiv_client(None).headers == {"User-Agent": "zotwise/1.0"}
 
 
@@ -589,3 +598,13 @@ def test_a_url_that_cannot_be_sent_is_refused_at_once_without_retries_or_the_que
     with pytest.raises(http.NetworkError) as err:
         crossref_client("someone@example.org").get("https://api.crossref.org/works/10.1/ê", {})
     assert len(calls) == 2 and not err.value.outage
+
+
+def test_no_caller_hands_the_crossref_address_to_arxiv() -> None:
+    # arXiv's User-Agent takes arxiv_mailto; crossref_mailto goes to Crossref only.
+    import re as _re
+    from pathlib import Path as _Path
+    src = _Path(__file__).resolve().parents[1] / "src" / "zotwise"
+    bad = _re.compile(r"more_clients\([^)]*\)?[^)]*crossref_mailto|contact=cfg\.crossref_mailto")
+    hits = [str(p) for p in src.rglob("*.py") if bad.search(p.read_text(encoding="utf-8"))]
+    assert hits == []

@@ -234,7 +234,7 @@ def test_limit_caps_the_concepts_in_one_run(env):
     assert code == EXIT_OK and "4 of 14 due" in text and len(read_current(cfg.summaries_path).keys()) == 4
 
 
-def test_takes_the_ingest_lock(env):
+def test_takes_the_library_lock(env):
     cfg, z, skill = env
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run elsewhere\n")
     fake = FakeSummarize(data_dir=cfg.data_dir)

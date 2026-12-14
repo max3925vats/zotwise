@@ -10,6 +10,7 @@ and any write there, still fails it.
 """
 
 import dataclasses
+import hashlib
 import os
 import socket
 import subprocess
@@ -125,6 +126,11 @@ def _no_data_reads(request):
         pytest.fail(f"test read under data/ (untracked, absent on a fresh clone): {reads}")
 
 
+def fake_sha256(seed: str) -> str:
+    """A stable, distinct hash for a fake attachment, as the inventory records for every PDF it reads."""
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+
 def zotero_item(key: str, title: str, authors: List[Tuple[str, str]], year: Optional[int],
                 item_type: str = "journalArticle", attachment_key: Optional[str] = "ATT00001",
                 **fields: Any) -> Dict[str, Any]:
@@ -136,8 +142,10 @@ def zotero_item(key: str, title: str, authors: List[Tuple[str, str]], year: Opti
         "date": str(year) if year is not None else "", "year": year,
         "doi": None, "doi_source": None,
         "publication_title": None, "book_title": None, "institution": None,
+        "collections": [], "date_added": "2026-01-05T09:00:00Z", "date_modified": "2026-01-05T09:00:00Z",
         "attachments": [] if attachment_key is None else [
-            {"attachment_key": attachment_key, "link_mode": "imported_file", "is_pdf": True}],
+            {"attachment_key": attachment_key, "link_mode": "imported_file", "is_pdf": True,
+             "sha256": fake_sha256(attachment_key)}],
     }
     item.update(fields)
     return item

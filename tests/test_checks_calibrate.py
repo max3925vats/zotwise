@@ -170,7 +170,7 @@ def test_the_command_runs_read_only_and_prints_the_paths(tmp_path, monkeypatch):
     out = io.StringIO()
     assert check_main(["calibrate", "--sample", "3"], out) == 0
     assert "Calibration: 3 papers" in out.getvalue() and (data / "checks" / "calibration.md").exists()
-    assert not (data / "ingest.lock").exists() and not (data / "logs").exists()
+    assert not (data / "library.lock").exists() and not (data / "logs").exists()
 
 
 def test_render_report_lists_the_nearest_below():

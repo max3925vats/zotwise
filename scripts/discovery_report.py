@@ -103,7 +103,9 @@ def latest_run(data_dir: Path, since: str) -> Optional[Dict[str, Any]]:
 def _counts(counts: Dict[str, Any]) -> str:
     note = counts.get("note") or {}
     moved = (counts.get("past_notes") or {}).get("moved", 0)
-    return (f"{note.get('name', 'no note')}: close {note.get('close', 0)}, adjacent {note.get('adjacent', 0)}, "
+    # The note's counts are keyed by its sections: read (paper-triage 0.3.0's one positive verdict), preprint,
+    # could_not_triage.
+    return (f"{note.get('name', 'no note')}: read {note.get('read', 0)}, "
             f"preprints {note.get('preprint', 0)}, could not triage {note.get('could_not_triage', 0)}, "
             f"added to library {moved}")
 

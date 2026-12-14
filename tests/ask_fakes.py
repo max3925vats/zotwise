@@ -4,6 +4,7 @@ Built under tmp_path, never under data/. The vault's name has an apostrophe and 
 does, so every Obsidian link the tools build is checked against that encoding.
 """
 
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -99,8 +100,12 @@ def _corpus(path: Path) -> None:
 
 def _snapshot(path: Path, pdf_path: Path) -> None:
     def item(key: str, title: str, year: int, doi: str, pdfs: List[Dict[str, Any]], **extra: Any) -> Dict[str, Any]:
+        # Each attachment carries its own hash, as the inventory records one for every PDF it reads.
+        pdfs = [{**p, "sha256": hashlib.sha256(p["attachment_key"].encode("utf-8")).hexdigest()} for p in pdfs]
         return {"item_key": key, "title": title, "year": year, "doi": doi, "attachments": pdfs,
-                "item_type": "journalArticle", "tags": [], "first_author": {"last": f"Author{key[0]}"}, **extra}
+                "item_type": "journalArticle", "tags": [], "first_author": {"last": f"Author{key[0]}"},
+                "collections": [], "date_added": "2026-01-05T09:00:00Z", "date_modified": "2026-01-05T09:00:00Z",
+                **extra}
     pdf = {"attachment_key": "PDFATT01", "is_pdf": True, "link_mode": "imported_file", "path": str(pdf_path),
            "exists": True}
     items = [item(A, "Ligand patches on invented surfaces", 2019, "10.1/a", [pdf],

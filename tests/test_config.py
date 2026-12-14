@@ -201,3 +201,30 @@ def test_the_retired_consolidate_route_keys_load_with_one_warning(tmp_path, capl
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert len(warnings) == 1 and "consolidate_route and consolidate_fallback ignored" in warnings[0]
     assert "subscription only" in warnings[0] and not hasattr(cfg, "consolidate_route")
+
+
+def test_unmatched_signal_share_and_map_place_min_share_are_read_from_their_own_keys(tmp_path):
+    # The two shares once shared one variable in the loader, so setting either changed both.
+    cfg = load_config(_write(tmp_path, 'vault_root = "v"\ndata_dir = "d"\n'
+                                       'unmatched_signal_share = 0.25\nmap_place_min_share = 0.7\n'))
+    assert (cfg.unmatched_signal_share, cfg.map_place_min_share) == (0.25, 0.7)
+
+
+# The two contact addresses, each sent to one service only.
+
+def test_arxiv_mailto_is_its_own_key_and_empty_by_default(tmp_path):
+    assert load_config(_write(tmp_path, 'vault_root = "v"\ndata_dir = "d"\n')).arxiv_mailto is None
+    (tmp_path / "one").mkdir()
+    cfg = load_config(_write(tmp_path / "one", 'vault_root = "v"\ndata_dir = "d"\n'
+                                               'crossref_mailto = "c@example.org"\narxiv_mailto = ""\n'))
+    # An empty arXiv contact stays empty: the Crossref address is never borrowed for arXiv.
+    assert (cfg.crossref_mailto, cfg.arxiv_mailto) == ("c@example.org", None)
+    (tmp_path / "two").mkdir()
+    cfg = load_config(_write(tmp_path / "two", 'vault_root = "v"\ndata_dir = "d"\narxiv_mailto = "a@example.org"\n'))
+    assert (cfg.crossref_mailto, cfg.arxiv_mailto) == (None, "a@example.org")
+    assert "a@example.org" not in repr(cfg)
+
+
+def test_arxiv_mailto_must_be_a_string(tmp_path):
+    with pytest.raises(ConfigError, match="arxiv_mailto must be a string"):
+        load_config(_write(tmp_path, 'vault_root = "v"\ndata_dir = "d"\narxiv_mailto = 3\n'))

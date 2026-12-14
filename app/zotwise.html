@@ -1069,7 +1069,7 @@ const EVERYDAY = {
   papers: ["ingest", "ingest.refused"],
   concepts: ["all", "consolidate", "summaries", "equations.fill", "map.place", "map.regroup"],
   checks: ["db.build", "db.status", "refs.resolve", "refs.status", "check", "check.suspects", "zotero.inventory", "doctor"],
-  discovery: ["discovery.add_ticked", "discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.run.collect_only", "discovery.status", "discovery.cuts", "discovery.triage", "discovery.labels.sync",
+  discovery: ["discovery.add_ticked", "discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.run.collect_only", "discovery.status", "discovery.cuts", "discovery.triage", "discovery.note", "discovery.labels.sync",
     "explore.start", "explore.list", "explore.triage", "discovery.preprints.published.status", "alerts.status", "backlog.triage", "backfill.triage"],
   schedules: ["auto_run.ingest", "auto_run.summaries", "auto_run.equations", "auto_run.backlog_triage", "auto_run.backfill_triage",
     "weekly_run.now", "weekly_run.dry_run", "discovery_run.dry_run"],
@@ -1135,7 +1135,8 @@ function picks(p) {
 }
 let uid = 0;
 function paramInput(p, value, inline) {
-  const v = value ?? p.default ?? (p.required && START[p.name] !== undefined ? START[p.name] : "");
+  // A dollar field starts at the config key the catalogue names (api_usd_cap_per_run), which the person may change.
+  const v = value ?? p.default ?? (p.prefill ? configValue(p.prefill) : undefined) ?? (p.required && START[p.name] !== undefined ? START[p.name] : "");
   const at = { "data-param": p.name, "aria-label": p.name.replace(/_/g, " ") };
   const words = p.name.replace(/_/g, " ");
   if (p.kind === "bool") return el("label", { class: "check" }, el("input", { ...at, type: "checkbox", checked: v === true || v === "true" }), el("span", { class: "small" }, words, " ", q(p.help)));
@@ -1267,7 +1268,12 @@ function watchJob(job, title) {
   };
   tick();
 }
-async function ensureCatalogue() { if (!S.catalogue) { S.catalogue = await call.actions(); S.cards = null; } return S.catalogue; }
+async function ensureCatalogue() {
+  if (!S.catalogue) { S.catalogue = await call.actions(); S.cards = null; }
+  // The dollar fields start at config values, so the config is read before any task form is drawn.
+  if (!S.config) S.config = await call.configShow().catch(() => null);
+  return S.catalogue;
+}
 const toHome = () => { Object.assign(S.ctl, { view: "home", group: null, focus: null, query: "" }); renderControl(); };
 async function renderControl() {
   const box = $("#control-body");
@@ -1354,8 +1360,14 @@ async function review(a, card, given) {
   const params = given || readParams(a, card);
   const batch = params.route === "batch_api" || a.paid === "always" || (a.paid === "config" && !!card && !!$("[data-allow-batch]", card)?.checked);
   if (batch && a.paid !== "config") {
-    const cap = Number(configValue("api_usd_cap_per_run")); const usd = Number(params.usd_total ?? params.usd_cap);
-    if (!(usd > 0) || (cap && usd > cap)) { openDialog(true, el("h2", {}, "A dollar limit is needed"), el("p", { text: `Batch API work needs usd total (under More options) set to a dollar amount above 0${cap ? ` and at or under the per-run cap of $${cap} in config.toml` : ""}.` }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Back"))); return; }
+    // An auto run's usd total is the whole run's, any amount; its usd cap (per batch) is its own. A one-off run's
+    // usd total is that run's cap, at or under api_usd_cap_per_run.
+    const wholeRun = /auto_run/.test(a.command || "");
+    const cap = Number(configValue("api_usd_cap_per_run")); const usd = Number(params.usd_total ?? (wholeRun ? undefined : params.usd_cap));
+    const fault = !(usd > 0) ? `Batch API work needs usd total (under More options) set to a dollar amount above 0${wholeRun ? ", for the whole run" : ""}.`
+      : !wholeRun && cap && usd > cap ? `Batch API work needs usd total at or under the per-run cap of $${cap} in config.toml.`
+      : wholeRun && params.usd_cap !== undefined && !(Number(params.usd_cap) > 0) ? "The usd cap per batch must be a dollar amount above 0." : "";
+    if (fault) { openDialog(true, el("h2", {}, "A dollar limit is needed"), el("p", { text: fault }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Back"))); return; }
   }
   const danger = dangerous(a, batch);
   openDialog(danger, el("h2", {}, "Checking"), el("p", { class: "muted", text: "Asking zotwise what this would run. Nothing starts yet." }));

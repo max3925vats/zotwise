@@ -27,6 +27,7 @@ from .labels import LabelStats, added_by_key, sync_labels
 from .note import write_note
 from .pastnotes import MoveStats, update_past_notes
 from .store import open_store, store_path
+from .triage.store import ensure_tables
 from .backlog.calibrate import tick_labels
 from .reference import CollectionError, from_inventory
 
@@ -96,6 +97,31 @@ def _triaged(conn: sqlite3.Connection, run_id: str) -> int:
     return int(conn.execute("SELECT COUNT(DISTINCT cand_id) FROM triage WHERE run_id = ?", (run_id,)).fetchone()[0])
 
 
+def _counts_after(before: "Before") -> Dict[str, Any]:
+    return {"labels": {"by_kind": before.labels.by_kind, "new_positive": len(before.labels.new_positive),
+                       "new_negative": before.labels.new_negative},
+            "past_notes": {"moved": before.moves.moved, "notes_changed": before.moves.notes_changed,
+                           "missing": [list(m) for m in before.moves.missing]}}
+
+
+HAND_STOP_NEXT = ("the fetched papers are stored and the window moved; run `zotwise discovery triage` later, then "
+                  "`zotwise discovery note`")
+
+
+def hand_stop(conn: sqlite3.Connection, run_id: str, before: "Before", triage_code: int, triage_stopped: str,
+              out: Optional[TextIO]) -> int:
+    """A run by hand stopped at a usage cap: its results go in its `runs` row, no note is written, and its last
+    line says what to run next. Returns the stop's exit code."""
+    row = conn.execute("SELECT counts FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    counts = json.loads(row[0]) if row and row[0] else {}
+    counts["triage"] = {"code": triage_code, "stopped": triage_stopped}
+    counts.update(_counts_after(before))
+    conn.execute("UPDATE runs SET counts = ? WHERE run_id = ?", (json.dumps(counts), run_id))
+    conn.commit()
+    alert(f"Stopped at a usage cap ({triage_stopped}); no note written; {HAND_STOP_NEXT}", out)
+    return triage_code
+
+
 def after_triage(cfg: Config, conn: sqlite3.Connection, run_id: str, now: datetime, before: Before,
                  code: int, triage_code: int, triage_stopped: str, out: Optional[TextIO], skipped: str = "") -> int:
     """Writes the note and records the run's results in its `runs` row; returns the run's exit code. `skipped`:
@@ -103,16 +129,12 @@ def after_triage(cfg: Config, conn: sqlite3.Connection, run_id: str, now: dateti
     row = conn.execute("SELECT counts FROM runs WHERE run_id = ?", (run_id,)).fetchone()
     counts = json.loads(row[0]) if row and row[0] else {}
     counts["triage"] = {"code": triage_code, "stopped": triage_stopped, **({"skipped": skipped} if skipped else {})}
+    ensure_tables(conn)          # a first run that skipped triage has not made the triage tables yet
     note = write_note(cfg, conn, run_id, now.astimezone().date(), counts, _triaged(conn, run_id))
     c = note.counts
     say(f"Note: {note.rel}: read {c['read']}, preprints {c['preprint']}, "
         f"could not triage {c['could_not_triage']}", out)
-    counts.update({
-        "note": {"file": note.rel, "name": note.name, **c},
-        "labels": {"by_kind": before.labels.by_kind, "new_positive": len(before.labels.new_positive),
-                   "new_negative": before.labels.new_negative},
-        "past_notes": {"moved": before.moves.moved, "notes_changed": before.moves.notes_changed,
-                       "missing": [list(m) for m in before.moves.missing]}})
+    counts.update({"note": {"file": note.rel, "name": note.name, **c}, **_counts_after(before)})
     conn.execute("UPDATE runs SET counts = ? WHERE run_id = ?", (json.dumps(counts), run_id))
     conn.commit()
     return triage_code or code

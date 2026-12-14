@@ -95,7 +95,7 @@ def test_item_older_than_180_days_is_refetched_inside_ingest(env):
 def _held(cfg: Config) -> Path:
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     (cfg.data_dir / "out").mkdir(exist_ok=True)
-    path = cfg.data_dir / "ingest.lock"
+    path = cfg.data_dir / "library.lock"
     path.write_text("pid 1 ingest run X\n")
     return path
 
@@ -127,7 +127,10 @@ def test_corpus_render_exits_with_the_lock_message_comparison_render_does_not(en
     with caplog.at_level(logging.ERROR):
         assert cli.main(["all"]) == 1
     assert "another zotwise run" in caplog.text and ran == [] and lock_path.exists()
-    assert cli.main(["all", "0.6.0"]) == 0 and ran == ["0.6.0"]
+    # A version alone would overwrite the real vault and index: refused before anything runs.
+    assert cli.main(["all", "0.6.0"]) == 2 and ran == []
+    compare = ["--vault", str(tmp / "compare"), "--index-dir", str(tmp / "compare" / ".index")]
+    assert cli.main(["all", "0.6.0", *compare]) == 0 and ran == ["0.6.0"]
     lock_path.unlink()
     assert cli.main(["all"]) == 0 and ran == ["0.6.0", None] and not lock_path.exists()
 

@@ -5,13 +5,11 @@ With no version, the corpus is the newest JSON per item key across <data_dir>/ou
 for comparison renders. --vault is the vault root and defaults to vault_root in config.toml; paper notes
 go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/Concepts.
     zotwise all                                # A, database, B, C over the newest-per-key corpus (takes the library lock)
-    zotwise index  0.5.2
-    zotwise render 0.5.2                       # pass B, one version folder
+    zotwise render                             # pass B alone, into the configured vault (library lock)
     zotwise render data/out/0.5.2/X.json       # pass B, one file
-    zotwise hubs   0.5.2 [--dry-run]           # pass C alone
-    zotwise all    0.5.2                       # A, then B, then C
+    zotwise hubs   [--dry-run]                 # pass C alone (library lock unless a dry run)
     zotwise all    0.4.4 --vault compare/0.4.4 --index-dir compare/0.4.4/.index
-                                                # comparison render, canonical index untouched
+                                                # comparison render: a version needs both other folders
     zotwise zotero inventory                   # read-only Zotero library report to <data_dir>/zotero/
     zotwise migrate-keys 0.5.2 [--dry-run]     # one-time: stems to Zotero item keys
     zotwise ingest [--limit N] [--items KEY ...] [--collection C ...] [--model M] [--effort L] [--dry-run]
@@ -191,11 +189,12 @@ def _dispatch(argv: List[str]) -> int:
                         help="skill version (e.g. 0.5.2) or none for the newest-per-key corpus, or one JSON "
                              "path for `render`; for `zotero`, the subcommand (`inventory`, or "
                              "`authorize`: ask Zotero for a local API key so discovery can add ticked papers)")
-    parser.add_argument("--vault", type=Path, help="vault root (default: vault_root in config.toml)")
+    parser.add_argument("--vault", type=Path,
+                        help="vault root (default: vault_root in config.toml); a version render needs another one")
     parser.add_argument("--dry-run", action="store_true",
                         help="`hubs` and `migrate-keys` only: print every change without making it")
     parser.add_argument("--index-dir", type=Path,
-                        help="the index files' folder [<data_dir>/index]; another one for a comparison render")
+                        help="the index files' folder [<data_dir>/index]; a version render needs another one")
     args = parser.parse_args(argv)
     if args.command == "zotero" and args.dry_run:
         parser.error("--dry-run applies to `hubs` and `migrate-keys` only; `zotero inventory` has none")
@@ -205,10 +204,45 @@ def _dispatch(argv: List[str]) -> int:
     except ConfigError as exc:
         logger.error("%s", exc)
         return 1
+    refused = _version_refused(args, cfg)
+    if refused:
+        sys.stderr.write(f"zotwise: {refused}\n")
+        return 2
     # A header, progress for long steps, a short summary, the log path.
     run_name = args.command if args.command != "zotero" else f"zotero-{args.target or 'inventory'}"
     with run_console(cfg.data_dir, run_id_for(run_name)):
         return _command(parser, args, cfg)
+
+
+def _same(a: Path, b: Path) -> bool:
+    """One folder however it is written: relative, with `.` or `..`, or through a link."""
+    return a.expanduser().resolve() == b.expanduser().resolve()
+
+
+def _version_refused(args: argparse.Namespace, cfg: Config) -> Optional[str]:
+    """Why a version render cannot run, or None. A version folder is an old or other extraction set: rendering it
+    into the configured vault would replace every note with that version's and delete the hubs it does not claim,
+    and pass A would replace the canonical index. So it is a comparison, written only into other folders."""
+    version = args.target is not None and not args.target.endswith(".json")
+    if args.command not in ("all", "render", "hubs") or not version:
+        return None
+    if args.vault is None or args.index_dir is None \
+            or _same(args.vault, cfg.vault_root) or _same(args.index_dir, cfg.index_dir):
+        return (f"`{args.command} {args.target}` refused: a render with a version is a comparison, so it needs "
+                "both --vault and --index-dir, each a folder other than the configured vault and index")
+    return None
+
+
+def _writes_configured(args: argparse.Namespace, cfg: Config, vault: Path, index_dir: Path) -> bool:
+    """Whether this pass writes the configured vault or index, which an ingest or check may be writing too."""
+    if args.dry_run:
+        return False
+    if args.command == "all" and args.target is None:
+        # The corpus render also builds the corpus database and the embeddings cache.
+        return True
+    writes_index = args.command in ("index", "all") and _same(index_dir, cfg.index_dir)
+    writes_vault = args.command in ("render", "hubs", "all") and _same(vault, cfg.vault_root)
+    return writes_index or writes_vault
 
 
 def _command(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Config) -> int:
@@ -234,13 +268,12 @@ def _command(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Con
         parser.error("--dry-run applies to `hubs` and `migrate-keys` only")
     step(f"zotwise {args.command} {target}" + (f", vault {vault}" if args.command != "index" else "")
          + (" (dry run)" if args.dry_run else ""))
-    if args.command == "all" and args.target is None:
-        # The corpus render writes the canonical index and the vault, so it takes the library lock,
-        # keeping it from writing alongside an ingest. A comparison render (with a version) writes elsewhere
-        # and does not.
+    if _writes_configured(args, cfg, vault, index_dir):
+        # The configured vault and index are the library's, so writing them takes the library lock, keeping
+        # the pass from writing alongside an ingest or check. A comparison render writes elsewhere and does not.
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
         try:
-            with locks(cfg.data_dir, (LIBRARY,), "all (corpus render)"):
+            with locks(cfg.data_dir, (LIBRARY,), f"{args.command} (render)"):
                 return _passes(args, cfg, vault, target, index_dir)
         except LockHeld as exc:
             logger.error("%s", exc)

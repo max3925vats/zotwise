@@ -17,6 +17,9 @@
   local real-fixture test; refuses a destination inside the repo that git does not ignore. `fixture --refresh`
   rewrites every file there from its cached message under the current scrub rules.
 
+Every action takes `-n`/`--dry-run`: it reads the store read-only and says what a real run would do, sending
+nothing and writing nothing but its run log (dry.py).
+
 Accounts are always shown by tag (config.account_tag), never by address.
 """
 
@@ -35,6 +38,7 @@ from ..store import open_store, open_store_readonly, store_path
 from ..backlog.harvest import month_table
 from .imap import AlertAccessError, Source, close_session, fetch, fetch_summary, mailbox_names, open_session
 from .confidence_fill import confidence_command, tiers_line
+from .dry import dry_run
 from .match import MATCHED_KINDS, TitleRule
 from .matching import KINDS, match_listings, more_clients
 from .rematch import (REDO_STEPS)
@@ -143,7 +147,7 @@ def _match(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:
     conn = open_store(store_path(cfg.data_dir))
     try:
         report = match_listings(conn, crossref_client(cfg.crossref_mailto), openalex_client(cfg.openalex_api_key),
-                                args.limit, rule=TitleRule.from_config(cfg), more=more_clients(cfg.alert_page_hosts, cfg.crossref_mailto))
+                                args.limit, rule=TitleRule.from_config(cfg), more=more_clients(cfg.alert_page_hosts, cfg.arxiv_mailto))
     finally:
         conn.close()
     say(f"discovery alerts match: {kinds_text(report)}, title copied {report.copied}; requests {report.requests}; "
@@ -321,6 +325,11 @@ def alerts_command(cfg: Config, args: argparse.Namespace, out: Optional[TextIO])
     if action not in ACTIONS:
         alert(f"discovery alerts: the actions are {', '.join(ACTIONS)}", out)
         return 2
+    if getattr(args, "dry_run", False) and action != "confidence":
+        # A dry run reads and reports; the actions that only read anyway run as they are.
+        got = dry_run(cfg, args, out)
+        if got is not None:
+            return got
     # The actions that write the store take the discovery lock.
     writer = {"fetch": _fetch, "parse": _parse, "match": _match}.get(action)
     if action == "rematch" and not getattr(args, "rematch_status", False):

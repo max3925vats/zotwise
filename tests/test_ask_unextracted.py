@@ -85,7 +85,8 @@ def test_cut_at_20_hits(cfg):
     for n in range(MAX_HITS + 3):
         key = f"K{n:07d}"
         inv["items"].append({"item_key": key, "title": f"Arginine study {n}", "year": 2000, "item_type": "report",
-                             "tags": [], "attachments": [{**pdf_, "attachment_key": f"Q{n:07d}"}]})
+                             "tags": [], "attachments": [{**pdf_, "attachment_key": f"Q{n:07d}",
+                                                              "sha256": f"{n:064x}"}]})
     path.write_text(json.dumps(inv))
     out = unextracted(cfg, "arginine")
     assert out["hit_count"] == MAX_HITS and out["truncated"]

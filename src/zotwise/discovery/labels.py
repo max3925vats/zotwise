@@ -9,6 +9,9 @@ real `discovery run`, after the Zotero inventory is refreshed.
   preprint is any of them), not saved, 28 days or more after it was first shown.
 - A Reference paper (reference.py) is never a positive: a candidate saved straight into a Reference collection,
   or in the library only through one, gets no label (and no unsaved negative either: it was saved).
+- An explore note's listing (`shown` section `explore`) is never a note save, nor the day a paper was first shown:
+  explore looks back more widely than the weekly run and must not tune discovery. A paper saved from one is
+  positive only by the in-library rule, like any library paper, and leaving one unticked is never a negative.
 - A save turns an earlier negative (unsaved, or a tick) positive. Anything never shown, and anything triaged
   `not` (never shown), is never a label. Calibration ticks are read by backlog/calibrate.py,
   after this sync, in `discovery labels sync`.
@@ -44,6 +47,7 @@ ALERTS = "scholar_alert"       # From your Scholar Alerts: read items found only
 BACKLOG = "backlog"             # a backlog note by hub: read items
 BACKFILL = "backfill"           # a backfill note by hub: the same
 TOP_NOT = "top_not"             # the highest-scored papers triage passed over: shown, never an unsaved negative
+EXPLORE = "explore"             # an explore note's papers: listed, but never a note save (see above)
 VERDICT_SECTIONS = (READ, CLOSE, ADJACENT, PREPRINT, ALERTS, BACKLOG, BACKFILL)
 
 
@@ -92,9 +96,10 @@ def added_by_key(items: Iterable[Dict[str, Any]]) -> Tuple[Dict[str, Optional[da
 
 
 def _first_shown(conn: sqlite3.Connection) -> Dict[int, Tuple[date, set]]:
-    """cand_id -> (the first day it was listed in a note, the sections it was listed under)."""
+    """cand_id -> (the first day it was listed in a note, the sections it was listed under); explore notes left
+    out, so a paper listed only there is judged by the in-library rule."""
     out: Dict[int, Tuple[date, set]] = {}
-    for r in conn.execute("SELECT cand_id, note_date, section FROM shown"):
+    for r in conn.execute("SELECT cand_id, note_date, section FROM shown WHERE section IS NOT ?", (EXPLORE,)):
         day = _day(r["note_date"])
         if day is None:
             continue

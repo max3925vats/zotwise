@@ -6,7 +6,7 @@ one line.
 
 The Engine gets the Semantic Scholar key and nothing else: no OpenAlex key, no email, no proxy, certificate checks
 on. One exception, outside the Engine: findpapers' arXiv requests carry zotwise's User-Agent with the
-`crossref_mailto` contact (`arxiv_user_agent`), because arXiv refuses a bare client User-Agent with HTTP 403. findpapers reads `FINDPAPERS_*` environment variables in `Engine.__init__` only, so they are removed while
+`arxiv_mailto` contact (`arxiv_user_agent`), because arXiv refuses a bare client User-Agent with HTTP 403. findpapers reads `FINDPAPERS_*` environment variables in `Engine.__init__` only, so they are removed while
 the Engine is built and restored after, and a stray variable cannot add a key, an address or a proxy, or turn the
 checks off. Every call: no enrichment (its default scrapes publisher pages), `max_cited_by=1` (the smallest it
 accepts; with no enrichment it is unused), one worker, no progress bar, not verbose. Its own pacing applies (1.1 s
@@ -89,7 +89,7 @@ class LazyEngine:
 
     key: Optional[str]
     factory: Optional[Callable[[Optional[str]], Optional["Engine"]]] = None
-    contact: Optional[str] = None  # `crossref_mailto`, for arXiv's User-Agent
+    contact: Optional[str] = None  # `arxiv_mailto`, for arXiv's User-Agent
     noted: bool = False          # MISSING_LINE printed already
     _built: bool = False
     _eng: Optional["Engine"] = None

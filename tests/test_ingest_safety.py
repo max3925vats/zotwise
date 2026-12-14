@@ -200,7 +200,7 @@ def test_sigterm_mid_session_cleans_up_and_logs_interrupted(env):
     z.item("KSIG")
     code, text = _run(env, FakeExtractor({"KSIG": "sigterm"}))
     assert code == 143
-    assert not (cfg.data_dir / "ingest.lock").exists() and not list(session_tmp(cfg.data_dir).iterdir())
+    assert not (cfg.data_dir / "library.lock").exists() and not list(session_tmp(cfg.data_dir).iterdir())
     assert _log(cfg)[-1]["type"] == "run" and _log(cfg)[-1]["outcome"] == "interrupted"
     assert not _out(cfg, "KSIG").exists()
     assert _db(cfg).execute("SELECT COUNT(*) FROM failures").fetchone()[0] == 0
@@ -231,13 +231,13 @@ def test_stale_lock_is_removed_with_a_message(env):
     tmp, z, cfg = env
     z.item("K1")
     cfg.data_dir.mkdir()
-    (cfg.data_dir / "ingest.lock").write_text(f"pid {_dead_pid()} ingest run X\n")
+    (cfg.data_dir / "library.lock").write_text(f"pid {_dead_pid()} ingest run X\n")
     code, text = _run(env)
-    assert code == 0 and "stale lock" in text and not (cfg.data_dir / "ingest.lock").exists()
+    assert code == 0 and "stale lock" in text and not (cfg.data_dir / "library.lock").exists()
 
 
 def test_lock_records_the_process_id_and_only_the_owner_removes_it(tmp_path):
-    path = tmp_path / "ingest.lock"
+    path = tmp_path / "library.lock"
     with lock_mod.lock(path, "test"):
         assert path.read_text().startswith(f"pid {os.getpid()} ")
         path.write_text("pid 1 another run\n")                    # someone else's lock now
@@ -263,7 +263,7 @@ def test_missing_claude_exits_2_counting_nothing(env, monkeypatch):
     out = io.StringIO()
     code = run_ingest(cfg, Options(), fetch=z, out=out, refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
     assert code == 2 and out.getvalue().count("\n") == 2 and "claude" in out.getvalue()
-    assert not (cfg.data_dir / "state.sqlite").exists() and not (cfg.data_dir / "ingest.lock").exists()
+    assert not (cfg.data_dir / "state.sqlite").exists() and not (cfg.data_dir / "library.lock").exists()
 
 
 def test_pdf_missing_at_copy_skips_without_counting(env, monkeypatch):
@@ -308,7 +308,7 @@ def test_zotero_inventory_refuses_while_the_lock_is_held(env):
     tmp, z, cfg = env
     z.item("K1")
     cfg.data_dir.mkdir()
-    (cfg.data_dir / "ingest.lock").write_text(f"pid {os.getpid()} ingest run X\n")
+    (cfg.data_dir / "library.lock").write_text(f"pid {os.getpid()} ingest run X\n")
     out = io.StringIO()
     assert run_inventory(cfg, fetch=z, out=out) == 1 and "another zotwise run" in out.getvalue()
     assert not (cfg.data_dir / "zotero" / "inventory.json").exists()

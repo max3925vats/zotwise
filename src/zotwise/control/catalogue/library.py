@@ -151,11 +151,12 @@ CORPUS: List[Action] = [
     Action(name="check.suspects", group="corpus", kind="read", words=("check",), fixed=("--dry-run", "--suspects"),
            cli=("check",), line="The suspect papers, one key per line",
            help="Prints the keys of the papers the checks found suspect, one per line. Reads only."),
-    Action(name="check.calibrate", group="corpus", kind="read", words=("check", "calibrate"), long=True,
+    Action(name="check.calibrate", group="corpus", kind="write", words=("check", "calibrate"), long=True,
            params=(p("sample", "int", "Papers sampled (default all).", "--sample", minimum=1, maximum=5000),),
            line="Scores for the check thresholds",
            help="Scores the papers against the check thresholds so you can see whether they are set well. "
-                "Reads the PDFs, so it can take several minutes; writes only its own report."),
+                "Reads the PDFs, so it can take several minutes; writes its report (calibration.md and .tsv in "
+                "the checks folder), so a chat cannot start it."),
     Action(name="related.compare", group="corpus", kind="write", words=("related", "compare"), locks="library",
            long=True, network=True, line="Compare the two embedding candidates",
            help="Embeds the library with both candidate embedding models and writes a side-by-side report. "

@@ -3,9 +3,10 @@
 `<discovery_dir>/Triage trial YYYY-MM-DD.md` (` 2`, ` 3` ... when one of that day exists: a note is never
 rewritten). Sections: counts per verdict per configuration, split by title only or not; the agreement between
 each pair of configurations; the cost table; then every candidate on which the configurations disagree, with
-each one's verdict and reason and three boxes for the reader's call, one per line as an Obsidian task
-(`- [ ] close <!-- cand_id: N -->`, then adjacent, then not), because Obsidian's reading view makes only a line's
-leading box clickable. Every box line carries the comment, so `--score` gathers a paper's ticks across its lines
+each one's verdict and reason and one box per verdict of the current skill for the reader's call, one per line as
+an Obsidian task (`- [ ] read <!-- cand_id: N -->`, then not, for paper-triage 0.3.0; close, adjacent and not
+before it), because Obsidian's reading view makes only a line's leading box clickable. The verdict columns and boxes
+follow the skill that ran: a box the skill cannot answer would be a call no configuration could match. Every box line carries the comment, so `--score` gathers a paper's ticks across its lines
 without matching titles; the older one-line form (three boxes on one line) is still read. `--score` reads the
 newest trial note of the sample.
 """
@@ -18,7 +19,8 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .inputs import VERDICTS
+from ..labels import READ_LIKE
+from .inputs import VERDICTS, verdicts_for
 from .monitor import split_mix
 from .cachereport import input_share, split, zero_hit_line
 from .prices import KINDS, write_multiplier_for
@@ -26,8 +28,8 @@ from .store import CacheStats
 
 Config4 = Tuple[str, str, str, str]     # (model, effort, route, skill version)
 TICK_LINE = re.compile(r"<!--\s*cand_id:\s*(\d+)\s*-->")
-BOX = re.compile(r"\[([ xX])\]\s*(close|adjacent|not)\b")
-AGREED = re.compile(r"<!--\s*agreed cand_id:\s*(\d+),\s*call:\s*(close|adjacent|not)\s*-->")
+BOX = re.compile(r"\[([ xX])\]\s*(read|close|adjacent|not)\b")
+AGREED = re.compile(r"<!--\s*agreed cand_id:\s*(\d+),\s*call:\s*(read|close|adjacent|not)\s*-->")
 NAME = re.compile(r"^Triage trial (\d{4}-\d{2}-\d{2})(?: (\d+))?\.md$")
 
 
@@ -79,22 +81,41 @@ def read_data(conn: Any, sample: str, members: Sequence[Any], skill: str = "") -
 
 
 def _binary(v: Optional[str]) -> bool:
-    return v in ("close", "adjacent")
+    """Would he read it: `read`, or `close` from before 0.3.0 (an old `adjacent` counts as not), as the labels
+    read the verdicts."""
+    return v in READ_LIKE
+
+
+def current_verdicts(d: TrialData) -> Tuple[str, ...]:
+    """The current skill's verdicts (read and not for 0.3.0); the old three when no skill is known."""
+    return verdicts_for(d.skill) if d.skill else VERDICTS
+
+
+def columns(d: TrialData) -> List[str]:
+    """The current skill's verdicts, then any other verdict an older skill's configuration gave."""
+    out = list(current_verdicts(d))
+    for got in d.verdicts.values():
+        for v, _ in got.values():
+            if v and v not in out:
+                out.append(v)
+    return out
 
 
 def verdict_rows(d: TrialData) -> List[str]:
     title_only = {m.cand_id: m.title_only for m in d.members}
-    rows = ["| Configuration | Title only | close | adjacent | not | could not triage |", "|---|---|---|---|---|---|"]
+    cols = columns(d)
+    rows = ["| Configuration | Title only | " + " | ".join(cols) + " | could not triage |",
+            "|---|---|" + "---|" * len(cols) + "---|"]
     for c, got in d.verdicts.items():
         mix = split_mix((title_only.get(cid, False), v) for cid, (v, _) in got.items())
         for k, name in ((0, "no"), (1, "yes")):
             lost = sum(1 for cid, (v, _) in got.items() if v is None and int(title_only.get(cid, False)) == k)
-            rows.append(f"| {label(c)} | {name} | " + " | ".join(str(mix[k][v]) for v in VERDICTS) + f" | {lost} |")
+            rows.append(f"| {label(c)} | {name} | " + " | ".join(str(mix[k][v]) for v in cols) + f" | {lost} |")
     return rows
 
 
 def agreement_rows(d: TrialData) -> List[str]:
-    rows = ["| Configuration A | Configuration B | Both judged | Same verdict | Same close-or-adjacent vs not |",
+    rows = ["| Configuration A | Configuration B | Both judged | Same verdict | Same read vs not |",
             "|---|---|---|---|---|"]
     for a, b in combinations(list(d.verdicts), 2):
         both = [(d.verdicts[a][c][0], d.verdicts[b][c][0]) for c in d.verdicts[a] if c in d.verdicts[b]
@@ -150,9 +171,9 @@ def disagreements(d: TrialData) -> List[int]:
     return [m.cand_id for m in d.members if len(seen_verdicts(d, m.cand_id)) > 1]
 
 
-def box_lines(cid: int, called: Optional[str] = None) -> List[str]:
-    """One task line per verdict, `called` (his earlier call, carried forward) pre-ticked."""
-    return [f"- [{'x' if v == called else ' '}] {v} <!-- cand_id: {cid} -->" for v in VERDICTS]
+def box_lines(cid: int, called: Optional[str] = None, verdicts: Sequence[str] = VERDICTS) -> List[str]:
+    """One task line per verdict of the skill that ran, `called` (his earlier call, carried forward) pre-ticked."""
+    return [f"- [{'x' if v == called else ' '}] {v} <!-- cand_id: {cid} -->" for v in verdicts]
 
 
 def _item(d: TrialData, cid: int, called: Optional[str] = None) -> List[str]:
@@ -162,7 +183,7 @@ def _item(d: TrialData, cid: int, called: Optional[str] = None) -> List[str]:
     doi = r["doi"] if r is not None else None
     link = f" [doi.org/{doi}](https://doi.org/{doi})" if doi else ""
     tail = " Title only." if r is not None and r["title_only"] else ""
-    lines = box_lines(cid, called)
+    lines = box_lines(cid, called, current_verdicts(d))
     lines += [f"  **{' '.join(title.split())}**" + (f" ({bits})." if bits else ".") + link + tail]
     for c, got in d.verdicts.items():
         if cid in got:
@@ -202,7 +223,7 @@ def note_text(d: TrialData, today: date, header: Sequence[str], carried: Optiona
     if not dis:
         lines.append("The configurations agree on every candidate they all judged.")
     else:
-        lines.append(f"{len(dis)} candidates. Tick one of the three boxes under each paper for your own call, then "
+        lines.append(f"{len(dis)} candidates. Tick one of the boxes under each paper for your own call, then "
                      "run `zotwise discovery triage-trial --score`."
                      + (" Your earlier calls are ticked already." if carried else ""))
         for cid in dis:
@@ -259,7 +280,7 @@ def read_ticks(text: str) -> Tuple[Dict[int, str], List[int]]:
 
 def score_lines(d: TrialData, calls: Dict[int, str]) -> List[str]:
     lines = [f"Calls ticked: {len(calls)}", "| Configuration | Judged and ticked | Same verdict as you | "
-             "Same close-or-adjacent vs not |", "|---|---|---|---|"]
+             "Same read vs not |", "|---|---|---|---|"]
     for c, got in d.verdicts.items():
         pairs = [(got[cid][0], v) for cid, v in calls.items() if cid in got and got[cid][0]]
         n = len(pairs)

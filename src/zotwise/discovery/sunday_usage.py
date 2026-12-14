@@ -11,6 +11,10 @@ every session (sessions.py). On the subscription route:
   runs at 06:00 Sunday, when nothing else runs).
 - an actual usage-limit rejection (not a cap) keeps `triage_fallback` as before.
 
+Only the scheduled run (scripts/discovery_run.sh, `--scheduled`) waits and skips like this. A run typed by hand or
+started from the app stops at once at a cap, before or during triage, with exit 3: someone is there to run
+`discovery triage` and `discovery note` later, and a hand run holding both locks for hours would block them.
+
 The Batch API route reads no subscription usage and runs as before.
 """
 
@@ -37,13 +41,18 @@ CAP_STOP = "usage threshold"        # how sessions.py words a stop at a cap
 MAX_ROUNDS = 12
 
 
+HAND_STOP_CODE = 3                  # a usage cap, as every command exits at one
+
+
 @dataclass(frozen=True)
 class SundayTriage:
-    """Triage's exit code, why it stopped (empty when it did not), and the note line when it was skipped."""
+    """Triage's exit code, why it stopped (empty when it did not), and the note line when it was skipped.
+    `hand_stop`: a run by hand stopped at a cap; it writes no note."""
 
     code: int
     stopped: str = ""
     skipped: str = ""
+    hand_stop: bool = False
 
 
 def skip_line(d: Dict[str, Any], r: Dict[str, Any], five_max: float, weekly_max: float, max_wait: float) -> str:
@@ -64,9 +73,10 @@ def skip_line(d: Dict[str, Any], r: Dict[str, Any], five_max: float, weekly_max:
 def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_id: str, out: Optional[TextIO],
                   extractor: Extractor = run_claude, client_factory: Optional[Any] = None,
                   version: Optional[str] = None, sleep: Callable[[float], None] = time.sleep,
-                  clock: Callable[[], float] = time.time) -> SundayTriage:
+                  clock: Callable[[], float] = time.time, wait: bool = True) -> SundayTriage:
     """Step 4 of the Sunday run (sunday.py): triage within `[usage.triage]`, waiting out the 5-hour window and
-    skipping at the weekly cap (module docstring). `sleep` and `clock` are the tests'."""
+    skipping at the weekly cap (module docstring). Without `wait` (a run by hand) a cap stops it at once with
+    exit 3. `sleep` and `clock` are the tests'."""
     opts = TriageOptions(cap_fallback=False)
     if cfg.triage_mode == BATCH_API:
         code, stopped = triage_step_why(cfg, conn, items, run_id, opts, out, extractor, client_factory,
@@ -83,6 +93,10 @@ def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_i
         r = reading(cfg.data_dir, now)
         left = max(caps.max_wait_hours - waited / 3600, 0.0)
         d = decide(r, rule.five_hour_max, rule.weekly_max, left, now)
+        if not wait and d["action"] in ("wait", "stop"):
+            why = f"usage cap: {d['message']}"
+            say(why, out)
+            return SundayTriage(HAND_STOP_CODE, why, hand_stop=True)
         if d["action"] == "wait":
             say(f"wait {d['wait']} s: {d['message']}", out)
             sleep(d["wait"])
@@ -96,5 +110,7 @@ def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_i
                                         version=version)
         if not stopped.startswith(CAP_STOP):
             return SundayTriage(code, stopped)
+        if not wait:
+            return SundayTriage(HAND_STOP_CODE, stopped, hand_stop=True)
         # A cap reached during triage: read again, then wait or skip.
     return SundayTriage(0, "", f"{SKIPPED}: usage still at a cap after {MAX_ROUNDS} readings; {WAIT_FOR}")

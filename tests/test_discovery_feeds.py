@@ -156,7 +156,7 @@ def test_europepmc_pages_by_cursor_mark_and_limits_the_window(monkeypatch):
     assert "mailto" not in params[0]
 
 
-def test_preprint_queries_both_prefixes(monkeypatch):
+def test_preprint_queries_every_prefix(monkeypatch):
     def crossref(path, params):
         prefix = params["filter"].split(",")[0]
         return crossref_page([crossref_item(f"{prefix.removeprefix('prefix:')}/x1", type="posted-content",
@@ -167,9 +167,12 @@ def test_preprint_queries_both_prefixes(monkeypatch):
     preprint_feed(WINDOW, _clients(monkeypatch, web), result)
     filters = [p["filter"] for p in web.params_of("api.crossref.org")]
     assert filters == ["prefix:10.26434,type:posted-content,from-posted-date:2026-11-07",
-                       "prefix:10.1101,type:posted-content,from-posted-date:2026-11-07"]
+                       "prefix:10.1101,type:posted-content,from-posted-date:2026-11-07",
+                       "prefix:10.64898,type:posted-content,from-posted-date:2026-11-07"]
+    # bioRxiv and medRxiv moved to the 10.64898 prefix for DOIs from 2025-11-30, so both bioRxiv prefixes are asked
     assert [(c.doi, c.is_preprint, c.pub_date, d) for c, d in result.records] == [
-        ("10.26434/x1", True, "2026-11-15", "10.26434"), ("10.1101/x1", True, "2026-11-15", "10.1101")]
+        ("10.26434/x1", True, "2026-11-15", "10.26434"), ("10.1101/x1", True, "2026-11-15", "10.1101"),
+        ("10.64898/x1", True, "2026-11-15", "10.64898")]
 
 
 # Abstract text

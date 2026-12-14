@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, TextIO
 from ..cli_args import command_parser, subcommand
 from ..config import CONFIG_PATH, REPO_ROOT
 from ..console import alert, result, say
-from .edit import EditError, apply, plan, schedule_warning, validate
+from .edit import EditError, apply, backup_dir, plan, schedule_warning, validate
 from .show import rows
 
 __all__ = ["config_main"]
@@ -90,8 +90,8 @@ def run_set(key: str, value: str, do_apply: bool, out: TextIO, config_path: Path
         _end(f"config set: {key} {'added' if planned.added else 'changed'} in the diff above; nothing written "
                "(--apply writes it)", out)
         return 0
-    backup = apply(planned, config_path)
-    _end(f"config set: {key} written; the old file is {backup}", out)
+    backup = apply(planned, config_path, backup_dir(planned.new, config_path))
+    _end(f"config set: {key} written; the old file is {backup} (it holds your keys, so do not share it)", out)
     return 0
 
 

@@ -57,7 +57,7 @@ def test_a_result_with_split_writes_is_kept_split_through_collect_and_the_report
                                 output_tokens=150, cache_creation=SimpleNamespace(ephemeral_5m_input_tokens=0,
                                                                                   ephemeral_1h_input_tokens=4000))
     client.messages.batches.results = lambda batch_id: results
-    res = route.collect(bid, [1], {1: frozenset({HUBS[1][0]})})
+    res = route.collect(bid, [1], {1: frozenset({HUBS[1][0]})}, verdicts=("read", "not"))
     assert res.per_cand[1].cache_creation_1h_input_tokens == 4000
     stats = CacheStats()
     stats.merge(res.cache)

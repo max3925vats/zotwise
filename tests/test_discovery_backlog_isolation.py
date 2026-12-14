@@ -79,11 +79,11 @@ def test_a_backlog_verdict_never_reaches_the_sunday_note(tmp_path):
     _backlog(conn, ids[0])
     prov = Provenance("m", "e", "subscription", "0.1.0", "h", "r1")
     write_verdicts(conn, [Verdict(ids[0], "close", "r"), Verdict(ids[1], "close", "r")], prov, "b", {}, "t")
-    listed = {int(r["cand_id"]) for r in conn.execute(note.LISTED, {"version": None})}
+    listed = {int(r["cand_id"]) for r in conn.execute(note.LISTED, {"version": None, "refresh": None})}
     assert listed == {ids[1]}
     # Seen later by a weekly feed: it already has its verdict, so it is listed from then on.
     upsert(conn, Candidate(title="Paper 0 on chromatography", doi="10.9/p0"), "journal", "1234-5678", "run9", NOW)
-    assert {int(r["cand_id"]) for r in conn.execute(note.LISTED, {"version": None})} == {ids[0], ids[1]}
+    assert {int(r["cand_id"]) for r in conn.execute(note.LISTED, {"version": None, "refresh": None})} == {ids[0], ids[1]}
 
 
 def test_weekly_scoring_skips_backlog_candidates_and_backlog_rank_scores_only_them(tmp_path):

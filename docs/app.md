@@ -47,7 +47,12 @@ is still in the logs and the terminal output.
   and anything that spends money on the Batch API. They open a warning with what will change and, where one exists,
   what the dry run reports, and run only after you tick "I understand". Edits that are easy to undo or redo (accepting
   or rejecting a merge, installing or removing a schedule) show what will change in the plain dialog, with no tick.
-  Batch API work asks for a dollar limit at or under `api_usd_cap_per_run`. Experiments, the ask eval and adopting
+  Batch API work asks for exactly the dollar numbers its command takes, named as the command names them: an auto
+  run asks for usd total, the spend across the whole run (any amount), and, for backlog and backfill triage, usd
+  cap, the cap per batch, prefilled with `api_usd_cap_per_run`; a one-off run asks for its own usd total, prefilled
+  the same way and at most that cap. The weekly run now checks your usage caps before it starts, and its dialog
+  says it starts model sessions. On the Discovery page, Write note writes or refreshes the weekly note from the
+  verdicts already stored (after a run stopped at a usage cap and you triaged later). Experiments, the ask eval and adopting
   experiment runs are not in the app: they run from the terminal only. On the Discovery page, an
   [explore run](how-it-works/explore.md) starts from its card with Estimate first (it asks OpenAlex, so it is not a
   dry run), then Run...; the runs are listed above the cards, each with its counts, Open note, and Triage... while

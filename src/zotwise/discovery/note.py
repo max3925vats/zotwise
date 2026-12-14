@@ -123,14 +123,15 @@ SCORE = """CASE WHEN :version IS NOT NULL
          THEN (SELECT s.score FROM scores s WHERE s.cand_id = c.cand_id AND s.model_version = :version)
          ELSE (SELECT s.score FROM scores s WHERE s.cand_id = c.cand_id AND """ + NOT_LEARNED + """
                ORDER BY s.scored_at DESC LIMIT 1) END"""
-# The newest triage row per candidate, and its score, for candidates neither in the library nor shown.
+# The newest triage row per candidate, and its score, for candidates neither in the library nor shown. A refresh
+# (:refresh, the note's vault-relative path; NULL otherwise) lists again what that note itself listed.
 LISTED = """
 SELECT c.*, t.verdict, t.reason, t.hubs,
        """ + SCORE + """ AS score
 FROM candidates c JOIN triage t USING (cand_id)
 WHERE c.in_library = 0 AND t.verdict IN """ + READ_LIKE_SQL + """ AND """ + WEEKLY_SIGHTING + """
   AND t.time = (SELECT MAX(t2.time) FROM triage t2 WHERE t2.cand_id = c.cand_id)
-  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id) AND """ + NOT_HELD + """
+  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id AND (:refresh IS NULL OR x.note_file IS NOT :refresh)) AND """ + NOT_HELD + """
 """
 GIVEN_UP = """
 SELECT c.*, f.reason,
@@ -139,7 +140,7 @@ FROM candidates c JOIN triage_failures f USING (cand_id)
 WHERE c.in_library = 0 AND f.fails >= :fails AND """ + WEEKLY_SIGHTING + """
   AND f.time = (SELECT MAX(f2.time) FROM triage_failures f2 WHERE f2.cand_id = c.cand_id AND f2.fails >= :fails)
   AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id)
-  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id) AND """ + NOT_HELD + """
+  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id AND (:refresh IS NULL OR x.note_file IS NOT :refresh)) AND """ + NOT_HELD + """
 """
 
 
@@ -151,8 +152,9 @@ SELECT c.*, t.verdict, t.reason, t.hubs,
 FROM candidates c JOIN triage t USING (cand_id)
 WHERE c.in_library = 0 AND t.verdict IN """ + NOT_LIKE_SQL + """ AND """ + WEEKLY_SIGHTING + """
   AND t.time = (SELECT MAX(t2.time) FROM triage t2 WHERE t2.cand_id = c.cand_id)
-  AND (:since IS NULL OR julianday(t.time) > julianday(:since))
-  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id) AND """ + NOT_HELD + """
+  AND (:since IS NULL OR julianday(t.time) > julianday(:since)
+       OR EXISTS (SELECT 1 FROM shown y WHERE y.cand_id = c.cand_id AND y.note_file = :refresh))
+  AND NOT EXISTS (SELECT 1 FROM shown x WHERE x.cand_id = c.cand_id AND (:refresh IS NULL OR x.note_file IS NOT :refresh)) AND """ + NOT_HELD + """
 ORDER BY score IS NULL, score DESC, c.cand_id
 LIMIT :top
 """
@@ -179,11 +181,13 @@ def last_note_at(conn: sqlite3.Connection) -> Optional[str]:
     return str(row[0]) if row and row[0] else None
 
 
-def gather(conn: sqlite3.Connection, version: Optional[str] = None, top_not: int = 0) -> Dict[str, List[Item]]:
+def gather(conn: sqlite3.Connection, version: Optional[str] = None, top_not: int = 0,
+           refresh: Optional[str] = None) -> Dict[str, List[Item]]:
     """Section -> its items under `version` (the run's) scores: Read by hubs, library cites and score, the others by
-    score, highest first; with `top_not` above 0, TOP_NOT holds that many passed-over papers."""
+    score, highest first; with `top_not` above 0, TOP_NOT holds that many passed-over papers. `refresh`: the
+    vault-relative path of a note being rewritten, whose own items count as not yet listed."""
     out: Dict[str, List[Item]] = {s: [] for s in TITLES}
-    params = {"version": version, "fails": FAILS_TO_GIVE_UP}
+    params = {"version": version, "fails": FAILS_TO_GIVE_UP, "refresh": refresh}
     for row in conn.execute(LISTED, params).fetchall():
         item = _item(conn, row, row["reason"], row["verdict"], json.loads(row["hubs"] or "[]"))
         if item.feeds == (ALERT_ONLY_FEED,):
@@ -381,22 +385,27 @@ def _snapshot_items(cfg: Config) -> List[Dict[str, Any]]:
 
 
 def write_note(cfg: Config, conn: sqlite3.Connection, run_id: str, day: date, counts: Mapping[str, Any],
-               triaged: int) -> NoteResult:
-    """Writes the note and records every listed item in `shown`."""
+               triaged: int, refresh: Optional[Path] = None) -> NoteResult:
+    """Writes the note and records every listed item in `shown`. `refresh`: an existing weekly note to rewrite
+    in place, its ticked and marked lines kept (note_refresh.py)."""
     ensure_tables(conn)          # triage may have stopped before creating its tables
-    sections = gather(conn, counts.get("model_version"), cfg.discovery_note_top_not)
+    folder = cfg.vault_root / cfg.discovery_dir
+    path = refresh if refresh is not None else note_path(folder, day)
+    rel = str(PurePosixPath(cfg.discovery_dir) / path.name)
+    sections = gather(conn, counts.get("model_version"), cfg.discovery_note_top_not,
+                      rel if refresh is not None else None)
     shown = sum(len(v) for s, v in sections.items() if s != TOP_NOT)
     window = counts.get("window") or [day.isoformat(), day.isoformat()]
-    folder = cfg.vault_root / cfg.discovery_dir
     folder.mkdir(parents=True, exist_ok=True)
-    path = note_path(folder, day)
     published = library_preprints.due(conn, weekly=True)
     from .adds.command import pdf_lines, waiting_for_pdf    # adds imports write_atomic from here
     waiting = pdf_lines(waiting_for_pdf(conn, _snapshot_items(cfg)), cfg.discovery_add_collection)
     text = note_text(run_id, day, window, sections, footer_lines(counts, triaged, shown), hub_linker(cfg),
                      library_preprints.lines(published) + waiting, map_grouper(cfg))
+    if refresh is not None:
+        from .note_refresh import merged
+        text = merged(refresh.read_text(encoding="utf-8"), text)
     write_atomic(path, text)
-    rel = str(PurePosixPath(cfg.discovery_dir) / path.name)
     library_preprints.record_shown(conn, published, day.isoformat(), rel)
     conn.executemany("INSERT OR REPLACE INTO shown (cand_id, note_date, section, doi, note_file) VALUES (?,?,?,?,?)",
                      [(i.cand_id, day.isoformat(), s, i.doi, rel) for s, items in sections.items() for i in items])

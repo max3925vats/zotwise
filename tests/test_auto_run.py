@@ -375,6 +375,40 @@ def test_exit_3_with_no_limit_in_the_reading_stops_instead_of_looping(fake):
     assert r["code"] == 1 and len(r["calls"]) == 1 and "not retrying" in r["log"]
 
 
+def test_exit_3_on_the_subscription_reads_usage_again_before_the_next_batch(fake):
+    # The reading after the stop is over the 5-hour cap: the script waits for the reset, then runs again.
+    _start(fake, five=0.5, week=0.3)
+    r = _script(fake, ["3 1 0.95 0.3", "0 0 0.1 0.3"], "--", "ingest")
+    assert r["code"] == 0 and len(r["calls"]) == 2 and len(r["sleeps"]) == 1
+
+
+def test_exit_3_on_the_batch_api_route_stops_after_one_call(fake):
+    # No usage reading changes on this route, so running again would only repeat the stop (and might spend).
+    _start(fake, five=0.1, week=0.3)
+    r = _script(fake, ["3 0 0 0", "0 1 0 0", "0 1 0 0"], "--usd-total", "5", "ingest", "--route", "batch_api")
+    assert r["code"] == 1 and len(r["calls"]) == 1 and r["sleeps"] == []
+    assert "stop: zotwise exited 3 on the Batch API route" in r["log"] and "not retrying" in r["log"]
+    run_log = fake["data"] / "logs" / "runs" / "call1-ingest.log"
+    assert f"its full output: {run_log}" in r["log"]
+
+
+@pytest.mark.parametrize("route_args", [(), ("--usd-total", "5", "ingest", "--route", "batch_api")])
+def test_exit_5_lock_held_stops_on_every_route(fake, route_args):
+    _start(fake, five=0.1, week=0.3)
+    args = route_args or ("ingest",)
+    r = _script(fake, ["5 0 0.1 0.3", "0 1 0.1 0.3", "0 0 0.1 0.3"], *args)
+    assert r["code"] == 1 and len(r["calls"]) == 1 and r["sleeps"] == []
+    assert "stop: zotwise exited 5, another zotwise run holds a lock" in r["log"]
+
+
+def test_the_batch_api_per_run_cap_is_zotwises_default_when_config_sets_none(fake):
+    r = _script(fake, [], "--check", "--usd-total", "30", "ingest", "--route", "batch_api")
+    assert r["code"] == 0 and "next --usd-total 20" in r["out"]
+    _config(fake, "api_usd_cap_per_run = 7\n")
+    r = _script(fake, [], "--check", "--usd-total", "30", "ingest", "--route", "batch_api")
+    assert r["code"] == 0 and "next --usd-total 7" in r["out"]
+
+
 def test_exit_0_with_ok_continues_and_without_ok_ends(fake):
     _start(fake, five=0.1, week=0.3)
     r = _script(fake, ["0 10 0.2 0.3", "0 4 0.3 0.31", "0 0 0.3 0.31"], "--batch", "10", "--", "ingest")

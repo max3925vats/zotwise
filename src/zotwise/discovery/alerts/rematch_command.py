@@ -94,7 +94,7 @@ def rematch(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int
     conn = open_store(store_path(cfg.data_dir))
     try:
         result = run_pass(conn, crossref_client(cfg.crossref_mailto), openalex_client(cfg.openalex_api_key),
-                          TitleRule.from_config(cfg), more_clients(cfg.alert_page_hosts, cfg.crossref_mailto), cfg.data_dir, args.limit,
+                          TitleRule.from_config(cfg), more_clients(cfg.alert_page_hosts, cfg.arxiv_mailto), cfg.data_dir, args.limit,
                           lambda line: say(line, out))
         r = result.report
         say(f"discovery alerts rematch: {r.listings:,} listings this pass in {result.seconds / 60:.1f} min: "
@@ -136,7 +136,7 @@ def _rematch_override(cfg: Config, path: Path, out: Optional[TextIO]) -> int:
         alert(f"{name}: {path} has no column {', '.join(missing)}; it needs {', '.join(OVERRIDE_COLUMNS)}", out)
         return 2
     resolver = build_resolver(crossref_client(cfg.crossref_mailto), openalex_client(cfg.openalex_api_key),
-                              TitleRule.from_config(cfg), more_clients(cfg.alert_page_hosts, cfg.crossref_mailto))
+                              TitleRule.from_config(cfg), more_clients(cfg.alert_page_hosts, cfg.arxiv_mailto))
     conn = open_store(store_path(cfg.data_dir))
     try:
         report = override(conn, rows, resolver, lambda: datetime.now(timezone.utc))

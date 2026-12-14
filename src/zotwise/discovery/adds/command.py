@@ -4,7 +4,11 @@ Run at the start of every real discovery run and every weekly run, and by hand w
 add-ticked [--dry-run]`. Off while `discovery_add_collection` is empty. Each ticked paper (adds/ticks.py) is:
 - left waiting when its tag names no stored candidate (reported, the line untouched);
 - marked `already in Zotero` when the inventory just read from Zotero has it or its twin (adds/dedupe.py), or
-  when it was added or found before (`zotero_adds`, so a paper ticked in two notes is added once);
+  when it was added or found before (`zotero_adds`, so a paper ticked in two notes is added once); a second tick
+  of the same paper in the same run is marked only once the first tick's add succeeded, and waits with it when
+  that add fails;
+- skipped when the store knows it by no DOI, arXiv ID, PMID, PMC ID or ISBN (adds/item.py), its line marked
+  `no identifier, not added` and counted: Zotero could neither fill in nor find a PDF for such an item;
 - otherwise created in the add collection (made when missing) through the local API (zotero/localwrite.py),
   recorded in `zotero_adds` and marked `added to Zotero, YYYY-MM-DD`.
 When Zotero does not answer or cannot take writes, every tick waits for the next run and no line changes.
@@ -16,15 +20,15 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import PurePosixPath
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, TextIO, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, TextIO, Tuple
 
 from ...config import Config
 from ...console import alert, say
 from ...net.http import JsonClient
 from ...zotero.localwrite import LocalWriteError, LocalWriter, ZoteroNotAnswering
 from .dedupe import Library, existing_key
-from .item import candidate_row, crossref_extra, zotero_item
-from .ticks import ALREADY_MARK, Tick, added_mark, group_marks, mark_lines, read_ticks
+from .item import candidate_row, crossref_extra, has_identifier, zotero_item
+from .ticks import ALREADY_MARK, NO_IDENTIFIER_MARK, Tick, added_mark, group_marks, mark_lines, read_ticks
 
 ADDED, ALREADY = "added", "already"
 PDF_HINT = ('In Zotero, select the "{name}" collection, select these items, right-click and choose '
@@ -37,11 +41,14 @@ class AddResult:
     already: int = 0
     waiting: int = 0
     unknown: List[int] = field(default_factory=list)        # tags naming no stored candidate
+    no_identifier: List[str] = field(default_factory=list)  # titles skipped: nothing to find them by
     why_waiting: str = ""
     notes_changed: int = 0
 
     def line(self) -> str:
         bits = [f"{len(self.added)} added to Zotero", f"{self.already} already in Zotero"]
+        if self.no_identifier:
+            bits.append(f"{len(self.no_identifier)} with no identifier, not added")
         if self.waiting:
             bits.append(f"{self.waiting} waiting ({self.why_waiting})")
         if self.unknown:
@@ -88,6 +95,7 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
     stamp = datetime.now(timezone.utc).isoformat()
     marks: List[Tuple[Tick, str]] = []
     to_add: List[Tuple[Tick, sqlite3.Row]] = []
+    repeats: List[Tick] = []            # a paper's later ticks in this run, settled by its first tick's add
     for tick in ticks:
         row = candidate_row(conn, tick.cand_id)
         if row is None:
@@ -102,9 +110,12 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
             if not done and not dry_run:
                 _record(conn, tick.cand_id, str(there), ALREADY, rel, stamp)
             continue
+        if not has_identifier(row):
+            result.no_identifier.append(str(row["title"]))
+            marks.append((tick, NO_IDENTIFIER_MARK))
+            continue
         if any(t.cand_id == tick.cand_id for t, _ in to_add):
-            result.already += 1             # ticked twice in this pass: the first tick adds it
-            marks.append((tick, ALREADY_MARK))
+            repeats.append(tick)
             continue
         to_add.append((tick, row))
     if dry_run:
@@ -112,11 +123,20 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
         result.why_waiting = "dry run: would add them"
         for _tick, row in to_add:
             say(f"  would add: {row['title']}", out)
+        for title in result.no_identifier:
+            say(f"  {NO_IDENTIFIER_MARK}: {title}", out)
         _report(result, out)
         return result
-    if to_add:
-        _add(cfg, conn, to_add, collections, make_writer, crossref, today, stamp, library, marks, result, out,
-             source)
+    added = _add(cfg, conn, to_add, collections, make_writer, crossref, today, stamp, library, marks, result,
+                 out, source) if to_add else set()
+    for tick in repeats:
+        # Only an add that happened makes the later tick "already in Zotero"; when it failed, both wait and the
+        # next run tries the paper again.
+        if tick.cand_id in added:
+            result.already += 1
+            marks.append((tick, ALREADY_MARK))
+        else:
+            result.waiting += 1
     if source is None:
         result.notes_changed = len(mark_lines(group_marks(marks)))
     conn.commit()
@@ -128,7 +148,9 @@ def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3
          collections: Sequence[Mapping[str, Any]], make_writer: Callable[[], LocalWriter],
          crossref: Optional[JsonClient], today: date, stamp: str, library: Library,
          marks: List[Tuple[Tick, str]], result: AddResult, out: Optional[TextIO], source: Optional[str] = None
-         ) -> None:
+         ) -> Set[int]:
+    """Creates each paper in the add collection; returns the cand_ids added."""
+    added: Set[int] = set()
     try:
         writer = make_writer()
         target = collection_key(collections, cfg.discovery_add_collection)
@@ -137,7 +159,7 @@ def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3
             say(f'Created the Zotero collection "{cfg.discovery_add_collection}"', out)
     except (ZoteroNotAnswering, LocalWriteError) as exc:
         result.waiting, result.why_waiting = len(to_add), str(exc)
-        return
+        return added
     for tick, row in to_add:
         item = zotero_item(row, crossref_extra(crossref, row["doi"]), target)
         try:
@@ -151,6 +173,8 @@ def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3
         library.add(row["doi"], row["title_key"], key)
         marks.append((tick, added_mark(today.isoformat())))
         result.added.append(str(row["title"]))
+        added.add(tick.cand_id)
+    return added
 
 
 def _rel(cfg: Config, tick: Tick) -> str:

@@ -15,7 +15,7 @@ import re
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from ruamel.yaml import YAML
 
@@ -205,8 +205,8 @@ def load(path: Path) -> Optional[ConceptMap]:
 
 
 def apply_merges(cmap: ConceptMap) -> ConceptMap:
-    """Fold every group with `merge_into` into its target (following chains): its hubs and pins move there, its
-    exclusions go, and its id is retired."""
+    """Fold every group with `merge_into` into its target (following chains): its hubs and pins move there and
+    come off the target's exclusions, its own exclusions go, and its id is retired."""
     target = {g.id: g.merge_into for g in cmap.groups if g.merge_into}
     if not target:
         return cmap
@@ -221,11 +221,17 @@ def apply_merges(cmap: ConceptMap) -> ConceptMap:
         return gid
 
     gone = set(target)
+    members = cmap.members()
     pins: Dict[str, List[str]] = {}
+    brought: Dict[str, Set[str]] = {}
     for g in cmap.groups:
         if g.id in gone:
             pins.setdefault(final(g.id), []).extend(g.pinned)
-    groups = [replace(g, pinned=tuple(dict.fromkeys([*g.pinned, *pins.get(g.id, [])])))
+            # Everything the group shows (machine placement and pins) arrives in the target, so the target
+            # stops excluding it: a hub both pinned and excluded would make the saved file refuse to load.
+            brought.setdefault(final(g.id), set()).update(members[g.id])
+    groups = [replace(g, pinned=tuple(dict.fromkeys([*g.pinned, *pins.get(g.id, [])])),
+                      excluded=tuple(k for k in g.excluded if k not in brought.get(g.id, set())))
               for g in cmap.groups if g.id not in gone]
     hubs = {k: tuple(dict.fromkeys(final(i) for i in ids)) for k, ids in cmap.hubs.items()}
     return replace(cmap, groups=tuple(groups), hubs=hubs, retired=tuple(sorted({*cmap.retired, *gone})))

@@ -68,6 +68,7 @@ from .bars import active_model, learned_in_use
 from ..net.hosts import format_crossref_429s
 from .progress import Ticker
 from .preprints_command import preprints_command
+from .note_command import note_command
 from .cuts import alerts_feed_on, BY_STORED, CENTERED, excluded, on_line
 from .feeds import AlertSource, Clients
 from .library_oa import abstracts_due, ids_due, lookup
@@ -324,7 +325,7 @@ def _alert_source(cfg: Config) -> AlertSource:
     user = cfg.scholar_imap_user
     return AlertSource(cfg.data_dir, user, host=cfg.imap_host(user) if user else "imap.gmail.com",
                        mailboxes=cfg.imap_mailboxes(user) if user else (), rule=TitleRule.from_config(cfg),
-                       more=more_clients(cfg.alert_page_hosts, cfg.crossref_mailto))
+                       more=more_clients(cfg.alert_page_hosts, cfg.arxiv_mailto))
 
 
 def _refresh(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:
@@ -370,7 +371,7 @@ def _topics(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespa
 def _seed_feeds(cfg: Config) -> SeedFeeds:
     """The citation and findpapers feeds' settings: the overlap, and the Engine (built on first use) with the
     Semantic Scholar key only (no email, no proxy)."""
-    return SeedFeeds(overlap_days=cfg.discovery_overlap_days, engine=LazyEngine(cfg.s2_api_key or None, contact=cfg.crossref_mailto))
+    return SeedFeeds(overlap_days=cfg.discovery_overlap_days, engine=LazyEngine(cfg.s2_api_key or None, contact=cfg.arxiv_mailto))
 
 
 def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
@@ -445,9 +446,12 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
         sunday.record_counts(conn, args.run_id, {**({"learned": learned} if learned else {}),
                                                  **({"preprints": published} if published else {}),
                                                  "feed_pruning": {"proposals": proposals}})
-        # Triage within [usage.triage], waiting out the 5-hour window, skipped at the weekly cap.
+        # Triage within [usage.triage]. The scheduled run waits out the 5-hour window and skips at the weekly
+        # cap; a run by hand stops at either with exit 3 and leaves triage and the note for later.
         tri = sunday_triage(cfg, conn, items, args.run_id, out, extractor, client_factory,
-                            version=learned.get("version"))
+                            version=learned.get("version"), wait=bool(getattr(args, "scheduled", False)))
+        if tri.hand_stop:
+            return sunday.hand_stop(conn, args.run_id, before, tri.code, tri.stopped, out)
         return sunday.after_triage(cfg, conn, args.run_id, now, before, code, tri.code, tri.stopped, out,
                                    skipped=tri.skipped)
     finally:
@@ -692,6 +696,10 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
         args.run_id = run_id_for("discovery-add-ticked")
         with run_console(cfg.data_dir, args.run_id, out) as con:
             return add_ticked_command(cfg, args.dry_run, args.run_id, con.out, add_deps(), args.tick_list, args.yes)
+    if args.action == "note":
+        args.run_id = run_id_for("discovery-note")
+        with run_console(cfg.data_dir, args.run_id, out) as con:
+            return note_command(cfg, args.dry_run, args.run_id, con.out)
     items = _inventory(cfg)
     if items is None:
         return 1

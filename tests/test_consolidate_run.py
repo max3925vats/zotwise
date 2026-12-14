@@ -187,7 +187,7 @@ def test_an_unparseable_file_fails_the_run_and_applies_nothing(env):
     assert not cfg.merges_path.exists() and last_run(cfg) is None
 
 
-def test_takes_the_ingest_lock(env):
+def test_takes_the_library_lock(env):
     cfg, z, skill = env
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run elsewhere\n")
     fake = FakeConsolidate(PROPOSALS)

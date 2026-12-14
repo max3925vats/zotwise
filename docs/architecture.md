@@ -13,6 +13,7 @@ flowchart TB
     CLI --> REN[render]
     CLI --> CHK[checks]
     CLI --> CON[consolidate]
+    CLI --> MAP[map: concept map]
     CLI --> SUM[summaries]
     CLI --> EQ[equations]
     CLI --> DIS[discovery]
@@ -21,17 +22,17 @@ flowchart TB
     APP[zotwise app, chat] --> CTL[control: status,<br/>actions, jobs]
     CTL --> CLI
 
-    ING & CON & SUM & EQ & DIS --> SES[Session runner:<br/>claude -p, isolated folder,<br/>usage caps, workers]
+    ING & CON & SUM & EQ & DIS & MAP --> SES[Session runner:<br/>claude -p, isolated folder,<br/>usage caps, workers]
     ING & SUM & EQ & DIS --> BAT[Batch API route]
     REF & DIS --> NET[HTTP layer:<br/>per-host rates, retries]
-    ING --> ZOT[Zotero client:<br/>local API, GET only]
-    DIS --> ZOT
+    ING --> ZOT[Zotero client:<br/>local API]
+    DIS -->|ticked papers only:<br/>new items, local API| ZOT
 ```
 
 | Package | Role |
 |---|---|
 | `src/zotwise/ingest/` | The ingest driver, queue, wrong-PDF gate, state database and run log |
-| `src/zotwise/zotero/` | Read-only Zotero inventory through the local API |
+| `src/zotwise/zotero/` | The Zotero inventory through the local API, and the one write: ticked papers as new items |
 | `src/zotwise/render/` | The renderer: index, paper notes, concept pages; no model calls |
 | `src/zotwise/checks/` | Integrity checks of records against their PDFs, and calibration |
 | `src/zotwise/refs/` | Reference resolution and the citation graph |
@@ -40,8 +41,9 @@ flowchart TB
 | `src/zotwise/consolidate/` | Concept merges and their review |
 | `src/zotwise/summaries/` | Concept summaries and explainers |
 | `src/zotwise/equations/` | The equations fill pass |
+| `src/zotwise/conceptmap/` | The concept map: grouping hubs, naming groups, placing new hubs, regroup proposals |
 | `src/zotwise/ask/` | The read-only MCP tool server and the ask evaluation |
-| `src/zotwise/discovery/` | Feeds, candidates store, enrichment, scoring, cuts, triage, the discovery note, Scholar Alerts, backlog and backfill |
+| `src/zotwise/discovery/` | Feeds, candidates store, enrichment, scoring, cuts, triage, the discovery note and its ticked papers, explore runs, Scholar Alerts, backlog and backfill |
 | `src/zotwise/net/` | The shared HTTP layer for references and discovery |
 | `src/zotwise/experiment/` | Repeated runs for comparing skills, models, inputs and routes |
 | `src/zotwise/doctor/`, `logs/` | Install checks; log sizes and transcript slimming |
@@ -49,7 +51,7 @@ flowchart TB
 | `src/zotwise/config_file/` | `zotwise config`: show, change one value, start from the template |
 | `app/` | The zotwise app, one HTML file published as a Claude artifact |
 | `skill/` | The pinned skills |
-| `scripts/` | The weekly and discovery runs, the usage-aware batch runner, shared preconditions |
+| `scripts/` | The weekly, discovery and nightly collect runs, the usage-aware batch runner, shared preconditions |
 
 ## Data flow
 
@@ -66,6 +68,8 @@ flowchart LR
     J --> EMB[(embeddings)]
     IDX & CHK & SUM & EQF & REFS & EMB --> CDB[(corpus.sqlite)]
     CDB --> NOTES[Notes and<br/>concept pages]
+    IDX --> CMAP[(concept_map.yaml)]
+    CMAP --> MAPN[Map notes]
     CDB --> MCP[zotwise mcp]
 ```
 

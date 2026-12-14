@@ -53,10 +53,10 @@ exit "$code"
 """
 
 COUNTS = {"note": {"name": "2026-11-22 Discovery", "file": "Literature/Discovery/2026-11-22 Discovery.md",
-                   "close": 5, "adjacent": 12, "preprint": 3, "could_not_triage": 1},
+                   "read": 5, "preprint": 3, "could_not_triage": 1, "top_not": 4},
           "past_notes": {"moved": 2, "notes_changed": ["x"], "missing": []},
           "triage": {"code": 0, "stopped": ""}}
-SUCCESS = ("Discovery: 2026-11-22 Discovery: close 5, adjacent 12, preprints 3, could not triage 1, "
+SUCCESS = ("Discovery: 2026-11-22 Discovery: read 5, preprints 3, could not triage 1, "
            "added to library 2")
 
 
@@ -106,7 +106,7 @@ def test_a_finished_run_notifies_the_note_and_its_counts(fake):
     _counts(fake)
     r = _run(fake)
     assert r["code"] == 0, r["out"]
-    assert r["calls"] == ["discovery run"] and r["model"] == []
+    assert r["calls"] == ["discovery run --scheduled"] and r["model"] == []
     assert len(r["osascript"]) == 1 and SUCCESS in r["osascript"][0] and "Literature vault" in r["osascript"][0]
     assert "\u2014" not in r["out"] + r["osascript"][0]
 
@@ -116,7 +116,7 @@ def test_a_failed_run_says_why_and_still_names_the_note(fake):
     r = _run(fake)
     assert r["code"] == 1
     assert ("Discovery run failed: triage stopped: usage or rate limit at batch 4: resets 9pm (2026-11-22 Discovery: "
-            "close 5") in r["osascript"][0]
+            "read 5") in r["osascript"][0]
 
 
 def test_a_run_that_stopped_before_recording_says_why_from_its_exit_code(fake):
@@ -126,10 +126,10 @@ def test_a_run_that_stopped_before_recording_says_why_from_its_exit_code(fake):
 
 
 def test_the_script_does_not_wait_for_the_lock_itself(fake):
-    (fake["data"] / "ingest.lock").write_text(f"pid {os.getpid()} ingest\n")
+    (fake["data"] / "library.lock").write_text(f"pid {os.getpid()} ingest\n")
     _counts(fake)
     r = _run(fake)
-    assert r["code"] == 0 and r["sleeps"] == [] and r["calls"] == ["discovery run"]
+    assert r["code"] == 0 and r["sleeps"] == [] and r["calls"] == ["discovery run --scheduled"]
 
 
 def test_zotero_down_then_up_after_opening_it(fake):
@@ -137,7 +137,7 @@ def test_zotero_down_then_up_after_opening_it(fake):
     (fake["dir"] / "zotero_starts").touch()
     _counts(fake)
     r = _run(fake)
-    assert r["code"] == 0 and r["open"] == ["-a Zotero"] and r["calls"] == ["discovery run"]
+    assert r["code"] == 0 and r["open"] == ["-a Zotero"] and r["calls"] == ["discovery run --scheduled"]
 
 
 def test_zotero_never_up_stops_with_a_notification(fake):
@@ -321,7 +321,7 @@ def test_quiet_passes_down_and_prints_only_the_end(fake):
     _counts(fake)
     r = _run(fake, "-q")
     assert r["code"] == 0, r["out"]
-    assert r["calls"] == ["discovery run --quiet"]
+    assert r["calls"] == ["discovery run --scheduled --quiet"]
     own = [x for x in r["out"].splitlines() if x[:2] == "20"]
     assert len(own) == 1 and " end: " in own[0]
 

@@ -45,7 +45,7 @@ def test_the_lock_is_released_when_the_run_raises(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         run_ingest(cfg, Options(), fetch=z, extractor=FakeExtractor(), out=io.StringIO(),
                    refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
-    assert not (cfg.data_dir / "ingest.lock").exists()
+    assert not (cfg.data_dir / "library.lock").exists()
     assert (cfg.data_dir / "run_log.jsonl").read_text().splitlines()[-1].count('"outcome": "error"') == 1
 
 

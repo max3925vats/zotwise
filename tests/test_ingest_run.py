@@ -74,7 +74,7 @@ def test_ok_run_extracts_renders_and_logs(env):
     lines = _log(cfg)
     assert [ln["type"] for ln in lines] == ["paper", "paper", "run"]
     assert lines[-1]["outcomes"] == {OK: 2} and lines[-1]["render"]["notes_changed"] == 2
-    assert (cfg.data_dir / "zotero" / "inventory.json").exists() and not (cfg.data_dir / "ingest.lock").exists()
+    assert (cfg.data_dir / "zotero" / "inventory.json").exists() and not (cfg.data_dir / "library.lock").exists()
     assert "Summary: 2 ok, 0 failed, 0 refused, 0 model mismatches" in text and "stopped" not in text
     # One line per finished paper, no queue listing, the log path last.
     assert "\nok             KNEW  Title of KNEW" in text and "  1. KNEW" not in text
@@ -223,7 +223,7 @@ def test_lock_refuses_a_second_run(env):
     tmp, z, cfg = env
     z.item("K1")
     cfg.data_dir.mkdir()
-    (cfg.data_dir / "ingest.lock").write_text("pid 1 run X\n")
+    (cfg.data_dir / "library.lock").write_text("pid 1 run X\n")
     fake = FakeExtractor()
     code, text = _run(env, fake)
     assert code == 1 and "another zotwise run" in text and fake.calls == []

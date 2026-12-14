@@ -44,11 +44,11 @@ from .apirun import Spend, api_round, now_iso, resume
 from .batch import ApiResult, BatchRoute
 from .cachereport import cache_lines
 from .context import Context
-from .inputs import due_rows
+from .inputs import due_rows, verdicts_for
 from .monitor import title_only_lines
 from .parallel import subscription_parallel
 from .prices import write_multiplier_for
-from .refusals import REFUSAL, RefusalTally, api_fallback, refused_in, subscription_fallback
+from .refusals import REFUSAL, RefusalTally, api_fallback, refused_in, rows_for, subscription_fallback
 from .store import (FAILS_TO_GIVE_UP, BatchRecord, CacheStats, Provenance, Usage, gave_up, intents, pending_batches,
                     record_failures, write_verdicts)
 from .subscription import AUTH, OK, REFUSED, USAGE_LIMIT, run_batch
@@ -274,7 +274,16 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
             for rec, res in resume(api_route(), ctx.conn, "triage", ctx.options_for, out):
                 prov = Provenance(rec.model, rec.effort, BATCH_API, rec.skill_version, rec.prompt_hash, rec.run_id)
                 _store_api(ctx, prov, rec.batch_id, res, t)
-                _api_refusals(ctx, cfg, rec.run_id, res, prov, api_route(), spend, t, out)
+                # The batch was paid when it was sent; what it refused goes down the refusal models on this
+                # run's route, so a subscription run spends nothing new on the API.
+                if route_name == SUBSCRIPTION:
+                    refused = refused_in(res)
+                    if refused:
+                        t.refusals.requests += len(refused)
+                        subscription_fallback(ctx, cfg, run_id, rows_for(ctx.conn, refused), opts.batch, extractor,
+                                              t, out, after=(rec.model, rec.effort))
+                else:
+                    _api_refusals(ctx, cfg, rec.run_id, res, prov, api_route(), spend, t, out)
         except KeyFailure as exc:
             # Only this route stops: on the subscription route the sessions still run, without a fallback.
             _key_failed(t, exc, [], out)
@@ -292,7 +301,10 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
     if opts.head_as_item:
         item(head, out)
     else:
-        say(head + "\n" + start_line(cfg.triage_model, cfg.triage_effort, route_name), out)
+        # The cap this run enforces on the Batch API, its own route or the fallback after a usage limit.
+        may_spend = route_name == BATCH_API or cfg.triage_fallback == BATCH_API
+        say(head + "\n" + start_line(cfg.triage_model, cfg.triage_effort, route_name,
+                                     spend.cap if may_spend else None), out)
     if not rows:
         return t
     if route_name == SUBSCRIPTION:
@@ -340,7 +352,7 @@ def report_lines(ctx: Context, run_id: str, t: Totals) -> List[str]:
         lines.append(f"Not triaged ({len(t.not_triaged)}, the Batch API route stopped; still due):")
         lines += cut([f"  {r['title']} ({'https://doi.org/' + r['doi'] if r['doi'] else 'no DOI'})"
                       for r in t.not_triaged])
-    lines += title_only_lines(ctx.conn, ctx.bar.model_version, ctx.skip, run_id)
+    lines += title_only_lines(ctx.conn, ctx.bar.model_version, ctx.skip, run_id, verdicts_for(ctx.skill_version))
     if t.key_warning:
         lines.append(t.key_warning)
     if t.stopped:

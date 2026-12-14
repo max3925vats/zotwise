@@ -42,7 +42,8 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise ingest --refused` | Try refused papers again (on a fallback model, or a new one with `-m`) | **model** |
 | `zotwise ingest rerun` | Extract papers again, for example `--extracted-with MODEL` | **model** |
 | `zotwise all` | Index, corpus database, notes and concept pages from the newest record per paper | |
-| `zotwise index`, `render`, `hubs` | One rendering pass alone; `hubs -n` shows what would change | |
+| `zotwise index`, `render`, `hubs` | One rendering pass alone, under the library lock; `hubs -n` shows what would change and takes no lock | |
+| `zotwise all VERSION --vault DIR --index-dir DIR` | A comparison render of one extraction version; with a version, `all`, `render` and `hubs` are refused unless both folders are given and differ from the configured vault and index | |
 | `zotwise zotero inventory` | A read-only report of the library | |
 | `zotwise zotero authorize` | Ask Zotero for a local API key (choose Always Allow in its dialog) and keep it in the Keychain, so ticked papers can be added | |
 | `zotwise check` | Integrity checks of changed records against their PDFs; `--suspects` lists papers to look at | |
@@ -64,9 +65,9 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise summaries status` | Coverage and what is due | |
 | `zotwise equations fill` | Transcribe empty equations from page images | **model** |
 | `zotwise equations status` | Empty equations and stored answers | |
-| `zotwise map build` | Group the hubs into the [concept map](how-it-works/concept-map.md), name the groups, write the notes (`--no-name`, `--dry-run`) | **model** |
+| `zotwise map build` | Group the hubs into the [concept map](how-it-works/concept-map.md), name the groups, write the notes (`--no-name`; `--dry-run` writes nothing and takes no lock) | **model** |
 | `zotwise map name` | Name the unnamed groups (`--machine`: every machine group; `--try N`: a check file only) | **model** |
-| `zotwise map place` | Place new hubs and write the map notes | |
+| `zotwise map place` | Place new hubs and write the map notes (`--dry-run` writes nothing and takes no lock) | |
 | `zotwise map regroup` | Propose a regroup; `--accept` or `--reject` it | |
 | `zotwise map status` | The map's counts | |
 
@@ -84,17 +85,18 @@ One meaning everywhere, in `zotwise` and the scripts:
 | Command | What it does | |
 |---|---|---|
 | `zotwise discovery status` | Library vectors, candidates, the score in use | |
-| `zotwise discovery run` | The discovery run: feeds, score, triage, note | **model** |
+| `zotwise discovery run` | The discovery run: feeds, score, triage, note. By hand it stops at a usage cap with exit 3 and no note (the fetched papers are stored); only the scheduled run (`--scheduled`, which `scripts/discovery_run.sh` passes) waits | **model** |
 | `zotwise discovery run --plan` | The requests a run would make; sends none | |
 | `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service; writes nothing | |
 | `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note (what the nightly collect runs) | |
 | `zotwise discovery triage` | Triage the due candidates | **model** |
+| `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; no network, no model; `-n` lists what it would write | |
 | `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
-| `zotwise discovery add-ticked` | Add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed); `-n` lists them and writes nothing | |
+| `zotwise discovery add-ticked` | Add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed); a paper the store knows by no DOI, arXiv ID, PMID, PMC ID or ISBN is skipped and its line marked `no identifier, not added`; `-n` lists them and writes nothing | |
 | `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many and asks first (`--yes` does not ask) | |
 | `zotwise discovery explore (--collection NAME \| --recent DAYS)` | An [explore run](how-it-works/explore.md): the estimate, then the pull, score and note (network); `--estimate` stops after the estimate, `--yes` goes past `explore_max_papers`; `--name`, `--years`, `--all-citers`, `--no-citers` | |
 | `zotwise discovery explore list` / `show NAME` | The explore runs; one run seed by seed | |
-| `zotwise discovery explore triage NAME` | Triage an explore run's papers above the bar, highest first; `--limit`, `--route` | **model** |
+| `zotwise discovery explore triage NAME` | Triage an explore run's papers above the bar, highest first; `--limit`, `--route`, `--usd-cap` (this run's Batch API cap, over `api_usd_cap_per_run`) | **model** |
 | `zotwise discovery explore migrate` | The held look-back papers become the run "Look-back, Nov to Dec 2026"; `-n` counts only | |
 | `zotwise discovery labels sync` | Labels from your saves and calibration ticks | |
 | `zotwise discovery fit` | A manual learned fit and its report | |
@@ -117,7 +119,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise control start ACTION` | What an action would run; `--yes` runs it, as a job when it is long | |
 | `zotwise control stop JOB` | Stop a running job | |
 | `zotwise config show` | Every setting, with its comment and doctor's verdict | |
-| `zotwise config set KEY VALUE` | The change to one setting; `--apply` writes it | |
+| `zotwise config set KEY VALUE` | The change to one setting; `--apply` writes it, keeping the old file in `<data_dir>/config-backups/` (it holds your keys: do not share it) | |
 | `zotwise config init` | Start `config.toml` from the template | |
 
 See [Control from chat and the terminal](control.md).

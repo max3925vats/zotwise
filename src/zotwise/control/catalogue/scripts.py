@@ -5,7 +5,7 @@ from typing import List, Tuple
 
 from ..model import Action, Group, dry, p
 from ..params import Param
-from .common import EFFORT, FIVE_HOUR, MODEL, ROUTE, USD, WEEKLY
+from .common import EFFORT, FIVE_HOUR, MODEL, ROUTE, WEEKLY
 
 GROUPS = [
     Group("scheduled", "Scheduled and unattended runs",
@@ -16,13 +16,18 @@ GROUPS = [
 
 AUTO = "scripts/auto_run.sh"
 TOTAL_HELP = "Stop after this many {what} in all (required; at most the [control] {cap})."
+# The script's own -U/--usd-total: the spend across every batch of the auto run, any amount; the script gives each
+# batch what is left, at most api_usd_cap_per_run.
+USD_WHOLE = p("usd_total", "float", "Batch API only: spend at most this many US dollars across the whole auto run "
+              "(any amount; each batch gets what is left, at most api_usd_cap_per_run).", "--usd-total",
+              minimum=0.01)
 
 
 def _script_params(cap: str, what: str) -> Tuple[Param, ...]:
     return (p("total", "int", TOTAL_HELP.format(what=what, cap=cap), "--total", minimum=1, cap=cap),
             p("batch", "int", f"{what.capitalize()} per batch.", "--batch", minimum=1, maximum=200),
             p("max_wait", "float", "Stop instead of waiting longer than this many hours for a reset.",
-              "--max-wait", minimum=0, maximum=24), FIVE_HOUR, WEEKLY, USD)
+              "--max-wait", minimum=0, maximum=24), FIVE_HOUR, WEEKLY, USD_WHOLE)
 
 
 def _auto(name: str, tail: Tuple[str, ...], cap: str, what: str, task: str, line: str, help: str,
@@ -30,7 +35,9 @@ def _auto(name: str, tail: Tuple[str, ...], cap: str, what: str, task: str, line
     act = Action(name=f"auto_run.{name}", group="scheduled", kind="write", program=AUTO, tail=("--", *tail),
                  params=(*_script_params(cap, what), *extra), tail_params=(*tail_extra, MODEL, EFFORT, ROUTE),
                  locks="library", model_task=task, long=True, paid="route", line=line, help=help)
-    check = dry(act, flag="--check", keep=("batch", "total", *(q.name for q in (*extra, *tail_extra)), "route"),
+    # The check keeps the dollar numbers: on the Batch API route it refuses to plan without them, as the run does.
+    check = dry(act, flag="--check", keep=("batch", "total", *(q.name for q in (*extra, *tail_extra)), "route",
+                                           "usd_total"),
                 note="This is the check: it prints the caps, the usage now and what would run, and runs nothing.")
     return [act, check]
 
@@ -71,8 +78,9 @@ for _src in ("backlog", "backfill"):
                      f"Tuesday 18:00 and Wednesday 06:00, the weekly run's slot. Can run for days.",
                      tail_extra=(p("fallback", "enum", "At a usage limit, go on through the Batch API (costs "
                                    "money; app only).", "--fallback", choices=("batch_api",)),
-                                 p("usd_cap", "float", "Batch API: spend at most this per run.", "--usd-cap",
-                                   minimum=0.01, maximum=500),
+                                 p("usd_cap", "float", "Batch API: spend at most this per batch (its own cap; "
+                                   "it may be higher than api_usd_cap_per_run).", "--usd-cap", minimum=0.01,
+                                   maximum=500, prefill="api_usd_cap_per_run"),
                                  p("date_from", "month_or_date", "The first date.", "--from"),
                                  p("date_to", "month_or_date", "The last date.", "--to")))
 
@@ -81,11 +89,14 @@ _SUNDAY = "scripts/discovery_run.sh"
 _SCHEDULE_WARNING = ("This changes your Mac's launchd schedule for {what}. Uninstalling stops the scheduled runs "
                      "until it is installed again; installing again undoes it.")
 SCRIPTS += [
+    # Its start checks the usage caps of its first step, ingest, as the scheduled run does before it begins;
+    # each later step checks its own task's caps inside the script.
     Action(name="weekly_run.now", group="scheduled", kind="write", program=_WEEKLY, fixed=("--now",),
-           locks="both", long=True, paid="config", line="The weekly run, now",
+           locks="both", long=True, network=True, model_task="ingest", paid="config", line="The weekly run, now",
            help="Runs the weekly run once now: preconditions, ingest, consolidate, summaries and equations when "
-                "due (model sessions), the checks, one render, then a note in the vault and a notification. This "
-                "is what the Tuesday schedule runs; it usually takes several hours."),
+                "due (model sessions within your usage caps; refused at a cap), the checks, one render, then a "
+                "note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes "
+                "several hours."),
     Action(name="weekly_run.dry_run", group="scheduled", kind="read", program=_WEEKLY, fixed=("--dry-run",),
            long=True, line="What the weekly run would do",
            help="Prints what each step of the weekly run would do, running nothing and writing nothing. Opens "
@@ -102,7 +113,9 @@ SCRIPTS += [
     Action(name="discovery_run.now", group="scheduled", kind="write", program=_SUNDAY, locks="both", long=True,
            network=True, model_task="triage", paid="config", line="The discovery run, now",
            help="Runs the discovery run once now: preconditions, the discovery run (feeds, scoring, "
-                "triage in model sessions, the note), then a notification. Takes about an hour."),
+                "triage in model sessions, the note), then a notification. After a real usage-limit rejection "
+                "(not a usage cap) triage_fallback sends the rest to the Batch API, within api_usd_cap_per_run, "
+                "when you let it use the Batch API. Takes about an hour."),
     Action(name="discovery_run.dry_run", group="scheduled", kind="read", program=_SUNDAY, fixed=("--dry-run",),
            network=True, line="Check: the discovery run's preconditions and its check",
            help="Checks the preconditions, opening Zotero if it is closed. Then runs the discovery check, which "

@@ -239,3 +239,20 @@ def test_settings_from_before_the_rename_are_copied_over_once(script: str) -> No
     assert load.index("readFile(SETTINGS") < load.index("readFile(OLD_SETTINGS") < load.index("saveSettings()")
     old = "~/Library/Application Support/" + "lit" + "vault-app/settings.json"
     assert f'OLD_SETTINGS = "{old}"' in script or 'OLD_SETTINGS = "";' in script
+
+
+def test_every_everyday_task_is_a_catalogue_action_and_write_note_is_on_discovery(script: str) -> None:
+    from zotwise.control.actions import actions
+    names = {a.name for a in actions()}
+    block = script.split("const EVERYDAY = {", 1)[1].split("};", 1)[0]
+    listed = re.findall(r'"([a-z_.]+)"', block)
+    assert "discovery.note" in block.split("discovery:", 1)[1].split("]", 1)[0]
+    assert [n for n in listed if n not in names] == []
+
+
+def test_dollar_fields_are_prefilled_and_an_auto_runs_total_may_be_any_amount(script: str) -> None:
+    # A field the catalogue marks with a config key starts at that key's value.
+    assert "p.prefill" in script and "configValue(p.prefill)" in script
+    # The whole run's total of an auto run is any amount above 0; a one-off run's cap stays at or under the config cap.
+    assert "const wholeRun = /auto_run/.test(a.command || \"\");" in script
+    assert "Batch API work needs usd total" in script and "usd cap" in script

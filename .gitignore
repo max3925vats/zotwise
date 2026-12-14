@@ -3,6 +3,10 @@ data/
 
 # Machine paths; config.example.toml is the tracked template
 config.toml
+# Copies of config.toml hold its keys: `config set --apply` keeps them in <data_dir>/config-backups/, ignored
+# wherever data_dir sits in the repo; older copies were left beside config.toml
+config-backups/
+config.toml.bak-*
 
 # Python environment and caches
 .venv/

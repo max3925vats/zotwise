@@ -107,7 +107,8 @@ def api_round(route: BatchRoute, conn: Any, template: BatchRecord, system: List[
     if not rnd.ended:
         alert(f"Batch API: batch {batch_id} has not ended; the next run resumes it by id", out)
         return rnd
-    rnd.result = route.collect(batch_id, rnd.record.cand_ids, options, rnd.record.aliases)
+    rnd.result = route.collect(batch_id, rnd.record.cand_ids, options, rnd.record.aliases,
+                               verdicts=verdicts_for(rnd.record.skill_version))
     close_batch(conn, batch_id, now_iso())
     return rnd
 
@@ -123,7 +124,9 @@ def resume(route: BatchRoute, conn: Any, purpose: str, options_for: Callable[[Se
         if not route.wait(rec.batch_id):
             alert(f"Batch API: batch {rec.batch_id} has still not ended; left for the next run", out)
             continue
-        done.append((rec, route.collect(rec.batch_id, rec.cand_ids, options_for(rec.cand_ids), rec.aliases)))
+        # Each batch is checked against the verdicts of the skill it was sent under, which may be older.
+        done.append((rec, route.collect(rec.batch_id, rec.cand_ids, options_for(rec.cand_ids), rec.aliases,
+                                        verdicts=verdicts_for(rec.skill_version))))
         close_batch(conn, rec.batch_id, now_iso())
     return done
 

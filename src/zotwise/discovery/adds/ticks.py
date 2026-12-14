@@ -6,8 +6,8 @@ ticked (`[x]` or `[X]`) asks for the paper to be added to Zotero. The paper is n
 (`YYYY-MM-DD Discovery.md`, `... Discovery 2.md`) and explore notes (every note in the `Explore` folder) are read,
 of any age; backlog, backfill and trial notes are not.
 
-A handled line keeps its box ticked and gains a mark at its end: `added to Zotero, YYYY-MM-DD` or
-`already in Zotero`. A marked line is never read again. Notes are rewritten atomically, and only when a line
+A handled line keeps its box ticked and gains a mark at its end: `added to Zotero, YYYY-MM-DD`,
+`already in Zotero`, or `no identifier, not added`. A marked line is never read again. Notes are rewritten atomically, and only when a line
 changed.
 """
 
@@ -23,6 +23,7 @@ _TICKED = re.compile(r"^(?:> )?- \[[xX]\] ")
 _CAND = re.compile(r"<!-- cand_id: (\d+) -->|`#c(\d+)`")
 ADDED_MARK = "added to Zotero"
 ALREADY_MARK = "already in Zotero"
+NO_IDENTIFIER_MARK = "no identifier, not added"
 
 
 @dataclass(frozen=True)
@@ -46,7 +47,7 @@ def weekly_notes(folder: Path) -> List[Path]:
 
 
 def _marked(line: str) -> bool:
-    return ADDED_MARK in line or ALREADY_MARK in line
+    return ADDED_MARK in line or ALREADY_MARK in line or NO_IDENTIFIER_MARK in line
 
 
 def read_ticks(folder: Path) -> List[Tick]:
@@ -112,5 +113,5 @@ def added_mark(day: str) -> str:
     return f"{ADDED_MARK}, {day}"
 
 
-__all__ = ["ADDED_MARK", "ALREADY_MARK", "Tick", "added_mark", "group_marks", "mark_lines", "read_ticks",
+__all__ = ["ADDED_MARK", "ALREADY_MARK", "NO_IDENTIFIER_MARK", "Tick", "added_mark", "group_marks", "mark_lines", "read_ticks",
            "ticked_line_count", "weekly_notes"]

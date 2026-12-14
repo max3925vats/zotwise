@@ -252,7 +252,8 @@ def test_batch_api_cap_stops_mid_queue_and_the_next_run_continues(env):
     assert conn.execute("SELECT SUM(usd) FROM backlog_batches").fetchone()[0] == pytest.approx(
         first["usd_spent"] + res["usd_spent"])
     assert conn.execute("SELECT COUNT(*) FROM triage").fetchone()[0] == 450
-    # usd-cap overrides the configured cap: api_usd_cap_per_run is 25 by default, 0 above stopped at once.
+    # --usd-cap is the run's own cap, used as given: api_usd_cap_per_run is 20 by default, and $25 above went past
+    # it while 0 stopped at once.
 
 
 def test_weekly_due_rows_are_unaffected(env):
@@ -268,3 +269,13 @@ def test_a_held_lock_stops_at_once(env):
     with lock(env.data_dir / LOCK_NAME, "someone else", lambda m: None):
         code, text, res = _run(["--route", "subscription"])
     assert code == 1 and res["exit_reason"] == "error"
+
+
+def test_the_usd_cap_help_says_it_may_go_above_the_config_cap():
+    # --usd-cap is that run's own cap, used as given even above api_usd_cap_per_run; the help must say so.
+    import argparse
+    from zotwise.discovery.backlog.command import add_arguments
+    parser = argparse.ArgumentParser()
+    add_arguments(parser)
+    text = " ".join(parser.format_help().split())
+    assert "may be higher than api_usd_cap_per_run" in text

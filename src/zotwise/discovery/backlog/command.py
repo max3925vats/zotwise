@@ -365,8 +365,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                                                          "backfill: first month, YYYY-MM")
     parser.add_argument("--to", dest="date_to", help="backlog triage: last alert date, YYYY-MM or YYYY-MM-DD; "
                                                      "backfill: last month, YYYY-MM")
-    parser.add_argument("--usd-cap", type=float, help="backlog or backfill triage: Batch API spend at most this "
-                                                       "run [api_usd_cap_per_run]")
+    parser.add_argument("--usd-cap", type=float, help="backlog, backfill or explore triage: Batch API spend at "
+                                                       "most this "
+                                                       "run; it is this run's own cap and may be higher than "
+                                                       "api_usd_cap_per_run [api_usd_cap_per_run]")
     parser.add_argument("--fallback", choices=("batch_api",), help="backlog or backfill triage: a subscription "
                                                                    "usage limit sends the rest to the Batch API")
 

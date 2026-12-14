@@ -12,13 +12,13 @@ from s2_fakes import FakeS2
 NOW = datetime(2026, 11, 29, 6, tzinfo=timezone.utc)
 
 
-def _cand(conn, doi, label=None, source="zotero_save", weight=1.0, time="2026-11-01", shown=True):
+def _cand(conn, doi, label=None, source="zotero_save", weight=1.0, time="2026-11-01", shown=True, section="close"):
     cid = upsert(conn, Candidate(title=f"Work {doi}", doi=doi), "journal", "x", "r1", NOW)
     if label:
         conn.execute("INSERT INTO labels (cand_id, label, weight, source, time) VALUES (?,?,?,?,?)",
                      (cid, label, weight, source, time))
     if shown:
-        conn.execute("INSERT INTO shown (cand_id, note_date, section) VALUES (?, '2026-11-01', 'close')", (cid,))
+        conn.execute("INSERT INTO shown (cand_id, note_date, section) VALUES (?, '2026-11-01', ?)", (cid, section))
     return cid
 
 
@@ -42,6 +42,16 @@ def test_positive_seeds_are_saves_newest_first_then_library_newest_added(conn):
     got = s2.seeds(conn, items, n=4)
     assert got.positive == ["10.1/new", "10.1/old", "10.1/libb", "10.1/liba"]
     assert (got.from_saves, got.from_library) == (2, 2)
+
+
+def test_a_paper_listed_only_in_an_explore_note_is_no_preferred_save_seed(conn):
+    # Explore looks back more widely than the weekly run, so what is saved from it must not steer the feed.
+    _cand(conn, "10.1/explored", "pos", time="2026-11-25", section="explore")
+    _cand(conn, "10.1/weekly", "pos", time="2026-11-20")
+    got = s2.seeds(conn, [_lib("10.1/explored", "2026-11-26")], n=4)
+    # It still seeds as a library paper, after the note saves.
+    assert got.positive == ["10.1/weekly", "10.1/explored"]
+    assert (got.from_saves, got.from_library) == (1, 1)
 
 
 def test_saves_cap_the_positives_before_the_library(conn):

@@ -48,7 +48,7 @@ def write_hubs(cfg: Config, hubs: Sequence = HUBS) -> None:
 def skill(tmp: Path) -> Path:
     folder = tmp / "skill" / "paper-triage"
     folder.mkdir(parents=True)
-    (folder / "SKILL.md").write_text("---\nname: paper-triage\n---\nfake triage skill\n\nVersion 0.1.0.\n")
+    (folder / "SKILL.md").write_text("---\nname: paper-triage\n---\nfake triage skill\n\nVersion 0.3.0.\n")
     return folder
 
 
@@ -75,7 +75,7 @@ def add_candidates(cfg: Config, n: int, title_only_every: int = 4, below: Sequen
     return ids
 
 
-def verdict_line(rec: Dict[str, Any], verdict: str = "close", hubs: Sequence[str] = (HUBS[0][0],),
+def verdict_line(rec: Dict[str, Any], verdict: str = "read", hubs: Sequence[str] = (HUBS[0][0],),
                  reason: str = "HIC resin screening; matches the HIC hub") -> str:
     return json.dumps({"cand_id": rec["cand_id"], "verdict": verdict, "reason": reason, "hubs": list(hubs)})
 
@@ -111,7 +111,7 @@ def _realiased(text: str, to_alias: Dict[int, int]) -> str:
     return "".join(line + "\n" for line in lines)
 
 
-def all_close(records: List[Dict[str, Any]]) -> str:
+def all_read(records: List[Dict[str, Any]]) -> str:
     return "".join(verdict_line(r) + "\n" for r in records)
 
 
@@ -123,7 +123,7 @@ class FakeTriage:
     The records a session is sent carry aliases: `sent` keeps them as sent, `batches` (and `write`) see them with
     their real ids, and the output goes back under the aliases."""
 
-    def __init__(self, mode: str = "ok", modes: Optional[List[str]] = None, write: Writer = all_close,
+    def __init__(self, mode: str = "ok", modes: Optional[List[str]] = None, write: Writer = all_read,
                  model: str = MODEL, usage: Optional[Dict[str, int]] = None) -> None:
         self.mode, self.modes, self.write, self.model = mode, modes, write, model
         self.usage = usage or {"input_tokens": 100, "cache_creation_input_tokens": 50,
@@ -184,13 +184,14 @@ class FakeTriage:
         return code
 
 
-# The Batch API: outcomes per candidate, by cand_id; default succeeded with a close verdict.
+# The Batch API: outcomes per candidate, by cand_id; default succeeded with a read verdict, as paper-triage 0.3.0
+# answers.
 
 @dataclass
 class Outcome:
     kind: str = "succeeded"          # succeeded, errored, expired, canceled
     stop_reason: str = "end_turn"    # refusal for a refused request
-    text: Optional[str] = None       # the reply; None: a close verdict for the candidate
+    text: Optional[str] = None       # the reply; None: a read verdict for the candidate
 
 
 class FakeBatches:
@@ -226,7 +227,7 @@ class FakeBatches:
                                            result=SimpleNamespace(type=o.kind, error=err)))
                 continue
             text = _realiased(o.text, {cid: alias}).rstrip("\n") if o.text is not None else json.dumps(
-                {"cand_id": alias, "verdict": "adjacent", "reason": "near method", "hubs": [HUBS[1][0]]})
+                {"cand_id": alias, "verdict": "read", "reason": "near method", "hubs": [HUBS[1][0]]})
             write, read = self.client.cache_for(len(out))
             msg = SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], stop_reason=o.stop_reason,
                                   usage=SimpleNamespace(input_tokens=200, cache_creation_input_tokens=write,

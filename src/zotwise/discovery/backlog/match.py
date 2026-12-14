@@ -59,7 +59,7 @@ def _batches(conn: sqlite3.Connection, cfg: Config, crossref: JsonClient, openal
              limit: Optional[int], step: MatchStep, live: bool) -> None:
     """Matching batch by batch into step.match, until nothing is left, the limit, a stop or a lock holder."""
     total, rule, failed = step.match, TitleRule.from_config(cfg), 0
-    more = more_clients(cfg.alert_page_hosts, cfg.crossref_mailto) if live else None
+    more = more_clients(cfg.alert_page_hosts, cfg.arxiv_mailto) if live else None
     while limit is None or total.listings < limit:
         size = MATCH_BATCH if limit is None else min(MATCH_BATCH, limit - total.listings)
         r = match_listings(conn, crossref, openalex, size, rule=rule, offset=failed, more=more)

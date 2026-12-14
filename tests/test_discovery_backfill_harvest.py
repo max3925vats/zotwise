@@ -234,7 +234,7 @@ def test_command_refuses_without_months_and_holds_the_lock(tmp_path, monkeypatch
     assert command.discovery_main(["backfill", "harvest", "--from", "2024-03", "--to", "2024-03", "--feeds",
                                    "scholar_alert"], out) == 2
     assert "scholar_alert has no backfill" in out.getvalue()
-    (cfg.data_dir / "ingest.lock").write_text(f"pid {os.getpid()} zotwise ingest\n", encoding="utf-8")
+    (cfg.data_dir / "discovery.lock").write_text(f"pid {os.getpid()} zotwise ingest\n", encoding="utf-8")
     out = io.StringIO()
     assert command.discovery_main(["backfill", "harvest", "--from", "2024-03", "--to", "2024-03"], out) == 1
     assert "holds" in out.getvalue()

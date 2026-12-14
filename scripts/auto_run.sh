@@ -33,7 +33,8 @@ Examples:
   scripts/auto_run.sh -W 60 ingest -c Chromatography
   scripts/auto_run.sh --batch 40 summaries -m claude-opus-5-5
 
-Exit: 0 done or weekly cap reached; 1 stopped; 2 bad arguments. Decisions go to <data_dir>/auto_run.log.
+Exit: 0 done or weekly cap reached; 1 stopped (a lock another run holds, or exit 3 on the Batch API route,
+among them); 2 bad arguments. Decisions go to <data_dir>/auto_run.log.
 EOF
 }
 
@@ -219,6 +220,14 @@ say() {
   if [[ $CHECK -eq 0 ]]; then mkdir -p "$DATA_DIR"; echo "$line" >> "$LOG"; fi
 }
 
+# The newest command run log (empty when none), and its last lines said under a stop line.
+newest_run_log() { ls -t "$RUN_LOGS"/*.log 2>/dev/null | head -n 1 || true; }
+last_lines() {
+  [[ -n "$1" ]] || return 0
+  say "its last lines:"
+  tail -n 15 "$1" | while IFS= read -r line; do say "  | $line"; done
+}
+
 # Reads the helper's key=value lines into READ_<key> variables.
 read_usage() {
   local key value
@@ -307,7 +316,7 @@ while true; do
   else
     read_usage
   fi
-  if [[ $AFTER_LIMIT -eq 1 && "$READ_action" == run && "$ROUTE" != batch_api ]]; then
+  if [[ $AFTER_LIMIT -eq 1 && "$READ_action" == run ]]; then
     # zotwise stopped on a limit (perhaps by its text fallback) but the reading shows none in force: running
     # again would hit it at once, over and over. Stop instead of looping.
     say "stop: zotwise stopped on a usage limit but the usage reading shows none (${READ_message}); not retrying$(resume "$G")"
@@ -399,23 +408,35 @@ while true; do
         fi
       fi ;;
     3)
+      if [[ "$ROUTE" == batch_api ]]; then
+        # No usage reading changes on the Batch API route, so a rerun would stop the same way at once, over and
+        # over, and could spend each time.
+        RUN_LOG="$(newest_run_log)"
+        say "stop: zotwise exited 3 on the Batch API route (a usage or rate limit); no usage reading changes that, so not retrying; its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
+        last_lines "$RUN_LOG"
+        exit 1
+      fi
       AFTER_LIMIT=1
       if [[ -n "$GROUP_FILE" ]]; then
         say "group ${G} result: exit 3, stopped on a usage limit; reading usage again, then group ${G} again"
       else
         say "batch result: exit 3, stopped on a usage limit; reading usage again"
       fi ;;
+    5)
+      # A lock held by another process: a command started by hand or a scheduled run. Waiting here could block
+      # that run's next step, so stop on every route; nothing of this batch ran.
+      RUN_LOG="$(newest_run_log)"
+      say "stop: zotwise exited 5, another zotwise run holds a lock (a command started by hand, or a scheduled run); start again once it has finished; its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
+      last_lines "$RUN_LOG"
+      exit 1 ;;
     *)
-      RUN_LOG="$(ls -t "$RUN_LOGS"/*.log 2>/dev/null | head -n 1 || true)"
+      RUN_LOG="$(newest_run_log)"
       # Exit 2 is also an expired or missing claude login; say so first.
       if [[ "$CODE" -eq 2 && -n "$RUN_LOG" ]] && grep -q "claude is not logged in" "$RUN_LOG"; then
         say "stop: zotwise exited 2, claude is not logged in; log in again (run claude, then /login) and start again"
       fi
       say "stop: zotwise exited ${CODE}; its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
-      if [[ -n "$RUN_LOG" ]]; then
-        say "its last lines:"
-        tail -n 15 "$RUN_LOG" | while IFS= read -r line; do say "  | $line"; done
-      fi
+      last_lines "$RUN_LOG"
       exit 1 ;;
   esac
 done

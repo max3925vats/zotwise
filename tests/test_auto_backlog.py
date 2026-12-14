@@ -13,7 +13,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from zotwise.config import REPO_ROOT
+from zotwise.config import DEFAULT_API_USD_CAP, REPO_ROOT
 
 REAL_POPEN = subprocess.Popen
 SCRIPT = REPO_ROOT / "scripts" / "auto_run.sh"
@@ -58,8 +58,9 @@ def test_usd_cap_per_run_from_config(tmp_path):
     cfg = tmp_path / "config.toml"
     cfg.write_text("api_usd_cap_per_run = 12.5\n")
     assert au.usd_cap_per_run(cfg) == 12.5
+    # With no value in config.toml, the per-run cap is zotwise's own default, never a number of the script's.
     cfg.write_text("")
-    assert au.usd_cap_per_run(cfg) == 25.0
+    assert au.usd_cap_per_run(cfg) == DEFAULT_API_USD_CAP == 20.0
 
 
 def _ts(y, m, d, h, mi=0):
@@ -155,6 +156,11 @@ def _script(fake, plan: List[str], *args: str, env: Dict[str, str] = None) -> Di
      "the Batch API does not use it"),
     (["--usd-total", "9", "discovery", "backlog", "triage", "--route", "subscription"],
      "--usd-total with --route subscription needs --fallback batch_api"),
+    # The fallback sends refused batches to the Batch API, so the run may spend: a total is required.
+    (["discovery", "backlog", "triage", "--route", "subscription", "--fallback", "batch_api"],
+     "--fallback batch_api needs --usd-total"),
+    (["discovery", "backfill", "triage", "--route", "subscription", "--fallback=batch_api"],
+     "--fallback batch_api needs --usd-total"),
 ])
 def test_arguments_are_refused_before_anything_runs(fake, args, msg):
     r = _script(fake, [], *args)
@@ -207,6 +213,23 @@ def test_check_prints_status_and_runs_nothing(fake):
     assert "discovery backlog status (fake)" in r["out"] and "next --usd-cap 25" in r["out"]
     assert "would run:" in r["out"] and "--limit 200" in r["out"]
     assert "kept free:     18:00 Tuesday to 06:30 Wednesday for the weekly run (not now)" in r["out"]
+
+
+def test_the_per_run_cap_is_zotwises_default_when_config_sets_none(fake):
+    cfg = Path(fake["env"]["AUTO_RUN_CONFIG"])
+    cfg.write_text(cfg.read_text().replace("api_usd_cap_per_run = 25\n", ""))
+    r = _script(fake, [], "--check", "--usd-total", "30", "discovery", "backlog", "triage", "--route", "batch_api")
+    assert r["code"] == 0 and "next --usd-cap 20" in r["out"]
+    r = _script(fake, ["0 limit 200 20", "0 limit 200 10"], "--usd-total", "30", "discovery", "backlog", "triage",
+                "--route", "batch_api")
+    caps = [float(c.split("--usd-cap ")[1].split()[0]) for c in r["calls"]]
+    assert r["code"] == 0 and caps == [20, 10]
+
+
+def test_the_fallback_with_a_total_runs_on_the_subscription_and_passes_the_cap(fake):
+    r = _script(fake, ["0 done 50 1.5"], "--usd-total", "9", "discovery", "backlog", "triage", "--route",
+                "subscription", "--fallback", "batch_api")
+    assert r["code"] == 0 and len(r["calls"]) == 1 and "--usd-cap 9" in r["calls"][0]
 
 
 # Backfill triage: the same script and options.

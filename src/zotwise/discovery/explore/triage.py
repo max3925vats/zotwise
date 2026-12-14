@@ -16,7 +16,8 @@ from datetime import datetime, timedelta
 from typing import AbstractSet, Callable, List, Optional, Sequence
 
 from ...config import Config
-from ..triage.store import FAILS_TO_GIVE_UP
+from ..triage.run import Totals
+from ..triage.store import FAILS_TO_GIVE_UP, CacheStats, Usage
 
 CHUNK = 100
 BEFORE_WEEKLY = timedelta(minutes=30)
@@ -66,8 +67,32 @@ class Gate:
         return f"gave way to {who.strip()}, waiting for the discovery lock" if who else None
 
 
+def add_totals(into: Totals, t: Totals) -> None:
+    """One chunk's totals added to the run's, so the run reports once for all its chunks. `due` and `stopped`
+    are the run's own: the caller sets them."""
+    into.by_route.update(t.by_route)
+    into.sessions += t.sessions
+    into.sessions_failed += t.sessions_failed
+    into.refused += t.refused
+    for route, usage in t.usage.items():
+        into.usage.setdefault(route, Usage()).add(usage.as_dict())
+    into.warnings += t.warnings
+    into.left_out += t.left_out
+    into.fell_back += t.fell_back
+    for key, stats in t.cache.items():
+        into.cache.setdefault(key, CacheStats()).merge(stats)
+    into.not_triaged += t.not_triaged
+    into.key_warning = into.key_warning or t.key_warning
+    r, mine = t.refusals, into.refusals
+    mine.batches, mine.splits, mine.requests = mine.batches + r.batches, mine.splits + r.splits, \
+        mine.requests + r.requests
+    mine.sent.update(r.sent)
+    mine.still += r.still
+    into.alert_below_bar += t.alert_below_bar
+
+
 def chunks(rows: Sequence[sqlite3.Row], size: int = CHUNK) -> List[List[sqlite3.Row]]:
     return [list(rows[i:i + size]) for i in range(0, len(rows), size)]
 
 
-__all__ = ["CHUNK", "Gate", "chunks", "explore_rows", "weekly_window"]
+__all__ = ["CHUNK", "Gate", "add_totals", "chunks", "explore_rows", "weekly_window"]

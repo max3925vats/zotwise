@@ -1,0 +1,82 @@
+"""`discovery explore triage`: one spend tracker for the whole run, the start line naming the cap, the triage
+report printed, and a chunk that stops (an exit code, or a reason with code 0) ends the run."""
+
+from typing import Any, List
+
+import pytest
+
+from zotwise.discovery.explore import command as explore_command
+from zotwise.discovery.explore import triage as explore_triage
+from zotwise.discovery.triage.run import Totals
+
+from test_explore_dry_runs import _dry, pulled  # noqa: F401
+
+
+class FakeTriage:
+    """Stands in for one chunk's `triage()`: records the spend each chunk got and answers from `answers`."""
+
+    def __init__(self, answers: List[Totals]) -> None:
+        self.answers = answers
+        self.spends: List[Any] = []
+
+    def __call__(self, ctx, cfg, run_id, opts, out, extractor, client_factory, rows=None, spend=None):
+        self.spends.append(spend)
+        t = self.answers.pop(0) if self.answers else Totals()
+        t.due = len(rows or [])
+        t.by_route["batch_api"] += len(rows or [])
+        return t
+
+
+@pytest.fixture
+def one_paper_chunks(monkeypatch):
+    # One paper a chunk, so the run's three papers above the bar make three chunks; the gate never stops it.
+    monkeypatch.setattr(explore_command, "chunks", lambda rows: [[r] for r in rows])
+    monkeypatch.setattr(explore_triage.Gate, "stop", lambda self: None)
+
+
+def _run(monkeypatch, fake: FakeTriage, *more: str):
+    monkeypatch.setattr(explore_command, "triage", fake)
+    return _dry(["explore", "triage", "MM", "-r", "batch_api", *more], monkeypatch)
+
+
+def test_one_spend_covers_every_chunk_and_the_start_line_names_the_cap(pulled, monkeypatch,  # noqa: F811
+                                                                       one_paper_chunks):
+    cfg, _ = pulled
+    fake = FakeTriage([])
+    code, text = _run(monkeypatch, fake)
+    assert code == 0, text
+    assert len(fake.spends) == 3
+    assert fake.spends[0] is not None and all(s is fake.spends[0] for s in fake.spends)
+    assert fake.spends[0].cap == cfg.api_usd_cap_per_run
+    assert f"USD cap ${cfg.api_usd_cap_per_run:g}" in text and "no USD cap set" not in text
+    assert "Triaged: 3 of 3 due (subscription 0, Batch API 3)" in text
+
+
+def test_a_chunk_stopped_with_code_0_ends_the_run_and_the_report_says_why(pulled, monkeypatch,  # noqa: F811
+                                                                          one_paper_chunks):
+    fake = FakeTriage([Totals(), Totals(stopped="the $20.00 cap is reached")])
+    code, text = _run(monkeypatch, fake)
+    assert len(fake.spends) == 2
+    assert code == 1, text
+    assert "Stopped: the $20.00 cap is reached" in text
+    assert "Triaged: 2 of 3 due" in text
+
+
+def test_a_chunk_with_an_exit_code_ends_the_run_with_that_code(pulled, monkeypatch, one_paper_chunks):  # noqa: F811
+    fake = FakeTriage([Totals(code=3, stopped="5-hour cap")])
+    code, text = _run(monkeypatch, fake)
+    assert len(fake.spends) == 1 and code == 3, text
+    assert "Stopped: 5-hour cap" in text
+
+
+def test_usd_cap_sets_this_runs_own_cap(pulled, monkeypatch, one_paper_chunks):  # noqa: F811
+    fake = FakeTriage([])
+    code, text = _run(monkeypatch, fake, "--usd-cap", "3.5")
+    assert code == 0, text
+    assert fake.spends[0].cap == 3.5 and "USD cap $3.5" in text
+
+
+def test_a_negative_usd_cap_is_refused(pulled, monkeypatch, one_paper_chunks):  # noqa: F811
+    fake = FakeTriage([])
+    code, text = _run(monkeypatch, fake, "--usd-cap", "-1")
+    assert code == 2 and fake.spends == []

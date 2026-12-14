@@ -170,3 +170,67 @@ def test_a_merge_id_is_the_form_a_consolidate_run_writes() -> None:
     for wrong in ("3", "20261209T021213Z", "20261209T021213Z-0", "-20261209T021213Z-1"):
         with pytest.raises(ParamError):
             coerce(ids, wrong)
+
+
+def test_calibrate_really_writes_its_report_so_no_chat_may_start_it(tmp_path, monkeypatch) -> None:
+    # The chat flag is checked against what the command really writes, not against the kind it was given:
+    # run the action's own argv on a fixture corpus and see what appears under data/.
+    import io
+    from zotwise.checks.command import check_main
+    from zotwise.config import Config
+    from test_checks_calibrate import _fixture
+    data = _fixture(tmp_path)
+    before = {p for p in data.rglob("*") if p.is_file()}
+    monkeypatch.setattr("zotwise.checks.command.load_config",
+                        lambda: Config(vault_root=tmp_path / "vault", data_dir=data))
+    action = find("check.calibrate")
+    argv, _ = action.argv({"sample": 3}, CAPS, prefix=["zotwise"])
+    assert check_main(argv[2:], io.StringIO()) == 0
+    written = {p for p in data.rglob("*") if p.is_file()} - before
+    written = {p for p in written if "logs" not in p.relative_to(data).parts}
+    assert written, "calibrate wrote nothing: the fixture no longer exercises it"
+    assert not action.chat and action.kind == "write"
+
+
+def test_writes_that_look_like_reads_are_kept_from_chat() -> None:
+    # triage-trial --score opens the store read-only, but scoring a trial is the user's to run, so it is kept
+    # from chat like calibrate.
+    for name in ("check.calibrate", "discovery.triage_trial.score"):
+        assert not find(name).chat, name
+
+
+def test_weekly_run_now_is_model_work_on_the_network_so_its_dialog_has_a_cost_line() -> None:
+    a = find("weekly_run.now")
+    assert a.model_task == "ingest" and a.network and a.describe()["model_work"]
+
+
+def _param(action: str, name: str) -> Any:
+    return next((q for q in find(action).all_params() if q.name == name), None)
+
+
+def test_an_auto_run_asks_for_the_whole_runs_total_at_any_amount() -> None:
+    for name in ("auto_run.ingest", "auto_run.backlog_triage", "auto_run.backfill_triage"):
+        total = _param(name, "usd_total")
+        assert total.flag == "--usd-total" and total.maximum is None and "whole" in total.help, name
+        assert total.describe()["prefill"] == ""
+
+
+def test_the_cap_per_batch_and_a_one_off_cap_are_prefilled_with_the_config_cap() -> None:
+    for name in ("auto_run.backlog_triage", "auto_run.backfill_triage"):
+        cap = _param(name, "usd_cap")
+        assert cap.flag == "--usd-cap" and cap.describe()["prefill"] == "api_usd_cap_per_run", name
+    assert _param("auto_run.ingest", "usd_cap") is None          # auto_run.sh splits -U itself, batch by batch
+    assert _param("ingest", "usd_total").describe()["prefill"] == "api_usd_cap_per_run"
+
+
+def test_an_auto_runs_check_keeps_its_dollar_numbers() -> None:
+    # The check refuses --route batch_api without --usd-total, as the real run does.
+    for name in ("auto_run.ingest", "auto_run.backlog_triage"):
+        names = {q.name for q in find(name + ".dry_run").all_params()}
+        assert "usd_total" in names, name
+    assert "usd_cap" in {q.name for q in find("auto_run.backlog_triage.dry_run").all_params()}
+
+
+def test_the_discovery_run_now_says_when_it_falls_back_to_the_batch_api() -> None:
+    text = find("discovery_run.now").help
+    assert "usage-limit rejection" in text and "not a usage cap" in text and "api_usd_cap_per_run" in text

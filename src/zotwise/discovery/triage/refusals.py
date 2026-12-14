@@ -29,6 +29,8 @@ from .subscription import AUTH, OK, REFUSED, USAGE_LIMIT, run_batch
 
 SUBSCRIPTION, BATCH_API = "subscription", "batch_api"
 REFUSAL = "refusal"
+# The exit codes of a stop, the same as the triage run's own (run.py imports this module, so they are not imported).
+STOP_LOGIN, STOP_LIMIT = 2, 3
 ALL_REFUSED = "refused by every model"
 
 
@@ -71,11 +73,13 @@ def _all_refused(ctx: Context, ids: Sequence[int], tally: RefusalTally, out: Opt
 
 
 def subscription_fallback(ctx: Context, cfg: Config, run_id: str, rows: Sequence[Any], batch: int,
-                          extractor: Extractor, t: Any, out: Optional[TextIO]) -> None:
+                          extractor: Extractor, t: Any, out: Optional[TextIO],
+                          after: Optional[Tuple[str, str]] = None) -> None:
     """The candidates the main model refused alone, down `triage_refusal_models` on the subscription route.
-    `t` is run.Totals. A usage limit or login error stops the walk: the candidates not judged stay due."""
+    `t` is run.Totals. A usage limit or login error stops the walk: the candidates not judged stay due. `after`
+    (model, effort) that refused them, for a resumed batch: the walk starts at the model after it."""
     pending = list(rows)
-    for model, effort in cfg.triage_refusal_models:
+    for model, effort in (_next_models(cfg, *after) if after else cfg.triage_refusal_models):
         if not pending:
             return
         t.refusals.sent[f"{model}:{effort}"] += len(pending)
@@ -105,6 +109,9 @@ def subscription_fallback(ctx: Context, cfg: Config, run_id: str, rows: Sequence
             elif res.outcome in (USAGE_LIMIT, AUTH):
                 what = "usage limit" if res.outcome == USAGE_LIMIT else "not logged in"
                 t.stopped = f"{what} in a refusal fallback session on {model}:{effort}: {res.limit_text}"
+                # The run's exit says why it stopped, as a stop in a main session does (3 usage, 2 login), so a
+                # caller never takes it for a finished run.
+                t.code = STOP_LIMIT if res.outcome == USAGE_LIMIT else STOP_LOGIN
                 alert(f"Stopped: {t.stopped}; the refused candidates not judged stay due", out)
                 return
             else:

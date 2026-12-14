@@ -41,7 +41,8 @@ KINDS = ("int", "float", "bool", "enum", "text", "path", *PATTERNS)
 @dataclass(frozen=True)
 class Param:
     """One parameter. `flag` is the option it is passed with ("" for a positional value); `many` takes a list;
-    `cap` names the `[control]` key that bounds it (and makes it required)."""
+    `cap` names the `[control]` key that bounds it (and makes it required); `prefill` names a config.toml key
+    whose value the app's form starts at (the person may change it)."""
 
     name: str
     kind: str
@@ -54,12 +55,13 @@ class Param:
     maximum: Optional[float] = None
     choices: Tuple[str, ...] = ()
     cap: str = ""
+    prefill: str = ""
 
     def describe(self) -> Dict[str, Any]:
         """The parameter as the app and `control actions --json` show it."""
         out: Dict[str, Any] = {"name": self.name, "kind": self.kind, "help": self.help,
                                "required": self.required or bool(self.cap), "many": self.many,
-                               "default": self.default}
+                               "default": self.default, "prefill": self.prefill}
         for field in ("minimum", "maximum"):
             if getattr(self, field) is not None:
                 out[field] = getattr(self, field)

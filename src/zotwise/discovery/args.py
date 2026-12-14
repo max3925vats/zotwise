@@ -31,7 +31,7 @@ WINDOW = ("date_from", "date_to", "usd_cap", "fallback", "redo_month", "no_enric
 ACTIONS: Dict[str, tuple] = {
     "status": ("library abstracts, vectors and candidates, read only", None, (), ["discovery status"]),
     "run": ("the discovery run: fetch the feeds, store and score candidates, triage, write the note (starts model "
-            "sessions)", None, ("dry_run", "collect_only", "plan", "feeds", "since", *SESSION),
+            "sessions)", None, ("dry_run", "collect_only", "plan", "feeds", "since", "scheduled", *SESSION),
             ["discovery run -n", "discovery run --collect-only --feeds journal,author"]),
     "library-abstracts": ("OpenAlex abstracts for library papers without one (network)", None, (),
                           ["discovery library-abstracts"]),
@@ -56,6 +56,8 @@ ACTIONS: Dict[str, tuple] = {
     "add-ticked": ("add the papers ticked in weekly Discovery notes to Zotero (writes new Zotero items)", None,
                    ("dry_run", "tick_list", "yes"), ["discovery add-ticked -n",
                                                      "discovery add-ticked --list close-2026-12 -n"]),
+    "note": ("write or refresh the weekly note from the verdicts in the store (no network, no model)", None,
+             ("dry_run",), ["discovery note -n", "discovery note"]),
     "labels": ("refresh the inventory and write the labels", ("sync",), (), ["discovery labels sync"]),
     "alerts": ("Scholar Alerts: fetch, parse and match the listings", ALERTS_WHATS,
                ("since", "limit", "account", "until", "reparse", "msg_uid", "n", "apply", "partial", "redo", "override",
@@ -70,7 +72,7 @@ ACTIONS: Dict[str, tuple] = {
     "explore": ("older papers around a collection or recent additions: estimate, pull and score (network), list, "
                 "show, triage (starts model sessions), migrate", EXPLORE_WHATS,
                 ("explore_name", "collection", "recent", "explore_run_name", "years", "all_citers", "no_citers",
-                 "estimate", "yes", "route", "limit", "dry_run", *SESSION),
+                 "estimate", "yes", "route", "limit", "usd_cap", "dry_run", *SESSION),
                 ["discovery explore --collection Multimodal --estimate",
                  "discovery explore triage \"Multimodal 2026-12-13\" -l 100"]),
     "fit": ("a manual learned fit and its report", None, ("no_enrich",), ["discovery fit --no-enrich"]),
@@ -88,6 +90,9 @@ def _all_options() -> argparse.ArgumentParser:
     p.add_argument("--collect-only", action="store_true", help="run: fetch, store and score; triage nothing, "
                                                                "write no note, leave the window where it is")
     p.add_argument("--plan", action="store_true", help="list the requests, send none")
+    p.add_argument("--scheduled", action="store_true",
+                   help="run: the scheduled run (scripts/discovery_run.sh passes it): wait at a 5-hour usage cap and "
+                        "skip triage at the weekly one; without it a cap stops the run with exit 3")
     p.add_argument("--feeds", help=f"comma-separated, of {', '.join(BUILT)}")
     p.add_argument("--since", type=date.fromisoformat, help="first day, YYYY-MM-DD")
     p.add_argument("--no-enrich", action="store_true", help="no OpenAlex enrichment first")

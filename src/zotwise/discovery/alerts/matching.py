@@ -52,7 +52,7 @@ class MoreClients:
 
 def more_clients(page_hosts: Optional[Tuple[str, ...]] = None, contact: Optional[str] = None) -> MoreClients:
     """The live clients, with the configured page hosts (`alert_page_hosts`; the defaults when unset) and the
-    contact arXiv's User-Agent carries (`crossref_mailto`)."""
+    contact arXiv's User-Agent carries (`arxiv_mailto`)."""
     return MoreClients(datacite_client(), europepmc_client(), arxiv_client(contact), biorxiv_client(),
                        DEFAULT_PAGE_HOSTS if page_hosts is None else page_hosts, page_client)
 

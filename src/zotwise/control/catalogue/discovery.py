@@ -108,10 +108,11 @@ DISCOVERY: List[Action] = [
            help="Looks one field of the stored candidates up again: the primary topic or language through "
                 "OpenAlex, or the titles from what is stored (no network). Overwrites that field only."),
     _TRIAGE, _TRIAL,
-    Action(name="discovery.triage_trial.score", group="discovery", kind="read", words=("discovery", "triage-trial"),
-           fixed=("--score",), line="Score the triage trial against your ticks",
+    Action(name="discovery.triage_trial.score", group="discovery", kind="write",
+           words=("discovery", "triage-trial"), fixed=("--score",), line="Score the triage trial against your ticks",
            help="Compares each configuration's verdicts in the triage trial with the candidates you ticked and "
-                "prints the scores. Reads only."),
+                "prints the scores. Opens the store read-only; a chat cannot start it, since scoring a trial is "
+                "yours to run."),
     Action(name="discovery.add_ticked", group="discovery", kind="write", words=("discovery", "add-ticked"),
            locks="both", network=True, cli=("discovery", "add-ticked"),
            line="Add the papers ticked in Discovery notes to Zotero",
@@ -123,6 +124,16 @@ DISCOVERY: List[Action] = [
            fixed=("--dry-run",), line="Which ticked papers would be added to Zotero",
            help="Lists the ticked papers the next add would create in Zotero and those already there, from the "
                 "last Zotero snapshot. Writes nothing."),
+    Action(name="discovery.note", group="discovery", kind="write", words=("discovery", "note"), locks="discovery",
+           line="Write note from the verdicts already stored",
+           help="Writes the weekly Discovery note from the triage verdicts already stored: the read papers no "
+                "earlier weekly note listed. When today already has a note it is rewritten in place, keeping your "
+                "ticks and marks. No network and no model; takes seconds. Use it after `discovery triage` when a "
+                "run stopped before its note."),
+    Action(name="discovery.note.dry_run", group="discovery", kind="read", words=("discovery", "note"),
+           fixed=("--dry-run",), line="Which papers a new note would list",
+           help="Lists the read papers the note would add and the file it would write or rewrite, from the store "
+                "opened read-only. Writes nothing."),
     Action(name="discovery.labels.sync", group="discovery", kind="write", words=("discovery", "labels", "sync"),
            locks="both", line="Refresh the inventory and write the labels",
            help="Refreshes the Zotero snapshot (Zotero must be open) and records which candidates you saved, as "

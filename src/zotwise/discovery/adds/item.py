@@ -112,8 +112,21 @@ def zotero_item(row: Any, extra: Mapping[str, str], collection: str) -> Dict[str
     return fields
 
 
+# What finds the paper again: a repository handle or an OpenAlex ID does not, and an item made without one of
+# these is one Zotero cannot look up, fill in or find a PDF for.
+IDENTIFIER_COLUMNS = ("doi", "arxiv_id", "pmid", "pmcid", "isbn")
+
+
+def has_identifier(row: sqlite3.Row) -> bool:
+    """Whether the store knows the paper by a DOI, arXiv ID, PMID, PMC ID or ISBN. A store from before the other
+    identifiers were kept has only the DOI column, read alone."""
+    have = set(row.keys())
+    return any(row[c] and str(row[c]).strip() for c in IDENTIFIER_COLUMNS if c in have)
+
+
 def candidate_row(conn: sqlite3.Connection, cand_id: int) -> Optional[sqlite3.Row]:
     return conn.execute("SELECT * FROM candidates WHERE cand_id = ?", (cand_id,)).fetchone()
 
 
-__all__ = ["CROSSREF_WORK", "candidate_row", "crossref_extra", "item_type", "zotero_item"]
+__all__ = ["CROSSREF_WORK", "IDENTIFIER_COLUMNS", "candidate_row", "crossref_extra", "has_identifier", "item_type",
+           "zotero_item"]

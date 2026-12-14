@@ -219,3 +219,63 @@ def test_three_workers_halve_refused_batches_and_store_what_one_does(env):
     assert code == 0, text
     assert _models(cfg) == {**{c: MAIN for c in ids if c != bad}, bad: SONNET}
     assert sorted(sum(fake.on(MAIN)[:3], [])) == sorted(ids) and fake.on(SONNET) == [[bad]]
+
+
+class FallbackStops(Refuses):
+    """The main model refuses every candidate; the fallback model's session ends in `stop` (limit or auth)."""
+
+    def __init__(self, ids, stop):
+        super().__init__({MAIN: set(ids)}, refused_mode="hard_refused")
+        self.stop = stop
+
+    def __call__(self, argv, cwd, log_path):
+        if argv[argv.index("--model") + 1] == SONNET:
+            self.model, self.modes, self.mode = SONNET, None, self.stop
+            self.sessions.append((SONNET, []))
+            return FakeTriage.__call__(self, argv, cwd, log_path)
+        return super().__call__(argv, cwd, log_path)
+
+
+@pytest.mark.parametrize("stop, code", [("limit", 3), ("auth", 2)])
+def test_a_refusal_fallback_session_that_stops_exits_with_its_code(env, stop, code):
+    # A usage limit in a fallback session is a usage-limit stop (3), a login error a login stop (2): the
+    # refused candidates not judged stay due, and a script reading the exit code must not take it as done.
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 1)
+    got, text = _triage(cfg, skill_dir, FallbackStops(ids, stop))
+    assert got == code, text
+    assert "in a refusal fallback session" in text and _models(cfg) == {}
+
+
+def _left_out(cfg, skill_dir):
+    """A Batch API run that gives up waiting at once, leaving its batch out; returns (batch id, its requests)."""
+    from zotwise.discovery.triage import batch as batch_mod
+    client = FakeClient(polls_before_end=10_000)
+    original = batch_mod.MAX_WAIT_SECONDS
+    batch_mod.MAX_WAIT_SECONDS = 0
+    try:
+        _triage(cfg, skill_dir, FakeTriage(), client=client, route="batch_api")
+    finally:
+        batch_mod.MAX_WAIT_SECONDS = original
+    (bid, requests), = client.created
+    return bid, requests
+
+
+@pytest.mark.parametrize("route", ["subscription", "batch_api"])
+def test_a_resumed_paid_batch_sends_its_refusals_down_the_list_on_this_runs_route(env, route):
+    # The batch still out is collected first (it is paid already); the candidates it refused go to the refusal
+    # models on the route this run was given, so a subscription run spends nothing new on the API.
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 2)
+    bid, requests = _left_out(cfg, skill_dir)
+    later = ModelClient({MAIN: {ids[0]}})
+    later.created.append((bid, requests))     # the batch the first run sent; a new one would be msgbatch_002
+    fake = Refuses({})
+    code, text = _triage(cfg, skill_dir, fake, client=later, route=route, run_id="run2")
+    assert code == 0, text
+    assert f"resuming batch {bid}" in text
+    assert _models(cfg) == {ids[0]: SONNET, ids[1]: MAIN}, text
+    if route == "subscription":
+        assert later.created[1:] == [] and fake.on(SONNET) == [[ids[0]]]
+    else:
+        assert fake.sessions == [] and [len(reqs) for _, reqs in later.created[1:]] == [1]

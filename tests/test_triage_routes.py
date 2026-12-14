@@ -2,6 +2,7 @@
 after a usage limit, resume by batch id, and keys kept out of output, logs and stored rows."""
 
 import argparse
+import dataclasses
 import io
 import json
 import sqlite3
@@ -60,8 +61,8 @@ def test_subscription_triages_in_batches_and_stores_every_field(env):
     rows = _rows(cfg)
     assert len(rows) == 30
     r = rows[0]
-    assert (r["verdict"], r["model"], r["effort"], r["mode"], r["skill_version"]) == ("close", MODEL, "medium",
-                                                                                      "subscription", "0.1.0")
+    assert (r["verdict"], r["model"], r["effort"], r["mode"], r["skill_version"]) == ("read", MODEL, "medium",
+                                                                                      "subscription", "0.3.0")
     assert json.loads(r["hubs"]) == [HUBS[0][0]] and r["batch_id"] == "run1-1" and r["run_id"] == "run1"
     assert r["tokens_in"] == 1000 // 25 and r["tokens_out"] == 300 // 25 and r["prompt_hash"] and r["time"]
     assert "subscription 30, Batch API 0" in text and "tokens in 2000, out 600" in text
@@ -129,7 +130,7 @@ def test_usage_limit_falls_back_to_the_batch_api(env):
     rows = _rows(cfg)
     assert sum(r["mode"] == "subscription" for r in rows) == 25 and sum(r["mode"] == "batch_api" for r in rows) == 5
     api = [r for r in rows if r["mode"] == "batch_api"][0]
-    assert api["batch_id"] == bid and api["verdict"] == "adjacent" and api["tokens_in"] == 4200
+    assert api["batch_id"] == bid and api["verdict"] == "read" and api["tokens_in"] == 4200
     assert "5 sent to the Batch API after a usage limit" in text and "subscription 25, Batch API 5" in text
 
 
@@ -233,7 +234,7 @@ def test_results_by_custom_id_with_errored_expired_and_refusal():
     client = FakeClient(outcomes={2: Outcome("errored"), 3: Outcome("expired"), 4: Outcome(stop_reason="refusal")})
     route = _route(client)
     bid = route.submit(MODEL, "medium", SYSTEM, MSGS)
-    res = route.collect(bid, [1, 2, 3, 4], OPTIONS)
+    res = route.collect(bid, [1, 2, 3, 4], OPTIONS, verdicts=("read", "not"))
     assert set(res.checked.verdicts) == {1}                         # results came back reversed
     assert res.failed == {2: "errored (overloaded_error)", 3: "expired", 4: "refusal"}
     assert (res.per_cand[1].tokens_in, res.per_cand[1].output_tokens) == (4200, 150)
@@ -264,8 +265,8 @@ def test_title_only_split_in_the_report(env):
     cfg, skill_dir = env
     add_candidates(cfg, 8, title_only_every=4, below=(0,))
     code, text = _triage(cfg, skill_dir)
-    assert "with abstract: above the bar 5 of 6 (83.3%); verdicts this run: close 5 (100%)" in text
-    assert "title only: above the bar 2 of 2 (100.0%); verdicts this run: close 2 (100%)" in text
+    assert "with abstract: above the bar 5 of 6 (83.3%); verdicts this run: read 5 (100%), not 0 (0%)" in text
+    assert "title only: above the bar 2 of 2 (100.0%); verdicts this run: read 2 (100%), not 0 (0%)" in text
 
 
 # Secrets
@@ -314,3 +315,13 @@ def test_poll_interval_follows_the_setting():
     route = _route(client, sleeps)
     route.poll_minutes = 2
     assert route.wait(route.submit(MODEL, "medium", SYSTEM, MSGS)) and sleeps == [120, 120]
+
+
+def test_the_start_line_names_the_usd_cap_on_the_batch_api(env):
+    # The cap the run enforces is api_usd_cap_per_run; the start line must not say none is set.
+    cfg, skill_dir = env
+    add_candidates(cfg, 2)
+    cfg = dataclasses.replace(cfg, api_usd_cap_per_run=7.5)
+    code, text = _triage(cfg, skill_dir, route="batch_api", client=FakeClient(polls_before_end=0))
+    assert code == 0, text
+    assert "route batch_api, 1 worker; USD cap $7.5" in text and "no USD cap set" not in text

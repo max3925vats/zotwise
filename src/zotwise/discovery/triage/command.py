@@ -155,10 +155,17 @@ def _header(ctx: Context, members: Sequence[Any], fresh: bool, ticked: bool = Fa
 
 
 def _score(cfg: Config, args: argparse.Namespace, out: Optional[TextIO], skill_dir: Path) -> int:
-    conn = open_store(store_path(cfg.data_dir))
+    # Read-only: scoring reads the store and the note, so it neither creates the store nor any table in it.
+    conn = open_store_readonly(store_path(cfg.data_dir))
+    if conn is None:
+        alert("discovery triage-trial --score: no discovery store yet; run `zotwise discovery triage-trial` first",
+              out)
+        return 1
     try:
-        ensure_tables(conn)
-        members = load(conn, args.sample)
+        try:
+            members = load(conn, args.sample)
+        except sqlite3.OperationalError:
+            members = []            # a store from before the trial tables: no sample yet
         if not members:
             alert(f"no trial sample named {args.sample!r}: run `zotwise discovery triage-trial` first", out)
             return 1

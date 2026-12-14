@@ -71,10 +71,10 @@ def test_dry_run_of_an_unknown_action_names_the_closest(cfg: Config) -> None:
     assert found["outcome"] == "refused" and "ingest.dry_run" in found["message"]
 
 
-def test_dry_run_is_logged_as_a_chat_start(cfg: Config) -> None:
-    _call(cfg, "dry_run", {"action": "merges.accept", "params": {"ids": "3"}})
-    line = json.loads((cfg.data_dir / "logs" / "control" / "actions.jsonl").read_text().splitlines()[-1])
-    assert line["caller"] == "chat" and line["outcome"] == "refused"
+def test_dry_run_writes_nothing_so_its_read_only_annotation_holds(cfg: Config) -> None:
+    found = _call(cfg, "dry_run", {"action": "merges.accept", "params": {"ids": "3"}})
+    assert found["outcome"] == "refused"
+    assert not (cfg.data_dir / "logs" / "control").exists() and not (cfg.data_dir / "control").exists()
 
 
 def test_status_holds_jobs_and_report_on_an_empty_folder(cfg: Config) -> None:

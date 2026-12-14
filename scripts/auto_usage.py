@@ -72,6 +72,7 @@ from zotwise.usage import (  # noqa: F401  (the tests and older callers read the
     newest_event, newest_log, reading, window)
 
 from zotwise.usage_caps import TASKS, UsageError, parse_usage  # noqa: E402
+from zotwise.config import DEFAULT_API_USD_CAP  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -213,7 +214,9 @@ BACKLOG_LOG = "discovery-backlog-triage"
 # A trial arm (`discovery triage-trial --variant V`) writes the same fields under its own prefix.
 PREFIXES = {"backlog": BACKLOG_PREFIX, "backfill": "backfill-triage-result: ", "trial": "trial-triage-result: "}
 LOGS = {"backlog": BACKLOG_LOG, "backfill": "discovery-backfill-triage", "trial": "discovery-triage-trial"}
-DEFAULT_USD_CAP = 25.0
+# The per-run Batch API cap when config.toml sets none: zotwise's own default, so the scripts and a run typed by
+# hand never disagree on it.
+DEFAULT_USD_CAP = DEFAULT_API_USD_CAP
 
 
 def backlog_result(runs_dir: Path, since: float, kind: str = "backlog") -> Dict[str, Any]:
@@ -409,7 +412,8 @@ def main(argv: List[str]) -> int:
     bc = sub.add_parser("backlog-cap")
     bc.add_argument("--total", type=float, required=True)
     bc.add_argument("--spent", type=float, required=True)
-    bc.add_argument("--per-run", type=float, help="default: api_usd_cap_per_run from config.toml [25]")
+    bc.add_argument("--per-run", type=float, help="default: api_usd_cap_per_run from config.toml "
+                    f"[{DEFAULT_API_USD_CAP:g}]")
     sub.add_parser("ingest-window")
     g = sub.add_parser("groups")
     g.add_argument("file", type=Path)

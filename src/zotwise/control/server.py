@@ -27,8 +27,8 @@ INSTRUCTIONS = (
     "Tools to see the state of the user's zotwise (the research library pipeline) and to dry-run its actions. "
     "status() is one snapshot: locks, running jobs, the last weekly and discovery runs, usage, papers waiting and on "
     "hold, concepts, discovery, schedules and the latest notes. actions() lists what a chat may dry-run, with "
-    "each one's help and parameters; dry_run(action, params) runs one of them and returns its output (a long one "
-    "starts as a job: follow it with jobs() and job_log()). A chat only "
+    "each one's help and parameters; dry_run(action, params) runs one of them to its end and returns its output, "
+    "writing nothing. A chat only "
     "looks and dry-runs: real runs, and anything that writes, costs money or starts model work, are started by "
     "the user from the zotwise app or a terminal. When the user asks for one, say which action and parameters "
     "to start there. holds() says why papers are held and which action clears each; report() returns the latest "
@@ -116,9 +116,9 @@ def build_control_server(cfg: Config) -> MCPServer:
     @server.tool(annotations=_READ)
     def dry_run(action: str, params: Dict[str, Any] | None = None) -> Dict[str, Any]:
         """Run one action a chat may run (actions() lists them: read-only actions and dry runs) and return its
-        outcome and output; a long one starts as a job and returns its id. Any other action is refused, naming
-        where the user starts it."""
-        return _call(lambda: jobs_mod.start(cfg, action, params or {}, "chat", allow_batch=False).as_dict(),
-                     "dry_run")
+        outcome and output, a long one too (it runs to its end and records no job). It writes nothing: no job
+        record, no action log line. Any other action is refused, naming where the user starts it."""
+        return _call(lambda: jobs_mod.start(cfg, action, params or {}, "chat", allow_batch=False,
+                                            record=False).as_dict(), "dry_run")
 
     return server

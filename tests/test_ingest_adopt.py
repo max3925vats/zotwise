@@ -201,7 +201,7 @@ def test_refuses_bad_options(env, pairs, arm, why):
     assert _tree(cfg.data_dir) == before
 
 
-def test_takes_the_ingest_lock(env):
+def test_takes_the_library_lock(env):
     z, cfg = env
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run elsewhere\n")   # a live holder
     code, text = _adopt(cfg, "KA=1")

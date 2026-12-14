@@ -8,6 +8,9 @@
 - `explore migrate [--dry-run]`: the papers held for explore become the run "Look-back, Nov to Dec 2026"
   (migrate.py); local.
 
+Every subcommand takes `-n`/`--dry-run`: it reads the store read-only, says what a real run would do, and writes
+nothing but its run log (dry.py): no lock, no table, no request, no session.
+
 The pull and score take both locks (the store, and the embedding cache, a library file); triage takes the
 discovery lock. A held lock stops it at once with one line.
 """
@@ -33,15 +36,17 @@ from ..store import open_store, open_store_readonly, store_path
 from ..triage.apikey import KeyFailure
 from ..triage.batch import ApiUnavailable
 from ..triage.context import TriageError, load_context
-from ..triage.run import EXIT_OK, TriageOptions, triage
+from ..triage.apirun import Spend
+from ..triage.run import EXIT_OK, Totals, TriageOptions, report_lines, triage
 from ..triage.subscription import TRIAGE_SKILL_DIR
 from . import fetch
+from .dry import dry_start, dry_triage
 from .estimate import Estimate, Options, estimate, lines as estimate_lines
 from .note import note_path, write_note
 from .report import list_lines, show_lines
 from .seeds import SeedSet, from_collection, from_recent
 from .tables import ExploreRun, ensure, get_run, has_tables, save_run
-from .triage import Gate, chunks, explore_rows
+from .triage import Gate, add_totals, chunks, explore_rows
 
 WHATS = ("list", "show", "triage", "migrate")
 BudgetLine = Callable[[], str]
@@ -109,6 +114,8 @@ def _start(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespac
               out)
         return 1
     opts = Options(args.years or cfg.explore_years, cfg.explore_classics_line, args.all_citers, args.no_citers)
+    if getattr(args, "dry_run", False):
+        return dry_start(cfg, args, seed_set, opts, now, out)
     client = openalex_client(cfg.openalex_api_key)
     try:
         with locks(cfg.data_dir, BOTH, f"discovery explore {args.run_id}", lambda m: say(m, out)):
@@ -156,7 +163,7 @@ def _estimate_then_pull(cfg: Config, conn: sqlite3.Connection, items: Sequence[D
     _seed_rows(conn, name, est)
     conn.commit()
     fetch.start_row(conn, args.run_id, now)
-    engine = LazyEngine(cfg.s2_api_key, contact=cfg.crossref_mailto)
+    engine = LazyEngine(cfg.s2_api_key, contact=cfg.arxiv_mailto)
     stats = fetch.pull(conn, est, name, args.run_id, client, engine, items, now, "types" in cfg.discovery_cuts,
                        cfg.s2_api_key, tick=lambda line: say(line, out))
     report = fetch.score(conn, cfg, items, name, client, now, factory)
@@ -186,11 +193,22 @@ def _estimate_then_pull(cfg: Config, conn: sqlite3.Connection, items: Sequence[D
     return 1 if stats.stopped or stats.errors else 0
 
 
+def usd_cap(cfg: Config, args: argparse.Namespace) -> float:
+    """This run's Batch API cap: `--usd-cap` when given, else `api_usd_cap_per_run`."""
+    given = getattr(args, "usd_cap", None)
+    return cfg.api_usd_cap_per_run if given is None else float(given)
+
+
 def _triage(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
             extractor: Extractor, client_factory: Optional[Any]) -> int:
     name = args.explore_name
     route = args.route or "subscription"
+    if getattr(args, "usd_cap", None) is not None and args.usd_cap < 0:
+        alert("discovery explore triage: --usd-cap must be 0 or more", out)
+        return 2
     gate = Gate(cfg, lambda: wanted_by(cfg.data_dir, DISCOVERY), lambda: datetime.now().astimezone())
+    if getattr(args, "dry_run", False):
+        return dry_triage(cfg, args, route, gate, out)
     why = gate.stop()
     if why:
         alert(f"discovery explore triage: not started: {why}", out)
@@ -222,11 +240,17 @@ def _triage_run(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str,
         return 1
     rows = explore_rows(conn, run.name, ctx.bar.model_version, ctx.phash, ctx.skip)
     todo = rows[:args.limit] if args.limit else rows
+    # One tracker for the whole run, not one per chunk, so the cap (`--usd-cap`, else `api_usd_cap_per_run`) caps
+    # the run. A subscription run spends on the Batch API only when a usage limit falls back to it.
+    spend = Spend(usd_cap(cfg, args))
+    may_spend = route == "batch_api" or cfg.triage_fallback == "batch_api"
     say(f"discovery explore triage {run.name}: {len(rows):,} above the bar still to triage"
         + (f", this run takes {len(todo):,} (--limit)" if len(todo) < len(rows) else "")
-        + ", highest score first\n" + start_line(cfg.triage_model, cfg.triage_effort, route), out)
+        + ", highest score first\n"
+        + start_line(cfg.triage_model, cfg.triage_effort, route, spend.cap if may_spend else None), out)
     opts = TriageOptions(route=route, cap_fallback=False, head_as_item=True)
-    done, code, stopped = 0, EXIT_OK, ""
+    code, stopped = EXIT_OK, ""
+    totals = Totals(due=len(todo))
     day = datetime.now().astimezone().date()
     for chunk in chunks(todo):
         why = gate.stop()
@@ -234,15 +258,20 @@ def _triage_run(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str,
             stopped = why
             break
         try:
-            t = triage(ctx, cfg, args.run_id, opts, out, extractor, client_factory, rows=chunk)
+            t = triage(ctx, cfg, args.run_id, opts, out, extractor, client_factory, rows=chunk, spend=spend)
         except (ApiUnavailable, KeyFailure) as exc:
             stopped, code = str(exc), 2
             break
-        done += sum(t.by_route.values())
+        add_totals(totals, t)
         write_note(cfg, conn, run, ctx.bar.model_version, day)
-        if t.code != EXIT_OK:
+        # A chunk that stopped (a cap, a refusal walk cut short, the USD cap) ends the run, with its code when it
+        # has one: the next chunk would only meet the same stop.
+        if t.code != EXIT_OK or t.stopped:
             stopped, code = t.stopped or f"triage stopped (exit {t.code})", t.code
             break
+    done = sum(totals.by_route.values())
+    for line in report_lines(ctx, args.run_id, totals):
+        say(line, out)
     rel = write_note(cfg, conn, run, ctx.bar.model_version, day)
     left = len(explore_rows(conn, run.name, ctx.bar.model_version, ctx.phash, ctx.skip))
     say(f"Triaged {done:,} this run; still to triage {left:,}; note {rel}", out)

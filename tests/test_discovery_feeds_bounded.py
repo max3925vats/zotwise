@@ -38,7 +38,8 @@ def test_weekly_params_pinned_for_every_feed(monkeypatch):
     cr = [p["filter"] for p in web.params_of("api.crossref.org")]
     assert cr == ["issn:0021-9673,issn:1873-3778,from-created-date:2026-11-07",
                   "prefix:10.26434,type:posted-content,from-posted-date:2026-11-07",
-                  "prefix:10.1101,type:posted-content,from-posted-date:2026-11-07"]
+                  "prefix:10.1101,type:posted-content,from-posted-date:2026-11-07",
+                  "prefix:10.64898,type:posted-content,from-posted-date:2026-11-07"]
     oa = [p["filter"] for p in web.params_of("api.openalex.org")]
     assert oa == ["topics.id:T1,from_publication_date:2026-11-07",
                   "authorships.author.id:A7,from_publication_date:2026-11-07"]
@@ -51,7 +52,8 @@ def test_bounded_params_for_every_feed(monkeypatch):
     cr = [p["filter"] for p in web.params_of("api.crossref.org")]
     assert cr == ["issn:0021-9673,issn:1873-3778,from-pub-date:2024-03-01,until-pub-date:2024-03-31",
                   "prefix:10.26434,type:posted-content,from-posted-date:2024-03-01,until-posted-date:2024-03-31",
-                  "prefix:10.1101,type:posted-content,from-posted-date:2024-03-01,until-posted-date:2024-03-31"]
+                  "prefix:10.1101,type:posted-content,from-posted-date:2024-03-01,until-posted-date:2024-03-31",
+                  "prefix:10.64898,type:posted-content,from-posted-date:2024-03-01,until-posted-date:2024-03-31"]
     assert all("created" not in f for f in cr)
     oa = [p["filter"] for p in web.params_of("api.openalex.org")]
     assert oa == ["topics.id:T1,from_publication_date:2024-03-01,to_publication_date:2024-03-31",

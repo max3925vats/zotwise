@@ -20,7 +20,7 @@ run's start ([weekly_run] in config.toml) to 12 hours after it. --limit and --dr
 Options [default]:
   -H, --five-hour-max PCT   subscription: wait at or over this 5-hour percent [triage cap]
   -W, --weekly-max PCT      subscription: stop at or over this weekly percent [triage cap]
-  -U, --usd-total X         batch_api (required): stop once the spend reaches X
+  -U, --usd-total X         batch_api or --fallback batch_api (required): stop once the spend reaches X
   --batch N                 candidates per run [200]
   --total N                 stop after N triaged [unlimited]
   --max-wait HOURS          subscription: stop instead of waiting longer for a reset [triage cap]
@@ -122,6 +122,8 @@ if [[ "$ROUTE" == batch_api ]]; then
   [[ $USAGE_GIVEN -eq 0 ]] || refuse "--five-hour-max and --weekly-max read subscription usage; the Batch API does not use it"
 else
   [[ -z "$USD_TOTAL" || $FALLBACK -eq 1 ]] || refuse "--usd-total with --route subscription needs --fallback batch_api"
+  # The fallback sends refused batches to the Batch API, so without a total the loop could spend run after run.
+  [[ $FALLBACK -eq 0 || -n "$USD_TOTAL" ]] || refuse "--fallback batch_api needs --usd-total X (it may spend on the Batch API; X is the spend across runs)"
 fi
 API=0
 [[ "$ROUTE" == batch_api || -n "$USD_TOTAL" ]] && API=1

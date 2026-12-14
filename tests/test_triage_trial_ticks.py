@@ -61,11 +61,11 @@ class Rule(FakeTriage):
 
 
 def opus_not_on_even(model, cid):
-    return "not" if model == "claude-opus-5-5" and cid % 2 == 0 else "close"
+    return "not" if model == "claude-opus-5-5" and cid % 2 == 0 else "read"
 
 
 def opus_not_on_fourth(model, cid):
-    return "not" if model == "claude-opus-5-5" and cid % 4 == 0 else "close"
+    return "not" if model == "claude-opus-5-5" and cid % 4 == 0 else "read"
 
 
 TWO = "claude-opus-5-5:medium,claude-sonnet-5-5:medium"
@@ -115,11 +115,11 @@ def test_score_on_three_lines_equals_the_one_line_form(env):
     _trial(cfg, skill_dir, "--configs", TWO, extractor=Rule(opus_not_on_even))
     path = _note(cfg)
     dis = sorted({int(c) for c in re.findall(r"cand_id: (\d+)", path.read_text())})
-    calls = {c: ("not" if i < 4 else "close") for i, c in enumerate(dis)}
+    calls = {c: ("not" if i < 4 else "read") for i, c in enumerate(dis)}
     _tick(path, calls)
     code, three = _trial(cfg, skill_dir, "--score")
     assert code == 0 and f"Calls ticked: {len(dis)}" in three
-    one = "\n".join(f"- [{'x' if calls[c] == 'close' else ' '}] close · [ ] adjacent · "
+    one = "\n".join(f"- [{'x' if calls[c] == 'read' else ' '}] read · "
                     f"[{'x' if calls[c] == 'not' else ' '}] not <!-- cand_id: {c} -->" for c in dis)
     path.write_text(path.read_text().split("## Disagreements")[0] + "## Disagreements\n\n" + one + "\n")
     code, old = _trial(cfg, skill_dir, "--score")
@@ -155,7 +155,7 @@ def test_rows_from_before_skill_versions_become_0_1_1(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM trial_verdicts").fetchone()[0] == 2
 
 
-def _bump(skill_dir, version="0.2.0"):
+def _bump(skill_dir, version="0.3.1"):
     path = skill_dir / "SKILL.md"
     path.write_text(re.sub(r"Version \d+\.\d+\.\d+\.", f"Version {version}.", path.read_text()))
 
@@ -167,13 +167,13 @@ def test_a_new_skill_reruns_a_judged_configuration_and_keeps_the_old_rows(env):
     again = Rule(opus_not_on_even)
     code, text = _trial(cfg, skill_dir, "--configs", "claude-sonnet-5-5:medium", extractor=again, today=LATER)
     assert code == 0, text
-    assert len(again.calls) == 2 and "skill 0.2.0: 0 of 30 already judged, 30 to go" in text
+    assert len(again.calls) == 2 and "skill 0.3.1: 0 of 30 already judged, 30 to go" in text
     conn = open_store(store_path(cfg.data_dir))
     got = dict(conn.execute("SELECT skill_version, COUNT(*) FROM trial_verdicts GROUP BY skill_version").fetchall())
-    assert got == {"0.1.0": 30, "0.2.0": 30}
+    assert got == {"0.3.0": 30, "0.3.1": 30}
     body = _note(cfg, "Triage trial 2026-11-24.md").read_text()
     cost = body.split("## Cost")[1]
-    assert cost.index("(subscription, skill 0.2.0)") < cost.index("(subscription, skill 0.1.0)")
+    assert cost.index("(subscription, skill 0.3.1)") < cost.index("(subscription, skill 0.3.0)")
 
 
 # --ticked
@@ -183,7 +183,7 @@ def test_ticked_reruns_only_called_papers_and_carries_the_calls(env, verbose):
     _trial(cfg, skill_dir, "--configs", TWO, extractor=Rule(opus_not_on_even))
     first = _note(cfg)
     dis = sorted({int(c) for c in re.findall(r"cand_id: (\d+)", first.read_text())})
-    calls = {c: ("adjacent" if c % 4 == 0 else "close") for c in dis[:6]}
+    calls = {c: ("not" if c % 4 == 0 else "read") for c in dis[:6]}
     calls[dis[6]] = "both"                                            # not a verdict line: stays unticked
     _tick(first, calls)
     called = {c: v for c, v in calls.items() if v != "both"}
@@ -199,18 +199,18 @@ def test_ticked_reruns_only_called_papers_and_carries_the_calls(env, verbose):
     assert still and agreed
     for c in still:
         assert f"- [x] {called[c]} <!-- cand_id: {c} -->" in body
-        others = [v for v in ("close", "adjacent", "not") if v != called[c]]
+        others = [v for v in ("read", "not") if v != called[c]]
         assert all(f"- [ ] {v} <!-- cand_id: {c} -->" in body for v in others)
     section = body.split("## Your earlier calls, now agreed")[1]
     for c in agreed:
-        assert re.search(rf"your call close; the configurations: close\. <!-- agreed cand_id: {c}, call: close -->",
+        assert re.search(rf"your call read; the configurations: read\. <!-- agreed cand_id: {c}, call: read -->",
                          section)
     code, scored = _trial(cfg, skill_dir, "--score")
     assert code == 0, scored
     assert "Triage trial 2026-11-24.md" in scored and "Calls ticked: 6" in scored
-    # Opus 0.2.0 says `not` on the still-disagreeing ones he called adjacent; Sonnet says close on all six.
-    assert f"| claude-opus-5-5:medium (subscription, skill 0.2.0) | 6 | {len(agreed)} (" in scored
-    assert "| claude-sonnet-5-5:medium (subscription, skill 0.2.0) | 6 | " in scored
+    # Opus 0.3.1 says `not` on the still-disagreeing ones, as he called them; Sonnet says read on all six.
+    assert "| claude-opus-5-5:medium (subscription, skill 0.3.1) | 6 | 6 (100%) |" in scored
+    assert f"| claude-sonnet-5-5:medium (subscription, skill 0.3.1) | 6 | {len(agreed)} (" in scored
 
 
 def test_ticked_without_calls_runs_nothing(env):

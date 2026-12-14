@@ -62,7 +62,7 @@ class ConfigError(Exception):
 # `embeding_model` would otherwise leave a feature silently off.
 KNOWN_KEYS = frozenset({
     "vault_root", "data_dir", "zotero_api", "zotero_data_dir", "model", "priority_collections",
-    "crossref_mailto", "hf_token", "embedding_model", "embedding_revision",
+    "crossref_mailto", "arxiv_mailto", "hf_token", "embedding_model", "embedding_revision",
     # Secrets, never printed; then the feeds a run uses and the window overlap.
     "openalex_api_key", "s2_api_key", "discovery_feeds", "discovery_overlap_days", "discovery_cuts",
     "discovery_learned", "discovery_learned_model",
@@ -150,6 +150,9 @@ class Config:
     # Crossref's polite-pool contact, never printed or logged; repr=False
     # keeps it out of any printed or logged Config.
     crossref_mailto: Optional[str] = field(default=None, repr=False)
+    # arXiv's User-Agent contact, a key of its own so the Crossref address never goes to arXiv unasked;
+    # None sends no address. Personal, so kept out of the repr like crossref_mailto.
+    arxiv_mailto: Optional[str] = field(default=None, repr=False)
     # A secret, sent only to Hugging Face. repr=False keeps it out of any
     # printed or logged Config.
     hf_token: Optional[str] = field(default=None, repr=False)
@@ -444,8 +447,8 @@ def _settings(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
     tag = raw.get("extract_tag", "extract")
     if not isinstance(tag, str) or not tag.strip():
         raise ConfigError(f"{path}: extract_tag must be a non-empty string")
-    share = raw.get("unmatched_signal_share", 0.4)
-    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1:
+    unmatched_share = raw.get("unmatched_signal_share", 0.4)
+    if isinstance(unmatched_share, bool) or not isinstance(unmatched_share, (int, float)) or not 0 < unmatched_share <= 1:
         raise ConfigError(f"{path}: unmatched_signal_share must be a number above 0 and at most 1")
     folders = {}
     for key, default in (("paper_dir", PAPER_DIR), ("hub_dir", HUB_DIR), ("briefing_concepts_dir", BRIEFING_CONCEPTS_DIR),
@@ -512,11 +515,11 @@ def _settings(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
     m_effort = raw.get("map_effort", DEFAULT_EFFORT)
     if m_effort not in EFFORTS:
         raise ConfigError(f"{path}: map_effort {m_effort!r} unknown; allowed: {', '.join(EFFORTS)}")
-    share = raw.get("map_place_min_share", 0.4)
-    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 <= share <= 1:
+    place_share = raw.get("map_place_min_share", 0.4)
+    if isinstance(place_share, bool) or not isinstance(place_share, (int, float)) or not 0 <= place_share <= 1:
         raise ConfigError(f"{path}: map_place_min_share must be a number from 0 to 1")
     return dict(effort=effort, effort_missing="effort" not in raw,
-                map_dir=map_dir, map_place_min_share=float(share), map_model=m_model, map_effort=m_effort,
+                map_dir=map_dir, map_place_min_share=float(place_share), map_model=m_model, map_effort=m_effort,
                 consolidate_model=c_model, consolidate_effort=c_effort,
                 summary_min_papers=s_min, explainer_long_min_papers=long_min,
                 summary_refresh_min_added=_int(raw, "summary_refresh_min_added", path, 2),
@@ -526,7 +529,7 @@ def _settings(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
                 scope_collections=_strings(raw, "scope_collections", path, ()),
                 openalex_refetch_days=_int(raw, "openalex_refetch_days", path, 180),
                 crossref_retry_days=_int(raw, "crossref_retry_days", path, 90),
-                unmatched_signal_share=float(share),
+                unmatched_signal_share=float(unmatched_share),
                 unmatched_signal_min=_int(raw, "unmatched_signal_min", path, 5),
                 related_max=_int(raw, "related_max", path, 5),
                 related_top_content=_int(raw, "related_top_content", path, 10), layout=layout,
@@ -779,7 +782,7 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
     if missing:
         raise ConfigError(f"{path}: missing, empty or non-string key(s): {', '.join(missing)}")
     data_dir = _path(raw["data_dir"], path)
-    for key in ("zotero_api", "zotero_data_dir", "model", "crossref_mailto", "hf_token", "embedding_model",
+    for key in ("zotero_api", "zotero_data_dir", "model", "crossref_mailto", "arxiv_mailto", "hf_token", "embedding_model",
                 "embedding_revision", "openalex_api_key", "s2_api_key"):
         if key in raw and not isinstance(raw[key], str):
             raise ConfigError(f"{path}: {key} must be a string")
@@ -803,6 +806,7 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
                   zotero_data_dir=_path(zotero_dir, path) if zotero_dir else None,
                   model=raw.get("model"), priority_collections=tuple(priority),
                   crossref_mailto=raw.get("crossref_mailto") or None,
+                  arxiv_mailto=raw.get("arxiv_mailto") or None,
                   hf_token=raw.get("hf_token") or None,
                   openalex_api_key=raw.get("openalex_api_key") or None,
                   s2_api_key=raw.get("s2_api_key") or None,

@@ -14,6 +14,7 @@ uv run zotwise config init                         # copy the template to config
 uv run zotwise config show                         # every key: its value, comment and doctor's verdict
 uv run zotwise config set ingest_limit 10          # shows the change; writes nothing
 uv run zotwise config set ingest_limit 10 --apply  # writes it, after keeping a copy of the old file
+                                                   # in <data_dir>/config-backups/ (it holds your keys)
 uv run zotwise config set usage.weekly_max 50      # a key inside a table: weekly_run, discovery_run, usage,
                                                    # usage.TASK or control
 ```
@@ -66,7 +67,7 @@ never set this way, because the value would stay in your shell history: type tho
 | `extract_md_skill_dir`, `extract_mixed_skill_dir` | `""` | Folders of the experimental Markdown skills |
 | `extract_route`, `summary_route`, `equations_route`, `triage_mode` | `"subscription"` | Or `"batch_api"` |
 | `extract_fallback`, `summary_fallback`, `equations_fallback` | `"none"` | Where a usage limit's leftovers go: `"none"` or `"batch_api"` |
-| `triage_fallback` | `"batch_api"` | The same, for triage |
+| `triage_fallback` | `"batch_api"` | The same, for triage, the discovery run's included: after a real usage-limit rejection (not a usage cap), the rest goes to the Batch API within `api_usd_cap_per_run` |
 | `session_workers` | 1 | Sessions at once (1 to 8) |
 | `session_timeout_minutes` | 45 | A session running longer is stopped and its item fails |
 | `api_batch_max_wait_hours` | 6 | How long a Batch API run polls |
@@ -81,6 +82,7 @@ never set this way, because the value would stay in your shell history: type tho
 | Setting | Meaning |
 |---|---|
 | `crossref_mailto` | Your email, sent only to Crossref for its faster polite pool |
+| `arxiv_mailto` | An email for arXiv's User-Agent, sent only to arXiv; empty sends none |
 | `openalex_api_key` | Secret; sent only to OpenAlex, as a header. Without it OpenAlex runs slowly on a small daily budget |
 | `s2_api_key` | Secret; sent only to Semantic Scholar. Without it the shared pool can throttle |
 | `hf_token` | Secret; used only for the one-time embedding model download |

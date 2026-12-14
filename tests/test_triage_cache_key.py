@@ -140,7 +140,7 @@ def test_trial_note_shows_hit_rate_and_split(env):
     body = (cfg.vault_root / cfg.discovery_dir / "Triage trial 2026-11-22.md").read_text()
     assert "| Requests | Cache hits | Input from cache |" in body
     assert "| Uncached input | Cache writes | Cache reads | Output |" in body
-    assert "| claude-sonnet-5-5:medium (batch_api, skill 0.1.0) | 4 | 1 | 4 | 4 (100%) | 95% |" in body
+    assert "| claude-sonnet-5-5:medium (batch_api, skill 0.3.0) | 4 | 1 | 4 | 4 (100%) | 95% |" in body
     rows = _rows(cfg, "trial_verdicts")
     assert {r["cache_read_input_tokens"] for r in rows} == {4000} and {r["input_tokens"] for r in rows} == {200}
 

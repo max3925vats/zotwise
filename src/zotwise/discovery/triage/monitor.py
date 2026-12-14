@@ -4,7 +4,7 @@ title-only candidates and the rest, the share above the bar and the verdict mix 
 
 import sqlite3
 from collections import Counter
-from typing import AbstractSet, Dict, Iterable, List, Optional, Tuple
+from typing import AbstractSet, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .inputs import VERDICTS
 
@@ -25,11 +25,12 @@ def above_shares(conn: sqlite3.Connection, version: str, skip: AbstractSet[int])
     return out
 
 
-def mix_line(counts: Counter) -> str:
-    total = sum(counts[v] for v in VERDICTS)
+def mix_line(counts: Counter, verdicts: Sequence[str] = VERDICTS) -> str:
+    """The verdict mix in the order `verdicts` gives, those of the skill that ran (inputs.verdicts_for)."""
+    total = sum(counts[v] for v in verdicts)
     if not total:
         return "none"
-    return ", ".join(f"{v} {counts[v]} ({100 * counts[v] / total:.0f}%)" for v in VERDICTS)
+    return ", ".join(f"{v} {counts[v]} ({100 * counts[v] / total:.0f}%)" for v in verdicts)
 
 
 def split_mix(pairs: Iterable[Tuple[int, Optional[str]]]) -> Dict[int, Counter]:
@@ -42,7 +43,7 @@ def split_mix(pairs: Iterable[Tuple[int, Optional[str]]]) -> Dict[int, Counter]:
 
 
 def title_only_lines(conn: sqlite3.Connection, version: str, skip: AbstractSet[int],
-                     run_id: Optional[str] = None) -> List[str]:
+                     run_id: Optional[str] = None, verdicts: Sequence[str] = VERDICTS) -> List[str]:
     shares = above_shares(conn, version, skip)
     pairs = []
     if run_id is not None:
@@ -53,5 +54,5 @@ def title_only_lines(conn: sqlite3.Connection, version: str, skip: AbstractSet[i
     for k, name in KINDS:
         scored, above = shares[k]
         share = f"{100 * above / scored:.1f}%" if scored else "-"
-        lines.append(f"  {name}: above the bar {above} of {scored} ({share}); verdicts this run: {mix_line(mix[k])}")
+        lines.append(f"  {name}: above the bar {above} of {scored} ({share}); verdicts this run: {mix_line(mix[k], verdicts)}")
     return lines

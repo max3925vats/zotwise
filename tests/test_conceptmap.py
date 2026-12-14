@@ -97,6 +97,26 @@ def test_merge_into_folds_a_group_and_retires_its_id(inputs, tmp_path):
     assert set(cmap.members()[a]) <= set(loaded.members()[b])
 
 
+def test_merge_takes_the_moved_hubs_off_the_targets_exclusions_so_the_file_still_loads(inputs, tmp_path):
+    path = tmp_path / "concept_map.yaml"
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    a, b, c = cmap.groups[0], cmap.groups[1], cmap.groups[2]
+    machine = cmap.members()[a.id][0]  # placed in a by the machine
+    pin = cmap.members()[c.id][0]  # placed elsewhere, pinned into a by hand
+    kept_out = cmap.members()[b.id][0]  # excluded from b, and a does not bring it
+    edited = replace(cmap, groups=(replace(a, pinned=(pin,)), replace(b, excluded=(machine, pin, kept_out)),
+                                   *cmap.groups[2:]))
+    store.save(path, edited)
+    path.write_text(path.read_text().replace(f"- id: {a.id}\n", f"- id: {a.id}\n  merge_into: {b.id}\n"))
+    merged = store.load(path)
+    target = merged.group(b.id)
+    # A hub cannot be both pinned into a group and excluded from it, so what a brings leaves b's exclusions.
+    assert pin in target.pinned and target.excluded == (kept_out,)
+    assert {machine, pin} <= set(merged.members()[b.id]) and kept_out not in merged.members()[b.id]
+    store.save(path, merged)
+    assert store.load(path) == merged
+
+
 def test_regroup_keeps_user_groups_pins_and_exclusions(inputs):
     cmap = fold_in(None, group_hubs(inputs), inputs)[0]
     home = _groups_by_member(cmap)

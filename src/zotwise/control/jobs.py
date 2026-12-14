@@ -37,6 +37,9 @@ __all__ = ["CALLERS", "Launch", "Outcome", "job_log", "jobs", "start", "stop"]
 
 CALLERS = ("app", "chat", "cli")
 SHORT_TIMEOUT = 120
+# A long action a chat dry-runs runs in the foreground, since it records no job to follow; the weekly run's check
+# is the one such action and ends well within this.
+LONG_FOREGROUND_TIMEOUT = 600
 STOP_WAIT = 10.0
 _DOMAINS = {"none": (), "library": (LIBRARY,), "discovery": (DISCOVERY,), "both": (LIBRARY, DISCOVERY)}
 
@@ -158,22 +161,28 @@ def _log(cfg: Config, caller: str, action: str, params: Mapping[str, Any], outco
 
 
 def start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow_batch: bool = False,
-          execute: bool = True, launch: Optional[Launch] = None, now: Optional[datetime] = None) -> Outcome:
-    """Check one start and, with `execute`, run it. Never raises for a refusal: the Outcome says why."""
+          execute: bool = True, launch: Optional[Launch] = None, now: Optional[datetime] = None,
+          record: bool = True) -> Outcome:
+    """Check one start and, with `execute`, run it. Never raises for a refusal: the Outcome says why.
+
+    Without `execute` it is a check: nothing is written, not even the action log. Without `record` (the chat's
+    dry run, which must stay read-only) it runs the action to its end in the foreground, a long one too, and
+    writes no action line and no job record."""
     launch = launch or Launch()
     when = now or _now()
+    if not (execute and record):
+        return _start(cfg, name, params, caller, allow_batch, execute, launch, when, detach=False)
     try:
         records.prune_actions(cfg.data_dir, when)
     except OSError:
         pass
     result = _start(cfg, name, params, caller, allow_batch, execute, launch, when)
-    if execute or result.outcome == "refused":
-        _log(cfg, caller, name, params, result, when)
+    _log(cfg, caller, name, params, result, when)
     return result
 
 
 def _start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow_batch: bool, execute: bool,
-           launch: Launch, now: datetime) -> Outcome:
+           launch: Launch, now: datetime, detach: bool = True) -> Outcome:
     if caller not in CALLERS:
         return Outcome("refused", f"unknown caller {caller!r}; one of {', '.join(CALLERS)}", name)
     try:
@@ -198,16 +207,19 @@ def _start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow
     env = _env(allow_batch, launch)
     if not action.long:
         return _run_short(action, argv, env, launch)
+    if not detach:
+        return _run_short(action, argv, env, launch, LONG_FOREGROUND_TIMEOUT)
     return _run_long(cfg, action, checked, argv, env, caller, allow_batch, launch, now)
 
 
-def _run_short(action: Action, argv: List[str], env: Dict[str, str], launch: Launch) -> Outcome:
+def _run_short(action: Action, argv: List[str], env: Dict[str, str], launch: Launch,
+               timeout: Optional[float] = None) -> Outcome:
+    limit = launch.short_timeout if timeout is None else timeout
     try:
         done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
-                              cwd=REPO_ROOT, timeout=launch.short_timeout, check=False)
+                              cwd=REPO_ROOT, timeout=limit, check=False)
     except subprocess.TimeoutExpired:
-        return Outcome("refused", f"{action.name} did not finish within {launch.short_timeout:g} s", action.name,
-                       argv)
+        return Outcome("refused", f"{action.name} did not finish within {limit:g} s", action.name, argv)
     except OSError as exc:
         return Outcome("refused", f"could not run {argv[0]}: {exc}", action.name, argv)
     return Outcome("ran", f"{action.name} exited {done.returncode}", action.name, argv, code=done.returncode,

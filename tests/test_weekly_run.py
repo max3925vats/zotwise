@@ -28,7 +28,8 @@ FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 #   ingest_plan:    <exit> <5-hour> <weekly> <ok keys|-> <failed keys|-> <refused keys|->
 #   summaries_plan: <exit> <5-hour> <weekly> <summaries written> <refused batches>
 #   equations_plan: <exit> <5-hour> <weekly> <transcribed high> <ambiguous>
-# A command past the end of its plan finds nothing to do. consolidate exits $FAKE_DIR/consolidate_code (0).
+# A command past the end of its plan finds nothing to do. consolidate exits $FAKE_DIR/consolidate_code (0);
+# discovery add-ticked exits $FAKE_DIR/add_ticked_code (0).
 set -euo pipefail
 if [[ " $* " == *" --parse-only "* ]]; then exit 0; fi
 echo "$*" >> "$FAKE_DIR/calls"
@@ -82,6 +83,11 @@ case "$cmd" in
     printf '{"type": "check", "run_id": "%s", "started": "%s", "checked": [], "new_suspects": ["AAAA1111"], "flagged_rows": 2, "flagged_keys": ["AAAA1111"]}\n' "$run_id" "$started" >> "$FAKE_DATA/run_log.jsonl"
     exit 0 ;;
   all) exit 0 ;;
+  discovery)
+    if [[ "${2:-}" == "add-ticked" ]]; then
+      echo "Ticked papers: 1 added to Zotero, 0 already in Zotero, 0 waiting"
+      exit "$(cat "$FAKE_DIR/add_ticked_code" 2>/dev/null || echo 0)"
+    fi ;;
 esac
 echo "fake zotwise: unexpected command $*" >&2
 exit 9
@@ -211,6 +217,7 @@ def test_full_run(fake):
     assert r["code"] == 0, r["out"]
     assert _commands(r) == ["discovery", "ingest", "ingest", "consolidate", "summaries", "summaries", "check", "all"]
     assert r["calls"][0] == "discovery add-ticked"                     # ticked papers go to Zotero first
+    assert "add ticked: zotwise discovery add-ticked exited 0" in r["log"]
     assert "--limit 10" in r["calls"][1] and r["calls"][4].startswith("summaries --no-render --limit 40")
     assert "Outcome: completed." in r["note"]
     assert "[[Note AAAA1111]], [[Note BBBB2222]]" in r["note"] and "Failed: 1 (CCCC3333)" in r["note"]

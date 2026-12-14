@@ -162,7 +162,7 @@ class PublishedStats:
 def finder_for(cfg: Any) -> PreprintFinder:
     """The live lookup: OpenAlex, Crossref, DataCite, Europe PMC, arXiv and bioRxiv, no article pages."""
     resolver = build_resolver(crossref_client(cfg.crossref_mailto), openalex_client(cfg.openalex_api_key),
-                              TitleRule.from_config(cfg), more_clients((), cfg.crossref_mailto))
+                              TitleRule.from_config(cfg), more_clients((), cfg.arxiv_mailto))
     return resolver.preprints
 
 
