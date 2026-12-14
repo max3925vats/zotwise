@@ -126,9 +126,15 @@ def _usage_refusal(cfg: Config, action: Action, checked: Mapping[str, Any], allo
 
 
 def _forced(action: Action, checked: Mapping[str, Any], allow_batch: bool) -> List[str]:
-    """`--route subscription` for a model action with a route option started without Batch API permission, unless
-    the caller already chose the subscription."""
-    if allow_batch or action.kind == "read" or action.paid != "route" or "route" in checked:
+    """`--route subscription` for a model action with a route option started without Batch API permission, and for
+    a check that keeps the route option with none chosen (a script refuses to check without one), unless the caller
+    already chose a route."""
+    if "route" in checked:
+        return []
+    if action.kind == "read":
+        keeps_route = any(q.name == "route" for q in action.all_params())
+        return ["--route", "subscription"] if keeps_route else []
+    if allow_batch or action.paid != "route":
         return []
     return ["--route", "subscription"]
 

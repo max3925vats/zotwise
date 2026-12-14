@@ -1,6 +1,7 @@
 """Refusals in `discovery triage`: halving on the main model, the fallback
 list on either route, Claude Code's own switch counted as a refusal, and refusals never stopping a run."""
 
+import dataclasses
 import argparse
 import io
 import json
@@ -249,14 +250,9 @@ def test_a_refusal_fallback_session_that_stops_exits_with_its_code(env, stop, co
 
 def _left_out(cfg, skill_dir):
     """A Batch API run that gives up waiting at once, leaving its batch out; returns (batch id, its requests)."""
-    from zotwise.discovery.triage import batch as batch_mod
     client = FakeClient(polls_before_end=10_000)
-    original = batch_mod.MAX_WAIT_SECONDS
-    batch_mod.MAX_WAIT_SECONDS = 0
-    try:
-        _triage(cfg, skill_dir, FakeTriage(), client=client, route="batch_api")
-    finally:
-        batch_mod.MAX_WAIT_SECONDS = original
+    _triage(dataclasses.replace(cfg, api_batch_max_wait_hours=0.0), skill_dir, FakeTriage(), client=client,
+            route="batch_api")
     (bid, requests), = client.created
     return bid, requests
 

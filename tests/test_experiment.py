@@ -173,7 +173,7 @@ def test_a_held_lock_refuses_the_run(env):
     (cfg.data_dir / LOCK_NAME).write_text(json.dumps({"pid": 1, "host": "elsewhere", "what": "ingest"}))
     fake = FakeExtractor()
     code, text = _exp(cfg, fake, items=["K1"])
-    assert code == 1 and fake.calls == []
+    assert code == 5 and fake.calls == []
 
 
 def test_model_arm_effort_and_mismatch(env):

@@ -14,13 +14,16 @@ import sys
 from typing import List, Optional, TextIO
 
 from ..cli_args import Parser
+from ..help_text import MODEL
 from ..config import Config, ConfigError, load_config
 from ..console import alert, result, run_console, run_id_for, say
 from ..ingest.extract import Extractor, run_claude
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LOCK
 from ..refusal_fallback import header_line, models_for
 from ..run_lines import result_line
 from ..run_options import add_caps_options, add_fallback_option, add_model_options, override_lines
+from .. import sessions
 from ..sessions import thresholds_for
 from . import regroup as rg
 from .model import MapError
@@ -36,6 +39,9 @@ def _options(cfg: Config, args: object) -> NameOptions:
     model = getattr(args, "model", None) or cfg.map_model
     effort = getattr(args, "effort", None) or cfg.map_effort
     rule = thresholds_for(cfg, "map", getattr(args, "five_hour_max", None), getattr(args, "weekly_max", None))
+    # The naming session reads its timeout (session_timeout_minutes) from the process's session settings.
+    sessions.configure(sessions.settings_for(cfg, "map", None, getattr(args, "five_hour_max", None),
+                                             getattr(args, "weekly_max", None)))
     usage = None if rule.off else (lambda: rule.stop_reason(cfg.data_dir))
     return NameOptions(model, effort, models_for(cfg.map_refusal_models, getattr(args, "no_fallback", False)), usage)
 
@@ -43,10 +49,10 @@ def _options(cfg: Config, args: object) -> NameOptions:
 def _parser() -> Parser:
     parser = Parser(prog="zotwise map", description="the concept map")
     sub = parser.add_subparsers(dest="action", required=True)
-    b = sub.add_parser("build", help="group the hubs from scratch, name new groups, write the map notes")
+    b = sub.add_parser("build", help="group, name new groups" + MODEL)
     b.add_argument("--dry-run", action="store_true", help="group and print the counts; write nothing, no model")
     b.add_argument("--no-name", action="store_true", help="save the groups without naming them (no model)")
-    n = sub.add_parser("name", help="name groups with the pinned map-concepts skill")
+    n = sub.add_parser("name", help="name the groups" + MODEL)
     n.add_argument("--machine", action="store_true", help="name every machine group again (a new skill version)")
     n.add_argument("--try", dest="try_n", type=int, metavar="N",
                    help="name the first N groups into a check file; the map is not changed")
@@ -90,7 +96,7 @@ def map_main(argv: List[str], out: Optional[TextIO] = None, extractor: Extractor
                 return _run(cfg, args, out, extractor)
         except LockHeld as exc:
             alert(str(exc), out)
-            return 1
+            return EXIT_LOCK
         except MapError as exc:
             alert(str(exc), out)
             return 1

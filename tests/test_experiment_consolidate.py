@@ -211,7 +211,7 @@ def test_a_usage_limit_stops_and_the_same_command_resumes(tmp_path: Path):
     out = io.StringIO()
     code = run_consolidate_experiment(cfg, ConsolidateOptions("cons1", 2, skill_dir=skill),
                                       extractor=FakeConsolidate(R1, "limit"), out=out)
-    assert code == 2 and "Stopped: usage or rate limit at repeat 1" in out.getvalue()
+    assert code == 3 and "Stopped: usage or rate limit at repeat 1" in out.getvalue()
     fake = FakeConsolidate(R1)
     assert run_consolidate_experiment(cfg, ConsolidateOptions("cons1", 2, skill_dir=skill),
                                       extractor=fake, out=io.StringIO()) == 0

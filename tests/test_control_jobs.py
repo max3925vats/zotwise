@@ -187,9 +187,9 @@ def test_subscription_only_overrides_config_and_the_key(tmp_path: Path, monkeypa
 # ---- short and long jobs ------------------------------------------------------------------------------------------
 
 def test_short_action_returns_its_output(cfg: Config, launch: Launch) -> None:
-    out = start(cfg, "doctor.offline", {}, "cli", launch=_with(launch, FAKE_EXIT="1"))
+    out = start(cfg, "doctor.no_zotero", {}, "cli", launch=_with(launch, FAKE_EXIT="1"))
     assert out.outcome == "ran" and out.code == 1
-    assert json.loads(out.stdout)["argv"] == ["doctor", "--offline"]
+    assert json.loads(out.stdout)["argv"] == ["doctor", "--no-zotero"]
 
 
 def test_planned_start_runs_nothing(cfg: Config, launch: Launch) -> None:
@@ -286,3 +286,15 @@ def test_a_chat_dry_run_records_nothing_and_runs_to_its_end(cfg: Config, launch:
     assert out.outcome == "ran" and out.code == 0 and out.job_id is None
     assert not records.job_dir(cfg.data_dir).exists()
     assert not (cfg.data_dir / "logs" / "control").exists()
+
+
+def test_a_check_twin_with_no_route_chosen_checks_the_subscription_route(cfg: Config, launch: Launch) -> None:
+    # The backlog script refuses without a route, and the app leaves the route empty for the subscription.
+    out = start(cfg, "auto_run.backlog_triage.dry_run", {"total": 10, "route": ""}, "app", execute=False,
+                launch=launch)
+    assert out.outcome == "planned" and "--check" in out.argv
+    assert out.argv[-2:] == ["--route", "subscription"]
+    chosen = start(cfg, "auto_run.backlog_triage.dry_run", {"total": 10, "route": "batch_api", "usd_total": 3},
+                   "app", execute=False, launch=launch)
+    assert chosen.argv is not None and chosen.argv.count("--route") == 1
+    assert chosen.argv[chosen.argv.index("--route") + 1] == "batch_api" and "--usd-total" in chosen.argv

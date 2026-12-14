@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
+from .exit_codes import EXIT_LOCK
+
 LIBRARY, DISCOVERY = "library", "discovery"
 ORDER = (LIBRARY, DISCOVERY)                 # the one order locks are taken in
 BOTH = ORDER
@@ -441,14 +443,14 @@ class Held:
 
 def run_locked(data_dir: Path, domains: Sequence[str], holder: str, body: Callable[[], int],
                alert: Callable[[str], None], notify: Optional[Callable[[str], None]] = None) -> int:
-    """`body()` under the named locks; a held lock is told through `alert` and returns 1, as every hand-run command
+    """`body()` under the named locks; a held lock is told through `alert` and returns EXIT_LOCK, as every command
     does on a held lock."""
     try:
         with locks(data_dir, domains, holder, notify or alert):
             return body()
     except LockHeld as exc:
         alert(str(exc))
-        return 1
+        return EXIT_LOCK
 
 
 @contextmanager

@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence, TextIO
 from ..config import Config
 from ..console import alert, say
 from ..lock import BOTH, LockHeld, locks
+from ..exit_codes import EXIT_LOCK, EXIT_UNREACHABLE as EXIT_ZOTERO
 from ..zotero.api import PAGE_SIZE, Fetch, ZoteroUnreachable, http_fetch
 from ..zotero.command import _write_json
 from ..zotero.inventory import build_inventory, previous_attachments
@@ -34,7 +35,6 @@ from .triage.store import ensure_tables
 from .backlog.calibrate import tick_labels
 from .reference import CollectionError, from_inventory
 
-EXIT_ZOTERO = 2
 
 
 class InventoryError(Exception):
@@ -184,4 +184,4 @@ def labels_command(cfg: Config, run_id: str, out: Optional[TextIO], fetch: Optio
             return 0
     except LockHeld as exc:
         alert(str(exc), out)
-        return 1
+        return EXIT_LOCK

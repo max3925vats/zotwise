@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence, TextIO
 from ...config import Config
 from ...console import alert, say
 from ...lock import BOTH, LockHeld, locks
+from ...exit_codes import EXIT_LOCK
 from ...net.http import JsonClient
 from ...related.embeddings import EmbedderFactory
 from ..bars import Bar, current_bar, learned_in_use
@@ -23,7 +24,6 @@ from ..store import open_store, store_path
 from .decide import MANUAL, RUN_MIN, FitOutcome, eligibility, fit_and_decide
 from .result import ModelResult, coefficients
 
-EXIT_LOCK = 3
 
 
 def label_lines(conn: sqlite3.Connection) -> List[str]:

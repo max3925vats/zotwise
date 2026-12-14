@@ -153,9 +153,9 @@ def test_markdown_skill_folders_are_checked_only_when_used(tmp_path):
     assert found["extract_mixed_skill_dir"].status == c.FAIL
 
 
-def test_zotero_is_skipped_offline_and_fails_when_closed(tmp_path):
+def test_zotero_is_skipped_under_no_zotero_and_fails_when_closed(tmp_path):
     cfg = load_config(write_config(tmp_path))
-    assert c.zotero(cfg, probes(tmp_path, zotero=False), offline=True).detail == "skipped (--offline)"
+    assert c.zotero(cfg, probes(tmp_path, zotero=False), offline=True).status == c.SKIPPED
     assert c.zotero(cfg, probes(tmp_path, zotero=False), offline=False).status == c.FAIL
     assert c.zotero(cfg, probes(tmp_path), offline=False).status == c.OK
 
@@ -218,7 +218,7 @@ def test_checks_needing_a_config_are_skipped_without_one(tmp_path):
 
 def test_quiet_keeps_the_summary_line(tmp_path):
     out = io.StringIO()
-    doctor_main(["--offline"], out, probes(tmp_path), write_config(tmp_path), skill_root(tmp_path))
+    doctor_main(["--no-zotero"], out, probes(tmp_path), write_config(tmp_path), skill_root(tmp_path))
     assert out.getvalue().splitlines()[-1].startswith("doctor: ")
 
 

@@ -72,6 +72,13 @@ def test_a_stopped_pass_is_run_again_after_a_wait_until_complete(fake):
     assert len(logs) == 1 and "a pass (exit 1)" in logs[0].read_text()
 
 
+def test_a_held_lock_waits_and_tries_again_as_a_stopped_pass_does(fake):
+    # Exit 5 is another run holding the lock (a scheduled run, say); the multi-day script waits it out.
+    r = _run(fake, "--wait-minutes", "5", codes=[5, 0])
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery alerts rematch"] * 2 and len(r["sleeps"]) == 1
+
+
 def test_a_failure_stops_and_bad_arguments_are_refused(fake):
     r = _run(fake, codes=[3])
     assert r["code"] == 1 and "stop: zotwise exited 3" in r["out"]

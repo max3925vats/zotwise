@@ -126,7 +126,7 @@ def test_apply_refuses_while_the_library_lock_is_held(env):
     before = _bytes(paths)
     out = io.StringIO()
     with locks(cfg.data_dir, (LIBRARY,), "an ingest run"):
-        assert run_slim(cfg, True, out) == 1
+        assert run_slim(cfg, True, out) == 5
     assert _bytes(paths) == before
 
 

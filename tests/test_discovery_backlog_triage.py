@@ -268,7 +268,7 @@ def test_a_held_lock_stops_at_once(env):
     _seed(env, 3)
     with lock(env.data_dir / LOCK_NAME, "someone else", lambda m: None):
         code, text, res = _run(["--route", "subscription"])
-    assert code == 1 and res["exit_reason"] == "error"
+    assert code == 5 and res["exit_reason"] == "error"
 
 
 def test_the_usd_cap_help_says_it_may_go_above_the_config_cap():

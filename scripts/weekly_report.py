@@ -82,12 +82,26 @@ def _fallback(models: Sequence[Any]) -> str:
 
 
 def usage(data_dir: Path, weekly_max: float, now: float) -> Dict[str, Any]:
-    """Both windows' percent, and whether the weekly cap is reached (auto_run.sh's own rule)."""
+    """Both windows' percent, when they were read (the time of the log the reading comes from, "" with none:
+    the last session may have ended hours before), and whether the weekly cap is reached (auto_run.sh's own
+    rule)."""
     r = auto_usage.reading(data_dir, now)
     d = auto_usage.decide(r, 100.0, weekly_max, 1e9, now)
-    return {"five": r["five_hour"]["pct"], "weekly": r["seven_day"]["pct"],
+    try:
+        at = auto_usage.local(Path(r["log"]).stat().st_mtime) if r["log"] else ""
+    except OSError:
+        at = ""
+    return {"five": r["five_hour"]["pct"], "weekly": r["seven_day"]["pct"], "at": at,
             "weekly_cap": 1 if d["reason"] == "weekly" else 0,
             "message": d["message"] if d["reason"] == "weekly" else ""}
+
+
+def start_cap(cfg: Config) -> Dict[str, str]:
+    """Why a weekly run started by hand stops before its first step, "" when it may start: its first model
+    step's caps (ingest's), by the rule the control layer's start check uses."""
+    from zotwise.sessions import thresholds_for
+    rule = thresholds_for(cfg, "ingest", None, None)
+    return {"stop": "" if rule.off else (rule.stop_reason(cfg.data_dir) or "")}
 
 
 def _consolidate_new(cfg: Config) -> int:
@@ -185,8 +199,11 @@ def code_step(step: str, code: int) -> Dict[str, str]:
     if code == 0:
         return {"status": "ok", "why": ""}
     why = {3: "stopped on a usage limit", 4: "refused: the check thresholds are not set",
-           2: "claude is not logged in or not found (log in: run claude, then /login)"}.get(
-        code, f"exited {code}; see its run log")
+           5: "stopped: another zotwise run holds a lock"}.get(code, f"exited {code}; see its run log")
+    if code == 2:
+        # Only consolidate starts a model session; for the others 2 is Zotero unreachable or refused arguments.
+        why = ("claude is not logged in or not found (log in: run claude, then /login)" if step == "consolidate"
+               else "could not reach Zotero, or refused its arguments (exit 2); see its run log")
     return {"status": "stopped", "why": f"zotwise {step} {why}"}
 
 
@@ -208,7 +225,7 @@ def consolidate_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
 
 
 # `zotwise discovery add-ticked` exit codes other than 0, as the note says them.
-ADD_EXITS = {2: "Zotero did not answer", 3: "a lock was held"}
+ADD_EXITS = {2: "Zotero did not answer", 5: "a lock was held"}
 
 
 def _when(iso: str) -> Optional[datetime]:
@@ -320,9 +337,10 @@ def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
     week = weekly_note.week_of(weekly_note.read_lines(cfg.data_dir / "run_log.jsonl"), started)
     ref = refused(cfg, week.summaries_run_ids)
     links = weekly_note.note_names(cfg.vault_root / cfg.layout.paper_dir, week.ok)
-    before = {"five": _float(state.get("usage_before_five")), "weekly": _float(state.get("usage_before_weekly"))}
+    before = {"five": _float(state.get("usage_before_five")), "weekly": _float(state.get("usage_before_weekly")),
+              "at": state.get("usage_before_at", "")}
     u = usage(cfg.data_dir, caps_for(cfg, "ingest").weekly_max, now)
-    after = {"five": u["five"], "weekly": u["weekly"]}
+    after = {"five": u["five"], "weekly": u["weekly"], "at": u["at"]}
     start_epoch = datetime.fromisoformat(started.replace("Z", "+00:00")).timestamp()
     logs = [str(cfg.data_dir / "weekly_run.log"), str(cfg.data_dir / "auto_run.log"),
             *run_logs(cfg.data_dir, start_epoch)]
@@ -386,6 +404,7 @@ def main(argv: List[str]) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     for name in ("settings", "gates"):
         sub.add_parser(name)
+    sub.add_parser("start-cap", help="why a run started by hand stops at its start (empty: it may start)")
     u = sub.add_parser("usage")
     u.add_argument("--task", choices=CAP_STEPS, default="ingest", help="whose weekly cap decides weekly_cap")
     a = sub.add_parser("auto-step")
@@ -417,6 +436,8 @@ def main(argv: List[str]) -> int:
     now = args.now if args.now is not None else time.time()
     if args.cmd == "settings":
         _print(settings(cfg))
+    elif args.cmd == "start-cap":
+        _print(start_cap(cfg))
     elif args.cmd == "usage":
         _print(usage(cfg.data_dir, caps_for(cfg, args.task).weekly_max, now))
     elif args.cmd == "gates":

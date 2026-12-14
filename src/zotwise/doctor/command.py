@@ -1,13 +1,14 @@
 """`zotwise doctor`: is this install ready? One line per check, ok, warn or fail; exit 1 on any fail.
 
     zotwise doctor              # every check, Zotero's local API included
-    zotwise doctor --offline    # the same without the Zotero check
+    zotwise doctor --no-zotero  # the same without the Zotero checks (the claude sign-in is still checked)
     zotwise doctor --json       # one JSON object: every check and the summary
 
 Read only (the writable-folder checks make one temporary file and remove it), no network beyond localhost, no
 model session.
 """
 
+import argparse
 import json
 import logging
 import sys
@@ -43,13 +44,14 @@ def run_checks(offline: bool, probes: c.Probes, config_path: Path = CONFIG_PATH,
 
 
 def summary(found: List[c.Check]) -> str:
-    counts = {s: sum(x.status == s for x in found) for s in (c.OK, c.WARN, c.FAIL)}
-    return f"doctor: {counts[c.OK]} ok, {counts[c.WARN]} warn, {counts[c.FAIL]} fail"
+    counts = {s: sum(x.status == s for x in found) for s in (c.OK, c.WARN, c.FAIL, c.SKIPPED)}
+    text = f"doctor: {counts[c.OK]} ok, {counts[c.WARN]} warn, {counts[c.FAIL]} fail"
+    return text + (f", {counts[c.SKIPPED]} skipped" if counts[c.SKIPPED] else "")
 
 
 def as_json(found: List[c.Check]) -> Dict[str, Any]:
     """Every check and the summary as one object, for --json and the chat tool."""
-    counts = {s: sum(x.status == s for x in found) for s in (c.OK, c.WARN, c.FAIL)}
+    counts = {s: sum(x.status == s for x in found) for s in (c.OK, c.WARN, c.FAIL, c.SKIPPED)}
     return {"schema": 1, "checks": [{"status": x.status, "name": x.name, "detail": x.detail, "fix": x.fix}
                                      for x in found],
             "summary": {**counts, "text": summary(found), "ready": counts[c.FAIL] == 0}}
@@ -60,10 +62,13 @@ def doctor_main(argv: List[str], out: Optional[TextIO] = None, probes: Optional[
     out = out or sys.stdout
     line, examples = help_for("zotwise doctor")
     p = command_parser("zotwise doctor", line, examples)
-    p.add_argument("--offline", action="store_true", help="skip the check of Zotero's local API")
+    p.add_argument("--no-zotero", action="store_true",
+                   help="skip only the Zotero checks (for when Zotero is closed); the claude sign-in is still checked")
+    # The old name, still taken: older notes and bug reports say it. Hidden, so the help names one way.
+    p.add_argument("--offline", dest="no_zotero", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--json", action="store_true", help="one JSON object: every check and the summary")
     args = p.parse_args(argv)
-    found = run_checks(args.offline, probes or c.Probes(), config_path, root)
+    found = run_checks(args.no_zotero, probes or c.Probes(), config_path, root)
     failed = any(x.status == c.FAIL for x in found)
     if args.json:
         out.write(json.dumps(as_json(found), ensure_ascii=False, indent=2) + "\n")

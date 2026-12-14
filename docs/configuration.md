@@ -49,17 +49,17 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 |---|---|---|
 | `vault_root` | (required) | Absolute path of your Obsidian vault |
 | `data_dir` | `"data"` | Where records, stores, caches and logs go; relative to the checkout or absolute |
-| `zotero_api` | `http://localhost:23119/api/users/0` | Zotero's local API |
-| `zotero_data_dir` | `~/Zotero` | Zotero's data folder; `storage/` is read and hashed, never written |
+| `zotero_api` | (required; the template has `http://localhost:23119/api/users/0`) | Zotero's local API; left out, ingest refuses |
+| `zotero_data_dir` | (required; the template has `~/Zotero`) | Zotero's data folder; `storage/` is read and hashed, never written; left out, ingest refuses |
 
 ## Extraction
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `model`, `effort` | `claude-opus-5-5`, `high` | The pinned extraction model (a full ID, never an alias) and effort |
+| `model`, `effort` | (required; the template has `claude-opus-5-5`), `high` | The pinned extraction model (a full ID, never an alias) and effort; without `model`, ingest refuses |
 | `priority_collections` | `[]` | Collections extracted first, highest priority first |
 | `ingest_limit` | 5 | Papers per run without `--limit` |
-| `item_types`, `extract_tag` | articles, papers, preprints, reports, book sections; `extract` | Which items are eligible |
+| `item_types`, `extract_tag` | journal and magazine articles, conference papers, preprints, reports, book sections; `extract` | Which items are eligible |
 | `scope_collections` | `[]` (whole library) | Limit new extraction to these collections |
 
 ## Model steps
@@ -86,14 +86,15 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 | `extract_md_skill_dir`, `extract_mixed_skill_dir` | `""` | Folders of the experimental Markdown skills |
 | `extract_route`, `summary_route`, `equations_route`, `triage_mode` | `"subscription"` | Or `"batch_api"` |
 | `extract_fallback`, `summary_fallback`, `equations_fallback` | `"none"` | Where a usage limit's leftovers go: `"none"` or `"batch_api"` |
-| `triage_fallback` | `"batch_api"` | The same, for triage, the discovery run's included: after a real usage-limit rejection (not a usage cap), the rest goes to the Batch API within `api_usd_cap_per_run` |
-| `session_workers` | 1 | Sessions at once (1 to 8) |
+| `triage_fallback` | `"batch_api"` | The same, for discovery triage, and on by default, so it can spend: the discovery run (scheduled or by hand) sends the rest to the Batch API after a real usage-limit rejection (not a usage cap); `discovery triage` typed on its own also at a cap. Always within `api_usd_cap_per_run`. Backlog and backfill triage take their own `--fallback` |
+| `session_workers` | 1 | Sessions at once (1 to 8; a higher value is refused) |
 | `session_timeout_minutes` | 45 | A session running longer is stopped and its item fails |
-| `api_batch_max_wait_hours` | 6 | How long a Batch API run polls |
+| `api_batch_max_wait_hours` | 6 | How long a Batch API run polls, discovery triage included |
 | `api_batch_poll_minutes` | 5 | How often a Batch API run asks whether its batch has ended (at least 1); `--poll-minutes N` sets it for one run |
-| `api_usd_cap_per_run` | 20 | The most one Batch API run may spend, in US dollars |
+| `api_usd_cap_per_run` | 20 | The most one Batch API run may spend, in US dollars: ingest, summaries, equations, triage and the experiments. A `--usd-total` can only lower it; the `--usd-cap` of backlog, backfill and explore triage sets that run's cap in its place |
 | `check_workers` | 0 | Processes for the checks; 0 is the core count minus one |
-| `extract_refusal_models`, `summary_refusal_models`, `equations_refusal_models`, `consolidate_refusal_models`, `map_refusal_models`, `triage_refusal_models` | `[]` | Opt-in [refusal fallback](how-it-works/automation.md#refusal-fallback-opt-in), as `"MODEL:EFFORT"`; empty is off |
+| `extract_refusal_models`, `summary_refusal_models`, `equations_refusal_models`, `consolidate_refusal_models`, `map_refusal_models` | `[]` | Opt-in [refusal fallback](how-it-works/automation.md#refusal-fallback-opt-in), as `"MODEL:EFFORT"`; empty is off |
+| `triage_refusal_models` | `["claude-sonnet-5-5:medium"]` | The one refusal fallback on by default: triage candidates the main model refuses alone go to these models, on the same route; `[]` turns it off |
 | `docling_page_marker` | `""` | The page marker in Markdown attachments, a regex whose one group is the page number |
 
 ## Services
@@ -135,9 +136,9 @@ zotwise further.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `embedding_model`, `embedding_revision` | SPECTER2 at a pinned commit | Empty turns related papers off |
-| `related_min_similarity` | 0.92 | Content signal threshold |
-| `related_min_shared_refs`, `related_min_coupling` | 5, 0.1 | Shared-reference signal thresholds |
+| `embedding_model`, `embedding_revision` | none (the template has SPECTER2 at a pinned commit) | Left out or empty turns related papers off |
+| `related_min_similarity` | none (the template has 0.92) | Content signal threshold; left out turns related papers off |
+| `related_min_shared_refs`, `related_min_coupling` | none (the template has 5, 0.1) | Shared-reference signal thresholds; left out turns related papers off |
 | `related_max`, `related_top_content` | 5, 10 | Papers listed per note; papers the content signal considers |
 
 ## Integrity checks
@@ -163,7 +164,7 @@ See [Integrity checks](how-it-works/checks.md#defaults-and-calibrating-your-own)
 | `scholar_imap_backlog_users` | unset | Further accounts read only by the one-time backlog (still in development) |
 | `alert_title_min_ratio`, `alert_title_min_coverage` | 0.92, 0.75 | How closely an alert's title must match a Crossref title |
 | `alert_page_hosts` | a short list of publishers | Publisher sites whose article pages may be read, one request a second, to find an alert's DOI |
-| `discovery_cuts` | none | Staged cuts turned on |
+| `discovery_cuts` | none | Staged cuts turned on, such as `"no_identifier"` (candidates with no DOI, arXiv ID, PubMed or PMC ID or ISBN) |
 | `preprint_recheck_days`, `preprint_recheck_per_run`, `preprint_recheck_years` | 30, 500, 3 | How often, how many a run, and for how long preprints are looked up again for a published version |
 | `discovery_learned` | `"auto"` | `"off"` keeps the cold score whatever the fits say |
 | `discovery_learned_model` | `"logistic"` | Or `"boosted"` |
@@ -179,7 +180,7 @@ See [Integrity checks](how-it-works/checks.md#defaults-and-calibrating-your-own)
 | `explore_years` | 2 | Explore asks for citers and similar papers published in the last this many years (`--years` for one run) |
 | `explore_classics_line` | 1000 | A seed with more citing papers than this in the window is a classic: its similar papers are pulled, its citers not (`--all-citers` for one run). See [Explore](how-it-works/explore.md) |
 | `explore_max_papers` | 3000 | An explore estimate above this stops before pulling unless `--yes` |
-| `anthropic_key_expires` | unset | Warns a week before the API key expires |
+| `anthropic_key_expires` | unset | Warns a week before the API key expires; after it, Batch API runs refuse |
 
 The journal, author and query lists are separate files in `data/discovery/`; see
 [Set up with an agent](agents/setup.md#7-discovery-lists).
@@ -207,7 +208,7 @@ Changing a folder setting moves nothing: move the folder in Obsidian first, then
 | `keep_full_transcripts` | false | Keep session transcripts whole instead of slimming them |
 | `logs_warn_gb` | 2 | `zotwise doctor` warns above this |
 | `[weekly_run] weekday`, `time` | Tuesday, 18:30 | When the weekly run starts; install again after a change |
-| `[weekly_run] max_papers` | 40 | Papers ingested per week at most |
+| `[weekly_run] max_papers` | 40 | Papers the weekly run ingests at most (its `auto_run.sh --total`); hand runs are not counted |
 | `[discovery_run] weekday`, `time` | empty: two days before the weekly run, 06:00 | When the discovery run starts; install again after a change |
 | `[usage] five_hour_max`, `weekly_max`, `max_wait_hours` | 90, 60, 6 | See [usage caps](how-it-works/automation.md#usage-caps-and-waits) |
 | `[usage.<task>]` | inherits `[usage]` | Per-task caps: ingest, summaries, equations, consolidate, triage, ask_eval, experiment, map |

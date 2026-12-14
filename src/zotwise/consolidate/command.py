@@ -8,6 +8,7 @@ from typing import Callable, List, Optional, TextIO
 from ..cli_args import Parser
 from ..config import ConfigError, load_config
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LOCK
 from ..console import alert, run_console, run_id_for, say
 from ..run_options import add_caps_options, add_fallback_option, add_model_options
 from .apply import accept, reject, revert, review
@@ -56,7 +57,10 @@ def merges_main(argv: List[str], out: Optional[TextIO] = None) -> int:
         act: Callable[[], int] = {
             "accept": lambda: accept(cfg, args.ids, out), "reject": lambda: reject(cfg, args.ids, out),
             "revert": lambda: revert(cfg, args.run_id, out)}[args.action]
-    except (LockHeld, StoreError) as exc:
+    except LockHeld as exc:
+        out.write(f"{exc}\n")
+        return EXIT_LOCK
+    except StoreError as exc:
         out.write(f"{exc}\n")
         return 1
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
@@ -65,6 +69,9 @@ def merges_main(argv: List[str], out: Optional[TextIO] = None) -> int:
         try:
             with locks(cfg.data_dir, (LIBRARY,), f"merges {args.action}", lambda m: say(m, out)):
                 return act()
-        except (LockHeld, StoreError) as exc:
+        except LockHeld as exc:
+            alert(str(exc), out)
+            return EXIT_LOCK
+        except StoreError as exc:
             alert(str(exc), out)
             return 1

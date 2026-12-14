@@ -36,7 +36,7 @@ def _parser() -> Parser:
     run.add_argument("--questions-file", type=Path, help="default ask_eval_file in config.toml")
     run.add_argument("--usd-total", "-U", type=float, help="spend at most this, when below api_usd_cap_per_run")
     run.add_argument("--dry-run", "-n", action="store_true", help="settings, cap, ledger and order; start nothing")
-    rep = sub.add_parser("report", help="write report.md for a run, beside ask-library's (read only)")
+    rep = sub.add_parser("report", help="reads the runs, writes report.md beside ask-library's")
     rep.add_argument("--name", "-N", required=True)
     rep.add_argument("--against", default=AGAINST, help=f"ask eval runs to set beside it (default {AGAINST})")
     bl = sub.add_parser("blind", help="five answer pairs with the tools hidden, and the key apart")

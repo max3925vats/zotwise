@@ -95,7 +95,7 @@ def test_a_held_lock_stops_at_once(tmp_path, monkeypatch):
     cfg = _env(tmp_path, monkeypatch, 30, 30)
     with lock(cfg.data_dir / LOCK_NAME, "another run", lambda m: None):
         code, lines = _run(cfg)
-    assert code == fc.EXIT_LOCK
+    assert code == 5
     conn = open_store(store_path(cfg.data_dir))
     assert conn.execute("SELECT COUNT(*) FROM fits").fetchone()[0] == 0
 

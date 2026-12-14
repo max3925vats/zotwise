@@ -1,8 +1,9 @@
 """Explore: older papers around a collection or the recent additions, apart from the weekly run."""
 
+from dataclasses import replace
 from typing import List
 
-from ..model import Action, Group, p
+from ..model import Action, Group, dry, p
 from .common import FIVE_HOUR, ROUTE, WEEKLY, WORKERS
 
 GROUPS = [
@@ -35,13 +36,21 @@ _START = Action(
          "same. Uses the network, from minutes to an hour or two; a stopped pull continues where it stopped.",
     cli=WORDS)
 
+# A write: the seeds' OpenAlex IDs and the explore tables it fills stay, so the pull need not ask again.
+_ESTIMATE = Action(
+    name="explore.estimate", group="explore", kind="write", words=WORDS, fixed=("--estimate",), locks="both",
+    one_of=("collection", "recent"), params=(*TARGET, *OPTIONS), network=True, cli=WORDS,
+    line="Estimate an explore run",
+    help="Counts each seed's citers in OpenAlex (one small request per seed) and prints how many papers the run "
+         "would pull, by source, seed and collection, with the classics, the skipped items and ways to make it "
+         "smaller. Pulls nothing, but stores the seeds' OpenAlex IDs and the explore tables for the pull; takes a "
+         "minute for a large collection.")
+
 EXPLORE: List[Action] = [
-    Action(name="explore.estimate", group="explore", kind="read", words=WORDS, fixed=("--estimate",),
-           one_of=("collection", "recent"), params=(*TARGET, *OPTIONS), network=True, cli=WORDS,
-           line="Estimate an explore run",
-           help="Counts each seed's citers in OpenAlex (one small request per seed) and prints how many papers the "
-                "run would pull, by source, seed and collection, with the classics, the skipped items and ways to "
-                "make it smaller. Pulls nothing; takes a minute for a large collection."),
+    _ESTIMATE,
+    # Its -n reads the Zotero snapshot and the store only, so it reaches no outside service.
+    replace(dry(_ESTIMATE, note="This is the dry run: it estimates from what the store already holds, asks nothing "
+                                "and writes nothing."), network=False),
     _START,
     Action(name="explore.start.yes", group="explore", kind="write", words=WORDS, fixed=("--yes",),
            locks="both", long=True, network=True, one_of=("collection", "recent"), params=(*TARGET, *OPTIONS),

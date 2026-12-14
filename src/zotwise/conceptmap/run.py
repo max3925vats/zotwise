@@ -18,6 +18,7 @@ from ..ingest.report import append_log
 from ..ingest.transcript import login_stop
 from ..logs.slim import slim_after_session
 from ..refusal_fallback import Model, label
+from ..exit_codes import EXIT_LIMIT, EXIT_UNREACHABLE
 from ..run_lines import result_line, start_line, usage_line
 from ..session_tmp import session_tmp
 from ..skill_session import AUTH, OK, REFUSED, USAGE_LIMIT, SessionResult
@@ -32,7 +33,6 @@ from .step import current
 from .store import load, save
 
 logger = logging.getLogger(__name__)
-EXIT_STOP = 2
 Usage = Callable[[], Optional[str]]
 
 
@@ -121,7 +121,7 @@ def name_groups(cfg: Config, cmap: ConceptMap, inputs: MapInputs, groups: Sequen
         why = opts.usage() if opts.usage is not None else None
         if why is not None:
             alert(f"Stopped: {why}", out)
-            return EXIT_STOP, None
+            return EXIT_LIMIT, None
         rid = run_id if k == 0 else f"{run_id}-fallback{k}"
         if k:
             say(f"Refusal fallback: naming run {rid} on {label((model, effort))}", out)
@@ -149,9 +149,9 @@ def name_groups(cfg: Config, cmap: ConceptMap, inputs: MapInputs, groups: Sequen
         say(usage_text(res), out)
         if res.outcome == AUTH:
             say(login_stop("the naming session", res.limit_text or ""), out)
-            return EXIT_STOP, None
+            return EXIT_UNREACHABLE, None
         if res.outcome == USAGE_LIMIT:
-            return EXIT_STOP, None
+            return EXIT_LIMIT, None
         if res.outcome != REFUSED:
             break
     if (line := usage_line(cfg.data_dir)) is not None:

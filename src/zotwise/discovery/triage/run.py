@@ -33,6 +33,7 @@ from datetime import date
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, TextIO, Tuple
 
 from ... import sessions
+from ...exit_codes import EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE as EXIT_LOGIN, EXIT_LIMIT
 from ...config import Config
 from ...console import alert, cut, item, progress, say
 from ...run_lines import start_line
@@ -53,7 +54,6 @@ from .store import (FAILS_TO_GIVE_UP, BatchRecord, CacheStats, Provenance, Usage
                     record_failures, write_verdicts)
 from .subscription import AUTH, OK, REFUSED, USAGE_LIMIT, run_batch
 
-EXIT_OK, EXIT_STOP, EXIT_LOGIN, EXIT_LIMIT = 0, 1, 2, 3
 SUBSCRIPTION, BATCH_API = "subscription", "batch_api"
 DEFAULT_BATCH = 25
 STOP_AFTER_FAILURES = 3
@@ -267,6 +267,7 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
             from .batch import default_client   # noqa: PLC0415
             api = route_factory((client_factory or default_client)())
             api.poll_minutes = cfg.api_batch_poll_minutes
+            api.max_wait_hours = cfg.api_batch_max_wait_hours
         return api
 
     if pending_batches(ctx.conn, "triage") or intents(ctx.conn, "triage"):

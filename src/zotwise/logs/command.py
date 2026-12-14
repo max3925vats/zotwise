@@ -16,6 +16,7 @@ from ..cli_args import command_parser, no_options, subcommand
 from ..config import Config, ConfigError, load_config
 from ..console import alert, item, progress, result, run_console, run_id_for, say
 from ..lock import DISCOVERY, LIBRARY, LockHeld, held_by, lock_path, locks
+from ..exit_codes import EXIT_LOCK
 from .inventory import Kind, Tally, kinds, recent, size_text, tally
 from .slim import measure, slim_file
 
@@ -131,7 +132,7 @@ def run_slim(cfg: Config, apply: bool, out: TextIO) -> int:
                 return _apply(cfg, out)
         except LockHeld as exc:
             alert(str(exc), out)
-            return 1
+            return EXIT_LOCK
 
 
 def _apply(cfg: Config, out: TextIO) -> int:

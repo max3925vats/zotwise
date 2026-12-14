@@ -7,7 +7,7 @@ when you start it, apart from the weekly run, and every run is named, recorded a
 ## Starting a run
 
 ```bash
-zotwise discovery explore --collection "Multimodal" --estimate   # count first; pulls nothing
+zotwise discovery explore --collection "Multimodal" --estimate   # count first (asks OpenAlex, stores seed IDs); pulls nothing
 zotwise discovery explore --collection "Multimodal"              # pull, score, write the note
 zotwise discovery explore --recent 30                            # seeds: the last 30 days' additions
 ```
@@ -48,7 +48,8 @@ as an upper bound. It prints:
 - ways to make it smaller: without the classics' citers, `--years 1`, `--no-citers` (similar papers only), or
   without the top seeds.
 
-`--estimate` prints it and stops. Above `explore_max_papers` (3,000) a run stops after the estimate unless you pass
+`--estimate` prints it and stops; it still stores the seeds' OpenAlex IDs and the explore tables, so only `-n`
+writes nothing. Above `explore_max_papers` (3,000) a run stops after the estimate unless you pass
 `--yes`.
 
 ## Triage
@@ -91,5 +92,5 @@ For a few weeks the weekly run's citation and similar-paper feeds reached two ye
 brought were held out of weekly triage. `zotwise discovery explore migrate` turns them into the explore run
 "Look-back, Nov to Dec 2026", rebuilding its seeds from what each paper was found through and applying, in order:
 Reference seeds ignored, seeds no longer in Zotero ignored, seeds that are not journal articles ignored, classics'
-citers dropped. Dropped papers stay in the store, marked with the rule. `--dry-run` prints the numbers and writes
-nothing.
+citers dropped. It asks OpenAlex for one count per seed. Dropped papers stay in the store, marked with the rule.
+`--dry-run` counts every seed from the store, sends nothing and writes nothing.

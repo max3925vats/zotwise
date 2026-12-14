@@ -97,7 +97,7 @@ three-way skill stand: close counts as read, adjacent as not.
 Triage runs on the subscription by default. After a real usage-limit rejection (not a usage cap) the rest goes to
 the Batch API (`triage_fallback`, on by default), within `api_usd_cap_per_run`, in a hand run and in the scheduled
 discovery run alike. A usage cap never falls back: the scheduled run waits at the 5-hour cap and skips triage at the
-weekly one, and a run by hand stops with exit 3 (then run `discovery triage` and `discovery note` later). A Batch API run checks its batch every `api_batch_poll_minutes`
+weekly one, and a run by hand stops with exit 3 (then run `discovery triage` and `discovery note` later). `discovery triage` typed on its own is the exception: at a cap too it sends the rest to the Batch API. A Batch API run checks its batch every `api_batch_poll_minutes`
 (5; `--poll-minutes N` for one run).
 
 ## The discovery note

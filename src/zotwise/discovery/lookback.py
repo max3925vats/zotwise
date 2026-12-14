@@ -13,6 +13,7 @@ It is released by a later real run's sighting that is not look-back (the journal
 say).
 """
 
+import json
 import sqlite3
 from datetime import date
 from typing import Optional, Set
@@ -81,25 +82,46 @@ def held_count(conn: sqlite3.Connection) -> int:
         return 0
 
 
-def held_above_bar(conn: sqlite3.Connection, version: Optional[str] = None) -> int:
-    """Held papers above the bar of `version`: the bar in use, as triage uses it (queue.held_out passes it).
-    With no version (the store's migration, which has no config to tell the bar in use), the newest scoring."""
+def held_above_bar(conn: sqlite3.Connection, version: str) -> int:
+    """Held papers above the bar of `version`: the bar in use, as triage uses it."""
     try:
-        if version is None:
-            row = conn.execute("SELECT model_version FROM scores ORDER BY scored_at DESC LIMIT 1").fetchone()
-            if row is None:
-                return 0
-            version = str(row[0])
         return int(conn.execute("SELECT COUNT(*) FROM held_for_explore h JOIN scores s USING (cand_id) "
                                 "WHERE s.model_version = ? AND s.above_bar = 1", (version,)).fetchone()[0])
     except sqlite3.OperationalError:
         return 0
 
 
+def store_bar_version(conn: sqlite3.Connection) -> Optional[str]:
+    """The bar in use, read from the store alone, for the migration, which opens the store without a config.
+
+    It follows the bar in use as status finds it: the learned bar of the newest fit made active, else the newest
+    cold bar, centered when the latest run that recorded its cuts had the `centered` cut on. The configured learned
+    model and cuts are not at hand here, so the store's own record of them stands in. None before any bar."""
+    from .bars import CENTERED_SUFFIX   # bars imports the vector stack, which the store's open should not need
+    from .cuts import CENTERED
+    try:
+        row = conn.execute("SELECT b.model_version FROM fits f JOIN bars b ON b.model_version = f.fit_id "
+                           "WHERE f.active_from IS NOT NULL AND b.kind = 'learned' "
+                           "ORDER BY f.active_from DESC, f.fitted_at DESC LIMIT 1").fetchone()
+        if row is not None:
+            return str(row[0])
+        cuts = conn.execute("SELECT json_extract(counts, '$.cuts') FROM runs WHERE "
+                            "json_extract(counts, '$.cuts') IS NOT NULL ORDER BY start DESC LIMIT 1").fetchone()
+        cold = [str(r[0]) for r in conn.execute("SELECT model_version FROM bars WHERE kind = 'cold' "
+                                                "ORDER BY computed_at DESC")]
+    except sqlite3.OperationalError:
+        return None         # a store from before the fits, runs or bars tables
+    centered = cuts is not None and CENTERED in json.loads(cuts[0])
+    # The same pick as the cold bar status reads: the newest of the kind the cuts say.
+    return next((v for v in cold if bool(CENTERED_SUFFIX.search(v)) == centered), None)
+
+
 def migration_line(conn: sqlite3.Connection, held: int) -> str:
-    return (f"discovery store: held for explore: {held:,} papers the old two-year look-back pulled in "
-            f"({held_above_bar(conn):,} above the bar); they leave weekly triage and wait for explore")
+    version = store_bar_version(conn)
+    above = f"{held_above_bar(conn, version):,} above the bar in use" if version else "no bar yet"
+    return (f"discovery store: held out of weekly triage: {held:,} papers the old two-year look-back pulled in "
+            f"({above}); they wait for explore")
 
 
 __all__ = ["LOOKBACK_PAPERS", "PUB_DAY", "held_above_bar", "held_count", "held_ids", "hold_lookback",
-           "lookback_papers", "migration_line", "release_held"]
+           "lookback_papers", "migration_line", "release_held", "store_bar_version"]

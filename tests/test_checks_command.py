@@ -144,7 +144,7 @@ def test_a_held_lock_stops_it(lib):
     tmp, z, cfg = lib
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {__import__('os').getpid()} ingest\n")
     code, text = _check(cfg)
-    assert code == 1 and not cfg.checks_path.exists()
+    assert code == 5 and not cfg.checks_path.exists()
     assert run_mod.REFUSED not in text
 
 

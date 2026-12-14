@@ -5,14 +5,16 @@ reads. The top parser holds every option's default, so each action's code sees t
 """
 
 import argparse
+import copy
 from datetime import date
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from ..cli_args import Parser
 from ..run_options import add_session_options
 from .alerts.command import REFRESH_FIXTURES
 from .alerts.command import add_arguments as alerts_arguments
 from .backfill import WHATS as BACKFILL_WHATS
+from .backfill.harvest import FEEDS as BACKFILL_FEEDS
 from .backlog.command import WHATS as BACKLOG_WHATS
 from .backlog.command import add_arguments as backlog_arguments
 from .explore.command import WHATS as EXPLORE_WHATS
@@ -31,7 +33,7 @@ WINDOW = ("date_from", "date_to", "usd_cap", "fallback", "redo_month", "no_enric
 ACTIONS: Dict[str, tuple] = {
     "status": ("library abstracts, vectors and candidates, read only", None, (), ["discovery status"]),
     "run": ("the discovery run (starts model sessions): a real run first adds the ticked papers to Zotero (into "
-            "discovery_add_collection), then fetches the feeds, stores and scores candidates, triages and writes "
+            "discovery_add_collection), one Crossref request each, then fetches the feeds, stores and scores candidates, triages and writes "
             "the note", None, ("dry_run", "collect_only", "plan", "feeds", "since", "scheduled", *SESSION),
             ["discovery run -n", "discovery run --collect-only --feeds journal,author"]),
     "library-abstracts": ("OpenAlex abstracts for library papers without one (network)", None, (),
@@ -42,7 +44,7 @@ ACTIONS: Dict[str, tuple] = {
     "topics": ("the topic list with its counts (network with --recompute)", None, ("recompute",),
                ["discovery topics"]),
     "cuts": ("what each staged cut removes from the stored candidates, read only", None, (), ["discovery cuts -v"]),
-    "enrich": ("look a stored field up again", None, ("refresh",),
+    "enrich": ("look a stored field up again (network, except titles)", None, ("refresh",),
                ["discovery enrich --refresh titles", "discovery enrich --refresh language"]),
     "triage": ("judge the due candidates against the library (starts model sessions)", None,
                (*TRIAGE, *SESSION), ["discovery triage -l 50", "discovery triage -r batch_api"]),
@@ -54,7 +56,8 @@ ACTIONS: Dict[str, tuple] = {
               ("files", "tick_list", "all_seen", "dry_run"),
               ["discovery ticks import close_papers.md --list close-2026-12",
                "discovery ticks import not_sample.md --list not-sample-2026-12 --all-seen -n"]),
-    "add-ticked": ("add the papers ticked in weekly Discovery notes to Zotero (writes new Zotero items)", None,
+    "add-ticked": ("add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed; "
+                   "writes new Zotero items)", None,
                    ("dry_run", "tick_list", "yes"), ["discovery add-ticked -n",
                                                      "discovery add-ticked --list close-2026-12 -n"]),
     "note": ("write or refresh the weekly note from the verdicts in the store (no network, no model)", None,
@@ -71,7 +74,7 @@ ACTIONS: Dict[str, tuple] = {
                  tuple(BACKFILL_WHATS), ("feeds", "limit", *WINDOW, "batch", "route", *SESSION),
                  ["discovery backfill status", "discovery backfill harvest --from 2026-01 --to 2026-06"]),
     "explore": ("older papers around a collection or recent additions: estimate, pull and score (network), list, "
-                "show, triage (starts model sessions), migrate", EXPLORE_WHATS,
+                "show, triage (starts model sessions), migrate (network: one OpenAlex count per seed)", EXPLORE_WHATS,
                 ("explore_name", "collection", "recent", "explore_run_name", "years", "all_citers", "no_citers",
                  "estimate", "yes", "route", "limit", "usd_cap", "dry_run", *SESSION),
                 ["discovery explore --collection Multimodal --estimate",
@@ -81,6 +84,30 @@ ACTIONS: Dict[str, tuple] = {
     "preprints": ("published versions of stored preprints: the one-time catch-up (network)", ("published",),
                   ("dry_run", "limit", "rematch_status"),
                   ["discovery preprints published --status", "discovery preprints published --limit 300"]),
+}
+
+# Some options mean something different to each command that reads them (another default, another unit, another
+# list of choices); each such command shows its own help line, so no command's help talks about another's.
+LIMIT_TRIAGE = "at most N papers, highest score first"
+OWN_HELP: Dict[Tuple[str, str], str] = {
+    ("run", "dry_run"): "a check that writes nothing; it sends one small request to each service the feeds use "
+                        "(Crossref, OpenAlex, Europe PMC, Semantic Scholar, the alerts IMAP login) and asks "
+                        "Zotero's local API",
+    ("triage", "route"): "the route (default triage_mode)",
+    ("triage", "limit"): "at most N due candidates",
+    ("triage-trial", "route"): "the route (default subscription)",
+    ("triage-trial", "limit"): "the first N of the sample; --variant: N still to judge",
+    ("explore", "route"): "explore triage: the route (default subscription)",
+    ("explore", "limit"): f"explore triage: {LIMIT_TRIAGE}",
+    ("backlog", "route"): "backlog triage: the route, required (no default)",
+    ("backlog", "limit"): f"backlog match: at most N listings; backlog triage: {LIMIT_TRIAGE}",
+    ("backfill", "route"): "backfill triage: the route, required (no default)",
+    ("backfill", "limit"): f"backfill triage: {LIMIT_TRIAGE}",
+    ("backfill", "feeds"): f"harvest: comma-separated, of {', '.join(BACKFILL_FEEDS)} [all of them]",
+    ("alerts", "limit"): "alerts match, alerts rematch: at most N listings",
+    ("alerts", "sample"): "alerts review-sheet: a number of listings [all]",
+    ("preprints", "limit"): "preprints published: at most N preprints",
+    ("enrich", "refresh"): "the field to look up again: primary-topic or language (OpenAlex), titles (local)",
 }
 
 
@@ -99,9 +126,11 @@ def _all_options() -> argparse.ArgumentParser:
     p.add_argument("--no-enrich", action="store_true", help="no OpenAlex enrichment first")
     p.add_argument("--report", action="store_true", help="bars, percentiles and shares per feed")
     p.add_argument("--refresh", nargs="?", const=REFRESH_FIXTURES, choices=(*REFRESHABLE, TITLES, REFRESH_FIXTURES),
-                   help="enrich: the field to look up again (titles: local); alerts fixture: every fixture again")
+                   help="enrich: the field to look up again (primary-topic, language: OpenAlex; titles: local); "
+                        "alerts fixture: every fixture again")
     p.add_argument("--recompute", action="store_true", help="recompute the list now (network)")
-    p.add_argument("--list", dest="tick_list", help="ticks import: the list's name, e.g. close-2026-12")
+    p.add_argument("--list", dest="tick_list", help="ticks import, add-ticked: the reading list's name, e.g. "
+                                                           "close-2026-12")
     p.add_argument("--all-seen", action="store_true", help="ticks import: every paper line counts as seen, "
                                                            "not only those under a ticked hub box")
     p.add_argument("--yes", action="store_true", help="explore: pull even over explore_max_papers; add-ticked --list: "
@@ -115,7 +144,9 @@ def _all_options() -> argparse.ArgumentParser:
     p.add_argument("--years", type=int, help="explore: citers from the last N years (default explore_years)")
     p.add_argument("--all-citers", action="store_true", help="explore: pull the classics' citers too")
     p.add_argument("--no-citers", action="store_true", help="explore: similar papers only")
-    p.add_argument("--estimate", action="store_true", help="explore: print the estimate and stop")
+    p.add_argument("--estimate", action="store_true", help="explore: print the estimate and stop; it asks OpenAlex "
+                                                               "(one count per seed) and stores the seeds' OpenAlex "
+                                                               "IDs and the explore tables; with -n it writes nothing")
     triage_arguments(p)
     alerts_arguments(p)
     backlog_arguments(p)
@@ -138,8 +169,13 @@ def build() -> Parser:
         if whats:
             p.add_argument("what", nargs="?", choices=whats, metavar="|".join(whats))
         for dest in dests:
-            # Shared with the defining parser, as argparse's own `parents` shares them.
-            p._add_action(by_dest[dest])
+            # Shared with the defining parser, as argparse's own `parents` shares them; a copy where this
+            # command has its own help line, so the shared one stays as it is for the others.
+            action = by_dest[dest]
+            if (name, dest) in OWN_HELP:
+                action = copy.copy(action)
+                action.help = OWN_HELP[(name, dest)]
+            p._add_action(action)
         # scripts/auto_run.sh and auto_backlog.sh check a batch's arguments this way before running it.
         p.add_argument("--parse-only", action="store_true", help=argparse.SUPPRESS)
     return parser

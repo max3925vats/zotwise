@@ -14,6 +14,7 @@ from ..console import alert, progress, run_console, run_id_for, say, verbose_now
 from ..config import Config, ConfigError, load_config
 from ..eligibility import split
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LOCK
 from ..refs.graph import load_view
 from ..render.corpus import newest_per_key
 from ..render.errors import RenderError
@@ -45,7 +46,10 @@ def run_build(cfg: Config, out: TextIO) -> int:
                 view = load_view(cfg.state_path, cfg.refs_dir)
                 corpus, held = split(newest_per_key(cfg.out_dir), snapshot, cfg.state_path)
                 result = build_database(cfg, snapshot, corpus, cfg.index_dir, view, current_fingerprint(cfg), held)
-        except (LockHeld, RenderError) as exc:
+        except LockHeld as exc:
+            alert(str(exc), out)
+            return EXIT_LOCK
+        except RenderError as exc:
             alert(str(exc), out)
             return 1
         say(f"Corpus database {cfg.corpus_db_path}: {result.line()}", out)

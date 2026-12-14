@@ -4,7 +4,8 @@
 `uv run zotwise ...` from the checkout, or plain `zotwise` with the environment active.
 
 Commands marked **model** start Claude Code sessions on your subscription (or, on the `batch_api` route, API
-requests that cost money). Every one of them has a dry run (`-n`) that shows what it would do and starts nothing.
+requests that cost money); **paid** ones send Anthropic API requests that cost money. Every one of them has a dry
+run (`-n`) that shows what it would do and starts nothing.
 
 ## Every command
 
@@ -39,15 +40,16 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise ingest -n` | The queue and the holds | |
 | `zotwise ingest status` | Skill versions, failures, refusals, holds, model and metadata mismatches | |
 | `zotwise ingest release KEY` | Clear a false wrong-PDF hold for the paper's current PDF | |
-| `zotwise ingest --refused` | Try refused papers again (on a fallback model, or a new one with `-m`) | **model** |
+| `zotwise ingest --refused` | Try refused papers again: on the model `-m` names, else the first of `extract_refusal_models` when that list is set, else the configured model | **model** |
 | `zotwise ingest rerun` | Extract papers again, for example `--extracted-with MODEL` | **model** |
-| `zotwise all` | Index, corpus database, notes and concept pages from the newest record per paper | |
+| `zotwise all` | Index, embeddings (downloads the model once), corpus database, notes, concept pages and the concept map from the newest record per paper | |
 | `zotwise index`, `render`, `hubs` | One rendering pass alone, under the library lock; `hubs -n` shows what would change and takes no lock | |
-| `zotwise all VERSION --vault DIR --index-dir DIR` | A comparison render of one extraction version; with a version, `all`, `render` and `hubs` are refused unless both folders are given and differ from the configured vault and index | |
-| `zotwise zotero inventory` | A read-only report of the library | |
+| `zotwise all VERSION --vault DIR --index-dir DIR` | A comparison render of one extraction version; with a version, `all`, `render` and `hubs` are refused unless both folders are given and differ from the configured vault and index; `index VERSION` needs `--index-dir` other than the configured index | |
+| `zotwise zotero inventory` | Read the library and refresh its snapshot (the copy every command reads), then report it; Zotero itself is never written | |
+| `zotwise migrate-keys VERSION` | One-time: rename one version's extraction files from title stems to Zotero item keys (`-n` lists the changes) | |
 | `zotwise zotero authorize` | Ask Zotero for a local API key (choose Always Allow in its dialog) and keep it in the Keychain, so ticked papers can be added | |
-| `zotwise check` | Integrity checks of changed records against their PDFs; `--suspects` lists papers to look at | |
-| `zotwise check calibrate` | Measure the check thresholds on your library | |
+| `zotwise check` | Integrity checks of changed records against their PDFs; `--suspects` runs the checks, then prints only the suspect keys; with `-n` it prints those the last check stored | |
+| `zotwise check calibrate` | Measure the check thresholds on your library; writes data/checks/calibration.md and .tsv | |
 | `zotwise refs resolve` | Resolve references through OpenAlex and Crossref (network) | |
 | `zotwise refs status` | Reference coverage and the citation graph | |
 | `zotwise db build`, `db status` | Build the corpus database, or see its state | |
@@ -79,13 +81,14 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise mcp --print-config` | The block to paste into the Claude app's MCP settings | |
 | `zotwise ask eval -N NAME` | Ask the evaluation questions headless | **model** |
 | `zotwise ask eval report -N NAME` | The code checks of a finished evaluation | |
+| `zotwise ask bench paperqa ...` | PaperQA2 beside `ask-library` on the same questions: `index`, `run` (Messages API requests that cost money), `report`, `blind`; parked for now | **paid** |
 
 ## Discovery
 
 | Command | What it does | |
 |---|---|---|
 | `zotwise discovery status` | Library vectors, candidates, the score in use; the weekly queue ("Due for weekly triage"), the last run's outcome in parts, and on lines of their own the papers held out of weekly triage (with the explore run they now belong to), explore-only papers and backlog or backfill papers | |
-| `zotwise discovery run` | The discovery run: first adds the ticked papers to Zotero (into `discovery_add_collection`), then feeds, score, triage, note. Its last line gives the outcome in parts, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. By hand it stops at a usage cap with exit 3 and no note (the fetched papers are stored); only the scheduled run (`--scheduled`, which `scripts/discovery_run.sh` passes) waits | **model** |
+| `zotwise discovery run` | The discovery run: first adds the ticked papers to Zotero (into `discovery_add_collection`; one Crossref request each), then feeds, score, triage, note. Its last line gives the outcome in parts, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. By hand it stops at a usage cap with exit 3 and no note (the fetched papers are stored); only the scheduled run (`--scheduled`, which `scripts/discovery_run.sh` passes) waits | **model** |
 | `zotwise discovery run --plan` | The requests a run would make; sends none | |
 | `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service; writes nothing | |
 | `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note (what the nightly collect runs) | |
@@ -94,10 +97,10 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
 | `zotwise discovery add-ticked` | Add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed); a paper the store knows by no DOI, arXiv ID, PMID, PMC ID or ISBN is skipped and its line marked `no identifier, not added`; `-n` lists them and writes nothing | |
 | `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many and asks first (`--yes` does not ask) | |
-| `zotwise discovery explore (--collection NAME \| --recent DAYS)` | An [explore run](how-it-works/explore.md): the estimate, then the pull, score and note (network); `--estimate` stops after the estimate, `--yes` goes past `explore_max_papers`; `--name`, `--years`, `--all-citers`, `--no-citers` | |
+| `zotwise discovery explore (--collection NAME \| --recent DAYS)` | An [explore run](how-it-works/explore.md): the estimate, then the pull, score and note (network); `--estimate` stops after the estimate (it still asks OpenAlex and stores the seeds' OpenAlex IDs; `-n` writes nothing), `--yes` goes past `explore_max_papers`; `--name`, `--years`, `--all-citers`, `--no-citers` | |
 | `zotwise discovery explore list` / `show NAME` | The explore runs; one run seed by seed | |
 | `zotwise discovery explore triage NAME` | Triage an explore run's papers above the bar, highest first; `--limit`, `--route`, `--usd-cap` (this run's Batch API cap, over `api_usd_cap_per_run`) | **model** |
-| `zotwise discovery explore migrate` | The held look-back papers become the run "Look-back, Nov to Dec 2026"; `-n` counts only | |
+| `zotwise discovery explore migrate` | The held look-back papers become the run "Look-back, Nov to Dec 2026" (network: an OpenAlex count per seed); `-n` counts from the store and sends nothing | |
 | `zotwise discovery labels sync` | Labels from your saves and calibration ticks | |
 | `zotwise discovery fit` | A manual learned fit and its report | |
 | `zotwise discovery feeds` | Yield per feed and pruning proposals | |
@@ -129,7 +132,7 @@ See [Control from chat and the terminal](control.md).
 | Command | What it does | |
 |---|---|---|
 | `zotwise doctor` | Is this install ready: one line per check | |
-| `zotwise doctor --offline` | The same, without Zotero | |
+| `zotwise doctor --no-zotero` | The same without the Zotero checks, which show as `skipped`; the claude sign-in is still checked (`--offline` still works) | |
 | `zotwise logs status` | Log sizes, and what slimming transcripts would save | |
 | `zotwise logs slim` | What slimming would do; `--apply` rewrites transcripts in place | |
 | `zotwise experiment ...` | Repeated runs apart from the library, to compare skills, models, inputs and routes | **model** |
@@ -138,11 +141,19 @@ See [Control from chat and the terminal](control.md).
 
 | Script | What it does |
 |---|---|
-| `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now, `--install` and `--uninstall` the schedule |
-| `scripts/discovery_run.sh` | The discovery run; `-n` a check that writes nothing, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect |
+| `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now (typed in a terminal it first checks ingest's usage caps and stops with exit 3 at one, starting nothing, as the app does; the scheduled run lets each step check its own), `--install` and `--uninstall` the schedule |
+| `scripts/discovery_run.sh` | The discovery run; `-n` a check that probes Zotero (opens nothing), sends one small request to each service and writes nothing, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect |
 | `scripts/auto_run.sh` | Any model step in batches within the usage caps; `--check` shows the reading and the plan |
 
 ## Exit codes
 
-0 finished; 1 stopped; 2 a usage error, or Zotero or Claude Code unreachable; 3 a usage cap reached; 4 the
-integrity-check thresholds are not set.
+Every command uses the same numbers, so the scheduled scripts and the app can act on them:
+
+| Code | Meaning |
+|---|---|
+| 0 | Finished, or nothing to do |
+| 1 | Any other stop, or an error (an unstable Zotero read included: Zotero answered) |
+| 2 | Zotero or Claude Code unreachable, or not signed in; also arguments refused |
+| 3 | A usage cap or a usage limit, in every command that starts model work |
+| 4 | The integrity-check thresholds are not set |
+| 5 | Another zotwise run holds a lock this command needs |

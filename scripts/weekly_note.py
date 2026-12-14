@@ -52,6 +52,8 @@ class Week:
     # The concept map: hubs placed by this run's renders, and the hubs unplaced after the last one (None: no map).
     map_placed: int = 0
     map_unplaced: Optional[int] = None
+    # US dollars the week's Batch API runs spent, from their run log lines.
+    usd_spent: float = 0.0
 
 
 def read_lines(run_log: Path) -> List[Dict[str, Any]]:
@@ -88,6 +90,9 @@ def week_of(lines: Sequence[Dict[str, Any]], since: str) -> Week:
             continue
         kind = e.get("type")
         _add_fallback(w, FALLBACK_STEPS.get(str(kind)), e.get("refusal_fallback"))
+        spent = e.get("usd_spent")
+        if isinstance(spent, (int, float)) and not isinstance(spent, bool):
+            w.usd_spent += float(spent)
         if kind == "run":
             runs.add(e.get("run_id"))
             w.held += _keys(e.get("newly_held")) + _keys(e.get("newly_refusal_held"))
@@ -232,6 +237,11 @@ def _pct(value: Any) -> str:
     return f"{value:g}%" if isinstance(value, (int, float)) else "unknown"
 
 
+def _when(reading: Dict[str, Any]) -> str:
+    """When a usage reading was taken, when known."""
+    return f" (read {reading['at']})" if reading.get("at") else ""
+
+
 def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Week, links: Dict[str, str],
               refused_lines: Sequence[str], usage_before: Dict[str, Any], usage_after: Dict[str, Any],
               logs: Sequence[str], waiting: Sequence[str] = (), open_batches: Sequence[str] = (),
@@ -276,8 +286,11 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
     lines += ["", "## Equations", "", equations_line(w), *fallback_lines(w, "equations")]
     lines += ["", "## Check", "", check_line(w)]
     lines += ["", "## Usage", "",
-              f"5-hour window: {_pct(usage_before.get('five'))} before, {_pct(usage_after.get('five'))} after",
-              f"Weekly window: {_pct(usage_before.get('weekly'))} before, {_pct(usage_after.get('weekly'))} after",
+              f"5-hour window: {_pct(usage_before.get('five'))} before{_when(usage_before)}, "
+              f"{_pct(usage_after.get('five'))} after{_when(usage_after)}",
+              f"Weekly window: {_pct(usage_before.get('weekly'))} before{_when(usage_before)}, "
+              f"{_pct(usage_after.get('weekly'))} after{_when(usage_after)}",
+              f"Spent on the Batch API: ${w.usd_spent:.2f}",
               "", "## Logs", "", *([logs_line, ""] if logs_line else []), *[f"- `{p}`" for p in logs], ""]
     return "\n".join(lines)
 
@@ -294,7 +307,7 @@ def weekly_line(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: W
             "explainers": w.explainers, "concepts_refused": concepts_refused,
             "equations_filled": w.equations_by_status, "equations_confidence": w.equations_by_confidence,
             "check_new_suspects": w.new_suspects, "check_flagged_rows": w.flagged_rows,
-            "usage_before": usage_before,
+            "usage_before": usage_before, "usd_spent": round(w.usd_spent, 4),
             "usage_after": usage_after, "note": note,
             # Only when a refusal fallback ran this week.
             **({"refusal_fallback": w.fallback} if w.fallback else {})}

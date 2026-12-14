@@ -160,7 +160,7 @@ def test_run_without_dry_run_waits_two_hours_for_a_held_lock_then_stops(tmp_path
     slept = []
     monkeypatch.setattr(time, "sleep", slept.append)
     code, text = _main(["run"])
-    assert code == command.EXIT_LOCK and "holds" in text and "still held after 120 minutes" in text
+    assert code == 5 and "holds" in text and "still held after 120 minutes" in text
     assert slept == [600] * 12 and web.requests == []
     assert (cfg.data_dir / LOCK_NAME).read_text().startswith(f"pid {os.getpid()} ingest")
 

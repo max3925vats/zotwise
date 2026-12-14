@@ -37,6 +37,7 @@ from ..ingest.extract import Extractor, run_claude, utc_iso, utc_stamp
 from ..ingest.protected import protected_paths
 from ..ingest.report import append_log
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_UNREACHABLE
 from ..render.passes import INDEX_NAME, _load_yaml
 from ..refusal_fallback import Model, Tally, header_line, label, models_for
 from ..run_options import override_lines
@@ -53,7 +54,6 @@ from ..session_tmp import session_tmp
 
 logger = logging.getLogger(__name__)
 LAST_RUN = "consolidate_last_run"   # state database meta key: when the last applied run started
-EXIT_STOP = 2
 
 
 def last_run(cfg: Config) -> Optional[datetime]:
@@ -206,7 +206,7 @@ def run_consolidate(cfg: Config, dry_run: bool = False, extractor: Extractor = r
                                    usage or usage_check(cfg, five_hour_max, weekly_max))
         except LockHeld as exc:
             alert(str(exc), out)
-            return 1
+            return EXIT_LOCK
 
 
 def _models(cfg: Config, no_fallback: bool) -> Tuple[Model, ...]:
@@ -221,11 +221,11 @@ def _invocation(cfg: Config, run_id: str, extractor: Extractor, out: TextIO, ski
     # Full precision: a JSON written earlier in the same second must not count as arriving after this run.
     started_at = datetime.now(timezone.utc).isoformat()
     # The main session checks the caps too; at one it does not start, the run ends as after a usage
-    # limit (exit 2, consolidate's code for one) and the weekly gate is left as it was, so the next run tries again.
+    # limit (exit 3) and the weekly gate is left as it was, so the next run tries again.
     why = usage() if usage is not None else None
     if why is not None:
         alert(f"Stopped: {why}", out)
-        return EXIT_STOP
+        return EXIT_LIMIT
     code, res = _run(cfg, run_id, extractor, out, skill_dir, overrides, models)
     first = res.outcome
     tally = Tally()
@@ -337,7 +337,7 @@ def _run(cfg: Config, run_id: str, extractor: Extractor, out: TextIO, skill_dir:
         logger.warning("%s", res.tool_warning)
     if res.outcome == AUTH:
         say(login_stop("the consolidate session", res.limit_text or ""), out)
-        return EXIT_STOP, res
+        return EXIT_UNREACHABLE, res
     if res.outcome == USAGE_LIMIT:
-        return EXIT_STOP, res
+        return EXIT_LIMIT, res
     return (0 if res.outcome == OK else 1), res

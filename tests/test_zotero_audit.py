@@ -63,7 +63,7 @@ def test_a_version_change_during_the_read_is_read_again_once(env):
 
 def test_a_library_that_keeps_changing_is_refused_writing_nothing(env):
     code, text, inv = _run(env, Changing(env["fake"], bad_reads=2))
-    assert code == 2 and inv is None and "changed while it was read" in text
+    assert code == 1 and inv is None and "changed while it was read" in text
 
 
 def test_a_count_that_disagrees_with_total_results_is_refused(env):
@@ -76,7 +76,7 @@ def test_a_count_that_disagrees_with_total_results_is_refused(env):
         return headers, body
 
     code, text, inv = _run(env, short)
-    assert code == 2 and inv is None and "Total-Results" in text
+    assert code == 1 and inv is None and "Total-Results" in text
 
 
 # Z2: Total-Results drives paging; a short page does not end it.

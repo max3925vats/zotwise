@@ -80,6 +80,6 @@ def test_refuses_without_a_skill_or_with_an_unknown_concept(tmp_path: Path):
 def test_a_usage_limit_stops_and_the_same_command_resumes(tmp_path: Path):
     cfg, z, skill = library(tmp_path)
     code, text = _run(cfg, skill, FakeSummarize(modes=["ok", "limit"], data_dir=cfg.data_dir))
-    assert code == 2 and "The same command resumes" in text
+    assert code == 3 and "The same command resumes" in text
     fake = FakeSummarize(data_dir=cfg.data_dir)
     assert _run(cfg, skill, fake)[0] == 0 and len(fake.calls) == 1

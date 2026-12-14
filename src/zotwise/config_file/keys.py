@@ -14,10 +14,13 @@ from ..run_keys import RETIRED_KEYS
 from ..usage_caps import _LEGACY as LEGACY_CAPS, CAP_KEYS as USAGE_KEYS, TASKS
 from ..weekly_settings import KEYS as WEEKLY_KEYS
 
-__all__ = ["ADDRESS_TABLES", "MOVED", "RETIRED", "TABLES", "kind", "settable"]
+__all__ = ["ADDRESS_KEYS", "ADDRESS_TABLES", "MOVED", "RETIRED", "SECRET_KEYS", "TABLES", "kind", "settable"]
 
 # Keyed by address, so never shown or set by name.
 ADDRESS_TABLES = frozenset({"scholar_imap_hosts", "scholar_imap_mailboxes"})
+# Never shown and never set from a command line (a value typed there stays in the shell's history).
+SECRET_KEYS = frozenset({"hf_token", "openalex_api_key", "s2_api_key"})
+ADDRESS_KEYS = frozenset({"scholar_imap_user", "scholar_imap_backlog_users"})
 
 
 def _dotted(where: str, key: str) -> str:
@@ -37,8 +40,10 @@ TABLES = {"weekly_run": WEEKLY_KEYS, "discovery_run": DISCOVERY_KEYS, "usage": U
 
 
 def settable() -> List[str]:
-    """Every key `config set` takes: the current ones, tables' keys dotted."""
-    top = [k for k in sorted(KNOWN_KEYS) if k not in TABLES and k not in ADDRESS_TABLES]
+    """Every key `config set` takes: the current ones, tables' keys dotted. Secrets and addresses are current
+    keys but are edited by hand, so they are not offered (nor suggested for a mistyped name)."""
+    top = [k for k in sorted(KNOWN_KEYS)
+           if k not in TABLES and k not in ADDRESS_TABLES and k not in SECRET_KEYS and k not in ADDRESS_KEYS]
     every = top + [f"{t}.{k}" for t, keys in TABLES.items() for k in keys]
     return [k for k in every if k not in MOVED and k not in RETIRED]
 

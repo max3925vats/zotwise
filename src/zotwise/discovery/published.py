@@ -26,13 +26,13 @@ from .alerts.checks import KEEP, check
 from .alerts.match import agreements, decision, TitleRule
 from .alerts.registry import Record, Registry, crossref_record
 from .store import Candidate, normalize_doi
-from .worktypes import PREPRINT_DOI_PREFIXES
+from .worktypes import PREPRINT_DOI_PREFIXES, RXIV_DOI_PREFIXES
 
 logger = logging.getLogger(__name__)
 
 ARXIV_BATCH = 50
 ARXIV_PAUSE_S = 15 * 60     # after arXiv stops answering, the arXiv step rests this long
-RXIV_PREFIXES = ("10.1101/", "10.64898/")
+RXIV_PREFIXES = RXIV_DOI_PREFIXES     # the DOIs the bioRxiv API answers for
 MAX_VERSION_PROBES = 6
 # The sources in the order the resolver asks them. ALERT_ORDER is the alert resolver's; CANDIDATE_ORDER, for the
 # feeds' preprints, asks OpenAlex's locations second: they come with the record already fetched in batches, so the
@@ -44,7 +44,7 @@ ARXIV, BIORXIV, RELATION, LOCATION, TITLE = ("arxiv", "biorxiv", "crossref relat
 ALERT_ORDER = (ARXIV, BIORXIV, RELATION, LOCATION, TITLE)
 CANDIDATE_ORDER = (ARXIV, LOCATION, BIORXIV, RELATION, TITLE)
 # Preprint servers beyond the shared list: Research Square, Preprints.org, Authorea, OSF Preprints, SSRN.
-PREPRINT_PREFIXES = PREPRINT_DOI_PREFIXES + ("10.64898/", "10.21203/rs.", "10.20944/preprints", "10.22541/au.", "10.31219/osf.",
+PREPRINT_PREFIXES = PREPRINT_DOI_PREFIXES + ("10.21203/rs.", "10.20944/preprints", "10.22541/au.", "10.31219/osf.",
                                              "10.2139/ssrn.")
 _ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.I)
 _ATOM = {"a": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}

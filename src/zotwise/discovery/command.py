@@ -17,7 +17,7 @@
   candidates without one.
   Resumable; stops when the OpenAlex budget runs low.
 - `run` (no `--dry-run` or `--collect-only`): under the library and discovery locks, waiting up to 2 hours for it: refresh the Zotero
-  inventory, labels sync, past notes, then the dry run's steps recorded as kind `run`, triage and the
+  inventory, add the ticked papers to Zotero (adds/), labels sync, past notes, then the dry run's steps recorded as kind `run`, triage and the
   Sunday note; sunday.py.
 - `labels sync`: refresh the inventory and write the labels; sunday.py.
 - `triage`, `triage-trial`: triage/command.py.
@@ -44,6 +44,7 @@ from ..run_options import with_poll
 from ..console import alert, is_verbose, run_console, run_id_for, say
 from ..ingest.extract import Extractor, run_claude
 from ..lock import BOTH, DISCOVERY, LOCK_WAIT_SECONDS, LockHeld, held_by, lock_path, locks, run_locked, wanted_by
+from ..exit_codes import EXIT_LOCK
 from ..net.hosts import OPENALEX_WITH_KEY, host
 from ..net.services import crossref_client, europepmc_client, openalex_client, s2_client
 from ..related.embeddings import EmbedderFactory
@@ -96,7 +97,6 @@ from . import sunday
 from .vectors import embed_library, library_matrices
 
 logger = logging.getLogger(__name__)
-EXIT_LOCK = 4          # the library or discovery lock was still held after the 2-hour wait
 
 
 def budget_line(api_key: Optional[str]) -> str:
@@ -177,7 +177,7 @@ def _score(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespac
 def cuts_command(cfg: Config, items: Sequence[Dict[str, Any]], out: Optional[TextIO]) -> int:
     conn = open_store_readonly(store_path(cfg.data_dir))
     if conn is None:
-        say("discovery cuts: no candidates store yet (run `discovery run --dry-run`)", out)
+        say("discovery cuts: no candidates store yet (`discovery run --collect-only` creates it)", out)
         return 1
     try:
         say("discovery cuts: from the stored candidates; nothing is changed", out)

@@ -34,6 +34,7 @@ from .harvest import DEFAULT_MAX_MB, HarvestReport, harvest, month_table
 from .match import link_lines, link_step, match_lines, match_step
 from ...ingest.extract import run_claude
 from ...lock import BOTH, DISCOVERY, LockHeld, locks, run_locked
+from ...exit_codes import EXIT_LOCK
 from ..triage.apikey import KeyFailure
 from ..triage.batch import ApiUnavailable
 from ..triage.context import TriageError, load_context
@@ -188,7 +189,7 @@ def triage_source(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.N
     except LockHeld as exc:
         alert(str(exc), out)
         say(_error_line(source, args.route), out)
-        return 1
+        return EXIT_LOCK
 
 
 def _triage_args(cfg: Config, args: argparse.Namespace, source: str = ALERTS) -> str:

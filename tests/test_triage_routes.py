@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import pytest
 
 from zotwise.discovery.store import open_store, store_path
-from zotwise.discovery.triage import batch as batch_mod
 from zotwise.discovery.triage.batch import BatchRoute, KeyFailure, keychain_key
 from zotwise.discovery.triage.command import triage_command
 from zotwise.discovery.triage.prices import cost
@@ -245,12 +244,9 @@ def test_a_stopped_run_resumes_its_batch_by_id(env):
     cfg, skill_dir = env
     ids = add_candidates(cfg, 2)
     client = FakeClient(polls_before_end=10_000)
-    original = batch_mod.MAX_WAIT_SECONDS
-    batch_mod.MAX_WAIT_SECONDS = 0          # the first run gives up waiting at once
-    try:
-        code, text = _triage(cfg, skill_dir, route="batch_api", client=client)
-    finally:
-        batch_mod.MAX_WAIT_SECONDS = original
+    # api_batch_max_wait_hours bounds triage's wait as every Batch API wait: at 0 the first run gives up at once.
+    code, text = _triage(dataclasses.replace(cfg, api_batch_max_wait_hours=0.0), skill_dir, route="batch_api",
+                         client=client)
     assert "next run resumes it by id" in text and _rows(cfg) == []
     (bid, requests), = client.created
     # A new process: a new client that knows the batch; the run collects it before anything else.

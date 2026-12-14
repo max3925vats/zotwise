@@ -73,7 +73,7 @@ body:
     id: doctor
     attributes:
       label: zotwise doctor
-      description: The output of `uv run zotwise doctor --offline`.
+      description: The output of `uv run zotwise doctor --no-zotero`.
       render: text
     validations:
       required: false

@@ -148,7 +148,7 @@ def test_weekly_due_rows_unaffected_and_the_lock(env):  # noqa: F811
     from zotwise.lock import DISCOVERY_LOCK as LOCK_NAME, lock
     with lock(env.data_dir / LOCK_NAME, "someone else", lambda m: None):
         code, _, res = _run(["--route", "subscription"])
-    assert code == 1 and res["exit_reason"] == "error"
+    assert code == 5 and res["exit_reason"] == "error"
 
 
 def test_status_lists_backfill_windows(env):  # noqa: F811

@@ -32,6 +32,7 @@ from ..ingest.extract import Extractor, run_claude, utc_iso, utc_stamp
 from ..ingest.protected import protected_paths
 from ..ingest.summary import duration
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from ..logs.slim import slim_after_session
 from .consolidate_report import INPUTS, MANIFEST, REPORT, write_report
 from .plan import PlanError, check_name, skill_hash
@@ -39,7 +40,6 @@ from ..session_tmp import session_tmp
 
 logger = logging.getLogger(__name__)
 
-EXIT_STOP = 2
 
 
 @dataclass(frozen=True)
@@ -84,7 +84,7 @@ def run_consolidate_experiment(cfg: Config, opts: ConsolidateOptions, extractor:
             return _run(cfg, root, model, effort, skill, opts.repeats, extractor, out)
     except LockHeld as exc:
         say(f"{exc}", out)
-        return 1
+        return EXIT_LOCK
 
 
 def _measure(cfg: Config, root: Path, model: str, effort: str, skill: Path, out: TextIO) -> int:
@@ -145,6 +145,7 @@ def _run(cfg: Config, root: Path, model: str, effort: str, skill: Path, repeats:
         f"from {skill}; {repeats} repeats on {inputs}", out)
     run_id = utc_stamp()
     stopped = None
+    stop_code = EXIT_STOP   # what a stop exits with: 3 for a usage limit, 2 for a lost login
     for n in range(1, repeats + 1):
         kept = folder / f"proposals.{n}.yaml"
         if kept.exists():
@@ -174,15 +175,17 @@ def _run(cfg: Config, root: Path, model: str, effort: str, skill: Path, repeats:
                                  "parts_taken": taken.taken, **(res.usage or {})}) + "\n")
         if res.outcome == USAGE_LIMIT:
             stopped = f"usage or rate limit at repeat {n}: {res.limit_text}"
+            stop_code = EXIT_LIMIT
             break
         if res.outcome == AUTH:
             stopped = login_stop(f"repeat {n}", res.limit_text or "")
+            stop_code = EXIT_UNREACHABLE
             break
     shutil.rmtree(session_tmp(cfg.data_dir) / "experiments" / root.name, ignore_errors=True)
     show_report(root, write_report(root), out)
     if stopped:
         say(f"Stopped: {stopped}. The same command resumes.", out)
-        return EXIT_STOP
+        return stop_code
     return 0
 
 

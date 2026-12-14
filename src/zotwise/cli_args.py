@@ -64,12 +64,13 @@ def known_models() -> List[str]:
         cfg = load_config()
     except (ConfigError, OSError):
         return sorted(names)
-    for key in ("model", "consolidate_model", "summary_model", "equations_model", "triage_model"):
+    for key in ("model", "consolidate_model", "summary_model", "equations_model", "triage_model", "map_model",
+                "ask_model"):
         value = getattr(cfg, key, None)
         if isinstance(value, str) and value:
             names.add(value)
     for key in ("extract_refusal_models", "summary_refusal_models", "equations_refusal_models",
-                "consolidate_refusal_models", "triage_refusal_models"):
+                "consolidate_refusal_models", "triage_refusal_models", "map_refusal_models"):
         for m in getattr(cfg, key, None) or ():
             name = m[0] if isinstance(m, tuple) else str(m).split(":")[0]
             names.add(name)
@@ -106,7 +107,7 @@ def suspicious(letter: str, value: str) -> Optional[str]:
         return (f"{letter} {value}: a {what} cap of {value}%? did you mean -w {value} workers? "
                 f"Write {long} {value} if you meant the cap")
     if letter == "-l" and n == 0:
-        return "-l 0: a limit of 0 runs nothing; write --limit 0 if you meant it"
+        return "-l 0: a limit must be at least 1; leave -l out for the default"
     if letter == "-U" and n == 0:
         return "-U 0: a USD total of 0 sends nothing; write --usd-total 0 if you meant it"
     models = known_models() if letter == "-m" else []
@@ -126,14 +127,16 @@ class Parser(argparse.ArgumentParser):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("allow_abbrev", False)
         # The command's line and examples from the one table, when it has them (help_text.py).
-        from .help_text import COMMANDS_HELP, help_for
-        line, examples = help_for(str(kwargs.get("prog") or ""))
+        from .help_text import COMMANDS_HELP, SUBCOMMANDS_HELP, help_for
+        prog = str(kwargs.get("prog") or "")
+        line, examples = help_for(prog)
         if line:
             kwargs["description"] = line
             kwargs["formatter_class"] = argparse.RawDescriptionHelpFormatter
             epilog = examples_epilog(examples) if examples else ""
-            if kwargs.get("prog") == "zotwise":
-                epilog = "commands:\n" + "\n".join(f"  {c:<22}{w}" for c, w in COMMANDS_HELP) + "\n\n" + epilog
+            listed = COMMANDS_HELP if prog == "zotwise" else SUBCOMMANDS_HELP.get(prog)
+            if listed:
+                epilog = "commands:\n" + "\n".join(f"  {c:<22}{w}" for c, w in listed) + "\n\n" + epilog
             kwargs["epilog"] = epilog or None
         super().__init__(*args, **kwargs)
 

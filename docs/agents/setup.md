@@ -30,7 +30,7 @@ http://localhost:23119/api/users/0/items?limit=1` does not answer.
 git clone https://github.com/max3925vats/zotwise.git
 cd zotwise
 uv sync
-uv run zotwise doctor --offline
+uv run zotwise doctor --no-zotero
 ```
 
 Expect fails for `config.toml` only.

@@ -39,6 +39,7 @@ from ..ingest.queue import Candidate
 from ..ingest.skill import skill_version
 from ..ingest.transcript import read_transcript
 from ..lock import LIBRARY, LOCK_WAIT_SECONDS, LockHeld, locks
+from ..exit_codes import EXIT_LOCK
 from ..ingest.page_choice import choose_pages, subset_pdf
 from .api_batches import BATCHES, append, pending, reconcile_all, submit, waiting_keys
 from .api_reply import classify_reply
@@ -183,7 +184,10 @@ def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[C
         client = client if client is not None else default_client()
         return _send(cfg, arm, opts.input, system, fits, root, client, batch, sleep or time.sleep,
                      clock or time.monotonic, out)
-    except (KeyFailure, ApiUnavailable, LockHeld) as exc:
+    except LockHeld as exc:
+        say(f"{exc}", out)
+        return EXIT_LOCK
+    except (KeyFailure, ApiUnavailable) as exc:
         say(f"{exc}", out)
         return 1
 

@@ -310,6 +310,6 @@ def test_zotero_inventory_refuses_while_the_lock_is_held(env):
     cfg.data_dir.mkdir()
     (cfg.data_dir / "library.lock").write_text(f"pid {os.getpid()} ingest run X\n")
     out = io.StringIO()
-    assert run_inventory(cfg, fetch=z, out=out) == 1 and "another zotwise run" in out.getvalue()
+    assert run_inventory(cfg, fetch=z, out=out) == 5 and "another zotwise run" in out.getvalue()
     assert not (cfg.data_dir / "zotero" / "inventory.json").exists()
 

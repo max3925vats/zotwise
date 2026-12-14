@@ -3499,7 +3499,89 @@
    "name": "explore.estimate",
    "group": "explore",
    "line": "Estimate an explore run",
-   "help": "Counts each seed's citers in OpenAlex (one small request per seed) and prints how many papers the run would pull, by source, seed and collection, with the classics, the skipped items and ways to make it smaller. Pulls nothing; takes a minute for a large collection.",
+   "help": "Counts each seed's citers in OpenAlex (one small request per seed) and prints how many papers the run would pull, by source, seed and collection, with the classics, the skipped items and ways to make it smaller. Pulls nothing, but stores the seeds' OpenAlex IDs and the explore tables for the pull; takes a minute for a large collection.",
+   "kind": "write",
+   "warning": "",
+   "params": [
+    {
+     "name": "collection",
+     "kind": "text",
+     "help": "Seeds from this Zotero collection and its sub-collections.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": ""
+    },
+    {
+     "name": "recent",
+     "kind": "int",
+     "help": "Seeds from the papers added to Zotero in the last N days.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 1,
+     "maximum": 3650
+    },
+    {
+     "name": "run_name",
+     "kind": "text",
+     "help": "The run's name (default: the collection or days and today's date). The same name again continues that run.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": ""
+    },
+    {
+     "name": "years",
+     "kind": "int",
+     "help": "Citers from the last N years (default explore_years).",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 1,
+     "maximum": 20
+    },
+    {
+     "name": "all_citers",
+     "kind": "bool",
+     "help": "Pull the classics' citers too.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": ""
+    },
+    {
+     "name": "no_citers",
+     "kind": "bool",
+     "help": "Similar papers only.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": ""
+    }
+   ],
+   "locks": "both",
+   "model_work": false,
+   "model_task": null,
+   "long": false,
+   "route": false,
+   "paid": "",
+   "network": true,
+   "chat": false,
+   "dry_run": false,
+   "one_of": [
+    "collection",
+    "recent"
+   ],
+   "command": "zotwise discovery explore --estimate <collection> <recent> <run_name> <years> <all_citers> <no_citers>"
+  },
+  {
+   "name": "explore.estimate.dry_run",
+   "group": "explore",
+   "line": "Estimate an explore run (dry run)",
+   "help": "Counts each seed's citers in OpenAlex (one small request per seed) and prints how many papers the run would pull, by source, seed and collection, with the classics, the skipped items and ways to make it smaller. Pulls nothing, but stores the seeds' OpenAlex IDs and the explore tables for the pull; takes a minute for a large collection. This is the dry run: it estimates from what the store already holds, asks nothing and writes nothing.",
    "kind": "read",
    "warning": "",
    "params": [
@@ -3568,14 +3650,14 @@
    "long": false,
    "route": false,
    "paid": "",
-   "network": true,
-   "chat": false,
-   "dry_run": false,
+   "network": false,
+   "chat": true,
+   "dry_run": true,
    "one_of": [
     "collection",
     "recent"
    ],
-   "command": "zotwise discovery explore --estimate <collection> <recent> <run_name> <years> <all_citers> <no_citers>"
+   "command": "zotwise discovery explore --estimate --dry-run <collection> <recent> <run_name> <years> <all_citers> <no_citers>"
   },
   {
    "name": "explore.start",
@@ -6033,7 +6115,7 @@
    "name": "auto_run.backlog_triage",
    "group": "scheduled",
    "line": "Triage the backlog, batch after batch",
-   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts between Tuesday 18:00 and Wednesday 06:00, the weekly run's slot. Can run for days.",
+   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the weekly run has the usage window. Can run for days.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -6198,7 +6280,7 @@
    "name": "auto_run.backlog_triage.dry_run",
    "group": "scheduled",
    "line": "Triage the backlog, batch after batch (dry run)",
-   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts between Tuesday 18:00 and Wednesday 06:00, the weekly run's slot. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
+   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the weekly run has the usage window. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
    "kind": "read",
    "warning": "",
    "params": [
@@ -6304,7 +6386,7 @@
    "name": "auto_run.backfill_triage",
    "group": "scheduled",
    "line": "Triage the backfill, batch after batch",
-   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts between Tuesday 18:00 and Wednesday 06:00, the weekly run's slot. Can run for days.",
+   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the weekly run has the usage window. Can run for days.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -6469,7 +6551,7 @@
    "name": "auto_run.backfill_triage.dry_run",
    "group": "scheduled",
    "line": "Triage the backfill, batch after batch (dry run)",
-   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts between Tuesday 18:00 and Wednesday 06:00, the weekly run's slot. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
+   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the weekly run has the usage window. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
    "kind": "read",
    "warning": "",
    "params": [
@@ -6675,7 +6757,7 @@
    "name": "discovery_run.dry_run",
    "group": "scheduled",
    "line": "Check: the discovery run's preconditions and its check",
-   "help": "Checks the preconditions, opening Zotero if it is closed. Then runs the discovery check, which sends one small request to each service and writes nothing.",
+   "help": "Checks the preconditions, saying whether Zotero answers; it opens nothing. Then runs the discovery check, which sends one small request to each service and writes nothing.",
    "kind": "read",
    "warning": "",
    "params": [],
@@ -6795,7 +6877,7 @@
    "name": "rematch_run.now",
    "group": "scheduled",
    "line": "The alert rematch pass, until it completes",
-   "help": "Runs the alert rematch again and again until every listing is resolved into the rematch cache, keeping the Mac awake. Uses the network and can take days; it writes only the rematch cache, which you apply afterwards.",
+   "help": "Runs the alert rematch again and again until every listing is resolved into the rematch cache, keeping the Mac awake. Uses the network and can take days. It writes only the rematch cache; when the pass completes, zotwise writes data/discovery/rematch_report.md and data/discovery/alert_resolve_review.xlsx. Apply afterwards with the rematch apply action (zotwise discovery alerts rematch --apply).",
    "kind": "write",
    "warning": "",
    "params": [
@@ -8554,10 +8636,10 @@
    "command": "zotwise doctor"
   },
   {
-   "name": "doctor.offline",
+   "name": "doctor.no_zotero",
    "group": "upkeep",
    "line": "Is this install ready, without Zotero",
-   "help": "The same checks as doctor without asking Zotero's local API, for when Zotero is closed. Reads only.",
+   "help": "The same checks as doctor without asking Zotero (its local API and local writes), for when Zotero is closed; those two show as skipped. The claude sign-in is still checked. Reads only.",
    "kind": "read",
    "warning": "",
    "params": [],
@@ -8571,7 +8653,7 @@
    "chat": true,
    "dry_run": false,
    "one_of": [],
-   "command": "zotwise doctor --offline"
+   "command": "zotwise doctor --no-zotero"
   }
  ]
 }

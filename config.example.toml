@@ -21,7 +21,7 @@ ingest_limit = 5
 # Eligible Zotero item types. An item of any other type is eligible when it carries extract_tag.
 item_types = ["journalArticle", "conferencePaper", "preprint", "report", "magazineArticle", "bookSection"]
 extract_tag = "extract"
-# Restrict every run, the nightly one included, to these collections and their sub-collections
+# Restrict every ingest run, the weekly one included, to these collections and their sub-collections
 # (names, or paths such as "Topic/Subtopic"). Empty means the whole library. --collection
 # replaces it for one run; --items ignores it. It limits only new extraction: notes, hubs, references
 # and the database still cover every paper already extracted.
@@ -97,8 +97,8 @@ extract_mixed_skill_dir = ""           # the "mixed" skill's folder
 #   extract_md_skill_dir = "<skills folder>/md-paper-extract"
 #   extract_mixed_skill_dir = "<skills folder>/paper-extract-mixed"
 # Routes: "subscription" (claude -p sessions, the default) or "batch_api". Each works with every extract_input.
-# Every model step has a Batch API route except consolidate (one request would be about 974,000 tokens)
-# and ask eval (a tool conversation of many rounds); both run on the subscription only.
+# Every model step has a Batch API route except consolidate (one request would be about 974,000 tokens),
+# ask eval (a tool conversation of many rounds) and map naming; these run on the subscription only.
 extract_route = "subscription"         # ingest
 summary_route = "subscription"         # zotwise summaries: one request per concept on batch_api
 equations_route = "subscription"       # zotwise equations fill: one request per paper on batch_api
@@ -109,9 +109,11 @@ triage_mode = "subscription"           # discovery triage
 extract_fallback = "none"              # ingest: the rest of the queue and the limited papers, in one batch
 summary_fallback = "none"              # summaries: the concepts not yet stored, one request each
 equations_fallback = "none"            # equations fill: the equations not yet stored, one request per paper
-triage_fallback = "batch_api"          # triage: the remaining candidates (a login or a refusal never goes)
-# triage_fallback also covers the scheduled discovery run: after a real usage-limit rejection (not a usage cap,
-# where it waits or skips), the rest goes to the Batch API, within api_usd_cap_per_run.
+triage_fallback = "batch_api"          # discovery triage: the remaining candidates (a login or a refusal never goes)
+# triage_fallback is the one fallback on by default, and it costs money: discovery triage by hand sends the rest to
+# the Batch API at a usage limit or a usage cap; the discovery run, scheduled or by hand, does so only after a
+# real usage-limit rejection, not a usage cap (at a cap it waits, skips or stops). Always within api_usd_cap_per_run.
+# Backlog and backfill triage do not read it: they take their own --fallback.
 # Optional, off by default: to send what a usage limit leaves to the Batch API, change a line above, e.g.
 #   extract_fallback = "batch_api"
 # Parallelism and limits.
@@ -119,8 +121,13 @@ session_workers = 1                    # subscription sessions at once (ingest, 
                                        # experiment run); with more than 1, usage is read before each start
 # session_workers = 2                  # optional: replace the line above to run two sessions at once
 session_timeout_minutes = 45           # a session still running after this is stopped and its item fails
-api_batch_max_wait_hours = 6           # how long a Batch API run polls (every api_batch_poll_minutes); a batch
-                                       # still open then is collected by the next run
+api_batch_max_wait_hours = 6           # how long a Batch API run polls (every api_batch_poll_minutes), discovery
+                                       # triage included; a batch still open then is collected by the next run
+# The most one run may spend on the Batch API, in US dollars: every Batch API run (ingest, summaries, equations,
+# triage, the experiments) counts tokens first and refuses to submit above this, and the PaperQA2 bench stops its
+# Messages API requests there. A --usd-total can only lower it; the --usd-cap of backlog, backfill and explore
+# triage sets that run's cap in its place.
+# api_usd_cap_per_run = 20
 api_batch_poll_minutes = 5             # how often a Batch API run asks whether its batch has ended (at least 1);
                                        # --poll-minutes sets it for one run
 check_workers = 0                      # processes for `zotwise check` and `check calibrate`: 0 is the core
@@ -179,9 +186,10 @@ s2_api_key = ""
 # discovery_feeds = ["journal", "topic", "author", "europepmc", "preprint", "scholar_alert", "citation",
 #                    "s2_similar", "keyword", "s2_recs"]
 discovery_overlap_days = 7
-# Preprints: every run looks up a published version of the preprints it first sees; the discovery run looks again
-# for those last looked up more than preprint_recheck_days ago, oldest first, at most preprint_recheck_per_run a
-# run (0 turns the recheck off), and stops rechecking a preprint posted more than preprint_recheck_years ago.
+# Preprints: every run looks up a published version of the new preprints above the bar or in the library; the
+# discovery run looks again for those last looked up more than preprint_recheck_days ago, oldest first, at most
+# preprint_recheck_per_run a run (0 turns the recheck off), and stops rechecking a preprint posted more than
+# preprint_recheck_years ago.
 # preprint_recheck_days = 30
 # preprint_recheck_per_run = 500
 # preprint_recheck_years = 3
@@ -214,7 +222,8 @@ discovery_overlap_days = 7
 # "retired" (candidates seen only from sources no longer followed), "primary_topic" (the topic feed by main
 # topic only), "centered" (similarities on centered vectors), "language" (non-English candidates), "notices"
 # (corrections, retraction notices, covers, contents lists and other records that are not papers), "retracted"
-# (papers a source marks retracted or withdrawn). Default: none.
+# (papers a source marks retracted or withdrawn), "no_identifier" (candidates with no DOI, arXiv ID, PubMed or PMC ID or ISBN).
+# Default: none.
 # discovery_cuts = ["types", "retired", "centered", "language"]
 # discovery_cuts = ["types", "retired", "centered", "language", "primary_topic"]   # with the main-topic cut too
 # discovery_cuts = ["types", "retired", "centered", "language", "notices", "retracted"]   # with the not-a-paper and retracted cuts
@@ -274,9 +283,6 @@ discovery_overlap_days = 7
 # An interests file (Markdown) that a triage trial arm judges against in place of the hub list. A version file is
 # never edited once in use: a change is a new file (interests_v2.md, ...), and this key names the one in use.
 # triage_interests_file = ""
-# The most one run may spend on the Batch API, in US dollars: the run counts tokens first and refuses to
-# submit above this (triage and the trial alike).
-# api_usd_cap_per_run = 20
 # The day the Anthropic API key expires, as the console shows it. From 7
 # days before, `discovery status`, `discovery triage` and the run report print a warning; after it, the Batch
 # API route refuses to start. Empty (the default): no warning. Update it with each new key.
@@ -366,7 +372,7 @@ logs_warn_gb = 2
 [weekly_run]
 weekday = "Tuesday"        # just after the weekly usage window resets, at about 18:00 Eastern
 time = "18:30"             # 24-hour, local time
-max_papers = 40            # papers ingested per week at most (auto_run.sh --total); the rest are next week's
+max_papers = 40            # papers the weekly run ingests at most (its auto_run.sh --total); hand runs not counted
 
 # The discovery run (scripts/discovery_run.sh, started by launchd). Left empty, each key follows the weekly
 # run: two days before its day, at 06:00 (Sunday 06:00 with the weekly run above). Set either to fix it.

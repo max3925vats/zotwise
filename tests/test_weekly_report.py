@@ -377,7 +377,7 @@ def test_a_failed_add_ticked_is_failed_and_does_not_stop_the_run(tmp_path):
     cfg = _cfg(tmp_path)
     step = wr.add_step(cfg, 2, SINCE)
     assert step["status"] == "failed" and "Zotero did not answer" in step["why"] and "wait" in step["why"]
-    assert "a lock was held" in wr.add_step(cfg, 3, SINCE)["why"]
+    assert "a lock was held" in wr.add_step(cfg, 5, SINCE)["why"]
     _adds_store(cfg, [(1, "K1", "added", "2026-11-25T00:00:00+00:00", "n.md")])
     some = wr.add_step(cfg, 1, SINCE)
     assert some["status"] == "failed" and some["why"].startswith("1 added to Zotero, 0 already in Zotero;")
@@ -394,3 +394,33 @@ def test_the_usage_text_names_the_add_ticked_step():
     text = (REPO_ROOT / "scripts" / "weekly_run.sh").read_text()
     usage = text[text.index("Usage: scripts/weekly_run.sh"):text.index("\nEOF")]
     assert "ticked" in usage and "Zotero" in usage
+
+
+def test_the_note_says_when_each_usage_reading_was_taken_and_what_the_batch_api_cost():
+    lines = [{"type": "run", "run_id": "r1", "started": SINCE, "route": "batch_api", "usd_spent": 1.25},
+             {"type": "summaries", "run_id": "s1", "started": SINCE, "usd_spent": 0.5},
+             {"type": "run", "run_id": "old", "started": "2020-01-01T00:00:00Z", "usd_spent": 9.0}]
+    w = wn.week_of(lines, SINCE)
+    assert w.usd_spent == pytest.approx(1.75)
+    text = wn.note_text(SINCE, "2026-11-25T01:00:00Z", STEPS_OK, w, {}, [],
+                        {"five": 0.0, "weekly": 12.0, "at": "2026-11-24 18:30 CET"},
+                        {"five": 30.0, "weekly": 20.5, "at": "2026-11-25 01:00 CET"}, [])
+    assert "Weekly window: 12% before (read 2026-11-24 18:30 CET), 20.5% after (read 2026-11-25 01:00 CET)" in text
+    assert "Spent on the Batch API: $1.75" in text
+    line = wn.weekly_line(SINCE, "2026-11-25T01:00:00Z", STEPS_OK, w, 0, {}, {}, "n.md")
+    assert line["usd_spent"] == pytest.approx(1.75)
+
+
+def test_the_usage_reading_carries_the_time_of_its_log(tmp_path):
+    data = tmp_path / "data"
+    logs = data / "logs"
+    logs.mkdir(parents=True)
+    event = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
+        "five_hour": {"utilization": 0.1, "resetsAt": 4e9}, "seven_day": {"utilization": 0.2, "resetsAt": 4e9}}}}
+    log = logs / "session.log"
+    log.write_text(json.dumps(event) + "\n")
+    import os
+    os.utime(log, (1_700_000_000, 1_700_000_000))
+    u = wr.usage(data, 60.0, 1_700_000_100)
+    assert u["at"] == wr.auto_usage.local(1_700_000_000)
+    assert wr.usage(tmp_path / "none", 60.0, 1_700_000_100)["at"] == ""

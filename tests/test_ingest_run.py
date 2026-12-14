@@ -226,7 +226,7 @@ def test_lock_refuses_a_second_run(env):
     (cfg.data_dir / "library.lock").write_text("pid 1 run X\n")
     fake = FakeExtractor()
     code, text = _run(env, fake)
-    assert code == 1 and "another zotwise run" in text and fake.calls == []
+    assert code == 5 and "another zotwise run" in text and fake.calls == []
     assert not (cfg.data_dir / "state.sqlite").exists()
 
 

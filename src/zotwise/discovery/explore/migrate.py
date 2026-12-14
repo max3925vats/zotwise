@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 from ...config import Config
 from ...console import alert, result, say
 from ...lock import DISCOVERY, LockHeld, locks
+from ...exit_codes import EXIT_LOCK
 from ...net.http import JsonClient
 from ...net.services import openalex_client
 from ..feeds.citation import UNATTRIBUTED
@@ -205,7 +206,7 @@ def migrate_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse
                 conn.close()
     except LockHeld as exc:
         alert(str(exc), out)
-        return 1
+        return EXIT_LOCK
     for line in lines(p):
         say(line, out)
     _end(f"migrate: {p.kept_papers():,} papers in {LOOKBACK!r}; `zotwise discovery explore show {LOOKBACK!r}`",

@@ -18,6 +18,7 @@ from .. import sessions
 from ..config import Config
 from ..console import Console, item, progress, run_console
 from ..lock import LIBRARY, Held, Interrupted, LockHeld, signals_raise
+from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE
 from ..render.corpus import newest_per_key
 from ..run_lines import result_line, usage_line
 from ..render.errors import RenderError
@@ -61,7 +62,6 @@ logger = logging.getLogger(__name__)
 # Exit codes, read by scripts/auto_run.sh to decide what to do next: 0 the run finished or had
 # nothing to do, 1 any other early stop or error, 2 Zotero or `claude` unreachable or `claude` not logged in,
 # 3 stopped on a usage limit.
-EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE, EXIT_LIMIT = 0, 1, 2, 3
 STOP_AFTER_FAILURES = extract_mod.STOP_AFTER_FAILURES
 RENDERED = "rendered_fingerprint"
 
@@ -221,7 +221,7 @@ def _locked(cfg: Config, opts: Options, fetch: Fetch, extractor: Extractor, con:
             return _run(cfg, opts, fetch, extractor, con, run_id, version, refs_clients, embedder, held, api)
     except LockHeld as exc:
         con.error(str(exc))
-        return 1
+        return EXIT_LOCK
     except KeyboardInterrupt:
         con.error("Interrupted (Ctrl-C); temp folder deleted, lock released.")
         return 130

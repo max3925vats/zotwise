@@ -72,18 +72,19 @@ def test_a_comparison_render_takes_no_lock(cfg, ran, tmp_path):
 def test_plain_passes_refuse_while_the_library_lock_is_held(cfg, ran, command, caplog):
     lock = _hold(cfg)
     with caplog.at_level(logging.ERROR):
-        assert cli.main([command]) == 1
+        assert cli.main([command]) == 5
     assert "another zotwise run" in caplog.text and ran == [] and lock.exists()
     assert not any(cfg.vault_root.iterdir()) and not cfg.index_dir.exists()
     lock.unlink()
     assert cli.main([command]) == 0 and ran == [(command, None)] and not lock.exists()
 
 
-def test_index_of_a_version_into_the_configured_index_takes_the_lock(cfg, ran, tmp_path, caplog):
+def test_index_of_a_version_writes_only_another_index_folder(cfg, ran, tmp_path, capsys):
+    # A version's index would replace the canonical one, so it needs an index folder of its own.
+    assert cli.main(["index", "0.6.0"]) == 2
+    assert cli.main(["index", "0.6.0", "--index-dir", str(cfg.index_dir)]) == 2
+    assert ran == [] and "needs --index-dir" in capsys.readouterr().err
     lock = _hold(cfg)
-    with caplog.at_level(logging.ERROR):
-        assert cli.main(["index", "0.6.0"]) == 1
-    assert ran == []
     assert cli.main(["index", "0.6.0", "--index-dir", str(tmp_path / "ci")]) == 0 and lock.exists()
 
 

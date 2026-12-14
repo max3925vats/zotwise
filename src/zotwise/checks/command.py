@@ -1,7 +1,7 @@
 """`zotwise check [--items KEY ...] [--dry-run] [--suspects]` and `zotwise check calibrate`.
 
     zotwise check calibrate [--sample N] [--min-chars N] [--max-bad-share F]
-                                            # read only: scores everything, writes data/checks/calibration.*
+                                            # reads the library, writes data/checks/calibration.*
     zotwise check [--items KEY ...]        # row checks of what changed; takes the library lock
     zotwise check --dry-run                # what would be checked; writes nothing but its run log
     zotwise check --suspects               # suspect keys only, one per line
@@ -23,7 +23,8 @@ logger = logging.getLogger(__name__)
 
 
 def calibrate_main(argv: List[str], out: TextIO) -> int:
-    """Read only: no lock and no run log, since the spec allows it to write its two files and nothing else."""
+    """Reads the library and writes only its two report files: no lock and no run log, since nothing else reads
+    those files while it runs."""
     parser = Parser(prog="zotwise check calibrate",
                                      description="Score every calibration set; apply no threshold.")
     parser.add_argument("--sample", type=int, metavar="N", help="papers sampled with the seeded RNG (default all)")

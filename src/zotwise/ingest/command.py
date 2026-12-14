@@ -31,6 +31,7 @@ from ..cli_args import Parser, no_options
 from ..config import Config, ConfigError, load_config
 from ..console import examples, run_console, run_id_for, verbose_now
 from ..lock import LIBRARY, LOCK_WAIT_SECONDS, LockHeld, locks
+from ..exit_codes import EXIT_LOCK
 from ..refs.command import retracted_line, short, signal_line, snapshot_items
 from ..refs.run import retracted_for, signal_for
 from ..run_options import with_poll, add_fallback_option, add_model_options, add_route_options, add_session_options, \
@@ -129,7 +130,7 @@ def _with_library_lock(cfg: Config, holder: str, out: TextIO, write: Callable[[s
                 conn.close()
     except LockHeld as exc:
         out.write(f"{exc}; nothing changed\n")
-        return 1
+        return EXIT_LOCK
 
 
 def _clear_hold(cfg: Config, keys: List[str], out: TextIO) -> int:
@@ -247,7 +248,9 @@ def _ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
                              "such as Parent/Child picks one of two same-named collections)")
     parser.add_argument("--refused", action="store_true",
                         help="run the refused papers not extracted (with --items, only those of them); papers "
-                             "held for refusals on this run's model are skipped unless named with --items")
+                             "held for refusals on this run's model are skipped unless named with --items; "
+                             "without --model, the first of extract_refusal_models when set, else the configured "
+                             "model")
     _run_options(parser)
     parser.add_argument("--dry-run", action="store_true", help="print the queue; change nothing")
     args = parser.parse_args(argv)

@@ -20,13 +20,11 @@ from typing import Any, Dict, List, Optional
 from ..config import Config, ConfigError, account_tag, load_config
 from ..doctor.checks import PLACEHOLDER, writable
 from .defaults import UNKNOWN, fallback_config, in_force, text_for
-from .keys import ADDRESS_TABLES, MOVED, kind
+from .keys import ADDRESS_KEYS, ADDRESS_TABLES, MOVED, SECRET_KEYS, kind
 from .scan import Scan, scan
 
 __all__ = ["ADDRESS", "ADDRESS_KEYS", "ADDRESS_TABLES", "SECRET_KEYS", "hide_addresses", "masked", "render", "rows"]
 
-SECRET_KEYS = frozenset({"hf_token", "openalex_api_key", "s2_api_key"})
-ADDRESS_KEYS = frozenset({"scholar_imap_user", "scholar_imap_backlog_users"})
 # An address anywhere in a value (a mailbox folder may be named after one): shown by its account tag.
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 # Folders doctor checks for being writable.
@@ -153,7 +151,9 @@ def rows(config_path: Path, example_path: Path) -> Dict[str, Any]:
     for entry in (*theirs.entries, *(e for e in mine.entries if not e.commented)):
         if entry.name not in names:
             names.append(entry.name)
-    names += [t for t in sorted(ADDRESS_TABLES) if t in raw and t not in names]
+    # The address-keyed tables are documented in the template's prose only (their keys are addresses, so no
+    # example line can be uncommented), yet are keys like any other: listed even when absent, as their default.
+    names += [t for t in sorted(ADDRESS_TABLES) if t not in names]
     template_names = {e.name for e in theirs.entries} | set(ADDRESS_TABLES)
     out: List[Dict[str, Any]] = []
     lines = (text or "").splitlines()

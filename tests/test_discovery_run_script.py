@@ -161,7 +161,9 @@ def test_dry_run_checks_the_preconditions_and_runs_the_dry_run_without_a_notific
     (fake["dir"] / "zotero_starts").touch()
     r = _run(fake, "--dry-run")
     assert r["code"] == 0, r["out"]
-    assert r["calls"] == ["discovery run --dry-run"] and r["open"] == ["-a Zotero"]
+    # The check probes Zotero and opens nothing: a closed Zotero is named, and the check goes on.
+    assert r["calls"] == ["discovery run --dry-run"] and r["open"] == []
+    assert "Zotero's local API does not answer; the real run would open Zotero" in r["out"]
     assert r["osascript"] == [] and r["launchctl"] == [] and "preconditions: ok" in r["out"]
     # The triage caps and the reading now.
     assert "triage caps: 5-hour max 90% (built-in), weekly max 60% (built-in), max wait 6 h (built-in)" in r["out"]

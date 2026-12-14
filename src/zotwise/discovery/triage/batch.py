@@ -14,7 +14,7 @@ writing the system prompt to the 1-hour cache (2 times input). Two figures: the 
 (800 output tokens each) and the ceiling (every reply at max_tokens). The run never commits more than `api_usd_cap_per_run` by the ceiling: when all of it does not fit,
 the highest-scoring candidates that fit go and the rest stay due; when none fits, nothing is submitted.
 
-After submitting, the batch id is stored (store.triage_batches) and polled every api_batch_poll_minutes for up to 24 hours;
+After submitting, the batch id is stored (store.triage_batches) and polled every api_batch_poll_minutes for up to api_batch_max_wait_hours;
 a run stopped before the end resumes it by id. Results are keyed by `custom_id` (`c<cand_id>`), never by order.
 A request that errored, expired, was canceled or ended in `stop_reason == "refusal"` counts as a failed attempt
 for that candidate. Each result's usage is kept per candidate and summed into the round's CacheStats.
@@ -29,6 +29,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from ...run_keys import DEFAULT_API_BATCH_MAX_WAIT_HOURS
 from .apikey import KEYCHAIN_SERVICE, KeyFailure, guarded, keychain_key
 from .inputs import OUTPUT_SCHEMA
 from .prices import CACHE_WRITE_MULTIPLIER_1H, cost
@@ -40,7 +41,8 @@ __all__ = ["KEYCHAIN_SERVICE", "ApiUnavailable", "ApiResult", "BatchRoute", "Est
 MAX_TOKENS = 2000
 EXPECTED_OUTPUT_TOKENS = 800
 DEFAULT_POLL_MINUTES = 5      # api_batch_poll_minutes when no config is at hand
-MAX_WAIT_SECONDS = 24 * 3600
+# api_batch_max_wait_hours when no config is at hand, the same default as every other Batch API wait.
+DEFAULT_MAX_WAIT_HOURS = DEFAULT_API_BATCH_MAX_WAIT_HOURS
 COUNT_CHUNK = 50
 
 
@@ -81,7 +83,7 @@ def message_usage(message: Any) -> Dict[str, Any]:
 
 
 def wait_ended(client: Any, batch_id: str, sleep: Callable[[float], None], clock: Callable[[], float],
-               max_wait: float = MAX_WAIT_SECONDS, poll_minutes: int = DEFAULT_POLL_MINUTES) -> bool:
+               max_wait: float = DEFAULT_MAX_WAIT_HOURS * 3600, poll_minutes: int = DEFAULT_POLL_MINUTES) -> bool:
     """Polls every `poll_minutes` (api_batch_poll_minutes) until the batch has ended (True) or `max_wait` seconds
     pass (False)."""
     start = clock()
@@ -122,9 +124,11 @@ class BatchRoute:
     """The route over one client (the real `anthropic.Anthropic` or a fake with the same surface)."""
 
     def __init__(self, client: Any, sleep: Optional[Callable[[float], None]] = None,
-                 clock: Optional[Callable[[], float]] = None, poll_minutes: int = DEFAULT_POLL_MINUTES) -> None:
+                 clock: Optional[Callable[[], float]] = None, poll_minutes: int = DEFAULT_POLL_MINUTES,
+                 max_wait_hours: float = DEFAULT_MAX_WAIT_HOURS) -> None:
         self.client = client
         self.poll_minutes = poll_minutes
+        self.max_wait_hours = max_wait_hours    # api_batch_max_wait_hours: a stopped wait resumes by batch id
         self.sleep, self.clock = sleep or time.sleep, clock or time.monotonic
         self._user: List[float] = []      # per counted record, its share of the user tokens
         self._model, self._system_tokens = "", 0
@@ -184,9 +188,10 @@ class BatchRoute:
         return str(_get(guarded(self.client.messages.batches.create, requests=requests), "id"))
 
     def wait(self, batch_id: str, max_wait: Optional[float] = None) -> bool:
-        """Polls until the batch has ended (True) or `max_wait` seconds (default 24 hours) pass (False)."""
+        """Polls until the batch has ended (True) or `max_wait` seconds (default api_batch_max_wait_hours) pass
+        (False)."""
         return wait_ended(self.client, batch_id, self.sleep, self.clock,
-                          MAX_WAIT_SECONDS if max_wait is None else max_wait, self.poll_minutes)
+                          self.max_wait_hours * 3600 if max_wait is None else max_wait, self.poll_minutes)
 
     def collect(self, batch_id: str, cand_ids: Sequence[int], options: Options,
                 aliases: Optional[Mapping[int, int]] = None, *, verdicts: Sequence[str]) -> ApiResult:

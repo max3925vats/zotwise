@@ -28,6 +28,7 @@ from ..run_lines import result_line, start_line, usage_line
 from ..experiment.plan import skill_hash
 from ..ingest.extract import Extractor, run_claude, utc_iso
 from ..lock import LIBRARY, LockHeld, held_by, lock_path, locks
+from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE
 from .common import Refusal, connect_ro
 from .eval_report import write_report
 from .eval_session import (AUTH, MCP_FILE, NOT_RUN, OK, SKIPPED, USAGE_LIMIT, Answer, ask, build_command,
@@ -36,7 +37,6 @@ from .eval_set import EvalSetError, Question, load_questions, parse_only, run_or
 from .eval_store import QUESTIONS_COPY, RunFiles
 
 logger = logging.getLogger(__name__)
-EXIT_STOP = 2
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 WINDOW = "the weekly run window (Tuesday 18:00 to Wednesday 06:00) is kept free"
 
@@ -215,7 +215,7 @@ def run_eval(cfg: Config, opts: Options, out: TextIO, extractor: Extractor = run
                 return _run(cfg, opts, p, target, out, extractor, now)
         except LockHeld as exc:
             alert(str(exc), out)
-            return 1
+            return EXIT_LOCK
         except Refusal as exc:
             alert(str(exc), out)
             return 1
@@ -310,4 +310,16 @@ def _run(cfg: Config, opts: Options, p: Plan, target: Path, out: TextIO, extract
         say(usage_now, out)
     result_out(result_line(", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
                        + (f"; stopped: {result.stopped}" if result.stopped else ""), cfg.data_dir), out)
-    return EXIT_STOP if result.stopped else 0
+    return _exit(result, answers)
+
+
+def _exit(result: "sessions.PoolResult[Question]", answers: Dict[int, Answer]) -> int:
+    """0 when the queue ran out; 2 for a lost login, 3 for a usage limit, a cap or the weekly window (the same
+    numbers every command uses, so a script reading them waits out a usage stop and asks for a login), else 1."""
+    if not result.stopped:
+        return EXIT_OK
+    if any(a.outcome == AUTH for a in answers.values()):
+        return EXIT_UNREACHABLE
+    if result.usage_stopped or any(a.outcome == USAGE_LIMIT for a in answers.values()):
+        return EXIT_LIMIT
+    return EXIT_STOP

@@ -69,12 +69,12 @@ parameters rows, where the ask tools can filter on them. A note shows only one l
 Checks: 42 rows checked, 2 flagged, 3 not verifiable by code.
 ```
 
-`zotwise check --suspects` prints the papers worth a look: wrong PDF, duplicate content, or many quotes not found.
+`zotwise check --suspects` runs the checks, then prints the papers worth a look (`-n --suspects` prints the stored ones without checking): wrong PDF, duplicate content, or many quotes not found.
 
 ```bash
 zotwise check -n                  # what would be checked; writes nothing
 zotwise check                     # check every paper whose record or PDF changed
-zotwise check --suspects          # suspect item keys, one per line
+zotwise check --suspects          # run the checks, then the suspect keys, one per line
 zotwise check calibrate           # measure the thresholds on your library
 ```
 

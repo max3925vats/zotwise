@@ -22,6 +22,7 @@ from ...console import alert, say
 from ...ingest.extract import utc_iso
 from ...ingest.queue import file_pdfs
 from ...lock import LIBRARY, LockHeld, held_by, lock_path, locks
+from ...exit_codes import EXIT_LOCK
 from ...preflight import PreflightError, read_bytes
 from ..common import Refusal, connect_ro, snapshot
 from ..eval_run import WINDOW, corpus_build, in_weekly_window
@@ -181,7 +182,7 @@ def run_index(cfg: Config, out: TextIO, dry: bool = False, run: Optional[Runner]
             return _build(cfg, plan, out, run)
     except LockHeld as exc:
         alert(str(exc), out)
-        return 1
+        return EXIT_LOCK
     except BenchError as exc:
         alert(str(exc), out)
         return 1

@@ -30,6 +30,7 @@ from ..ingest.own_writes import holding_lazy, store
 from ..ingest.protected import CHANGED, protected_paths, writing
 from ..ingest.transcript import LOGIN_LINE, login_stop
 from ..lock import LIBRARY, Held, LockHeld
+from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE
 from ..refusal_fallback import Model, Tally, header_line, models_for
 from ..run_options import override_lines
 from ..sessions import STOP_ALL, STOP_STARTING, Stop, run_pool
@@ -45,7 +46,6 @@ from . import fallback as equations_fallback
 from ..session_tmp import session_tmp
 
 logger = logging.getLogger(__name__)
-EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE, EXIT_LIMIT = 0, 1, 2, 3
 STOP_AFTER_FAILURES = 3
 DEFAULT_LIMIT = 80
 
@@ -178,7 +178,7 @@ def run_fill(cfg: Config, opts: FillOptions, extractor: Extractor = run_claude, 
                 return _run(run_cfg, opts, run_id, extractor, out, skill_dir, render, overrides, access)
         except LockHeld as exc:
             alert(str(exc), out)
-            return EXIT_STOP
+            return EXIT_LOCK
 
 
 def _dry_run(cfg: Config, opts: FillOptions, out: TextIO, overrides: Sequence[str]) -> int:

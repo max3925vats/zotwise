@@ -18,6 +18,7 @@ from ..config import Config, ConfigError, load_config
 from ..console import alert, cut, examples, progress, run_console, run_id_for, say
 from ..eligibility import WHY, Library, load_library
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LOCK, EXIT_UNSET
 from ..ingest import state as ingest_state
 from ..render.errors import RenderError
 from . import pool, store
@@ -30,7 +31,6 @@ from .rows import FIELDS, PARAMETERS, Thresholds, check_paper, dict_items, thres
 REFUSED = ("zotwise check: the check thresholds are not set yet; run `zotwise check calibrate` and set them "
            "in config.toml")
 # Exit code for the refusal, so the weekly run can say "skipped" rather than "stopped".
-EXIT_UNSET = 4
 FLAG_ROWS_SHOWN = 2
 
 
@@ -214,11 +214,16 @@ def run_check(cfg: Config, items: Optional[List[str]], dry_run: bool, keys_only:
     # run log, and the keys straight to `out`.
     with run_console(cfg.data_dir, report.run_id, io.StringIO() if keys_only else out):
         try:
+            if dry_run and keys_only:
+                return _stored_suspects(cfg, t, out)
             if dry_run:
                 return _dry_run(cfg, items, report, out)
             with locks(cfg.data_dir, (LIBRARY,), "check"):
                 return _locked(cfg, items, t, report, keys_only, out)
-        except (LockHeld, RenderError) as exc:
+        except LockHeld as exc:
+            alert(str(exc), out)
+            return EXIT_LOCK
+        except RenderError as exc:
             alert(str(exc), out)
             return 1
 
@@ -236,6 +241,20 @@ def _dry_run(cfg: Config, items: Optional[List[str]], report: Report, out: TextI
     for line in cut([f"  not checked {key}: {why}" for key, why in sorted(report.not_checked.items())]):
         say(line, out)
     say(hub_line(cfg), out)
+    return 0
+
+
+def _stored_suspects(cfg: Config, t: Thresholds, out: TextIO) -> int:
+    """The suspect keys the last check stored, one per line, from the store opened read-only: a dry run checks
+    nothing, so it can only report what is already recorded (none before the first check)."""
+    conn = store.open_readonly(cfg.checks_path)
+    if conn is None:
+        return 0
+    try:
+        for key in suspects(conn, t, _released(cfg)):
+            out.write(key + "\n")
+    finally:
+        conn.close()
     return 0
 
 
@@ -298,7 +317,8 @@ def run_main(argv: List[str], out: TextIO) -> int:
     parser = Parser(prog="zotwise check", description=__doc__.splitlines()[0])
     parser.add_argument("--items", nargs="+", metavar="KEY", help="only these papers (still only when changed)")
     parser.add_argument("--dry-run", action="store_true", help="list what would be checked; write nothing")
-    parser.add_argument("--suspects", action="store_true", help="print the suspect keys only, one per line")
+    parser.add_argument("--suspects", action="store_true", help="run the checks, then print only the suspect keys, one per line; "
+                             "with -n, those the last check stored")
     args = parser.parse_args(argv)
     try:
         cfg = load_config()

@@ -30,4 +30,4 @@ def test_a_dry_run_runs_while_the_library_lock_is_held(cfg, action):
 def test_the_real_one_stops_on_the_held_lock(cfg, action):
     out = io.StringIO()
     with locks(cfg.data_dir, (LIBRARY,), "a weekly run", lambda m: None):
-        assert command.map_main([action], out) == 1
+        assert command.map_main([action], out) == 5

@@ -150,7 +150,7 @@ def test_high_applies_medium_and_low_wait_and_bad_entries_drop(env):
 
 
 @pytest.mark.parametrize("mode, code, why", [
-    ("limit", 2, "usage or rate limit"),
+    ("limit", 3, "usage or rate limit"),
     ("failed_reply", 1, "FAILED: vocabulary.tsv unreadable"),
     ("mismatch", 1, "served by claude-sonnet-5-5"),
     ("no_file", 1, "no part or proposals.yaml written"),
@@ -192,7 +192,7 @@ def test_takes_the_library_lock(env):
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run elsewhere\n")
     fake = FakeConsolidate(PROPOSALS)
     code, text = _run(cfg, skill, fake)
-    assert code == 1 and "holds" in text and fake.calls == []
+    assert code == 5 and "holds" in text and fake.calls == []
 
 
 def test_new_flag_needs_no_decision_and_a_paper_after_the_last_run(env):

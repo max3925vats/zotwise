@@ -180,8 +180,9 @@ def _plan(fake, name: str, lines: List[str]) -> None:
 
 
 def _run(fake, *args: str) -> Dict[str, Any]:
-    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT, text=True)
+    # No terminal on stdin, as under launchd, whether or not pytest itself runs in one.
+    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env=fake["env"], stdin=subprocess.DEVNULL,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     out, _ = proc.communicate(timeout=300)
 
     def read(name: str) -> List[str]:
@@ -543,3 +544,29 @@ def test_quiet_full_run_prints_only_its_end_and_passes_quiet_down(fake):
 def test_quiet_and_verbose_are_refused(fake):
     r = _run(fake, "--dry-run", "--quiet", "--verbose")
     assert r["code"] == 2 and "cannot be used together" in r["out"] and r["calls"] == []
+
+
+def _over_the_weekly_cap(fake) -> None:
+    e = json.loads(WARNING_LINE)
+    e["rate_limit_info"]["status"] = "allowed"
+    e["rate_limit_info"]["unifiedWindows"] = {"five_hour": {"utilization": 0.1, "resetsAt": int(time.time()) + 3600},
+                                             "seven_day": {"utilization": 0.8, "resetsAt": int(time.time()) + 86400}}
+    (fake["data"] / "logs" / "sessions").mkdir(parents=True, exist_ok=True)
+    (fake["data"] / "logs" / "sessions" / "x.log").write_text(json.dumps(e) + "\n")
+
+
+def test_now_typed_in_a_terminal_stops_at_a_cap_before_anything(fake):
+    # As control start refuses it: one line, exit 3, no step, no note, no notification.
+    _over_the_weekly_cap(fake)
+    fake["env"]["WEEKLY_RUN_TERMINAL"] = "1"
+    r = _run(fake, "--now")
+    assert r["code"] == 3, r["out"]
+    assert r["calls"] == [] and r["notes"] == [] and r["osascript"] == []
+    assert "weekly cap reached" in r["out"] and "ingest" in r["out"]
+
+
+def test_now_from_the_schedule_starts_and_lets_each_step_check_its_caps(fake):
+    _over_the_weekly_cap(fake)
+    _facts(fake)
+    r = _run(fake, "--now")
+    assert r["code"] == 1 and r["notes"] and "stopped at ingest: weekly cap reached" in r["note"]

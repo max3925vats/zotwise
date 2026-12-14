@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, TextIO, Tuple
 
 from ...config import EFFORTS
+from ...exit_codes import EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE as EXIT_LOGIN, EXIT_LIMIT
 from ...console import alert, item, say
 from ...ingest.extract import Extractor
 from .apikey import KeyFailure
@@ -29,7 +30,6 @@ from .subscription import AUTH, OK, USAGE_LIMIT, run_batch
 
 # The trial's default configurations: the chosen model and the refusal fallback.
 DEFAULT_CONFIGS = ("claude-opus-5:medium", "claude-sonnet-5-5:medium")
-EXIT_OK, EXIT_STOP, EXIT_LOGIN, EXIT_LIMIT = 0, 1, 2, 3
 
 
 def parse_configs(text: Optional[str]) -> List[Tuple[str, str]]:

@@ -181,7 +181,7 @@ def test_exit_codes_for_lock_and_unreachable(env, monkeypatch):
     z.item("K0")
     cfg.data_dir.mkdir(parents=True)
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run other\n")
-    assert _run(env, FakeExtractor(), limit=1)[0] == 1                          # lock held
+    assert _run(env, FakeExtractor(), limit=1)[0] == 5                          # lock held
     (cfg.data_dir / LOCK_NAME).unlink()
     z.down = True
     assert _run(env, FakeExtractor(), limit=1)[0] == 2                          # Zotero unreachable
@@ -276,4 +276,4 @@ def test_reclassification_waits_for_the_lock(env):
     cfg = _failed_history(env)
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run other\n")
     out = io.StringIO()
-    assert reclassify(cfg, out) == 1 and "another zotwise run" in out.getvalue()
+    assert reclassify(cfg, out) == 5 and "another zotwise run" in out.getvalue()

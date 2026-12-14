@@ -16,6 +16,7 @@ from ..cli_args import no_options, subcommand
 from ..console import alert, run_console, run_id_for, say
 from ..config import Config, ConfigError, load_config
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LOCK
 from ..render.citations import CitationContext, corpus_bibs, paper_label
 from ..render.corpus import newest_per_key
 from ..render.errors import RenderError
@@ -189,7 +190,10 @@ def related_main(argv: List[str], out: Optional[TextIO] = None) -> int:
             # It writes the embedding cache, which the ingest embedding step also writes.
             with locks(cfg.data_dir, (LIBRARY,), "related compare"):
                 return run_compare(cfg, out)
-        except (LockHeld, RenderError) as exc:
+        except LockHeld as exc:
+            alert(str(exc), out)
+            return EXIT_LOCK
+        except RenderError as exc:
             alert(str(exc), out)
             return 1
         except Exception as exc:  # RD-9: a download, model or file failure ends in one line, not a traceback

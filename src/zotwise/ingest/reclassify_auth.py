@@ -21,6 +21,7 @@ from typing import Iterable, List, Optional, TextIO, Tuple
 from ..config import Config
 from ..console import say
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LOCK
 from . import state as st
 from .extract import utc_iso
 from .reclassify import SLACK, _ended, _log_lines, _when
@@ -134,6 +135,6 @@ def reclassify_auth(cfg: Config, out: TextIO, dry_run: bool = False) -> int:
                 conn.close()
     except LockHeld as exc:
         say(f"{exc}", out)
-        return 1
+        return EXIT_LOCK
     say(f"Reclassified {len(todo)}: {', '.join(f.item_key for f in todo)}", out)
     return 0

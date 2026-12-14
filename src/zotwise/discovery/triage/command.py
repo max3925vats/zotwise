@@ -30,6 +30,7 @@ from ...console import alert, cut, examples, result, say, verbose_now
 from ...run_lines import result_line, usage_line
 from ...ingest.extract import Extractor, run_claude
 from ...lock import DISCOVERY, LockHeld, locks
+from ...exit_codes import EXIT_LOCK
 from ..store import open_store, open_store_readonly, store_path
 from .apikey import KeyFailure, check_not_expired
 from .batch import ApiUnavailable, BatchRoute, default_client
@@ -46,7 +47,7 @@ from .tick_score import report as tick_report
 from .tick_score import scores as tick_scores
 from .tick_score import write_report
 from .subscription import TRIAGE_SKILL_DIR, skill_version
-from .trial import EXIT_LIMIT, parse_configs, run_trial
+from .trial import DEFAULT_CONFIGS, EXIT_LIMIT, parse_configs, run_trial
 from .trial_note import cost_rows, newest_note, note_path, note_text, read_data, read_ticks, score_lines
 
 ClientFactory = Callable[[], Any]
@@ -63,7 +64,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                                                                                "(default triage_mode; trial: "
                                                                                "subscription)")
     add_poll_option(parser)
-    parser.add_argument("--configs", help="triage-trial: MODEL:EFFORT,... (default the chosen model and the refusal fallback)")
+    parser.add_argument("--configs", help=f"triage-trial: MODEL:EFFORT,... [{','.join(DEFAULT_CONFIGS)}; --variant: "
+                                          "triage_model at triage_effort]")
     parser.add_argument("--sample", default=DEFAULT_SAMPLE, help="triage-trial: the sample's name [main]")
     parser.add_argument("--score", action="store_true", help="triage-trial: read the ticks and report agreement")
     parser.add_argument("--ticked", action="store_true", help="triage-trial: rerun only the papers called in the "
@@ -87,7 +89,7 @@ def _locked(cfg: Config, holder: str, out: Optional[TextIO], body: Callable[[], 
             return body()
     except LockHeld as exc:
         alert(str(exc), out)
-        return EXIT_STOP
+        return EXIT_LOCK
 
 
 def triage_step(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_id: str, opts: TriageOptions,
@@ -378,7 +380,8 @@ def trial_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.N
 
     def api() -> BatchRoute:
         check_not_expired(cfg.anthropic_key_expires, today or date.today())
-        return BatchRoute((client_factory or default_client)(), poll_minutes=cfg.api_batch_poll_minutes)
+        return BatchRoute((client_factory or default_client)(), poll_minutes=cfg.api_batch_poll_minutes,
+                          max_wait_hours=cfg.api_batch_max_wait_hours)
 
     def body() -> int:
         conn = open_store(store_path(cfg.data_dir))

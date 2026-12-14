@@ -78,8 +78,9 @@ uv run zotwise control jobs
 ```
 
 The markers in the actions list say what each action does: `chat` (a chat may run it), `long` (it starts as a job),
-`model` (it starts model sessions), `write` (it changes stores, records or notes) and `destructive` (it is hard to
-take back, such as re-extractions, merges and their reverts).
+`model` (it starts model sessions), `network` (it sends requests to outside services), `paid` (it can send paid
+API requests: always, on the Batch API route, or where config.toml routes it), `write` (it changes stores, records
+or notes) and `destructive` (it is hard to take back, such as re-extractions, merges and their reverts).
 
 ## What is checked before a start
 

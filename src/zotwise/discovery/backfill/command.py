@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 from ...config import Config
 from ...console import alert, say
 from ...lock import BOTH, DISCOVERY, LockHeld, locks, run_locked
+from ...exit_codes import EXIT_LOCK
 from ...net.services import crossref_client, europepmc_client, openalex_client
 from ..backlog.command import Deps, triage_source, window_lines
 from ..backlog.notes import write_backlog_notes
@@ -89,7 +90,7 @@ def _harvest(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namesp
                 conn.close()
     except LockHeld as exc:
         alert(str(exc), out)
-        return 1
+        return EXIT_LOCK
     for line in report_lines(report):
         say(line, out)
     say(_budget_line(cfg), out)
@@ -162,7 +163,7 @@ def _rank(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace
                 conn.close()
     except LockHeld as exc:
         alert(str(exc), out)
-        return 1
+        return EXIT_LOCK
     for line in rank_lines(report):
         say(line, out)
     if client is not None:

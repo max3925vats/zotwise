@@ -52,6 +52,8 @@ those writes with a key in the Keychain (`zotero writes`), locks (a stale one, o
 size and unslimmed transcripts (`logs`), and on macOS the optional Keychain entries and the scheduled runs, the
 nightly collect included. Fix anything marked fail and run it again. A warn names what it leaves off, such as ticked
 papers waiting until Zotero takes writes, or the Batch API route until its key is stored; fix it when you want that.
+With Zotero closed, `uv run zotwise doctor --no-zotero` skips only the two Zotero checks, which show as
+`skipped` rather than ok; the claude sign-in is still checked.
 
 ## A first ingest on a few papers
 

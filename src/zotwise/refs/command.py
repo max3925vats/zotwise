@@ -14,6 +14,7 @@ from ..cli_args import Parser
 from ..console import CUT, alert, current, cut, examples, run_console, run_id_for, say, verbose_now
 from ..config import Config, ConfigError, load_config
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LOCK
 from ..render.corpus import newest_per_key
 from .client import NetworkError
 from .run import make_clients, resolve, retracted_for, status
@@ -75,7 +76,7 @@ def refs_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     out = out or sys.stdout
     parser = Parser(prog="zotwise refs", description=__doc__.splitlines()[0])
     parser.add_argument("action", choices=["resolve", "status"])
-    parser.add_argument("--limit", type=int, help="`resolve` only: at most N OpenAlex items and N Crossref strings")
+    parser.add_argument("--limit", type=int, help="`resolve` only: N OpenAlex items, N re-checks and N Crossref strings")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
     if args.limit is not None and (args.action != "resolve" or args.limit < 1):
@@ -101,7 +102,7 @@ def refs_main(argv: List[str], out: Optional[TextIO] = None) -> int:
 
 def _resolve(cfg: Config, items: List[Dict[str, Any]], paths: List[Path], limit: Optional[int], out: TextIO) -> int:
     say(f"refs resolve: {len(items)} library items, {len(paths)} corpus papers"
-        + (f", at most {limit} lookups of each kind" if limit else ""), out)
+        + (f", at most {limit} each of OpenAlex items, re-checks and Crossref strings" if limit else ""), out)
     if not cfg.crossref_mailto:
         say("crossref_mailto is empty in config.toml: running without the polite-pool contact", out)
     if not cfg.openalex_api_key:
@@ -116,7 +117,7 @@ def _resolve(cfg: Config, items: List[Dict[str, Any]], paths: List[Path], limit:
             summary = resolve(cfg, items, paths, make_clients(cfg), limit=limit)
     except LockHeld as exc:
         alert(str(exc), out)
-        return 1
+        return EXIT_LOCK
     except NetworkError as exc:
         # R6 and the like: a failure no stage absorbed ends in one line, not a traceback.
         alert(f"refs resolve stopped: {exc}", out)

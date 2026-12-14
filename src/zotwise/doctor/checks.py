@@ -33,6 +33,8 @@ from ..logs.inventory import any_unslimmed, size_text, total_size
 from .pins import PINNED_HASHES
 
 OK, WARN, FAIL = "ok", "warn", "fail"
+# A check not run (Zotero's under --no-zotero): never shown as ok, so an ok line always means it was checked.
+SKIPPED = "skipped"
 
 # The template's placeholders: "/path/to/..." or "<...>" in a value of a line that is not commented out.
 PLACEHOLDER = re.compile(r'=\s*\[?\s*"(/path/to/[^"]*|<[^">]*>[^"]*)"')
@@ -224,7 +226,7 @@ def skills(cfg: Optional[Config], root: Path = REPO_ROOT) -> List[Check]:
 
 def zotero(cfg: Config, p: Probes, offline: bool) -> Check:
     if offline:
-        return Check(OK, "zotero", "skipped (--offline)")
+        return Check(SKIPPED, "zotero", "not checked (--no-zotero)")
     if not cfg.zotero_api:
         return Check(FAIL, "zotero", "zotero_api is not set in config.toml")
     url = cfg.zotero_api.rstrip("/") + "/items?limit=1"

@@ -53,6 +53,16 @@ def _int(raw: Dict[str, Any], key: str, path: Path, default: int, least: int) ->
     return value
 
 
+def _workers(raw: Dict[str, Any], path: Path) -> int:
+    """session_workers takes what --workers takes, so a config value never runs more sessions at once than the flag
+    could ask for."""
+    from .run_options import MAX_WORKERS
+    value = raw.get("session_workers", DEFAULT_SESSION_WORKERS)
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_WORKERS:
+        raise RunKeyError(f"{path}: session_workers must be a whole number from 1 to {MAX_WORKERS}")
+    return value
+
+
 def _positive(raw: Dict[str, Any], key: str, path: Path, default: float) -> float:
     value = raw.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
@@ -105,7 +115,7 @@ def run_keys(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
                        " and ".join(retired))
     out: Dict[str, Any] = {k: _choice(raw, k, path, ROUTES, "subscription") for k in ROUTE_KEYS}
     out.update({k: _choice(raw, k, path, FALLBACKS, "none") for k in FALLBACK_KEYS})
-    out["session_workers"] = _int(raw, "session_workers", path, DEFAULT_SESSION_WORKERS, 1)
+    out["session_workers"] = _workers(raw, path)
     out["session_timeout_minutes"] = _positive(raw, "session_timeout_minutes", path, DEFAULT_SESSION_TIMEOUT_MINUTES)
     out["api_batch_max_wait_hours"] = _positive(raw, "api_batch_max_wait_hours", path,
                                                 DEFAULT_API_BATCH_MAX_WAIT_HOURS)

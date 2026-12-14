@@ -167,7 +167,8 @@ def actions_lines(groups: List[Group], actions: List[Action]) -> List[str]:
         out.append(f"{g.name}: {g.title}")
         for a in mine:
             marks = [m for m, on in (("chat", a.chat), ("long", a.long), ("model", a.model_task is not None),
-                                     (a.kind, a.kind != "read")) if on]
+                                     ("network", a.network), ("paid", a.paid != ""), (a.kind, a.kind != "read"))
+                     if on]
             out.append(f"  {a.name:<34} {a.line}" + (f"  [{', '.join(marks)}]" if marks else ""))
     return out
 

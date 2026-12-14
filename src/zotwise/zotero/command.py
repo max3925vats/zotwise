@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, Optional
 from ..config import Config
 from ..console import current, say
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from .api import PAGE_SIZE, Fetch, InventoryUnstable, ZoteroUnreachable, http_fetch
 from .inventory import build_inventory, previous_attachments
 from .localwrite import KEYCHAIN_SERVICE, LocalWriteError, Send, authorize, urllib_send
@@ -24,7 +25,6 @@ from .report import format_summary, summarize
 
 logger = logging.getLogger(__name__)
 
-EXIT_UNREACHABLE = 2
 
 
 def _write_json(path: Path, payload: Dict[str, Any]) -> None:
@@ -46,7 +46,7 @@ def run_inventory(cfg: Config, fetch: Fetch = http_fetch, page_size: int = PAGE_
             return _inventory(cfg, fetch, page_size, out)
     except LockHeld as exc:
         say(str(exc), out)
-        return 1
+        return EXIT_LOCK
 
 
 def _inventory(cfg: Config, fetch: Fetch, page_size: int, out: Any) -> int:
@@ -57,8 +57,9 @@ def _inventory(cfg: Config, fetch: Fetch, page_size: int, out: Any) -> int:
         inventory = build_inventory(fetch, cfg.zotero_api, cfg.zotero_data_dir, page_size,
                                     previous_attachments(cfg.zotero_out_dir / "inventory.json"))
     except InventoryUnstable as exc:
+        # Zotero answered, so this is not "unreachable": an error, exit 1, as ingest says it.
         say(f"Zotero library read refused, nothing written: {exc}; run again", out)
-        return EXIT_UNREACHABLE
+        return EXIT_STOP
     except ZoteroUnreachable as exc:
         say("Zotero local API unreachable: Zotero is not running, or 'Allow other applications "
             f"on this computer to communicate with Zotero' is off ({exc})", out)

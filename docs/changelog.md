@@ -29,3 +29,9 @@ The first public release.
   discovery dry run, explore and Scholar Alerts included, writes nothing. A version render needs both other
   folders, config backups go to `<data_dir>/config-backups/`, and arXiv gets its own contact address
   (`arxiv_mailto`).
+- One set of exit codes for every command: 3 for a usage cap or limit everywhere (consolidate, `map`, `ask eval`
+  and the experiments included) and 5 for a lock another run holds.
+- `zotwise doctor --no-zotero` skips only the Zotero checks and shows them as skipped (`--offline` still works).
+  Every command is in `--help`, model work marked; `control actions` marks network and paid actions. The weekly
+  note says when each usage reading was taken and what the Batch API spent. `scripts/weekly_run.sh --now` typed in
+  a terminal checks the usage caps before it starts, and the discovery check probes Zotero without opening it.

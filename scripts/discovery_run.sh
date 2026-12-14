@@ -14,7 +14,8 @@ Usage: scripts/discovery_run.sh [-n | --collect-only | --nightly | --install | -
 The discovery run: preconditions, zotwise discovery run (starts model sessions for triage), a notification.
 With no option it runs once now, as the launchd agent does.
 
-  -n, --dry-run    the preconditions, then zotwise discovery run --dry-run (a check that writes nothing)
+  -n, --dry-run    the preconditions (Zotero probed, never opened), then zotwise discovery run --dry-run: a
+                   check that sends one small request to each service and writes nothing
   --collect-only   the preconditions, then zotwise discovery run --collect-only: fetch, store and score, no
                    triage and no note; the weekly window stays where it is
   --nightly        what the nightly agent runs: Zotero opened if closed, then a quiet collect-only run; one
@@ -212,7 +213,10 @@ fi
 
 PRE_WHY=""
 PRE_WHY="$(claude_check)" && PRE_WHY=""
-if [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
+if [[ -z "$PRE_WHY" && $MODE == dry ]]; then
+  # The check only probes Zotero: it opens nothing, as weekly_run.sh's dry run does.
+  zotero_up || say "Zotero's local API does not answer; the real run would open Zotero and wait up to 2 minutes"
+elif [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
   PRE_WHY="$ZOTERO_WHY"
 fi
 if [[ -n "$PRE_WHY" ]]; then
@@ -247,7 +251,8 @@ if [[ $MODE == dry ]]; then
   say "locks: $(lock_report); the real run and a collect-only run wait for each"
   # The triage caps ([usage.triage], else [usage], else built in) and the reading now. On the
   # subscription route the real run waits out the 5-hour window and skips triage at the weekly cap.
-  T_five_hour_max="" D_action="" D_message=""
+  # Preset, so a reading that prints nothing leaves them empty instead of stopping the check under set -u.
+  T_five_hour_max="" D_action="" D_message="" D_five_hour_pct="" D_weekly_pct=""
   read_into T_ "${USAGE_HELPER[@]}" caps --task triage
   if [[ -n "$T_five_hour_max" ]]; then
     read_into D_ "${USAGE_HELPER[@]}" decide --five-hour-max "$T_five_hour_max" --weekly-max "$T_weekly_max" \

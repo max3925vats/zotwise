@@ -123,7 +123,7 @@ def test_the_usage_caps_keep_the_main_session_from_starting(env):
     cfg, skill, names = env
     fake = ByModel({MAIN: "ok"}, {})
     code, text = _run(cfg, skill, fake, usage=lambda: "usage threshold: weekly 81%")
-    assert code == 2 and fake.calls == []
+    assert code == 3 and fake.calls == []
     assert "Stopped: usage threshold: weekly 81%" in text
     assert last_run(cfg) is None
 
@@ -132,7 +132,7 @@ def test_a_usage_limit_in_the_fallback_run_stops_as_today(env):
     cfg, skill, names = env
     fake = ByModel({MAIN: "refused", OPUS5: "limit"}, {})
     code, text = _run(_with(cfg, (OPUS5, "high"), (SONNET, "medium")), skill, fake)
-    assert code == 2 and fake.calls == [(MAIN, "high"), (OPUS5, "high")]
+    assert code == 3 and fake.calls == [(MAIN, "high"), (OPUS5, "high")]
 
 
 def test_no_fallback_and_an_ok_run_start_nothing(env):

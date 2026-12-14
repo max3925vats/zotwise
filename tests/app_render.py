@@ -92,21 +92,23 @@ def chrome() -> Optional[str]:
     return next((c for c in CHROMES if os.path.exists(c)), None)
 
 
-def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
+             doctor: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     load = lambda name: json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))  # noqa: E731
     return {"status": status if status is not None else load("status"), "actions": load("actions"),
-            "log": load("log"), "doctor": load("doctor"), "config": load("config"), "jobs": [],
+            "log": load("log"), "doctor": doctor if doctor is not None else load("doctor"), "config": load("config"), "jobs": [],
             "settings": {"repo": "/home/example/zotwise", "uv": "/home/example/.local/bin/uv", "setupDone": True,
                          "menuBar": True, "notify": True, **(settings or {})}}
 
 
-def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None) -> str:
+def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
+           doctor: Optional[Dict[str, Any]] = None) -> str:
     """The page's DOM after it rendered the snapshot (the fixture by default) and opened History."""
     exe = chrome()
     if exe is None:
         raise FileNotFoundError("no Chrome or Chromium to render the app with")
     html = APP.read_text(encoding="utf-8")
-    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings)))
+    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor)))
     at = html.index('<script type="module">')
     with tempfile.TemporaryDirectory() as tmp:
         page = Path(tmp) / "index.html"

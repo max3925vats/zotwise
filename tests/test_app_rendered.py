@@ -4,6 +4,7 @@ dashboard, History, the menu bar and the notification say. Skipped where no Chro
 
 import copy
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict
 
@@ -84,3 +85,25 @@ def test_a_weekly_block_without_an_end_is_not_running_once_its_lock_and_job_are_
 
 def test_the_page_carries_no_path_of_this_machine(dom: str) -> None:
     assert str(Path.home()) not in dom
+
+
+def test_a_skipped_doctor_check_is_neither_ok_nor_a_thing_to_fix() -> None:
+    # `doctor --no-zotero` marks the Zotero checks skipped: the setup list must not count them as problems, and
+    # must not show them as passed either.
+    doctor = json.loads((FIXTURES / "doctor.json").read_text(encoding="utf-8"))
+    checks = [dict(c, status="ok") for c in doctor["checks"] if c["name"] != "zotero"]
+    checks.append({"status": "skipped", "name": "zotero", "detail": "not checked (--no-zotero)", "fix": ""})
+    dom = render(settings={"setupDone": False}, doctor={**doctor, "checks": checks})
+    text = text_of(dom, "s-checks")
+    assert "All checks pass" in text and "to fix" not in text
+
+
+def test_a_config_key_left_commented_reads_as_the_value_in_force() -> None:
+    # api_usd_cap_per_run is commented out in the template, so `config show` gives it no value and no template
+    # value, only the value the code runs with; the page's dollar-cap check and its field prefills read that.
+    config = json.loads((FIXTURES / "config.json").read_text(encoding="utf-8"))
+    cap = next(k for k in config["keys"] if k["key"] == "api_usd_cap_per_run")
+    assert cap["value"] is None and cap["template_value"] is None and cap["in_force"] == 20
+    page = (FIXTURES.parents[2] / "app" / "zotwise.html").read_text(encoding="utf-8")
+    body = re.search(r"function configValue\(key\) \{(.*?)\}\n", page)
+    assert body is not None and "in_force" in body.group(1)

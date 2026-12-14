@@ -111,7 +111,7 @@ def test_refs_resolve_exits_with_the_lock_message_while_held(env, monkeypatch):
         raise AssertionError("resolve reached the network while the lock was held")
     monkeypatch.setattr(refs_command, "make_clients", no_network)
     out = io.StringIO()
-    assert refs_command.refs_main(["resolve"], out=out) == 1
+    assert refs_command.refs_main(["resolve"], out=out) == 5
     assert "another zotwise run" in out.getvalue() and lock_path.exists()
     out = io.StringIO()
     assert refs_command.refs_main(["status"], out=out) == 0          # status takes no lock
@@ -125,7 +125,7 @@ def test_corpus_render_exits_with_the_lock_message_comparison_render_does_not(en
     ran = []
     monkeypatch.setattr(cli, "_passes", lambda args, *rest: ran.append(args.target) or 0)
     with caplog.at_level(logging.ERROR):
-        assert cli.main(["all"]) == 1
+        assert cli.main(["all"]) == 5
     assert "another zotwise run" in caplog.text and ran == [] and lock_path.exists()
     # A version alone would overwrite the real vault and index: refused before anything runs.
     assert cli.main(["all", "0.6.0"]) == 2 and ran == []

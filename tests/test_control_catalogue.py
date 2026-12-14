@@ -234,3 +234,34 @@ def test_an_auto_runs_check_keeps_its_dollar_numbers() -> None:
 def test_the_discovery_run_now_says_when_it_falls_back_to_the_batch_api() -> None:
     text = find("discovery_run.now").help
     assert "usage-limit rejection" in text and "not a usage cap" in text and "api_usd_cap_per_run" in text
+
+
+def test_the_backlog_window_follows_the_weekly_run_start_and_the_rematch_names_its_outputs() -> None:
+    for name in ("auto_run.backlog_triage", "auto_run.backfill_triage"):
+        text = find(name).help
+        assert "Tuesday 18:00" not in text
+        assert "30 minutes before the weekly run's start" in text and "12 hours after it" in text
+    text = find("rematch_run.now").help
+    assert "rematch_report.md" in text and "alert_resolve_review.xlsx" in text and "--apply" in text
+
+
+def test_the_actions_list_marks_network_and_paid_actions() -> None:
+    from zotwise.control.text import actions_lines
+    lines = {ln.split()[0]: ln for ln in actions_lines(groups(), actions()) if ln.startswith("  ")}
+    assert "network" in lines["refs.resolve"] and "paid" not in lines["refs.resolve"]
+    assert "paid" in lines["discovery_run.now"] and "network" in lines["discovery_run.now"]
+    assert "paid" not in lines["db.status"] and "network" not in lines["db.status"]
+
+
+def test_the_discovery_check_says_it_opens_nothing() -> None:
+    text = find("discovery_run.dry_run").help
+    assert "opens nothing" in text and "opening Zotero" not in text
+
+
+def test_the_explore_estimate_is_a_write_with_a_read_only_twin() -> None:
+    # It asks OpenAlex and stores the seeds' OpenAlex IDs and the explore tables.
+    est = find("explore.estimate")
+    assert est.kind == "write" and est.locks == "both" and not est.chat and "--estimate" in est.fixed
+    twin = find("explore.estimate.dry_run")
+    assert twin.kind == "read" and twin.locks == "none" and set(twin.fixed) == {"--estimate", "--dry-run"}
+    assert not twin.network

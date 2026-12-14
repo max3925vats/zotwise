@@ -8,7 +8,7 @@ from ..config import Config
 from ..discovery.reference import CollectionError, empty_collections, reference_keys
 from ..ingest.collections import resolve
 from ..zotero.localwrite import KEYCHAIN_SERVICE
-from .checks import FAIL, OK, WARN, Check, Probes
+from .checks import FAIL, OK, SKIPPED, WARN, Check, Probes
 
 AUTHORIZE = "zotwise zotero authorize"
 
@@ -78,7 +78,7 @@ def add_collection(cfg: Config, p: Probes, offline: bool) -> List[Check]:
 
 def _writes(p: Probes, offline: bool) -> Check:
     if offline:
-        return Check(OK, "zotero writes", "skipped (--offline)")
+        return Check(SKIPPED, "zotero writes", "not checked (--no-zotero)")
     state = p.local_writes()
     if state == "down":
         return Check(WARN, "zotero writes", "not checked: Zotero's local API does not answer", "open -a Zotero")

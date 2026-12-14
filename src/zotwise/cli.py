@@ -10,7 +10,7 @@ go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/
     zotwise hubs   [--dry-run]                 # pass C alone (library lock unless a dry run)
     zotwise all    0.4.4 --vault compare/0.4.4 --index-dir compare/0.4.4/.index
                                                 # comparison render: a version needs both other folders
-    zotwise zotero inventory                   # read-only Zotero library report to <data_dir>/zotero/
+    zotwise zotero inventory                   # read Zotero, refresh the snapshot <data_dir>/zotero/inventory.json
     zotwise migrate-keys 0.5.2 [--dry-run]     # one-time: stems to Zotero item keys
     zotwise ingest [--limit N] [--items KEY ...] [--collection C ...] [--model M] [--effort L] [--dry-run]
     zotwise ingest status | clear-hold KEY ... | release KEY ... | rerun KEY ... | adopt --experiment N --arm A KEY=REPEAT ...
@@ -23,7 +23,7 @@ go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/
     zotwise equations fill [--dry-run] [--limit N] [--keys KEY ...] [--redo] [--no-render] | status
                                                 # null equations from page images; takes the library lock
     zotwise check [--items KEY ...] [--dry-run] [--suspects]   # integrity checks; takes the library lock
-    zotwise check calibrate [--sample N]       # read only: scores for the check thresholds
+    zotwise check calibrate [--sample N]       # scores for the thresholds; writes data/checks/calibration.*
     zotwise db build | status                  # corpus database; build takes the library lock
     zotwise mcp [--print-config]               # ask tool server over stdio; never locks
     zotwise ask eval --name N [--only 1,2,19] [--dry-run] | ask eval report --name N
@@ -35,7 +35,7 @@ go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/
     zotwise discovery enrich --refresh primary-topic | language   # OpenAlex fields for stored candidates
     zotwise related compare                    # both embedding candidates side by side
     zotwise logs status | slim [--apply]       # the logs' sizes; slim session transcripts (--apply writes)
-    zotwise doctor [--offline] [--json]        # is this install ready: one line per check, read only
+    zotwise doctor [--no-zotero] [--json]      # is this install ready: one line per check, read only
     zotwise control status | actions | help [ACTION] | jobs | log JOB | holds | report weekly|discovery
     zotwise control start ACTION [--param NAME=VALUE ...] [--allow-batch] [--yes] | stop JOB
                                                 # what the Claude app and chat use; --json on each
@@ -68,6 +68,7 @@ from .render import last_render
 from .conceptmap.model import MapError
 from .conceptmap.step import MapStep, prepare as map_prepare, write as map_write
 from .lock import LIBRARY, LockHeld, locks
+from .exit_codes import EXIT_LOCK
 from .migrate import run_migrate
 from .output_flags import LastLine, refuse_both
 from .refs.graph import load_view
@@ -188,14 +189,15 @@ def _dispatch(argv: List[str]) -> int:
     parser.add_argument("command", choices=["index", "render", "hubs", "all", "zotero", "migrate-keys"])
     parser.add_argument("target", nargs="?",
                         help="skill version (e.g. 0.5.2) or none for the newest-per-key corpus, or one JSON "
-                             "path for `render`; for `zotero`, the subcommand (`inventory`, or "
+                             "path for `render`; for `zotero`, the subcommand (`inventory`: refresh the Zotero snapshot "
+                             "data/zotero/inventory.json; or "
                              "`authorize`: ask Zotero for a local API key so discovery can add ticked papers)")
     parser.add_argument("--vault", type=Path,
                         help="vault root (default: vault_root in config.toml); a version render needs another one")
     parser.add_argument("--dry-run", action="store_true",
                         help="`hubs` and `migrate-keys` only: print every change without making it")
     parser.add_argument("--index-dir", type=Path,
-                        help="the index files' folder [<data_dir>/index]; a version render needs another one")
+                        help="the index files' folder [<data_dir>/index]; a version render or index needs another one")
     args = parser.parse_args(argv)
     if args.command == "zotero" and args.dry_run:
         parser.error("--dry-run applies to `hubs` and `migrate-keys` only; `zotero inventory` has none")
@@ -225,6 +227,11 @@ def _version_refused(args: argparse.Namespace, cfg: Config) -> Optional[str]:
     into the configured vault would replace every note with that version's and delete the hubs it does not claim,
     and pass A would replace the canonical index. So it is a comparison, written only into other folders."""
     version = args.target is not None and not args.target.endswith(".json")
+    if args.command == "index" and version:
+        if args.index_dir is None or _same(args.index_dir, cfg.index_dir):
+            return (f"`index {args.target}` refused: an index of a version needs --index-dir, a folder other than "
+                    "the configured index, which it would replace")
+        return None
     if args.command not in ("all", "render", "hubs") or not version:
         return None
     if args.vault is None or args.index_dir is None \
@@ -282,7 +289,7 @@ def _command(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Con
                 return code
         except LockHeld as exc:
             logger.error("%s", exc)
-            return 1
+            return EXIT_LOCK
     return _passes(args, cfg, vault, target, index_dir)
 
 

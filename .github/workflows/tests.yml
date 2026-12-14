@@ -17,7 +17,7 @@ jobs:
       - name: Install
         run: uv sync --extra dev --frozen
       - name: Tests
-        run: uv run pytest -q
+        run: uv run pytest -q -rs   # -rs names each skipped test and why
       - name: Lint
         run: uv run ruff check
       - name: Types

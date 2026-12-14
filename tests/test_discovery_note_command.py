@@ -121,7 +121,7 @@ def test_waits_for_no_one_when_the_discovery_lock_is_held(tmp_path, monkeypatch)
     cfg, conn = _setup(tmp_path, monkeypatch)
     add(conn, "Fresh read paper", doi="10.9/fresh")
     with locks(cfg.data_dir, (DISCOVERY,), "someone else", lambda m: None):
-        assert _note([]) == 1
+        assert _note([]) == 5
     assert not _folder(cfg).exists() or not list(_folder(cfg).iterdir())
 
 

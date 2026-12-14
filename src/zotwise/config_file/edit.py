@@ -25,9 +25,9 @@ from typing import List, Optional
 from ..cli_args import closest
 from ..config import ConfigError, load_config
 from ..discovery_schedule import too_close
-from .keys import MOVED, RETIRED, settable
-from .scan import scan, value_span
-from .show import ADDRESS_KEYS, ADDRESS_TABLES, SECRET_KEYS, hide_addresses
+from .keys import ADDRESS_KEYS, ADDRESS_TABLES, MOVED, RETIRED, SECRET_KEYS, settable
+from .scan import Entry, Scan, scan, value_span
+from .show import hide_addresses
 
 __all__ = ["EditError", "Planned", "apply", "plan", "schedule_warning", "settable"]
 
@@ -105,6 +105,36 @@ def _block(template: str, name: str, key: str, new_value: str) -> List[str]:
     return [*above, line]
 
 
+def _commented_here(found: Scan, lines: List[str], name: str) -> Optional[Entry]:
+    """The key's first commented-out example line in config.toml, when uncommenting it would put the key in its
+    own table. A key commented under a commented-out header (`# [usage.triage]`) sits in the table above as far
+    as TOML is concerned, so it is not one."""
+    for entry in found.entries:
+        if entry.name != name or not entry.commented:
+            continue
+        real = [t for t, at in found.headers if at < entry.first]
+        if (real[-1] if real else "") == entry.table:
+            return entry
+        return None
+    return None
+
+
+def _uncomment(lines: List[str], entry: Entry, new_value: str) -> List[str]:
+    """The lines with the commented example replaced by the key's live line in the same place, so it keeps the
+    comment above it and its block. A commented value over several lines (`# key = [...` and `#   ...]`) is
+    replaced whole, so no commented tail of the old value is left under the new line."""
+    plain = [re.sub(r"^#\s?", "", line) if line.startswith("#") else line for line in lines]
+    start = re.match(r"^\s*[A-Za-z0-9_]+\s*=", plain[entry.first])
+    assert start is not None   # scan matched this line as a commented key
+    end, _, _ = value_span(plain, entry.first, start.end())
+    # Only the lines that were commented belong to the example; a value left open stops at the first live line.
+    last = entry.first
+    while last < end and lines[last + 1].startswith("#"):
+        last += 1
+    live = _replace(plain[:last + 1], entry.first, last, start.end(), new_value)[entry.first]
+    return lines[:entry.first] + [live] + lines[last + 1:]
+
+
 def plan(text: str, name: str, value: str, template: str) -> Planned:
     """The file as it would be after the edit.
 
@@ -122,10 +152,16 @@ def plan(text: str, name: str, value: str, template: str) -> Planned:
         assert start is not None   # scan matched this line as a key
         new_lines = _replace(lines, entry.first, entry.last, start.end(), new_value)
         return Planned(name, text, "\n".join(new_lines) + "\n", False)
+    example = _commented_here(found, lines, name)
+    if example is not None:
+        return Planned(name, text, "\n".join(_uncomment(lines, example, new_value)) + "\n", True)
     block = _block(template, name, key, new_value)
     headers = dict(found.headers)
     if not table:
         at = min(headers.values()) if headers else len(lines)
+        # The comment written right above the first table describes that table: the key goes before it.
+        while at > 0 and lines[at - 1].lstrip().startswith("#"):
+            at -= 1
         new_lines = lines[:at] + block + ([""] if at < len(lines) else []) + lines[at:]
     elif table in headers:
         inside = [e.last for e in found.entries if e.table == table and not e.commented]

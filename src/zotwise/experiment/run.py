@@ -28,6 +28,7 @@ from ..ingest.queue import Candidate
 from ..ingest.summary import TITLE, duration
 from ..ingest.transcript import login_stop
 from ..lock import LIBRARY, Interrupted, LockHeld, locks, signals_raise
+from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE
 from ..render.zotero_meta import load_snapshot
 from ..sessions import STOP_ALL, STOP_STARTING, Stop, run_pool
 from .docling import TOKENS_PER_PDF_PAGE, Markdown, page_count
@@ -36,7 +37,6 @@ from ..session_tmp import session_tmp
 
 logger = logging.getLogger(__name__)
 
-EXIT_STOP = 2
 
 
 @dataclass(frozen=True)
@@ -157,14 +157,14 @@ def run_experiment(cfg: Config, opts: RunOptions, extractor: Extractor = run_cla
         return 1
     if extractor is run_claude and shutil.which("claude") is None:
         say("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH", out)
-        return EXIT_STOP
+        return EXIT_UNREACHABLE
     try:
         with signals_raise(), locks(cfg.data_dir, (LIBRARY,), f"experiment {name}", lambda m: say(m, out)):
             return _run(cfg, arm, chosen, opts.repeats, root, extractor, out,
                         {k: m.path for k, m in markdown.items()})
     except LockHeld as exc:
         say(f"{exc}", out)
-        return 1
+        return EXIT_LOCK
     except KeyboardInterrupt:
         say("Interrupted (Ctrl-C); finished extractions kept, the same command resumes.", out)
         return 130
@@ -187,6 +187,7 @@ def _run(cfg: Config, arm: Arm, chosen: List[Candidate], repeats: int, root: Pat
     counts: Dict[str, int] = {}
     state = {"consecutive": 0}
     stopped: Optional[str] = None
+    capped = False   # the task's caps stopped the run before a session (no session hit the limit itself)
     settings = sessions.current()
     # Repeat-major: repeat 1 for every paper, then repeat 2, so a stopped run leaves balanced data.
     todo = [(n, c) for n in range(1, repeats + 1) for c in chosen]
@@ -237,11 +238,13 @@ def _run(cfg: Config, arm: Arm, chosen: List[Candidate], repeats: int, root: Pat
                 pool = run_pool(left, lambda job: extract_session(job[1], ctx_for(job[0])), finished,
                                 settings.workers, settings.usage_check())
             stopped = pool.stopped
+            capped = pool.usage_stopped
         else:
             for n, c in tracked(left, "sessions", lambda t: f"{t[1].item_key} repeat {t[0]}  {t[1].title[:TITLE]}"):
                 # The task's caps before each session, as the pool checks them.
                 stopped = sessions.usage_stop()
                 if stopped:
+                    capped = True
                     break
                 stopped = record(n, c, extract_one(c, ctx_for(n)))
                 if stopped:
@@ -255,8 +258,10 @@ def _run(cfg: Config, arm: Arm, chosen: List[Candidate], repeats: int, root: Pat
     result(result_line((", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "nothing to run")
                        + (f"; stopped: {stopped}" if stopped else ""), cfg.data_dir), out)
     if counts.get(AUTH):
-        return EXIT_STOP     # not logged in, exit 2 as for a missing `claude`
-    return 1 if stopped or counts.get(FAILED) else 0
+        return EXIT_UNREACHABLE     # not logged in, as for a missing `claude`
+    if stopped and (capped or counts.get(USAGE_LIMIT)):
+        return EXIT_LIMIT           # a cap or a usage limit: the same command resumes once usage allows
+    return EXIT_STOP if stopped or counts.get(FAILED) else EXIT_OK
 
 
 

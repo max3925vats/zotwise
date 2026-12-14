@@ -102,7 +102,7 @@ def test_a_refusal_after_three_parts_applies_them_and_advances_the_last_run(env)
 def test_a_usage_limit_after_two_parts_applies_them_and_does_not_advance(env):
     cfg, skill, names = env
     code, text = _run(cfg, skill, FakeConsolidate(mode="limit", parts=_parts(names, ABSORB, BROADER)))
-    assert code == 2 and f"parts 2 of {len(names)} applied; part 3 usage limit" in text
+    assert code == 3 and f"parts 2 of {len(names)} applied; part 3 usage limit" in text
     assert len(read_entries(cfg.merges_path)) == 1 and len(read_entries(review_path(cfg))) == 1
     assert last_run(cfg) is None
 

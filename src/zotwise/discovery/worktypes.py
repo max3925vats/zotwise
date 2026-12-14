@@ -76,8 +76,11 @@ def s2_type(pub_types: Optional[Sequence[str]]) -> Optional[str]:
 # findpapers' `PaperType` values (BibTeX entry types) in the spellings kept above; any other value is
 # stored as itself, which `kept_type` drops (proceedings, whole books, theses, reports, misc).
 FINDPAPERS_KEPT: Dict[str, str] = {"article": "article", "inbook": "book-chapter", "incollection": "book-chapter"}
-# bioRxiv and medRxiv, ChemRxiv, arXiv DOIs: preprints whatever the source calls them.
-PREPRINT_DOI_PREFIXES = ("10.1101/", "10.26434/", "10.48550/")
+# bioRxiv and medRxiv DOIs: 10.1101 up to 2025-11-29, 10.64898 from 2025-11-30. Both stay, as old DOIs keep theirs.
+RXIV_DOI_PREFIXES = ("10.1101/", "10.64898/")
+# DOIs that are preprints whatever the source calls them: bioRxiv and medRxiv, ChemRxiv, arXiv. The one list every
+# record builder and the published-version finder read, so a server's new prefix is added here once and reaches all.
+PREPRINT_DOI_PREFIXES = RXIV_DOI_PREFIXES + ("10.26434/", "10.48550/")
 
 
 def findpapers_type(paper_type: Optional[str], found_in: AbstractSet[str],

@@ -205,7 +205,7 @@ def test_takes_the_library_lock(env):
     z, cfg = env
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run elsewhere\n")   # a live holder
     code, text = _adopt(cfg, "KA=1")
-    assert code == 1 and "holds" in text and not (cfg.out_dir / CURRENT / "KA.json").exists()
+    assert code == 5 and "holds" in text and not (cfg.out_dir / CURRENT / "KA.json").exists()
 
 
 def test_cli_routes_adopt(env, monkeypatch):

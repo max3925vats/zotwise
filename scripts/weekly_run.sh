@@ -26,7 +26,8 @@ Examples:
   scripts/weekly_run.sh -n
   scripts/weekly_run.sh --now -q
 
-Exit: 0 completed; 1 stopped at a step; 2 bad arguments. Lines go to <data_dir>/weekly_run.log.
+Exit: 0 completed; 1 stopped at a step; 2 bad arguments; 3 --now typed in a terminal found a usage cap
+reached before its first step (nothing started). Lines go to <data_dir>/weekly_run.log.
 EOF
 }
 
@@ -233,12 +234,23 @@ if [[ $MODE == dry ]]; then
 fi
 
 mkdir -p "$DATA_DIR"
+# Typed in a terminal, --now checks the usage caps of its first model step before anything, as the app's start
+# does, and stops there with nothing written. launchd's run has no terminal: it starts, and each step checks its own.
+if [[ $MODE == now ]] && [[ -t 0 || -n "${WEEKLY_RUN_TERMINAL:-}" ]]; then
+  C_stop=""
+  read_into C_ "${HELPER[@]}" start-cap
+  if [[ -n "$C_stop" ]]; then
+    echo "weekly_run.sh: not started: $C_stop (the caps of its first step, ingest; each step checks its own)" >&2
+    exit 3
+  fi
+fi
+
 STATE="$(mktemp "${TMPDIR:-/tmp}/weekly_run_state.XXXXXX")"
 trap 'rm -f "$STATE"' EXIT
 STARTED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "started=$STARTED" >> "$STATE"
 read_into U_ "${HELPER[@]}" usage
-printf 'usage_before_five=%s\nusage_before_weekly=%s\n' "$U_five" "$U_weekly" >> "$STATE"
+printf 'usage_before_five=%s\nusage_before_weekly=%s\nusage_before_at=%s\n' "$U_five" "$U_weekly" "$U_at" >> "$STATE"
 say "start: weekly run (max papers ${S_max_papers}; caps per step: ingest $(caps_line ingest); consolidate $(caps_line consolidate); summaries $(caps_line summaries); equations $(caps_line equations)); usage 5-hour ${U_five}%, weekly ${U_weekly}%"
 
 # Step 1: preconditions. A failed one ends the run with the note and the notification.

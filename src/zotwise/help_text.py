@@ -26,7 +26,8 @@ HELP: Dict[str, Tuple[str, List[str]]] = {
                                 ["zotwise experiment run -N x -k K1 K2 --repeats 3 -n"]),
     "zotwise experiment api": ("one Messages or Batch API request per paper (costs money)",
                                 ["zotwise experiment api -N x -k K1 -n"]),
-    "zotwise experiment report": ("write the experiment's report.md", ["zotwise experiment report -N x"]),
+    "zotwise experiment report": ("write the experiment's report.md (downloads the embedding models the first time)",
+                                   ["zotwise experiment report -N x"]),
     "zotwise experiment consolidate": ("repeated consolidate sessions on one set of inputs" + MODEL,
                                         ["zotwise experiment consolidate -N x -n"]),
     "zotwise experiment summaries": ("repeated summaries sessions on named concepts" + MODEL,
@@ -43,14 +44,19 @@ HELP: Dict[str, Tuple[str, List[str]]] = {
                                 ["zotwise equations fill -n", "zotwise equations fill -k K1 --redo"]),
     "zotwise check": ("integrity checks of the extractions against their PDFs (takes the library lock)",
                        ["zotwise check -n", "zotwise check -k K1 K2"]),
-    "zotwise check calibrate": ("scores for the check thresholds, read only", ["zotwise check calibrate"]),
+    "zotwise check calibrate": ("scores for the check thresholds; reads the library, writes data/checks/calibration.md and .tsv",
+                                ["zotwise check calibrate"]),
     "zotwise mcp": ("the ask tool server over stdio", ["zotwise mcp --print-config"]),
     "zotwise ask": ("the ask evaluation; `zotwise ask eval --help`", ["zotwise ask eval -N v1 -n"]),
     "zotwise ask eval": ("ask the evaluation questions headless" + MODEL,
                           ["zotwise ask eval -N v1 -n", "zotwise ask eval -N v1 --only 1,2"]),
     "zotwise ask eval report": ("the checks of one ask eval run, read only", ["zotwise ask eval report -N v1"]),
+    "zotwise map build": ("group the hubs from scratch, name new groups and write the map notes" + MODEL
+                          + "; --no-name and -n start none", ["zotwise map build -n", "zotwise map build"]),
+    "zotwise map name": ("name groups with the pinned map-concepts skill" + MODEL,
+                         ["zotwise map name --try 3", "zotwise map name"]),
     "zotwise doctor": ("check that this install is ready, one line per check, read only",
-                        ["zotwise doctor", "zotwise doctor --offline --json"]),
+                        ["zotwise doctor", "zotwise doctor --no-zotero --json"]),
 }
 
 
@@ -59,16 +65,29 @@ def help_for(prog: str) -> Tuple[str, List[str]]:
     return HELP.get(prog, ("", []))
 
 
-# The top-level command list: every first word and what it does.
+# The top-level command list: every first word and what it does. A test fails on a first word missing here.
 COMMANDS_HELP = [
-    ("all", "index, database, notes and hubs over the corpus"), ("index | render | hubs", "one pass alone"),
+    ("all", "index, embeddings (downloads the model once), database, notes, hubs and the concept map"), ("index | render | hubs", "one pass alone"),
     ("ingest", "extract papers due" + MODEL), ("refs", "the citation graph"),
     ("consolidate", "concept merges" + MODEL), ("merges", "the pending merges"),
+    ("map", "the concept map: groups named by a skill" + MODEL),
     ("summaries", "concept summaries" + MODEL), ("equations", "null equations" + MODEL),
     ("check", "integrity checks"), ("db", "the corpus database"), ("mcp", "the ask tool server"),
-    ("ask", "the ask evaluation" + MODEL), ("discovery", "new papers"), ("experiment", "experiments"),
+    ("ask", "the ask evaluation" + MODEL), ("discovery", "new papers; run and triage" + MODEL),
+    ("experiment", "experiments" + MODEL),
     ("related", "embedding comparison"), ("logs", "the logs' sizes, slimming transcripts"),
     ("doctor", "is this install ready"), ("control", "status, actions and jobs for the Claude app and chat"),
     ("config", "show config.toml, change one value, start one"),
-    ("zotero inventory", "read-only Zotero report"),
+    ("zotero inventory", "read Zotero and refresh the library snapshot"),
+    ("zotero authorize", "ask Zotero for a local API key, so discovery can add ticked papers"),
+    ("migrate-keys", "one-time: rename extraction files from stems to Zotero item keys"),
 ]
+
+# Subcommands a command dispatches before its own parser, so argparse cannot list them itself.
+SUBCOMMANDS_HELP: Dict[str, List[Tuple[str, str]]] = {
+    "zotwise ask": [
+        ("eval", "ask the evaluation questions headless" + MODEL),
+        ("eval report", "the checks of one ask eval run, read only"),
+        ("bench paperqa", "PaperQA2 beside ask-library: index, run (costs money), report, blind"),
+    ],
+}

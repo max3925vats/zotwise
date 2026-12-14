@@ -74,8 +74,9 @@ for _src in ("backlog", "backfill"):
     SCRIPTS += _auto(f"{_src}_triage", ("discovery", _src, "triage"), "max_candidates", "candidates", "triage",
                      f"Triage the {_src}, batch after batch",
                      f"Triages the {_src} one ranked batch after another until it is done or a stop rule fires "
-                     f"(the usage caps on the subscription, the spend on the Batch API). Never starts between "
-                     f"Tuesday 18:00 and Wednesday 06:00, the weekly run's slot. Can run for days.",
+                     f"(the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes "
+                     f"before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the "
+                     f"weekly run has the usage window. Can run for days.",
                      tail_extra=(p("fallback", "enum", "At a usage limit, go on through the Batch API (costs "
                                    "money; app only).", "--fallback", choices=("batch_api",)),
                                  p("usd_cap", "float", "Batch API: spend at most this per batch (its own cap; "
@@ -118,8 +119,8 @@ SCRIPTS += [
                 "when you let it use the Batch API. Takes about an hour."),
     Action(name="discovery_run.dry_run", group="scheduled", kind="read", program=_SUNDAY, fixed=("--dry-run",),
            network=True, line="Check: the discovery run's preconditions and its check",
-           help="Checks the preconditions, opening Zotero if it is closed. Then runs the discovery check, which "
-                "sends one small request to each service and writes nothing."),
+           help="Checks the preconditions, saying whether Zotero answers; it opens nothing. Then runs the "
+                "discovery check, which sends one small request to each service and writes nothing."),
     Action(name="discovery_run.collect_only", group="scheduled", kind="write", program=_SUNDAY,
            fixed=("--collect-only",), locks="both", long=True, network=True,
            line="Collect only, now: the preconditions, then fetch and score",
@@ -154,8 +155,10 @@ SCRIPTS += [
                      minimum=1, maximum=1440)),
            line="The alert rematch pass, until it completes",
            help="Runs the alert rematch again and again until every listing is resolved into the rematch cache, "
-                "keeping the Mac awake. Uses the network and can take days; it writes only the rematch cache, "
-                "which you apply afterwards."),
+                "keeping the Mac awake. Uses the network and can take days. It writes only the rematch cache; when "
+                "the pass completes, zotwise writes data/discovery/rematch_report.md and "
+                "data/discovery/alert_resolve_review.xlsx. Apply afterwards with the rematch apply action "
+                "(zotwise discovery alerts rematch --apply)."),
     Action(name="rematch_run.check", group="scheduled", kind="read", program="scripts/rematch_run.sh",
            fixed=("--check",), line="How far the rematch pass is and what would run",
            help="Prints how far the rematch pass is and what the script would run. It runs nothing."),

@@ -16,6 +16,7 @@ from ..console import say
 from ..config import Config
 from ..experiment.plan import PlanError, candidate, check_name, read_manifest, skill_hash
 from ..lock import LIBRARY, LockHeld, locks
+from ..exit_codes import EXIT_LOCK
 from ..render.errors import RenderError
 from ..render.zotero_meta import load_snapshot
 from . import state as st
@@ -171,6 +172,6 @@ def run_adopt(cfg: Config, experiment: str, arm: str, pairs: Sequence[str], out:
                 conn.close()
     except LockHeld as exc:
         say(f"{exc}", out)
-        return 1
+        return EXIT_LOCK
     say(f"Adopted {len(picks)} at skill {version}; they render on the next ingest or `zotwise all`.", out)
     return 0

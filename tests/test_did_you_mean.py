@@ -44,7 +44,7 @@ def test_a_misspelt_choice_gets_the_closest_value(capsys):
     (["-w85"], "did you mean -W 85"),
     (["-W", "4"], "did you mean -w 4 workers? Write --weekly-max 4 if you meant the cap"),
     (["-H", "4"], "Write --five-hour-max 4"),
-    (["-l", "0"], "write --limit 0 if you meant it"),
+    (["-l", "0"], "a limit must be at least 1"),
     (["-U", "0"], "write --usd-total 0 if you meant it"),
 ])
 def test_a_suspicious_short_value_is_refused_with_the_long_form_to_use(argv, hint, capsys):

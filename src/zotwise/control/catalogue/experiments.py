@@ -133,7 +133,8 @@ EXPERIMENTS: List[Action] = [
     Action(name="doctor", group="upkeep", kind="read", words=("doctor",), line="Is this install ready",
            help="Checks Python, the packages, config.toml, the claude command, the skills, the folders, Zotero's "
                 "local API, stale locks and the logs, one line each. Reads only; takes a few seconds."),
-    Action(name="doctor.offline", group="upkeep", kind="read", words=("doctor",), fixed=("--offline",),
+    Action(name="doctor.no_zotero", group="upkeep", kind="read", words=("doctor",), fixed=("--no-zotero",),
            cli=("doctor",), line="Is this install ready, without Zotero",
-           help="The same checks as doctor without asking Zotero's local API, for when Zotero is closed. Reads only."),
+           help="The same checks as doctor without asking Zotero (its local API and local writes), for when Zotero "
+                "is closed; those two show as skipped. The claude sign-in is still checked. Reads only."),
 ]

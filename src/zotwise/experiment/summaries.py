@@ -26,6 +26,7 @@ from ..ingest.extract import Extractor, run_claude, utc_iso, utc_stamp
 from ..ingest.protected import protected_paths
 from ..ingest.summary import duration
 from ..lock import LIBRARY, Held, LockHeld, locks
+from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from ..batch_api import ApiRun, BatchStore, api_run, with_total
 from . import skill_arms as arms
 from ..logs.slim import slim_after_session
@@ -41,7 +42,6 @@ from .summaries_report import DUE, INPUTS, MANIFEST, REPORT, write_report
 from ..session_tmp import session_tmp
 
 logger = logging.getLogger(__name__)
-EXIT_STOP = 2
 
 
 @dataclass(frozen=True)
@@ -120,7 +120,7 @@ def run_summaries_experiment(cfg: Config, opts: SummariesOptions, extractor: Ext
             return _run(cfg, root, opts, model, effort, skill, extractor, out)
     except LockHeld as exc:
         say(f"{exc}", out)
-        return 1
+        return EXIT_LOCK
 
 
 def _api_arm(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: str, skill: Path, out: TextIO,
@@ -165,7 +165,7 @@ def _api_arm(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort
         return 1
     except LockHeld as exc:
         say(f"{exc}", out)
-        return 1
+        return EXIT_LOCK
 
 
 def report_only(cfg: Config, name: str, out: Optional[TextIO] = None) -> int:
@@ -207,6 +207,7 @@ def _run(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: st
         f"from {skill}; {opts.repeats} repeats of {n_batches} batch(es)", out)
     run_id = utc_stamp()
     stopped = None
+    stop_code = EXIT_STOP   # what a stop exits with: 3 for a usage limit, 2 for a lost login
     for n in range(1, opts.repeats + 1):
         kept = folder / f"summaries.{n}.yaml"
         if kept.exists():
@@ -224,9 +225,11 @@ def _run(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: st
             _manifest(root, run_id, arm, n, b, model, effort, skill, res)
             if res.outcome == USAGE_LIMIT:
                 stopped = f"usage or rate limit at repeat {n} batch {b}: {res.limit_text}"
+                stop_code = EXIT_LIMIT
                 break
             if res.outcome == AUTH:
                 stopped = login_stop(f"repeat {n} batch {b}", res.limit_text or "")
+                stop_code = EXIT_UNREACHABLE
                 break
             if res.outcome != OK:
                 ok = False
@@ -245,7 +248,7 @@ def _run(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: st
         show_report(root, write_report(root), out)
     if stopped:
         say(f"Stopped: {stopped}. The same command resumes.", out)
-        return EXIT_STOP
+        return stop_code
     return 0
 
 

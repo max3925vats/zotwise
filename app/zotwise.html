@@ -1387,7 +1387,7 @@ async function reviewDirect(name, params) {
 }
 
 // ---------- the check before a run: what will run, then a confirm (red with a tick when it cannot be undone) ----------
-function configValue(key) { const k = S.config?.keys?.find((x) => x.key === key); return k ? k.value ?? k.template_value : undefined; }
+function configValue(key) { const k = S.config?.keys?.find((x) => x.key === key); return k ? k.value ?? k.in_force ?? k.template_value : undefined; }
 // A real discovery or weekly run starts by adding the papers ticked in Discovery notes to Zotero, the one place
 // zotwise writes to Zotero; its review says so before anything starts.
 const TICKS_FIRST = new Set(["discovery.run", "discovery_run.now", "weekly_run.now"]);
@@ -1736,9 +1736,11 @@ async function renderChecks() {
   const body = $("#s-checks .body");
   fill(body, el("p", { class: "muted small", text: "Running zotwise doctor (it asks Zotero, so it can take a few seconds)." }));
   try { S.doctor = await call.doctor(); } catch (e) { fill(body, el("p", { class: "err", text: e.message }), el("button", { class: "btn", onclick: renderChecks }, "Re-check")); return; }
+  // A skipped check (Zotero's under --no-zotero) is not a problem to fix, and it is never shown as ok either.
+  const fine = (s) => s === "ok" || s === "skipped";
   const rows = (S.doctor.checks || []).map((c) => {
     let fix = null;
-    if (c.status !== "ok") {
+    if (!fine(c.status)) {
       if (c.name === "zotero") fix = FIXES.zotero();
       else if (["vault_root", "data_dir"].includes(c.name)) fix = FIXES.folder();
       else if (c.name === "claude login") fix = FIXES.terminal(c.fix, "Sign in to the account your subscription runs on. The terminal below opens in the repository with the command typed; press Return in it and follow the browser.");
@@ -1749,16 +1751,16 @@ async function renderChecks() {
     }
     const target = CHECK_TARGET[c.name];
     const head = el(target ? "button" : "div", { class: `chk${target ? " link" : ""}`, onclick: target ? () => goTo(target) : null, "data-tip": `${c.name}: ${c.detail || ""}${target ? " (click to open it)" : ""}` },
-      el("span", { class: `dot ${c.status}` }), el("b", { class: "name", text: c.name }), el("span", { class: "small muted detail", text: c.detail || "" }));
+      el("span", { class: `dot ${c.status}` }), el("b", { class: "name", text: c.name }), el("span", { class: "small muted detail", text: c.status === "skipped" ? `skipped: ${c.detail || ""}` : (c.detail || "") }));
     const node = el("div", { class: "row", style: "display:block" }, head,
       fix ? el("details", { open: c.status === "fail" }, el("summary", { class: "small" }, "How to fix"), fix, el("button", { class: "btn sm ghost", onclick: () => helpAt("trouble", c.name) }, "More in Help")) : null);
     return [checkGroup(c.name), c.status, node];
   });
   const order = ["Sign-ins and keys", "Zotero, vault and files", "Schedules", "Software", "Other"];
   const showAll = S.opened.has("checks-all");
-  const problems = rows.filter((r) => r[1] !== "ok").length;
-  const groups = order.map((g) => [g, rows.filter((r) => r[0] === g && (showAll || r[1] !== "ok"))]).filter(([, rs]) => rs.length).map(([g, rs]) => {
-    const bad = rs.filter((r) => r[1] !== "ok").length; const fail = rs.some((r) => r[1] === "fail");
+  const problems = rows.filter((r) => !fine(r[1])).length;
+  const groups = order.map((g) => [g, rows.filter((r) => r[0] === g && (showAll || !fine(r[1])))]).filter(([, rs]) => rs.length).map(([g, rs]) => {
+    const bad = rs.filter((r) => !fine(r[1])).length; const fail = rs.some((r) => r[1] === "fail");
     // A group opens on its own when something in it needs a look; the person's own open or close is kept.
     const open = S.checkOpen.has(g) ? S.checkOpen.get(g) : bad > 0;
     const d = el("details", { class: "group", open }, el("summary", {}, el("b", { class: "gname", text: g }), el("span", { class: `small ${fail ? "fail" : bad ? "warn" : "muted"}`, text: bad ? `${bad} to look at` : `${rs.length} fine` })), rs.map((r) => r[2]));

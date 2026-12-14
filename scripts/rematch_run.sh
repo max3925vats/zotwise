@@ -105,7 +105,8 @@ while :; do
     say "done: the pass is complete after $PASS run(s); send data/discovery/rematch_report.md and alert_resolve_review.xlsx"
     exit 0
   fi
-  if [[ $CODE -ne 1 ]]; then
+  # 1 is a pass that stopped partway, 5 a lock another run holds (a scheduled run, say): both wait and try again.
+  if [[ $CODE -ne 1 && $CODE -ne 5 ]]; then
     say "stop: zotwise exited $CODE; see $LOG"
     exit 1
   fi

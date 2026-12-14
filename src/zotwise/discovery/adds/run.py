@@ -23,6 +23,7 @@ from typing import Any, Callable, List, Mapping, Optional, Sequence, TextIO
 from ...config import Config
 from ...console import alert, say
 from ...lock import BOTH, LockHeld, locks
+from ...exit_codes import EXIT_LOCK
 from ...net.http import JsonClient
 from ...net.services import crossref_client
 from ...zotero.api import Fetch
@@ -35,7 +36,6 @@ from .ticks import Tick
 
 ZOTERO_WAIT_S = 120
 ZOTERO_POLL_S = 10
-EXIT_LOCK = 3
 
 
 def open_zotero() -> None:

@@ -6,7 +6,7 @@
 - `explore list`, `explore show NAME`: read only.
 - `explore triage NAME [--route subscription|batch_api] [--limit N]`: model sessions or Batch API requests.
 - `explore migrate [--dry-run]`: the papers held for explore become the run "Look-back, Nov to Dec 2026"
-  (migrate.py); local.
+  (migrate.py). Network: an OpenAlex ID lookup and one count per seed; `--dry-run` sends nothing.
 
 Every subcommand takes `-n`/`--dry-run`: it reads the store read-only, says what a real run would do, and writes
 nothing but its run log (dry.py): no lock, no table, no request, no session.
@@ -27,6 +27,7 @@ from ...console import alert, result, say
 from ...ingest.collections import CollectionError
 from ...ingest.extract import Extractor, run_claude
 from ...lock import BOTH, DISCOVERY, LockHeld, locks, wanted_by
+from ...exit_codes import EXIT_LOCK
 from ...net.services import openalex_client
 from ...related.embeddings import EmbedderFactory
 from ...run_lines import result_line, start_line, usage_line
@@ -128,7 +129,7 @@ def _start(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespac
                 conn.close()
     except LockHeld as exc:
         alert(str(exc), out)
-        return 1
+        return EXIT_LOCK
 
 
 def _estimate_then_pull(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], seed_set: SeedSet,
@@ -148,7 +149,9 @@ def _estimate_then_pull(cfg: Config, conn: sqlite3.Connection, items: Sequence[D
     say(f"Run name: {name}" + (" (continues where it stopped)" if existing is not None else ""), out)
     say(budget(), out)
     if args.estimate:
-        _end(f"estimate only: at most {est.total_bound:,} papers from {len(est.counts)} seeds; nothing pulled", out)
+        # Not a read: the ID lookups and the tables stay, so the next run need not ask again. `-n` is the read.
+        _end(f"estimate only: at most {est.total_bound:,} papers from {len(est.counts)} seeds; nothing pulled "
+             "(the seeds' OpenAlex IDs and the explore tables are stored)", out)
         return 0
     if est.total_bound > cfg.explore_max_papers and not args.yes:
         alert(f"discovery explore: at most {est.total_bound:,} papers is over explore_max_papers "
@@ -227,7 +230,7 @@ def _triage(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespa
                 conn.close()
     except LockHeld as exc:
         alert(str(exc), out)
-        return 1
+        return EXIT_LOCK
 
 
 def _triage_run(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], run: ExploreRun, route: str,

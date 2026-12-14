@@ -73,6 +73,7 @@ from zotwise.usage import (  # noqa: F401  (the tests and older callers read the
 
 from zotwise.usage_caps import TASKS, UsageError, parse_usage  # noqa: E402
 from zotwise.config import DEFAULT_API_USD_CAP  # noqa: E402
+from zotwise import subscription_only  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -275,7 +276,11 @@ ROUTE_KEYS = {"run": "extract_route", "summaries": "summary_route", "equations":
 
 
 def route_from(argv: List[str], kind: str, config: Optional[Path] = None) -> str:
-    """The route a zotwise run will take: its --route, else the kind's config key, else subscription."""
+    """The route a zotwise run will take: its --route, else the kind's config key, else subscription.
+    A run started without Batch API permission takes the subscription whatever either says, as zotwise does,
+    so auto_run.sh never asks it for a dollar total it cannot spend."""
+    if subscription_only.active():
+        return "subscription"
     value = _option(argv, "--route", "-r")
     if value is not None:
         return value

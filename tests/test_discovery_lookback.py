@@ -72,7 +72,7 @@ def test_the_migration_holds_untriaged_lookback_papers_and_sets_the_cutover(tmp_
     conn.close()
     conn = _store(tmp_path)
     assert held_ids(conn) == {held}
-    assert "held for explore: 1 papers" in capsys.readouterr().err
+    assert "held out of weekly triage: 1 papers" in capsys.readouterr().err
     cutover = conn.execute("SELECT value FROM store_state WHERE key = 'dry_run_cutover'").fetchone()[0]
     assert cutover > "2026-11-27"
     # The held paper is not due; the paper an older dry run saw stays due, as decided.
@@ -83,6 +83,51 @@ def test_the_migration_holds_untriaged_lookback_papers_and_sets_the_cutover(tmp_
     conn.close()
     conn = _store(tmp_path)
     assert held_ids(conn) == {held} and later not in held_ids(conn)
+
+
+def _bar(conn, version, kind, computed_at):
+    conn.execute("INSERT INTO bars (model_version, kind, computed_at) VALUES (?, ?, ?)", (version, kind, computed_at))
+
+
+def _score(conn, cid, version, above, scored_at):
+    conn.execute("INSERT OR REPLACE INTO scores (cand_id, model_version, score, above_bar, scored_at) "
+                 "VALUES (?, ?, 0.5, ?, ?)", (cid, version, int(above), scored_at))
+
+
+def test_the_migration_line_counts_held_papers_under_the_bar_in_use(tmp_path, capsys):
+    # The newest scoring is a centered bar's, but the last run had no centered cut, so the raw bar is the one in
+    # use: three held papers are above it, only one above the centered bar.
+    conn = _version_12(tmp_path)
+    _run(conn, "r1", "run", "2026-11-27")
+    conn.execute("UPDATE runs SET counts = json_set(counts, '$.cuts', json('[]')) WHERE run_id = 'r1'")
+    cids = [_paper(conn, f"Old citer {i}", "citation", "r1", pub_date="2025-03-02") for i in range(3)]
+    _bar(conn, VERSION, "cold", "2026-12-01T00:00:00+00:00")
+    _bar(conn, "cold-x-c0123abcd", "cold", "2026-12-02T00:00:00+00:00")
+    for i, cid in enumerate(cids):
+        _score(conn, cid, VERSION, True, "2026-12-01T00:00:00+00:00")
+        _score(conn, cid, "cold-x-c0123abcd", i == 0, "2026-12-12T00:00:00+00:00")
+    conn.commit()
+    conn.close()
+    _store(tmp_path)
+    err = capsys.readouterr().err
+    assert "held out of weekly triage: 3 papers" in err and "(3 above the bar in use)" in err
+    assert "held for explore" not in err
+
+
+def test_the_migration_line_takes_the_learned_bar_in_use(tmp_path, capsys):
+    conn = _version_12(tmp_path)
+    _run(conn, "r1", "run", "2026-11-27")
+    cids = [_paper(conn, f"Old citer {i}", "citation", "r1", pub_date="2025-03-02") for i in range(3)]
+    _bar(conn, VERSION, "cold", "2026-12-01T00:00:00+00:00")
+    _bar(conn, "learned-1", "learned", "2026-12-03T00:00:00+00:00")
+    conn.execute("INSERT INTO fits (fit_id, fitted_at, model_kind, active_from) "
+                 "VALUES ('learned-1', '2026-12-03', 'logistic', '2026-12-03')")
+    _score(conn, cids[0], "learned-1", True, "2026-12-01T00:00:00+00:00")
+    _score(conn, cids[1], "learned-1", False, "2026-12-01T00:00:00+00:00")
+    conn.commit()
+    conn.close()
+    _store(tmp_path)
+    assert "(1 above the bar in use)" in capsys.readouterr().err
 
 
 def test_a_held_paper_is_released_by_a_later_in_window_sighting(tmp_path):

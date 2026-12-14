@@ -239,7 +239,7 @@ def test_takes_the_library_lock(env):
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run elsewhere\n")
     fake = FakeSummarize(data_dir=cfg.data_dir)
     code, text = _run(cfg, skill, fake)
-    assert code == EXIT_STOP and fake.calls == []
+    assert code == 5 and fake.calls == []
 
 
 def test_status_counts_qualifying_stored_and_due(env):

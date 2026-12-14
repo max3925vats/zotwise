@@ -76,7 +76,7 @@ def test_one_worker_with_a_weekly_max_checks_usage_and_names_what_stopped_it(cfg
     _usage(cfg, 0.2, 0.97)
     fake = FakeClaude(_scripts(cfg))
     code, text = _run(cfg, fake, workers=1, weekly_max=95)
-    assert code == 2 and not fake.calls
+    assert code == 3 and not fake.calls
     assert "1 worker; caps 5-hour 90%, weekly 95%" in text
     data, qs = _record(cfg)
     # The reason names the threshold that stopped the run and the percent read, in run.json and the report.
@@ -91,7 +91,7 @@ def test_one_worker_with_no_option_checks_the_caps_and_100_turns_it_off(cfg):
     _usage(cfg, 0.99, 0.99)
     fake = FakeClaude(_scripts(cfg))
     code, text = _run(cfg, fake, workers=1)
-    assert code == 2 and not fake.calls
+    assert code == 3 and not fake.calls
     assert "1 worker; caps 5-hour 90%, weekly 60%" in text
     code, text = _run(cfg, fake, name="t2", workers=1, five_hour_max=100, weekly_max=100)
     assert code == 0 and len(fake.calls) == 4
@@ -111,7 +111,7 @@ def test_the_config_keys_are_used_when_no_option_is_given_and_lose_to_one(cfg):
     assert line == "workers 1, five-hour max 93% (ask_five_hour_max), weekly max 99% (--weekly-max)"
     _usage(cfg, 0.2, 0.97)
     code, text = _run(keyed, FakeClaude(_scripts(cfg)), name="k1", workers=1)
-    assert code == 2 and "weekly 97% >= 95%" in text
+    assert code == 3 and "weekly 97% >= 95%" in text
     fake = FakeClaude(_scripts(cfg))
     code, _ = _run(keyed, fake, name="k2", workers=1, weekly_max=99)
     assert code == 0 and len(fake.calls) == 4
