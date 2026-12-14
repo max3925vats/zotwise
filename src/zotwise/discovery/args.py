@@ -47,7 +47,8 @@ ACTIONS: Dict[str, tuple] = {
     "enrich": ("look a stored field up again (network, except titles)", None, ("refresh",),
                ["discovery enrich --refresh titles", "discovery enrich --refresh language"]),
     "triage": ("judge the due candidates against the library (starts model sessions)", None,
-               (*TRIAGE, *SESSION), ["discovery triage -l 50", "discovery triage -r batch_api"]),
+               (*TRIAGE, "usd_total", *SESSION),
+               ["discovery triage -l 50", "discovery triage -r batch_api -U 5"]),
     "triage-trial": ("the same candidates judged by several configurations (starts model sessions)", None,
                      (*TRIAGE, "configs", "sample", "score", "ticked", "from_ticks", "variant", "skill_dir", "left", "score_ticks",
                       *SESSION),
@@ -74,9 +75,10 @@ ACTIONS: Dict[str, tuple] = {
                  tuple(BACKFILL_WHATS), ("feeds", "limit", *WINDOW, "batch", "route", *SESSION),
                  ["discovery backfill status", "discovery backfill harvest --from 2026-01 --to 2026-06"]),
     "explore": ("older papers around a collection or recent additions: estimate, pull and score (network), list, "
-                "show, triage (starts model sessions), migrate (network: one OpenAlex count per seed)", EXPLORE_WHATS,
+                "show, triage (starts model sessions), note (rewrites a run's note from the store), migrate (network: one "
+                "OpenAlex count per seed)", EXPLORE_WHATS,
                 ("explore_name", "collection", "recent", "explore_run_name", "years", "all_citers", "no_citers",
-                 "estimate", "yes", "route", "limit", "usd_cap", "dry_run", *SESSION),
+                 "estimate", "yes", "route", "limit", "usd_cap", "usd_total", "dry_run", *SESSION),
                 ["discovery explore --collection Multimodal --estimate",
                  "discovery explore triage \"Multimodal 2026-12-13\" -l 100"]),
     "fit": ("a manual learned fit and its report", None, ("no_enrich",), ["discovery fit --no-enrich"]),
@@ -135,7 +137,7 @@ def _all_options() -> argparse.ArgumentParser:
                                                            "not only those under a ticked hub box")
     p.add_argument("--yes", action="store_true", help="explore: pull even over explore_max_papers; add-ticked --list: "
                                                      "add without asking")
-    p.add_argument("explore_name", nargs="?", metavar="NAME", help="explore show, triage: the run's name")
+    p.add_argument("explore_name", nargs="?", metavar="NAME", help="explore show, triage, note: the run's name")
     p.add_argument("--collection", help="explore: seeds from this Zotero collection and its sub-collections")
     p.add_argument("--recent", type=int, metavar="DAYS", help="explore: seeds from the library additions of the "
                                                                "last DAYS days")

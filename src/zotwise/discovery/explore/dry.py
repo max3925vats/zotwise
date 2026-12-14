@@ -28,7 +28,7 @@ from ..triage.subscription import TRIAGE_SKILL_DIR, skill_missing, skill_version
 from .estimate import SIMILAR_MAX, Estimate, Options, SeedCount, store_share, window_start
 from .seeds import SeedSet
 from .tables import CITERS, SIMILAR, asked_through, get_run, has_tables
-from .triage import CHUNK, Gate, explore_rows
+from .triage import CHUNK, Gate, explore_rows, run_cap
 
 BATCH_API = "batch_api"
 NO_STORE = "no discovery store yet; a real run would create it, a dry run creates nothing"
@@ -199,8 +199,7 @@ def dry_triage(cfg: Config, args: argparse.Namespace, route: str, gate: Gate, ou
         + (f", a real run takes {len(todo):,} (--limit)" if len(todo) < len(got) else "")
         + f", highest score first, in {chunks} chunk{'s' if chunks != 1 else ''} of up to {CHUNK}", out)
     say(start_line(cfg.triage_model, cfg.triage_effort, route,
-                   (cfg.api_usd_cap_per_run if getattr(args, "usd_cap", None) is None else args.usd_cap)
-                   if may_spend else None), out)
+                   run_cap(cfg, args) if may_spend else None), out)
     why = gate.stop()
     if why:
         say(f"A real run would not start now: {why}", out)

@@ -172,6 +172,11 @@ def run_ingest(cfg: Config, opts: Options, fetch: Fetch = http_fetch, extractor:
     """`refs_clients` defaults to the real Crossref and OpenAlex clients, `embedder` to the real
     model loader, `api` to the Batch API through the Keychain key; tests pass fakes."""
     out = out or sys.stdout
+    listed = models_for(cfg.extract_refusal_models, opts.no_fallback)
+    if opts.refused and opts.model is None and listed:
+        # Every paper of a --refused run goes to the first listed model, held or not, so a refused paper is never
+        # retried on the configured model that refused it.
+        opts = replace(opts, model=listed[0][0], effort=opts.effort or listed[0][1])
     if not cfg.zotero_api or not cfg.zotero_data_dir or not cfg.model:
         out.write("config.toml needs zotero_api, zotero_data_dir and model (see config.example.toml)\n")
         return 1
@@ -544,9 +549,10 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
 
 
 def _usage_stopped(report: RunReport) -> bool:
-    """The subscription run stopped because of a usage limit or a usage threshold, and for nothing else (a
-    protected-path change or three failures in the same run keep their stop)."""
-    return bool(report.stopped) and str(report.stopped).startswith(("usage or rate limit", "usage threshold"))
+    """The subscription run stopped on a real usage-limit rejection, and for nothing else: a stop at the task's
+    cap, a protected-path change or three failures in the same run keep their stop and send nothing to the Batch
+    API."""
+    return sessions.real_limit(report.stopped)
 
 
 def exit_code(report: RunReport) -> int:

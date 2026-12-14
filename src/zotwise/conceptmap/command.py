@@ -10,6 +10,7 @@ status    the map's counts
 """
 
 import logging
+import shutil
 import sys
 from typing import List, Optional, TextIO
 
@@ -19,7 +20,7 @@ from ..config import Config, ConfigError, load_config
 from ..console import alert, result, run_console, run_id_for, say
 from ..ingest.extract import Extractor, run_claude
 from ..lock import LIBRARY, LockHeld, locks
-from ..exit_codes import EXIT_LOCK
+from ..exit_codes import EXIT_LOCK, EXIT_UNREACHABLE
 from ..refusal_fallback import header_line, models_for
 from ..run_lines import result_line
 from ..run_options import add_caps_options, add_fallback_option, add_model_options, override_lines
@@ -85,6 +86,10 @@ def map_main(argv: List[str], out: Optional[TextIO] = None, extractor: Extractor
             alert(str(exc), out)
             return 1
         return 0
+    if args.action == "name" and extractor is run_claude and shutil.which("claude") is None:
+        # Naming starts a session: unreachable, as in every command that starts one (2), not an error.
+        alert("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH", out)
+        return EXIT_UNREACHABLE
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     name = f"map-{args.action}" + ("-dry-run" if getattr(args, "dry_run", False) else "")
     with run_console(cfg.data_dir, run_id_for(name), out):
@@ -127,7 +132,11 @@ def _run(cfg: Config, args: object, out: TextIO, extractor: Extractor) -> int:
             return 0
         code = 0
         todo = due(cmap)
-        if todo and not getattr(args, "no_name") and _naming_ready(cfg, args, out):
+        if todo and not getattr(args, "no_name") and extractor is run_claude and shutil.which("claude") is None:
+            # The map is still built and its notes rendered; only the naming waits for `claude`.
+            alert(f"{len(todo)} groups left unnamed: the `claude` command is not on PATH", out)
+            code = EXIT_UNREACHABLE
+        elif todo and not getattr(args, "no_name") and _naming_ready(cfg, args, out):
             code, named = name_groups(cfg, cmap, inputs, todo, out, _options(cfg, args), extractor, MAP_SKILL_DIR,
                                       list(cmap.unplaced))
             if named is not None:

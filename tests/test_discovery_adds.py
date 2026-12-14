@@ -521,3 +521,49 @@ def test_add_ticked_list_counts_asks_and_skips_papers_in_zotero(tmp_path, monkey
     assert command.discovery_main(["add-ticked", "--list", "close-2026-12", "--yes"], out) == 0, out.getvalue()
     assert [r["title"] for t, r in zot.created if t == "items"] == ["Read me"]
     assert "Ticked papers: 1 added to Zotero, 1 already in Zotero" in out.getvalue()
+
+
+def _unstable(monkeypatch, cfg, tmp_path):
+    """A config that reads Zotero, whose library moves under every read."""
+    from dataclasses import replace
+    from zotwise.discovery import sunday
+    from zotwise.zotero.api import InventoryUnstable
+
+    def moving(*a, **k):
+        raise InventoryUnstable("the library changed while it was read")
+    monkeypatch.setattr(sunday, "build_inventory", moving)
+    return replace(cfg, zotero_api="http://127.0.0.1:23119/api", zotero_data_dir=tmp_path)
+
+
+def test_an_unstable_library_read_in_add_ticked_exits_1_not_unreachable(tmp_path, monkeypatch):
+    # Zotero answered, so this is an error (1), not "Zotero unreachable" (2).
+    import io
+    from zotwise.discovery import command
+    cfg = _unstable(monkeypatch, config(tmp_path), tmp_path)
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(command, "add_deps", lambda: Deps(send=FakeZotero(), runner=_keychain))
+    out = io.StringIO()
+    assert command.discovery_main(["add-ticked"], out) == 1, out.getvalue()
+    assert "library changed while it was read" in out.getvalue()
+
+
+def test_an_unstable_library_read_in_discovery_run_exits_1(tmp_path, monkeypatch):
+    import io
+    from zotwise.discovery import command
+    cfg = _unstable(monkeypatch, config(tmp_path), tmp_path)
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": [], "collections": []}))
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(command, "_run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
+    out = io.StringIO()
+    assert command.discovery_main(["run", "--scheduled"], out) == 1, out.getvalue()
+    assert "library changed while it was read" in out.getvalue()
+
+
+def test_authorize_exits_2_when_zotero_does_not_answer():
+    from zotwise.zotero.command import run_authorize
+    from zotwise.zotero.localwrite import ZoteroNotAnswering
+
+    def send(method, url, headers, body, timeout):
+        raise ZoteroNotAnswering("Zotero's local API does not answer (refused)")
+    assert run_authorize(send, lambda *a, **k: None) == 2

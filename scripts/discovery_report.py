@@ -31,7 +31,7 @@ NIGHTLY_LABEL = "com.zotwise.collect"
 # `zotwise discovery run` exit codes, as command.py and triage/run.py give them.
 WHY_BY_CODE = {2: "claude is not logged in, Zotero did not answer, or the API key failed",
                3: "usage limit reached during triage",
-               4: "the library or discovery lock was still held after 2 hours"}
+               5: "the library or discovery lock was still held after 2 hours"}
 
 
 def settings(cfg: Config) -> Dict[str, Any]:
@@ -51,7 +51,8 @@ def plist(cfg: Config, repo: Path, path: str) -> bytes:
     log = str(cfg.data_dir / "logs" / "runs" / "discovery_launchd.log")
     return plistlib.dumps({
         "Label": LABEL,
-        "ProgramArguments": ["/bin/bash", str(repo / "scripts" / "discovery_run.sh")],
+        # --scheduled: only this start waits at a usage cap; the script typed by hand stops there.
+        "ProgramArguments": ["/bin/bash", str(repo / "scripts" / "discovery_run.sh"), "--scheduled"],
         "WorkingDirectory": str(repo),
         "EnvironmentVariables": {"PATH": path},
         "StartCalendarInterval": {"Weekday": run.weekday_number, "Hour": run.hour, "Minute": run.minute},

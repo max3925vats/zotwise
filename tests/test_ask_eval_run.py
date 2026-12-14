@@ -171,7 +171,8 @@ def test_an_existing_name_is_refused_and_nothing_starts(cfg):
 def test_no_run_starts_in_the_weekly_window(cfg):
     fake = FakeClaude(_scripts(cfg))
     code, text = _run(cfg, fake, now=TUESDAY_EVENING)
-    assert code == 1 and "Tuesday 18:00" in text and not fake.calls
+    # Refused at the weekly window: 3, at the start as partway, so a caller waits instead of failing.
+    assert code == 3 and "Tuesday 18:00" in text and not fake.calls
     assert not run_dir(cfg, "t1").exists()
 
 
@@ -210,3 +211,11 @@ def test_a_dry_run_starts_nothing_takes_no_lock_and_shows_the_order(cfg):
     assert code == 0 and not fake.calls and not run_dir(cfg, "t1").exists()
     assert "Library lock: free" in text and "Order: Q1 Q2 Q4; then Q3 (resumes Q2)" in text
     assert "--resume '<session id of Q2>'" in text and "Q-one: what binds?" in text
+
+
+def test_a_held_library_lock_stops_the_eval_with_5_and_nothing_starts(cfg):
+    from zotwise.lock import LIBRARY, locks
+    fake = FakeClaude(_scripts(cfg))
+    with locks(cfg.data_dir, (LIBRARY,), "a weekly run", lambda m: None):
+        code, text = _run(cfg, fake)
+    assert code == 5 and not fake.calls, text

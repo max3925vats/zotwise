@@ -77,6 +77,35 @@ def test_record_has_the_fields_the_skill_names(tmp_path):
     assert to["title_only"] is True and to["abstract"] is None
 
 
+@pytest.mark.parametrize("column, value, link", [
+    ("isbn", "9780123456789", None),
+    ("arxiv_id", "2601.01234", None),
+    ("pmid", "41234567", None),
+    ("pmcid", "PMC1234567", None),
+    (None, None, "https://pubmed.ncbi.nlm.nih.gov/41234567/"),
+])
+def test_the_no_identifier_flag_needs_every_identifier_missing(tmp_path, monkeypatch, column, value, link):
+    # A paper with no DOI but any identifier the no-identifier cut accepts (on the candidate or in a matched
+    # alert listing's link) is never sent as having none.
+    cfg = make_config(tmp_path)
+    write_hubs(cfg)
+    ids = add_candidates(cfg, 3)
+    conn = open_store(store_path(cfg.data_dir))
+    ensure_tables(conn)
+    conn.execute("UPDATE candidates SET doi = NULL WHERE cand_id IN (?, ?)", (ids[0], ids[1]))
+    if column:
+        conn.execute(f"UPDATE candidates SET {column} = ? WHERE cand_id = ?", (value, ids[0]))
+    if link:
+        conn.execute("INSERT INTO alert_listings (msg_uid, idx, resolved_url, cand_id) VALUES ('m1', 0, ?, ?)",
+                     (link, ids[0]))
+    conn.commit()
+    monkeypatch.setattr(ex.Examples, "for_rows", lambda self, rows: {int(r["cand_id"]): ([], []) for r in rows})
+    ctx = load_context(cfg, conn, [], skill(tmp_path))
+    rows = conn.execute("SELECT * FROM candidates ORDER BY cand_id").fetchall()
+    flags = {r["cand_id"]: r.get("no_identifier", False) for r in ctx.records(rows)}
+    assert flags == {ids[0]: False, ids[1]: True, ids[2]: False}
+
+
 def test_due_is_above_the_bar_untriaged_not_failed_twice_best_first(tmp_path):
     cfg = make_config(tmp_path)
     ids = add_candidates(cfg, 6, below=(5,))

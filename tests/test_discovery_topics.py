@@ -129,7 +129,7 @@ def test_migration_from_a_version_2_store(tmp_path):
     raw.executescript(V2)
     raw.close()
     conn = open_store(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 13
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
     cols = {r[1] for r in conn.execute("PRAGMA table_info(candidates)")}
     assert {"library_cites", "enriched_at"} <= cols
     assert "openalex_id" in {r[1] for r in conn.execute("PRAGMA table_info(library_topics)")}

@@ -479,8 +479,7 @@ def _batches(cfg: Config, lib: Library, stored: Current, run: Sequence[Due], run
         _sessions(runner, groups, split, out, totals)
         if fb.models and not totals.stopped:
             summaries_fallback.run_fallback(runner, runner.marked + direct, fb.models, fb.marks, totals.fallback)
-    if (cfg.summary_fallback == ROUTE and access.api is not None and totals.stopped
-            and totals.stopped.startswith("usage")):
+    if cfg.summary_fallback == ROUTE and access.api is not None and sessions.real_limit(totals.stopped):
         # summary_fallback: what the usage limit left goes to the Batch API, one request per concept.
         rest = summaries_api.remaining(groups, runner.settled)
         say(f"Usage limit: the remaining {len(rest)} concepts go to the Batch API (summary_fallback)", out)

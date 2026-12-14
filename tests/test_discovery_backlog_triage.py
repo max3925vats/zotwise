@@ -279,3 +279,18 @@ def test_the_usd_cap_help_says_it_may_go_above_the_config_cap():
     add_arguments(parser)
     text = " ".join(parser.format_help().split())
     assert "may be higher than api_usd_cap_per_run" in text
+
+
+def test_the_spend_is_priced_at_the_model_that_answered():
+    # A Batch API request answered by a refusal model is priced at that model, not at triage_model.
+    from zotwise.discovery.backlog.triage import _usd
+    from zotwise.discovery.triage.prices import CACHE_WRITE_MULTIPLIER_1H, cost
+    from zotwise.discovery.triage.run import BATCH_API, Totals
+    from zotwise.discovery.triage.store import Usage
+    use = {"input_tokens": 10_000, "output_tokens": 2_000}
+    t = Totals()
+    t.usage[BATCH_API].add(use)
+    t.cache_for(BATCH_API, "claude-haiku-5-5", "medium").add(Usage(**use))
+    want = cost("claude-haiku-5-5", use, write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
+    assert want != cost("claude-opus-5-5", use, write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
+    assert _usd(t) == pytest.approx(want)

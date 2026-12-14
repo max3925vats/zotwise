@@ -226,11 +226,16 @@ class FakeBatches:
                 out.append(SimpleNamespace(custom_id=req["custom_id"],
                                            result=SimpleNamespace(type=o.kind, error=err)))
                 continue
+            # The model can only answer a verdict the request's own output schema allows: the first of its enum.
+            verdict = req["params"]["output_config"]["format"]["schema"]["properties"]["verdict"]["enum"][0]
             text = _realiased(o.text, {cid: alias}).rstrip("\n") if o.text is not None else json.dumps(
-                {"cand_id": alias, "verdict": "read", "reason": "near method", "hubs": [HUBS[1][0]]})
+                {"cand_id": alias, "verdict": verdict, "reason": "near method", "hubs": [HUBS[1][0]]})
             write, read = self.client.cache_for(len(out))
+            # Requests ask for the 1-hour cache, so the API reports every write under ephemeral_1h.
+            split = SimpleNamespace(ephemeral_5m_input_tokens=0, ephemeral_1h_input_tokens=write)
             msg = SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], stop_reason=o.stop_reason,
                                   usage=SimpleNamespace(input_tokens=200, cache_creation_input_tokens=write,
+                                                        cache_creation=split,
                                                         cache_read_input_tokens=read, output_tokens=150))
             out.append(SimpleNamespace(custom_id=req["custom_id"], result=SimpleNamespace(type="succeeded",
                                                                                           message=msg)))
@@ -266,8 +271,10 @@ class FakeClient:
     status error, counted in `failures`."""
 
     def __init__(self, outcomes: Optional[Dict[int, Outcome]] = None, polls_before_end: int = 1,
-                 system_tokens: int = 4000, cache: str = "hit", fail: Optional[tuple] = None) -> None:
+                 system_tokens: int = 4000, cache: str = "hit", fail: Optional[tuple] = None,
+                 write_tokens: int = 4000) -> None:
         self.cache, self.fail, self.failures = cache, fail, 0
+        self.write_tokens = write_tokens
         self.outcomes = outcomes or {}
         self.polls_before_end = polls_before_end
         self.system_tokens = system_tokens
@@ -282,7 +289,7 @@ class FakeClient:
         if self.cache == "none":
             return 0, 0
         if self.cache == "first_writes":
-            return (4000, 0) if index == 0 else (0, 4000)
+            return (self.write_tokens, 0) if index == 0 else (0, 4000)
         return 0, 4000
 
     def maybe_fail(self, call: str) -> None:

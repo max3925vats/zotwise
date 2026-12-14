@@ -174,4 +174,18 @@ def write_note(cfg: Config, conn: sqlite3.Connection, run: ExploreRun, version: 
     return rel
 
 
-__all__ = ["EXPLORE_DIR", "SECTION", "file_name", "header_lines", "note_path", "read_rows", "write_note"]
+
+
+def rebuild(cfg: Config, conn: sqlite3.Connection, run: ExploreRun, version: Optional[str], day: date,
+            dry_run: bool) -> Tuple[str, int]:
+    """`discovery explore note NAME [-n]`: the note as triage leaves it, built from the store alone. Returns its
+    vault path and how many papers it lists; a dry run counts them and writes nothing."""
+    path, rel = note_path(cfg, run.name)
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    listed = len(body_lines(conn, cfg, run, version, _kept_lines(old))[1])
+    if not dry_run:
+        write_note(cfg, conn, run, version, day)
+    return rel, listed
+
+
+__all__ = ["EXPLORE_DIR", "SECTION", "file_name", "header_lines", "note_path", "read_rows", "rebuild", "write_note"]

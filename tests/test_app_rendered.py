@@ -107,3 +107,131 @@ def test_a_config_key_left_commented_reads_as_the_value_in_force() -> None:
     page = (FIXTURES.parents[2] / "app" / "zotwise.html").read_text(encoding="utf-8")
     body = re.search(r"function configValue\(key\) \{(.*?)\}\n", page)
     assert body is not None and "in_force" in body.group(1)
+
+
+# The review before a start, run on the page: open the task, choose the Batch API, press Run.
+
+_OPEN_TASK = """
+  document.querySelector('[data-tab="control"]').click();
+  await wait(300);
+  set(document.querySelector('#ctl-q'), %(query)s);
+  await wait(200);
+  document.querySelector('[data-card="%(name)s"] .foot button:last-child').click();
+  await wait(200);
+  const form = document.querySelector('#dlg-in');
+  for (const [k, v] of Object.entries(%(params)s)) set(form.querySelector(`[data-param="${k}"]`), v);
+  [...form.querySelectorAll('button')].find((b) => b.textContent === 'Run...').click();
+  await wait(600);
+"""
+
+
+def _review(name: str, query: str, params: Dict[str, str]) -> Dict[str, Any]:
+    dom = render(steps=_OPEN_TASK % {"name": name, "query": json.dumps(query), "params": json.dumps(params)})
+    got = calls(dom)
+    assert "stepError" not in got, got.get("stepError")
+    starts = [c for c in got["spawned"] if "control" in c and "start" in c]
+    return {"starts": starts, "dialog": text_of(dom, "dlg-in")}
+
+
+@pytest.mark.parametrize("name, query, extra", [("discovery.triage", "judge the due", {"limit": "10"}),
+                                                ("explore.triage", "triage an explore", {"name": "MM"})])
+def test_a_batch_api_triage_start_gets_its_dollar_field_and_is_checked_with_the_batch_allowed(name, query, extra):
+    got = _review(name, query, {**extra, "route": "batch_api"})
+    assert "A dollar limit is needed" not in got["dialog"]
+    assert len(got["starts"]) == 1, got
+    words = " ".join(got["starts"][0])
+    assert f"start {name}" in words and "usd_total=20" in words and "--allow-batch" in words
+
+
+def test_a_fallback_to_the_batch_api_counts_as_a_paid_start():
+    got = _review("backlog.triage", "backlog", {"limit": "10", "route": "subscription", "fallback": "batch_api",
+                                                "usd_cap": "5"})
+    assert len(got["starts"]) == 1, got
+    assert "--allow-batch" in got["starts"][0] and "fallback=batch_api" in " ".join(got["starts"][0])
+
+
+def test_a_one_off_backlog_cap_above_the_config_cap_starts_with_a_red_warning():
+    got = _review("backlog.triage", "backlog", {"limit": "10", "route": "batch_api", "usd_cap": "45"})
+    assert "A dollar limit is needed" not in got["dialog"]
+    assert len(got["starts"]) == 1 and "usd_cap=45" in " ".join(got["starts"][0])
+    assert "above api_usd_cap_per_run ($20)" in got["dialog"]
+
+
+# The Settings page: the Batch API fallbacks as switches and the refusal-fallback model lists, each saved through
+# `config set --apply`, so the same checks as loading config.toml refuse a bad value.
+
+_OPEN_SETTINGS = """
+  document.querySelector('[data-tab="settings"]').click();
+  await wait(300);
+"""
+
+
+def _settings(steps: str) -> Dict[str, Any]:
+    dom = render(steps=_OPEN_SETTINGS + steps)
+    got = calls(dom)
+    assert "stepError" not in got, got.get("stepError")
+    sets = [c[c.index("set") + 1:] for c in got["spawned"] if "config" in c and "set" in c]
+    return {"sets": sets, "text": text_of(dom, "settings-body")}
+
+
+def test_settings_show_each_batch_api_fallback_as_a_switch_saved_with_apply():
+    got = _settings("""
+  const box = document.querySelector('[data-fallback="summary_fallback"] input');
+  box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true }));
+  await wait(300);
+""")
+    for key in ("extract_fallback", "summary_fallback", "equations_fallback", "triage_fallback"):
+        assert key in got["text"]
+    assert ["summary_fallback", "batch_api", "--apply"] in got["sets"]
+    assert "after a real usage limit" in got["text"] and "api_usd_cap_per_run" in got["text"]
+
+
+def test_settings_edit_a_refusal_model_list_in_order_with_a_free_entry():
+    got = _settings("""
+  const box = document.querySelector('[data-refusal="consolidate_refusal_models"]');
+  set(box.querySelector('select[data-part="model"]'), "claude-opus-5-5");
+  set(box.querySelector('select[data-part="effort"]'), "high");
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Add').click();
+  await wait(50);
+  set(box.querySelector('input[data-part="free"]'), "claude-newer-6:low");
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Add').click();
+  await wait(50);
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+  await wait(300);
+""")
+    for key in ("extract_refusal_models", "summary_refusal_models", "equations_refusal_models",
+                "consolidate_refusal_models", "triage_refusal_models"):
+        assert key in got["text"]
+    assert ['consolidate_refusal_models', '["claude-opus-5-5:high","claude-newer-6:low"]', "--apply"] in got["sets"]
+
+
+def test_settings_save_an_emptied_refusal_list_as_none():
+    got = _settings("""
+  const box = document.querySelector('[data-refusal="triage_refusal_models"]');
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Remove').click();
+  await wait(50);
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+  await wait(300);
+""")
+    assert ["triage_refusal_models", "[]", "--apply"] in got["sets"]
+
+
+def test_an_explore_run_writes_its_note_from_the_app(snap: Dict[str, Any]):
+    status = json.loads(json.dumps(snap))
+    status["discovery"]["value"]["explore_runs"] = [{"name": "MM 2026-12-13", "target": "collection:Multimodal", "papers": 40,
+                                            "above_bar": 12, "triaged": 10, "read": 3, "to_triage": 2,
+                                            "note": None}]
+    dom = render(status=status, steps="""
+  document.querySelector('[data-tab="control"]').click();
+  await wait(300);
+  [...document.querySelectorAll('.tile')].find((t) => t.textContent.includes('Discovery')).click();
+  await wait(300);
+  document.querySelector('[data-explore-note="MM 2026-12-13"]').click();
+  await wait(300);
+  [...document.querySelector('#dlg-in').querySelectorAll('button')].find((b) => b.textContent === 'Run...').click();
+  await wait(500);
+""")
+    got = calls(dom)
+    assert "stepError" not in got, got.get("stepError")
+    starts = [" ".join(c) for c in got["spawned"] if "control" in c and "start" in c]
+    assert any("start explore.note" in s and "name=MM 2026-12-13" in s for s in starts), starts

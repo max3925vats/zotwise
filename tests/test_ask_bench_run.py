@@ -121,7 +121,7 @@ def test_mid_question_crossing_stops_the_run_and_marks_the_rest_not_run(cfg):
     runner = FakeRunner(lambda q, m: session(m, answer="x", stopped="cap: $24.10 spent, limit $25.00")
                         if q.startswith("Q-two") else answering()(q, m))
     code, text = go(cfg, runner)
-    assert code == 2
+    assert code == 3                                     # a dollar-cap stop, as a usage cap
     rec = {q["id"]: q for q in record(cfg)["questions"]}
     assert rec[2]["outcome"] == "stopped: cap" and rec[6]["outcome"] == "not run"
     assert [q for q, _ in runner.asked()] == ["Q-one", "Q-two"]
@@ -139,7 +139,7 @@ def test_a_question_starts_only_with_the_ceiling_left_and_a_rerun_that_does_not_
     assert run["reruns_not_run"]["ids"] == [1]
     assert ("zotwise ask bench paperqa run --name pqa-t-rerun --only 1 --model claude-opus-5 --summary-model "
             "claude-opus-5 --effort high --fallback-model none") in text
-    assert code == 2 and {q["id"]: q["outcome"] for q in run["questions"]}[6] == "not run"
+    assert code == 3 and {q["id"]: q["outcome"] for q in run["questions"]}[6] == "not run"
 
 
 def test_usd_total_lowers_the_cap(cfg):

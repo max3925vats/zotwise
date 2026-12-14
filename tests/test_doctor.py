@@ -358,3 +358,14 @@ def test_an_installed_agent_whose_time_cannot_be_read_warns(tmp_path):
     assert [x.status for x in found] == [c.WARN, c.WARN, c.WARN]
     assert all("start time cannot be read" in x.detail for x in found)
     assert found[0].fix == "scripts/weekly_run.sh --install"
+
+
+def test_an_empty_arxiv_contact_is_a_warning_and_the_address_is_never_shown(tmp_path):
+    # arXiv may refuse a client that names no contact, so an empty arxiv_mailto is a warn, offline too.
+    root = skill_root(tmp_path)
+    found = run_checks(True, probes(tmp_path), write_config(tmp_path), root)
+    arxiv = by_name(found, "arxiv contact")
+    assert [x.status for x in arxiv] == [c.WARN] and "arxiv_mailto" in arxiv[0].detail
+    found = run_checks(True, probes(tmp_path), write_config(tmp_path, f'arxiv_mailto = "{ADDRESS}"\n'), root)
+    arxiv = by_name(found, "arxiv contact")
+    assert [x.status for x in arxiv] == [c.OK] and ADDRESS not in arxiv[0].line()

@@ -258,6 +258,15 @@ def stale_locks(data_dir: Path, p: Probes) -> List[Check]:
     return out or [Check(OK, "locks", "none held, none left by a dead process")]
 
 
+def arxiv_contact(cfg: Config) -> Check:
+    """arXiv may refuse a client whose User-Agent names no contact (a bare one gets 403), so an empty arxiv_mailto
+    is a warning. The address itself is never printed."""
+    if cfg.arxiv_mailto:
+        return Check(OK, "arxiv contact", "arxiv_mailto set")
+    return Check(WARN, "arxiv contact", "arxiv_mailto is empty: arXiv may refuse requests that name no contact; "
+                                        "set it in config.toml (sent to arXiv only)")
+
+
 def logs(cfg: Config) -> List[Check]:
     out = []
     size = total_size(cfg.data_dir)

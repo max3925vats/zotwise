@@ -636,16 +636,16 @@
   {
    "key": "triage_fallback",
    "set": true,
-   "value": "batch_api",
-   "template_value": "batch_api",
+   "value": "none",
+   "template_value": "none",
    "comment": "discovery triage: the remaining candidates (a login or a refusal never goes)",
    "placeholder": false,
    "verdict": "ok",
    "kind": "current",
    "moved_to": null,
    "origin": "config",
-   "in_force": "batch_api",
-   "in_force_text": "batch_api",
+   "in_force": "none",
+   "in_force_text": "none",
    "off": false,
    "settable": true
   },
@@ -654,7 +654,7 @@
    "set": true,
    "value": 1,
    "template_value": 1,
-   "comment": "triage_fallback is the one fallback on by default, and it costs money: discovery triage by hand sends the rest to the Batch API at a usage limit or a usage cap; the discovery run, scheduled or by hand, does so only after a real usage-limit rejection, not a usage cap (at a cap it waits, skips or stops). Always within api_usd_cap_per_run. Backlog and backfill triage do not read it: they take their own --fallback. Optional, off by default: to send what a usage limit leaves to the Batch API, change a line above, e.g. extract_fallback = \"batch_api\" Parallelism and limits. subscription sessions at once (ingest, summaries, equations, triage, experiment run); with more than 1, usage is read before each start",
+   "comment": "Every fallback is off by default, so nothing ever goes to the Batch API unless you turn one on. Turned on, it costs money: after a real usage-limit rejection (never at a usage cap, where a run waits, skips or stops with exit 3) the rest goes to the Batch API, always within api_usd_cap_per_run. triage_fallback covers discovery triage by hand, the discovery run and explore triage on the subscription route; backlog and backfill triage take their own --fallback. Optional, off by default: to send what a usage limit leaves to the Batch API, change a line above, e.g. extract_fallback = \"batch_api\" Parallelism and limits. subscription sessions at once (ingest, summaries, equations, triage, experiment run); with more than 1, usage is read before each start",
    "placeholder": false,
    "verdict": "ok",
    "kind": "current",
@@ -2080,5 +2080,18 @@
    "off": false,
    "settable": false
   }
+ ],
+ "models": [
+  "claude-sonnet-5-5",
+  "claude-opus-5-5",
+  "claude-opus-5",
+  "claude-haiku-5-5"
+ ],
+ "efforts": [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max"
  ]
 }

@@ -1103,7 +1103,7 @@ const EVERYDAY = {
   concepts: ["all", "consolidate", "summaries", "equations.fill", "map.place", "map.regroup"],
   checks: ["db.build", "db.status", "refs.resolve", "refs.status", "check", "check.suspects", "zotero.inventory", "doctor"],
   discovery: ["discovery.add_ticked", "discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.run.collect_only", "discovery.status", "discovery.cuts", "discovery.triage", "discovery.note", "discovery.labels.sync",
-    "explore.start", "explore.list", "explore.triage", "discovery.preprints.published.status", "alerts.status", "backlog.triage", "backfill.triage"],
+    "explore.start", "explore.list", "explore.triage", "explore.note", "discovery.preprints.published.status", "alerts.status", "backlog.triage", "backfill.triage"],
   schedules: ["auto_run.ingest", "auto_run.summaries", "auto_run.equations", "auto_run.backlog_triage", "auto_run.backfill_triage",
     "weekly_run.now", "weekly_run.dry_run", "discovery_run.dry_run"],
 };
@@ -1369,6 +1369,7 @@ function exploreRuns() {
     runs.map((r) => el("div", { class: "row", style: "display:flex;gap:8px;align-items:center;margin:4px 0" },
       el("span", { class: "grow" }, el("b", { text: r.name }), el("span", { class: "small muted", text: ` ${r.target}; ${n(r.papers)} papers, ${n(r.above_bar)} above the bar, ${n(r.triaged)} triaged, ${n(r.read)} to read, ${n(r.to_triage)} still to triage` })),
       r.note ? el("button", { class: "btn sm", onclick: () => obsidian(r.note) }, "Open note") : null,
+      el("button", { class: "btn sm", "data-explore-note": r.name, onclick: () => openTask("explore.note", { name: r.name }) }, "Write note..."),
       r.to_triage ? el("button", { class: "btn sm primary", onclick: () => openTask("explore.triage", { name: r.name }) }, "Triage...") : null)));
 }
 function openSearch() { show("control"); setTimeout(() => $("#ctl-q")?.focus(), 0); }
@@ -1398,16 +1399,22 @@ function ticksFirstLine() {
 async function review(a, card, given) {
   if (!S.config) S.config = await call.configShow().catch(() => null);
   const params = given || readParams(a, card);
-  const batch = params.route === "batch_api" || a.paid === "always" || (a.paid === "config" && !!card && !!$("[data-allow-batch]", card)?.checked);
+  // A fallback to the Batch API may spend as much as the route itself, so it counts as a paid start too.
+  const batch = params.route === "batch_api" || params.fallback === "batch_api" || a.paid === "always" || (a.paid === "config" && !!card && !!$("[data-allow-batch]", card)?.checked);
+  let overCap = "";
   if (batch && a.paid !== "config") {
     // An auto run's usd total is the whole run's, any amount; its usd cap (per batch) is its own. A one-off run's
-    // usd total is that run's cap, at or under api_usd_cap_per_run.
+    // usd total is held to api_usd_cap_per_run, as on the command line; a one-off usd cap (backlog, backfill,
+    // explore) is that run's own cap and may go above it, as on the command line, with a red line saying so.
     const wholeRun = /auto_run/.test(a.command || "");
     const cap = Number(configValue("api_usd_cap_per_run")); const usd = Number(params.usd_total ?? (wholeRun ? undefined : params.usd_cap));
+    const ownCap = !wholeRun && params.usd_total === undefined;
     const fault = !(usd > 0) ? `Batch API work needs usd total (under More options) set to a dollar amount above 0${wholeRun ? ", for the whole run" : ""}.`
-      : !wholeRun && cap && usd > cap ? `Batch API work needs usd total at or under the per-run cap of $${cap} in config.toml.`
+      : !wholeRun && !ownCap && cap && usd > cap ? `Batch API work needs usd total at or under the per-run cap of $${cap} in config.toml.`
       : wholeRun && params.usd_cap !== undefined && !(Number(params.usd_cap) > 0) ? "The usd cap per batch must be a dollar amount above 0." : "";
     if (fault) { openDialog(true, el("h2", {}, "A dollar limit is needed"), el("p", { text: fault }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Back"))); return; }
+    const perBatch = wholeRun ? Number(params.usd_cap) : ownCap ? usd : NaN;
+    if (cap && perBatch > cap) overCap = `This run may spend up to $${perBatch}${wholeRun ? " a batch" : ""}, above api_usd_cap_per_run ($${cap}).`;
   }
   const danger = dangerous(a, batch);
   openDialog(danger, el("h2", {}, "Checking"), el("p", { class: "muted", text: "Asking zotwise what this would run. Nothing starts yet." }));
@@ -1421,6 +1428,7 @@ async function review(a, card, given) {
   const cost = batch ? "Sends requests to the Batch API, billed to your API key." : a.model_work ? "Starts model sessions on your subscription." : "";
   const summary = el("div", {},
     cost ? el("p", { class: "small", text: cost }) : null,
+    overCap ? el("p", { class: "small fail", text: overCap }) : null,
     TICKS_FIRST.has(a.name) ? el("p", { class: "small", text: ticksFirstLine() }) : null,
     el("p", { class: "small muted", text: "Command:" }), el("pre", { class: "cmd", text: (planned.argv || []).join(" ") }),
     // The plan's "would run:" line repeats the command just shown; any other message is kept.
@@ -1586,6 +1594,8 @@ function renderSettings() {
   const note = el("p", { class: "small", style: "min-height:1.4em" });
   const theme = el("select", { style: "width:auto", onchange: (e) => { S.settings.theme = e.target.value; applyTheme(); saveSettings(); } },
     [["system", "Same as the system"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) => el("option", { value: v, selected: S.settings.theme === v }, l)));
+  const runBox = el("div");
+  renderRunSettings(runBox);
   fill(body,
     toggle("Menu bar item", "A small item at the right of the menu bar with what runs and the week's usage. Off by default; while it is on, closing the window only hides it.", !!S.settings.menuBar, async (e) => {
       const on = e.target.checked;
@@ -1605,8 +1615,68 @@ function renderSettings() {
       el("button", { class: "btn", onclick: () => show("setup") }, "Change in Setup")),
     el("div", { class: "toggle" }, el("span", { class: "grow" }, el("b", {}, "Permissions"), el("div", { class: "small muted", text: "What this app may do on this Mac: run programs, notifications, the menu bar item." })),
       el("button", { class: "btn", onclick: () => S.desktop.permissions.manage().catch(console.error) }, "Permissions")),
+    runBox,
     note,
     el("p", { class: "small muted", text: "Quitting the app (Cmd+Q) stops its refresh and removes the menu bar item. Jobs started from it keep running: they are separate from the app, and the dashboard shows them again when it opens." }));
+}
+
+// The Batch API fallbacks and the refusal-fallback model lists live in config.toml. Each change is saved through
+// `config set --apply`, so the checks that load config.toml refuse a bad value here too.
+const FALLBACK_KEYS = [["extract_fallback", "Ingest"], ["summary_fallback", "Summaries"], ["equations_fallback", "Equations fill"], ["triage_fallback", "Discovery triage"]];
+const REFUSAL_KEYS = [["extract_refusal_models", "Ingest"], ["summary_refusal_models", "Summaries"], ["equations_refusal_models", "Equations fill"], ["consolidate_refusal_models", "Consolidate"], ["triage_refusal_models", "Discovery triage"]];
+async function renderRunSettings(holder) {
+  if (!S.config) S.config = await call.configShow().catch(() => null);
+  if (!S.config?.keys) { fill(holder, el("p", { class: "small muted", text: "config.toml could not be read, so the fallbacks cannot be shown. Setup says why." })); return; }
+  const cap = configValue("api_usd_cap_per_run");
+  const capText = has(cap) ? `api_usd_cap_per_run ($${cap})` : "api_usd_cap_per_run";
+  // Kept in step with what was saved, so the page need not read config.toml again.
+  const saved = (key, value) => { const k = S.config.keys.find((x) => x.key === key); if (k) { k.value = value; k.set = true; } };
+  const said = (node, r) => { node.className = r.code === 0 ? "small ok" : "small fail"; node.textContent = (r.stdout + r.stderr).trim().split("\n").pop() || (r.code === 0 ? "Saved." : "Not saved."); };
+  const switches = FALLBACK_KEYS.map(([key, label]) => {
+    const line = el("div", { class: "small" });
+    const tell = (on) => { line.className = on ? "small warn" : "small muted"; line.textContent = on ? `On: after a real usage limit, what is left may go to the Batch API and spend money, within ${capText}. A stop at a usage cap never goes.` : "Off: a stop leaves what is left for the next run."; };
+    const box = el("input", { type: "checkbox", checked: configValue(key) === "batch_api" });
+    box.addEventListener("change", async () => {
+      const on = box.checked; tell(on);
+      const r = await call.configSet(key, on ? "batch_api" : "none", true);
+      if (r.code === 0) saved(key, on ? "batch_api" : "none"); else { box.checked = !on; said(line, r); }
+    });
+    tell(box.checked);
+    return el("label", { class: "toggle", "data-fallback": key }, el("span", { class: "grow" }, el("b", { text: `${label} ` }), el("code", { class: "small", text: key }), line), box);
+  });
+  const lists = REFUSAL_KEYS.map(([key, label]) => {
+    const start = configValue(key);
+    const items = Array.isArray(start) ? [...start] : [];
+    const list = el("div");
+    const line = el("div", { class: "small" });
+    const draw = () => fill(list, items.length ? items.map((m, i) => el("div", { style: "display:flex;gap:6px;align-items:center;margin:2px 0" },
+      el("span", { class: "small muted", text: `${i + 1}.` }), el("code", { text: m }),
+      el("button", { class: "btn sm ghost", disabled: i === 0, onclick: () => { [items[i - 1], items[i]] = [items[i], items[i - 1]]; draw(); } }, "Up"),
+      el("button", { class: "btn sm ghost", onclick: () => { items.splice(i, 1); draw(); } }, "Remove")))
+      : el("div", { class: "small muted", text: "None: a refused item stays refused." }));
+    const model = el("select", { "data-part": "model", style: "width:auto" }, (S.config.models || []).map((m) => el("option", { value: m }, m)));
+    const effort = el("select", { "data-part": "effort", style: "width:auto" }, (S.config.efforts || []).map((e) => el("option", { value: e, selected: e === "high" }, e)));
+    const free = el("input", { type: "text", "data-part": "free", placeholder: "or a newer model, as model:effort", style: "max-width:260px" });
+    const add = () => {
+      const typed = free.value.trim();
+      if (typed && !/^[^:\s]+:[^:\s]+$/.test(typed)) { line.className = "small fail"; line.textContent = "Type it as model:effort, such as claude-opus-5-5:high."; return; }
+      const m = typed || `${model.value}:${effort.value}`;
+      if (!items.includes(m)) items.push(m);
+      free.value = ""; line.textContent = ""; draw();
+    };
+    const save = async () => { const r = await call.configSet(key, JSON.stringify(items), true); said(line, r); if (r.code === 0) saved(key, [...items]); };
+    draw();
+    return el("div", { class: "toggle", style: "display:block", "data-refusal": key }, el("b", { text: `${label} ` }), el("code", { class: "small", text: key }), list,
+      el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px" }, model, effort, free,
+        el("button", { class: "btn sm", onclick: add }, "Add"), el("button", { class: "btn sm primary", onclick: save }, "Save")), line);
+  });
+  fill(holder,
+    el("h4", { class: "small muted", style: "margin:16px 0 4px", text: "Batch API fallbacks" }),
+    el("p", { class: "small muted", text: `Each is off unless you turn it on. When on, a run stopped by a real usage limit sends what is left to the Batch API, which spends money within ${capText}.` }),
+    switches,
+    el("h4", { class: "small muted", style: "margin:16px 0 4px", text: "Refusal fallback models" }),
+    el("p", { class: "small muted", text: "When the main model refuses an item, these models are tried in order. Empty means none." }),
+    lists);
 }
 
 // ---------- setup ----------

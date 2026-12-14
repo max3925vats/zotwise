@@ -160,10 +160,10 @@ def ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     try:
         return _ingest_main(argv, out)
     except SystemExit as exc:
-        # argparse exits 2 on a usage error, and 2 means "Zotero or claude unreachable" to a caller such as
-        # scripts/auto_run.sh: a usage error is an error like any other, exit 1.
+        # Arguments refused exit 2 in every command, argparse's own errors included; returned, not raised, so a
+        # caller in the same process (the CLI's dispatcher, a test) gets the code as from any other refusal.
         if exc.code == 2:
-            return 1
+            return 2
         raise
 
 
@@ -184,7 +184,7 @@ def _ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     if parse_only and argv[:1] and argv[0] in SUBCOMMANDS and argv[0] != "rerun":
         # Only a batch command is checked this way; the others would run, so they are refused.
         sys.stderr.write(f"zotwise ingest {argv[0]}: not a batch command\n")
-        return 1
+        return 2
     try:
         if argv[:1] == ["status"]:
             no_options("zotwise ingest status", "holds, failures, refusals and mismatches, read only", argv[1:],

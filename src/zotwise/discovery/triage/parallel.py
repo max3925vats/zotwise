@@ -46,11 +46,10 @@ class _State:
 
 def subscription_parallel(ctx: Context, cfg: Config, run_id: str, rows: Sequence[Any], batch: int,
                           extractor: Extractor, t: Any, out: Optional[TextIO], settings: Settings,
-                          store: Any, fail: Any, prov: Any, codes: Dict[str, int],
-                          cap_fallback: bool = True) -> List[Any]:
-    """The rows left for the Batch API after a usage limit (empty otherwise). `store`, `fail` and `prov` are
-    run.py's own steps and provenance, so verdicts are stored exactly as one at a time; `codes` its exit codes.
-    `cap_fallback` False (the Sunday run): a stop at a usage cap sends nothing to the Batch API."""
+                          store: Any, fail: Any, prov: Any, codes: Dict[str, int]) -> List[Any]:
+    """The rows left for the Batch API after a real usage-limit rejection (empty otherwise). `store`, `fail` and
+    `prov` are run.py's own steps and provenance, so verdicts are stored exactly as one at a time; `codes` its exit
+    codes. A stop at a usage cap sends nothing to the Batch API."""
     queue: List[_Group] = [_Group(list(rows[i:i + batch])) for i in range(0, len(rows), batch)]
     st = _State()
 
@@ -121,7 +120,7 @@ def subscription_parallel(ctx: Context, cfg: Config, run_id: str, rows: Sequence
     if st.limited or pool.usage_stopped:
         left = st.limited + [r for g in pool.not_started for r in g.rows] + st.alone
         why = (f"usage limit at batch {st.limit_at} ({st.limit_text})" if st.limited else pool.stopped or "usage")
-        if cfg.triage_fallback == BATCH_API and (st.limited or cap_fallback):
+        if cfg.triage_fallback == BATCH_API and st.limited:
             alert(f"{why}; the remaining {len(left)} candidates go to the Batch API (triage_fallback)", out)
             t.fell_back = len(left)
             return left

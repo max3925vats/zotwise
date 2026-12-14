@@ -170,8 +170,8 @@ def _name(author: Dict[str, Any]) -> Optional[str]:
 def record(row: sqlite3.Row, feeds: AbstractSet[str], examples: List[Dict[str, Any]],
            hub_options: Optional[Sequence[str]] = (), mark_no_identifier: bool = False) -> Dict[str, Any]:
     """One `candidates.jsonl` object, with the fields the skill names. `hub_options` None leaves the field out
-    (a run judged against an interests file has no hubs); `mark_no_identifier` adds `no_identifier: true` to a
-    candidate with no DOI, the one identifier the store keeps (a skill that reads the flag gets it)."""
+    (a run judged against an interests file has no hubs); `mark_no_identifier` adds `no_identifier: true`: the
+    caller sets it for a candidate with no identifier at all, by the no-identifier cut's test."""
     authors = json.loads(row["authors"] or "[]")
     title_only = bool(row["title_only"])
     abstract = None if title_only else row["abstract"]
@@ -183,7 +183,7 @@ def record(row: sqlite3.Row, feeds: AbstractSet[str], examples: List[Dict[str, A
             "first_author": _name(authors[0]) if authors else None,
             "last_author": _name(authors[-1]) if len(authors) > 1 else None,
             "feeds": sorted(feeds), "cites": int(row["library_cites"] or 0),
-            **({"no_identifier": True} if mark_no_identifier and not row["doi"] else {}),
+            **({"no_identifier": True} if mark_no_identifier else {}),
             **({} if hub_options is None else {"hub_options": list(hub_options)}),
             "examples": examples}
 

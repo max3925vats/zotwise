@@ -27,7 +27,9 @@ def start_line(model: str, effort: Optional[str], route: str = "subscription", u
     if rule.off:
         return head + "; usage caps off"
     caps = f"; caps 5-hour {rule.five_hour_max:g}%, weekly {rule.weekly_max:g}%"
-    return head + caps + (f", USD ${usd_cap:g}" if usd_cap is not None else "")
+    # A dollar cap on the subscription route is the fallback's: the run can still spend, after a real usage limit.
+    return head + caps + (f"; Batch API fallback after a real usage limit, USD cap ${usd_cap:g}"
+                          if usd_cap is not None else "")
 
 
 def usage_line(data_dir: Optional[Path], now: Optional[float] = None) -> Optional[str]:

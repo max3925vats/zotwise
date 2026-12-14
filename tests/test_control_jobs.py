@@ -133,6 +133,8 @@ def test_weekly_run_now_checks_the_usage_caps_at_its_start(cfg: Config, launch: 
     (cfg.data_dir / "logs" / "session.log").write_text(json.dumps(event) + "\n")
     out = start(cfg, "weekly_run.now", {}, "app", launch=launch)
     assert out.outcome == "refused" and "weekly cap reached" in out.message
+    # The weekly run takes no cap option: the refusal names the cap and where it is set, never a flag past it.
+    assert "(ingest cap" in out.message and "--weekly-max" not in out.message
 
 
 # ---- routes and the subscription-only environment ----------------------------------------------------------------
@@ -294,7 +296,12 @@ def test_a_check_twin_with_no_route_chosen_checks_the_subscription_route(cfg: Co
                 launch=launch)
     assert out.outcome == "planned" and "--check" in out.argv
     assert out.argv[-2:] == ["--route", "subscription"]
-    chosen = start(cfg, "auto_run.backlog_triage.dry_run", {"total": 10, "route": "batch_api", "usd_total": 3},
-                   "app", execute=False, launch=launch)
-    assert chosen.argv is not None and chosen.argv.count("--route") == 1
-    assert chosen.argv[chosen.argv.index("--route") + 1] == "batch_api" and "--usd-total" in chosen.argv
+    # As the app sends it: the whole run's total and the per-batch cap prefilled from api_usd_cap_per_run, which
+    # the script takes together (test_auto_backlog runs the script on both).
+    chosen = start(cfg, "auto_run.backlog_triage.dry_run",
+                   {"total": 10, "route": "batch_api", "usd_total": 3, "usd_cap": 20}, "app", execute=False,
+                   launch=launch)
+    assert chosen.outcome == "planned" and chosen.argv is not None and chosen.argv.count("--route") == 1
+    assert chosen.argv[chosen.argv.index("--route") + 1] == "batch_api"
+    assert chosen.argv[chosen.argv.index("--usd-total") + 1] == "3"
+    assert chosen.argv[chosen.argv.index("--usd-cap") + 1] in ("20", "20.0")

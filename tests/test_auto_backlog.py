@@ -318,3 +318,18 @@ def test_trial_result_reads_its_own_prefix(tmp_path):
     runs.mkdir()
     (runs / "1-discovery-triage-trial.log").write_text('x trial-triage-result: {"triaged": 4, "exit_reason": "done"}\n')
     assert au.backlog_result(runs, 0, "trial")["triaged"] == 4
+
+
+@pytest.mark.parametrize("cap_args", [["--usd-cap", "40"], ["--usd-cap=40"]])
+def test_a_usd_cap_beside_the_total_is_each_batchs_cap(fake, cap_args):
+    # The app sends both: the total for the whole run and its per-batch cap, which may be above
+    # api_usd_cap_per_run (25 here).
+    plan = ["0 limit 200 40", "0 limit 200 40", "0 limit 10 20"]
+    r = _script(fake, plan, "--usd-total", "100", "discovery", "backlog", "triage", "--route", "batch_api",
+                *cap_args)
+    assert r["code"] == 0, r["out"]
+    caps = [float(c.split("--usd-cap ")[1].split()[0]) for c in r["calls"]]
+    assert caps == [40, 40, 20] and all(c.count("--usd-cap") == 1 for c in r["calls"])
+    r = _script(fake, [], "--check", "--usd-total", "100", "discovery", "backlog", "triage", "--route", "batch_api",
+                *cap_args)
+    assert r["code"] == 0 and "next --usd-cap 40" in r["out"]

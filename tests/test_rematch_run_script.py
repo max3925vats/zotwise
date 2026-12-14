@@ -25,6 +25,11 @@ if [[ "$code" == *b ]]; then
   echo "Stopped: OpenAlex daily budget below 10%; list and search calls wait for the reset (600): x; run again"
   code=${code%b}
 fi
+# A code with a "g" (0g) is a pass that gave way to a scheduled run waiting for the discovery lock.
+if [[ "$code" == *g ]]; then
+  echo "Gave way to a scheduled run waiting for the discovery lock; run again to carry on"
+  code=${code%g}
+fi
 exit "$code"
 """
 
@@ -124,3 +129,10 @@ def test_a_pass_stopped_by_the_openalex_budget_waits_for_its_reset_and_five_minu
     assert r["code"] == 0, r["out"]
     assert r["sleeps"] == ["900", "3600"]
     assert "next one after its reset, in 15 min" in r["out"]
+
+
+def test_a_pass_that_gave_way_exits_0_and_is_run_again_not_taken_as_complete(fake):
+    r = _run(fake, "--wait-minutes", "5", codes=["0g", 0])
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery alerts rematch"] * 2 and len(r["sleeps"]) == 1
+    assert "gave way to a scheduled run" in r["out"] and "done: the pass is complete after 2 run(s)" in r["out"]

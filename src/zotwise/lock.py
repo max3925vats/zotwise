@@ -440,6 +440,20 @@ class Held:
     def __exit__(self, *exc: object) -> None:
         self.release()
 
+    def wait_unlocked(self, seconds: float, sleep: Optional[Callable[[float], None]] = None,
+                      wait: int = LOCK_WAIT_SECONDS, poll: int = LOCK_POLL_SECONDS,
+                      lock_sleep: Optional[Callable[[float], None]] = None) -> None:
+        """Waits `seconds` holding no lock, then takes the locks again, waiting for them (up to `wait`) when
+        another run took them meanwhile, as at the start. A scheduled run waiting hours for a usage window must not
+        block a run started by hand. Call it only between sessions, when nothing is half-written.
+
+        Raises:
+            LockHeld: A lock is still held after `wait`; the locks are then not held.
+        """
+        self.release()
+        (sleep or time.sleep)(seconds)
+        self.take(wait=wait, poll=poll, sleep=lock_sleep)
+
 
 def run_locked(data_dir: Path, domains: Sequence[str], holder: str, body: Callable[[], int],
                alert: Callable[[str], None], notify: Optional[Callable[[str], None]] = None) -> int:

@@ -17,7 +17,8 @@ import tomllib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..config import Config, ConfigError, account_tag, load_config
+from ..config import EFFORTS, Config, ConfigError, account_tag, load_config
+from ..discovery.triage.prices import PRICES
 from ..doctor.checks import PLACEHOLDER, writable
 from .defaults import UNKNOWN, fallback_config, in_force, text_for
 from .keys import ADDRESS_KEYS, ADDRESS_TABLES, MOVED, SECRET_KEYS, kind
@@ -125,7 +126,8 @@ def _in_force(name: str, present: bool, key_kind: str, cfg: Optional[Config]) ->
 
 
 def rows(config_path: Path, example_path: Path) -> Dict[str, Any]:
-    """{"config": path, "exists", "error": the loader's message or None, "keys": [one row per key]}."""
+    """{"config": path, "exists", "error": the loader's message or None, "keys": [one row per key], "models" and
+    "efforts": what a model list such as extract_refusal_models picks from}."""
     text, template = _read(config_path), _read(example_path) or ""
     mine: Scan = scan(text or "")
     theirs: Scan = scan(template)
@@ -177,4 +179,6 @@ def rows(config_path: Path, example_path: Path) -> Dict[str, Any]:
                     # Moved and retired keys are not written at all.
                     "settable": key_kind == "current" and not (name in SECRET_KEYS or name in ADDRESS_KEYS
                                                                or name.split(".")[0] in ADDRESS_TABLES)})
-    return {"config": str(config_path), "exists": text is not None, "error": error, "keys": out}
+    # The models zotwise has prices for are the ones it knows; a newer one is typed in by hand.
+    return {"config": str(config_path), "exists": text is not None, "error": error, "keys": out,
+            "models": list(PRICES), "efforts": list(EFFORTS)}

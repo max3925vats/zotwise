@@ -288,3 +288,61 @@ def test_explore_ticks_are_read_from_explore_notes(tmp_path):
     (folder / "Explore" / "R.md").write_text("- [x] A paper <!-- cand_id: 7 -->\n- [ ] B <!-- cand_id: 8 -->\n",
                                              encoding="utf-8")
     assert [t.cand_id for t in read_ticks(folder)] == [7]
+
+
+def _stored_run(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    conn, ids = _run_with_papers(cfg)
+    conn.execute("INSERT INTO triage (cand_id, verdict, reason, hubs, model, prompt_hash, time) "
+                 "VALUES (?, 'read', 'On point.', '[]', 'm', 'h', 't')", (ids[0],))
+    # The note follows the bar in use, as triage does: the stored scores are under v1.
+    conn.execute("INSERT INTO bars (model_version, kind, bar_title_abstract, bar_title_only, n_title_abstract, "
+                 "n_title_only, computed_at) VALUES ('v1', 'cold', 0.3, 0.3, 5, 5, ?)",
+                 (NOW.isoformat(),))
+    conn.commit()
+    conn.close()
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": _items(), "collections": COLLECTIONS}),
+                                                       encoding="utf-8")
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(urllib.request, "urlopen", FakeWeb({}))
+    return cfg, ids
+
+
+def test_explore_note_writes_the_note_from_the_store_and_keeps_ticks(tmp_path, monkeypatch):
+    cfg, ids = _stored_run(tmp_path, monkeypatch)
+    path, _ = note_path(cfg, "R")
+    code, text = _main(["explore", "note", "R"])
+    assert code == 0, text
+    first = path.read_text(encoding="utf-8")
+    assert f"<!-- cand_id: {ids[0]} -->" in first
+    path.write_text("Mine.\n\n" + first.replace("- [ ] ", "- [x] ", 1), encoding="utf-8")
+    code, text = _main(["explore", "note", "R"])
+    assert code == 0, text
+    again = path.read_text(encoding="utf-8")
+    assert again.startswith("Mine.") and "- [x] " in again
+    assert "Explore/" in text
+
+
+def test_explore_note_dry_run_writes_nothing(tmp_path, monkeypatch):
+    cfg, ids = _stored_run(tmp_path, monkeypatch)
+    path, rel = note_path(cfg, "R")
+    code, text = _main(["explore", "note", "R", "-n"])
+    assert code == 0, text
+    assert not path.exists() and rel in text
+    conn = open_store(store_path(cfg.data_dir))
+    assert conn.execute("SELECT COUNT(*) FROM shown").fetchone()[0] == 0
+
+
+def test_explore_note_names_an_unknown_run_and_needs_a_name(tmp_path, monkeypatch):
+    _stored_run(tmp_path, monkeypatch)
+    assert _main(["explore", "note", "Nope"])[0] == 2
+    assert _main(["explore", "note"])[0] == 2
+
+
+def test_explore_note_waits_for_no_one_when_the_discovery_lock_is_held(tmp_path, monkeypatch):
+    from zotwise.lock import DISCOVERY, locks
+    cfg, _ = _stored_run(tmp_path, monkeypatch)
+    with locks(cfg.data_dir, (DISCOVERY,), "someone else", lambda m: None):
+        code, text = _main(["explore", "note", "R"])
+    assert code == 5, text
+    assert not note_path(cfg, "R")[0].exists()

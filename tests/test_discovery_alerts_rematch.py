@@ -248,3 +248,21 @@ def test_the_discovery_parser_takes_override():
     from zotwise.discovery.args import parse
     args = parse(["alerts", "rematch", "--override", "fixes.csv"])
     assert args.what == "rematch" and args.override == "fixes.csv"
+
+
+def test_a_pass_that_gives_way_to_a_scheduled_run_exits_0_and_says_so(tmp_path, monkeypatch):
+    # Giving way is not a failure: 0, as in every command; the script tells it from a complete pass by its line.
+    import argparse
+    import io
+    from types import SimpleNamespace
+    from zotwise.discovery.alerts import rematch_command as rc
+    from zotwise.discovery.alerts.matching import MatchReport
+    from zotwise.discovery.alerts.rematch import GAVE_WAY, PassResult
+    _store(tmp_path)[0].close()
+    monkeypatch.setattr(rc, "run_pass", lambda *a, **k: PassResult(GAVE_WAY, MatchReport(), 1, 5))
+    cfg = SimpleNamespace(data_dir=tmp_path, crossref_mailto="", openalex_api_key="", alert_page_hosts=(),
+                          arxiv_mailto="", title_match_min=0.9)
+    monkeypatch.setattr(rc.TitleRule, "from_config", staticmethod(lambda c: None))
+    out = io.StringIO()
+    assert rc.rematch(cfg, argparse.Namespace(limit=None), out) == 0
+    assert "Gave way to a scheduled run" in out.getvalue()

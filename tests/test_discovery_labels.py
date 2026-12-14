@@ -129,6 +129,7 @@ def test_labels_sync_stops_when_zotero_does_not_answer(tmp_path, monkeypatch):
     (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}')
     monkeypatch.setattr(command, "load_config", lambda: cfg)
     out = io.StringIO()
-    # No zotero_api in this config: nothing is read and nothing written.
-    assert command.discovery_main(["labels", "sync"], out) == sunday.EXIT_ZOTERO
+    # No zotero_api in this config: nothing is read and nothing written. A missing setting is an error (1), not
+    # "Zotero did not answer" (2).
+    assert command.discovery_main(["labels", "sync"], out) == 1
     assert "zotero_api" in out.getvalue()

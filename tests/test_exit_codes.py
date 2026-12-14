@@ -48,6 +48,42 @@ def test_no_module_numbers_an_exit_code_of_its_own():
     assert own == []
 
 
+def _literal_codes(node: ast.AST):
+    """The integer constants an exit expression can give: `3`, `3 if x else 0`, `a or 3`, `(3, result)`."""
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        yield node.value
+    elif isinstance(node, ast.IfExp):
+        yield from _literal_codes(node.body)
+        yield from _literal_codes(node.orelse)
+    elif isinstance(node, ast.BoolOp):
+        for value in node.values:
+            yield from _literal_codes(value)
+    elif isinstance(node, ast.Tuple) and node.elts:
+        yield from _literal_codes(node.elts[0])
+
+
+def test_no_command_writes_3_4_or_5_as_a_bare_number():
+    # 3, 4 and 5 each mean one thing to the scripts and the app (a usage stop, the check thresholds unset, a held
+    # lock), so they are always written by name: a bare 3 returned for some other stop would be waited out, a
+    # bare 5 read as a lock. Returns and `code = ...` assignments, plain or conditional, are read.
+    bare = []
+    for path, tree in _modules():
+        for node in ast.walk(tree):
+            values: list = []
+            if isinstance(node, ast.Return) and node.value is not None:
+                values = list(_literal_codes(node.value))
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id in ("code", "exit_code"):
+                        values += list(_literal_codes(node.value))
+                    elif isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple):
+                        values += [v for t, e in zip(target.elts, node.value.elts)
+                                   if isinstance(t, ast.Name) and t.id == "code" for v in _literal_codes(e)]
+            if any(v in (3, 4, 5) for v in values):
+                bare.append(f"{path.relative_to(SRC)}:{node.lineno}")
+    assert bare == []
+
+
 def _catches_lock_held(handler: ast.ExceptHandler) -> bool:
     kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
     return any(isinstance(k, ast.Name) and k.id == "LockHeld" for k in kinds)

@@ -269,9 +269,9 @@ def test_item_types_and_extract_tag_from_config(env):
     (["--collection", "RPI", "--limit", "1", "--parse-only"], 0),
     (["--refused", "--model", "claude-opus-5", "--limit", "1", "--parse-only"], 0),
     (["rerun", "--older-only", "--limit", "1", "--parse-only"], 0),
-    (["--check", "--limit", "1", "--parse-only"], 1),                 # the script once accepted this
-    (["rerun", "KEY1", "--limit", "1", "--parse-only"], 1),
-    (["status", "--parse-only"], 1),                                  # would run: not a batch command
+    (["--check", "--limit", "1", "--parse-only"], 2),                 # the script once accepted this
+    (["rerun", "KEY1", "--limit", "1", "--parse-only"], 2),           # arguments refused: 2, as everywhere
+    (["status", "--parse-only"], 2),                                  # would run: not a batch command
 ])
 def test_parse_only_checks_the_arguments_and_runs_nothing(tmp_path, monkeypatch, argv, code):
     # scripts/auto_run.sh asks zotwise whether a batch would accept its arguments.

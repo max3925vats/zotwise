@@ -81,6 +81,7 @@ class FakeBatches:
         self.behaviour, self.status = behaviour, status
         self.created: List[List[Dict[str, Any]]] = []
         self.by_id: Dict[str, List[Dict[str, Any]]] = {}
+        self.retrieved = 0
 
     def create(self, requests):
         self.created.append(requests)
@@ -89,6 +90,7 @@ class FakeBatches:
         return {"id": bid}
 
     def retrieve(self, batch_id):
+        self.retrieved += 1
         return {"processing_status": self.status.pop(0) if len(self.status) > 1 else self.status[0]}
 
     def results(self, batch_id):
@@ -274,3 +276,16 @@ def test_unknown_model_sends_nothing(env):
     tmp, cfg, lab = env
     code, text = _api(cfg, NoClient(), input="pdf", items=["K1"], model="claude-unknown-1")
     assert code == 1 and "no price" in text
+
+
+def test_the_wait_follows_api_batch_max_wait_hours_and_says_it(env):
+    import dataclasses
+    tmp, cfg, lab = env
+    cfg = dataclasses.replace(cfg, api_batch_max_wait_hours=2.0)
+    ticks = iter(range(0, 10**9, 3600))                   # an hour a poll
+    client = FakeClient(status=["in_progress"])
+    code, text = _api(cfg, client, input="pdf", items=["K1"], clock=lambda: next(ticks))
+    assert "for up to 2 hours" in text and "24 hours" not in text
+    assert "has not ended" in text
+    # Three reads: at 0 h, 1 h, then 2 h, when the 2-hour wait is over.
+    assert client.messages.batches.retrieved <= 4

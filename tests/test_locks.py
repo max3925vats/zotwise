@@ -144,3 +144,35 @@ def test_the_previous_month_is_read_only_near_the_start_of_a_month(tmp_path):
     [h] = holds(tmp_path, now=early)
     assert h.pid == other and h.end == _epoch("2026-12-01 01:00")       # a hold across the month's turn
     assert holds(tmp_path, now=_epoch("2026-12-20 00:00")) == []       # the release alone pairs with nothing
+
+
+# A scheduled run waiting for a 5-hour window holds no lock, and takes its locks again before the next session.
+
+def test_a_wait_lets_go_of_the_locks_and_takes_them_again(tmp_path):
+    from zotwise.lock import Held, lock_path
+    held = Held(tmp_path, BOTH, "discovery run r1", lambda m: None)
+    held.take()
+    files = lambda: (lock_path(tmp_path, LIBRARY).exists(), lock_path(tmp_path, DISCOVERY).exists())  # noqa: E731
+    seen = []
+    held.wait_unlocked(60, sleep=lambda s: seen.append((s, files())))
+    assert seen == [(60, (False, False))]
+    assert held.held and files() == (True, True)
+    held.release()
+
+
+def test_a_lock_taken_during_the_wait_is_waited_for_then_given_up(tmp_path):
+    from zotwise.lock import Held, lock
+    held = Held(tmp_path, BOTH, "discovery run r1", lambda m: None)
+    held.take()
+    other = []
+
+    def meanwhile(seconds):
+        # Another run takes the discovery lock while this one waits; it still holds it when this one wakes.
+        cm = lock(tmp_path / "discovery.lock", "ingest r2", lambda m: None)
+        cm.__enter__()
+        other.append(cm)
+
+    with pytest.raises(LockHeld):
+        held.wait_unlocked(60, sleep=meanwhile, wait=0, poll=1, lock_sleep=lambda s: None)
+    assert not held.held
+    other[0].__exit__(None, None, None)

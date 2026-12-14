@@ -265,3 +265,11 @@ def test_the_explore_estimate_is_a_write_with_a_read_only_twin() -> None:
     twin = find("explore.estimate.dry_run")
     assert twin.kind == "read" and twin.locks == "none" and set(twin.fixed) == {"--estimate", "--dry-run"}
     assert not twin.network
+
+
+def test_both_triage_actions_take_a_run_total_for_the_batch_api() -> None:
+    # The app's review asks for a dollar amount before any Batch API start; these two need a field to give it.
+    for name in ("discovery.triage", "explore.triage"):
+        total = _param(name, "usd_total")
+        assert total is not None and total.flag == "--usd-total", name
+        assert total.describe()["prefill"] == "api_usd_cap_per_run", name

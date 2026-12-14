@@ -107,6 +107,16 @@ def caps_line(cfg: Any, task: str, route: str = "subscription", rule: Optional[T
             f"({caps.max_wait_source}, scripts only); a run typed by hand stops at them")
 
 
+# How a stop on a real usage-limit rejection starts. A stop at the task's own cap starts "usage threshold" and
+# never falls back to the Batch API: only a real rejection may, and only when the step's fallback is on.
+REAL_LIMIT = "usage or rate limit"
+
+
+def real_limit(stopped: Optional[str]) -> bool:
+    """Whether a run's stop line is a real usage-limit rejection (not a cap, not any other stop)."""
+    return bool(stopped) and str(stopped).startswith(REAL_LIMIT)
+
+
 def usage_stop() -> Optional[str]:
     """For a plain one-worker loop, the check `run_pool` makes before each start: None when the next
     session may start, else the stop line (the run then ends like a usage limit, exit 3)."""

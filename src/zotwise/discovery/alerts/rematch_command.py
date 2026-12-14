@@ -117,8 +117,10 @@ def rematch(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int
         alert("Some listings were left for the next pass (a service did not answer); run again to carry on", out)
         return 1
     if result.outcome == GAVE_WAY:
+        # Giving way to a scheduled run is not a failure: 0, as in every command. scripts/rematch_run.sh tells it
+        # from a complete pass by this line.
         alert("Gave way to a scheduled run waiting for the discovery lock; run again to carry on", out)
-        return 1
+        return 0
     return 0
 
 

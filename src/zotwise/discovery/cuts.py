@@ -158,13 +158,19 @@ def _retracted(conn: sqlite3.Connection) -> Set[int]:
     return {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 0 AND retracted IN (1, 2)")}
 
 
-def _no_identifier(conn: sqlite3.Connection) -> Set[int]:
-    """Candidates not in the library with no DOI and no other identifier stored or in a matched alert link."""
+def lacking_identifier(conn: sqlite3.Connection, among: Optional[Iterable[int]] = None,
+                       library: bool = False) -> Set[int]:
+    """Candidates with no DOI and no other identifier stored or in a matched alert link: the one test the
+    no_identifier cut and triage's no-identifier flag share, so the two never disagree. `among` limits it to
+    those candidates; `library` False leaves library papers out, as the cut does."""
     have = _columns(conn)
     others = " AND ".join(f"({c} IS NULL OR {c} = '')" for c in ID_COLUMNS if c in have)
-    rows = conn.execute("SELECT cand_id FROM candidates WHERE in_library = 0 AND (doi IS NULL OR doi = '')"
-                        + (f" AND {others}" if others else ""))
-    bare = {int(r[0]) for r in rows}
+    sql = "SELECT cand_id FROM candidates WHERE (doi IS NULL OR doi = '')" + (f" AND {others}" if others else "")
+    if not library:
+        sql += " AND in_library = 0"
+    bare = {int(r[0]) for r in conn.execute(sql)}
+    if among is not None:
+        bare &= {int(c) for c in among}
     if not bare:
         return bare
     for cand_id, url in conn.execute("SELECT cand_id, resolved_url FROM alert_listings WHERE cand_id IS NOT NULL "
@@ -172,6 +178,11 @@ def _no_identifier(conn: sqlite3.Connection) -> Set[int]:
         if int(cand_id) in bare and link_identifies(str(url)):
             bare.discard(int(cand_id))
     return bare
+
+
+def _no_identifier(conn: sqlite3.Connection) -> Set[int]:
+    """Candidates not in the library with no DOI and no other identifier stored or in a matched alert link."""
+    return lacking_identifier(conn)
 
 
 no_identifier_ids = _no_identifier       # the status snapshot counts what the cut would remove

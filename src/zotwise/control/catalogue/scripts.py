@@ -114,9 +114,11 @@ SCRIPTS += [
     Action(name="discovery_run.now", group="scheduled", kind="write", program=_SUNDAY, locks="both", long=True,
            network=True, model_task="triage", paid="config", line="The discovery run, now",
            help="Runs the discovery run once now: preconditions, the discovery run (feeds, scoring, "
-                "triage in model sessions, the note), then a notification. After a real usage-limit rejection "
-                "(not a usage cap) triage_fallback sends the rest to the Batch API, within api_usd_cap_per_run, "
-                "when you let it use the Batch API. Takes about an hour."),
+                "triage in model sessions, the note), then a notification. At a usage cap it stops at once and names "
+                "the cap (only the scheduled run waits); the fetched papers are stored, and Judge the due "
+                "candidates then Write note finish it later. When triage_fallback is on (off by "
+                "default), a real usage-limit rejection (not a usage cap) sends the rest to the Batch API, within "
+                "api_usd_cap_per_run, when you let it use the Batch API. Takes about an hour."),
     Action(name="discovery_run.dry_run", group="scheduled", kind="read", program=_SUNDAY, fixed=("--dry-run",),
            network=True, line="Check: the discovery run's preconditions and its check",
            help="Checks the preconditions, saying whether Zotero answers; it opens nothing. Then runs the "

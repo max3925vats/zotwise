@@ -1025,3 +1025,21 @@ def test_a_short_letter_with_its_value_attached_is_not_taken_for_a_bundle(fake, 
     _start(fake, five=0.1, week=0.3)
     r = _script(fake, [], "--check", "ingest", arg)
     assert r["code"] == 0, r["out"]
+
+
+# A wait for the 5-hour window holds no lock (each batch is its own zotwise run); a lock another run took meanwhile
+# is waited for, as the weekly run waits for it at its start, instead of ending the run.
+
+def test_a_lock_taken_during_a_usage_wait_is_waited_for(fake):
+    _start(fake, five=0.95, week=0.3, five_reset_in=3600)
+    r = _script(fake, ["5 0 0.1 0.3", "5 0 0.1 0.3", "0 1 0.1 0.3", "0 0 0.1 0.3"], "--", "ingest")
+    assert r["code"] == 0, r["log"]
+    assert len(r["calls"]) == 4 and r["sleeps"][1:] == ["300", "300"]
+    assert "took a lock while this run waited" in r["log"]
+
+
+def test_a_lock_still_held_after_two_hours_ends_the_run(fake):
+    _start(fake, five=0.95, week=0.3, five_reset_in=3600)
+    r = _script(fake, ["5 0 0.1 0.3"] * 30, "--", "ingest")
+    assert r["code"] == 1 and len(r["calls"]) == 25 and r["sleeps"][1:] == ["300"] * 24
+    assert "still held after 2 hours" in r["log"]

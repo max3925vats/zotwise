@@ -109,11 +109,11 @@ triage_mode = "subscription"           # discovery triage
 extract_fallback = "none"              # ingest: the rest of the queue and the limited papers, in one batch
 summary_fallback = "none"              # summaries: the concepts not yet stored, one request each
 equations_fallback = "none"            # equations fill: the equations not yet stored, one request per paper
-triage_fallback = "batch_api"          # discovery triage: the remaining candidates (a login or a refusal never goes)
-# triage_fallback is the one fallback on by default, and it costs money: discovery triage by hand sends the rest to
-# the Batch API at a usage limit or a usage cap; the discovery run, scheduled or by hand, does so only after a
-# real usage-limit rejection, not a usage cap (at a cap it waits, skips or stops). Always within api_usd_cap_per_run.
-# Backlog and backfill triage do not read it: they take their own --fallback.
+triage_fallback = "none"               # discovery triage: the remaining candidates (a login or a refusal never goes)
+# Every fallback is off by default, so nothing ever goes to the Batch API unless you turn one on. Turned on, it costs
+# money: after a real usage-limit rejection (never at a usage cap, where a run waits, skips or stops with exit 3) the
+# rest goes to the Batch API, always within api_usd_cap_per_run. triage_fallback covers discovery triage by hand, the
+# discovery run and explore triage on the subscription route; backlog and backfill triage take their own --fallback.
 # Optional, off by default: to send what a usage limit leaves to the Batch API, change a line above, e.g.
 #   extract_fallback = "batch_api"
 # Parallelism and limits.
@@ -160,8 +160,9 @@ crossref_mailto = ""
 # crossref_mailto = "<your email address>"   # optional: replace the line above
 
 # Your email, sent to arXiv only, as the contact in its User-Agent. arXiv refuses clients that do not
-# identify themselves, so leaving it empty sends no address and arXiv may then refuse. It may be the
-# same address as crossref_mailto: each key goes to its one service only.
+# identify themselves, so leaving it empty sends no address and arXiv may then refuse (zotwise doctor
+# warns while it is empty). It may be the same address as crossref_mailto: each key goes to its one
+# service only.
 arxiv_mailto = ""
 # arxiv_mailto = "<your email address>"   # optional: replace the line above
 

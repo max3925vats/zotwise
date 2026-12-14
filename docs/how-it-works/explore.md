@@ -59,10 +59,13 @@ zotwise discovery explore triage "Multimodal 2026-12-13" --limit 200
 ```
 
 Triage judges the run's papers above the bar, highest score first, with the same `paper-triage` skill as the weekly
-run, in batches of 100, on your subscription and under the [usage caps](automation.md). It stops at a cap, inside the
-window kept free for the weekly run (from 30 minutes before it to 12 hours after), or when a scheduled run is
-waiting for the discovery lock; start it again to go on. A paper is never triaged twice, whichever run or note it
-came from. `--route batch_api` sends it to the Batch API instead (costs money; off unless you choose it).
+run, in batches of 100, on your subscription and under the [usage caps](automation.md). It stops at a cap (exit 3,
+spending nothing), inside the window kept free for the weekly run (from 30 minutes before it to 12 hours after), or
+when a scheduled run is waiting for the discovery lock; start it again to go on. A paper is never triaged twice,
+whichever run or note it came from. `--route batch_api` sends it to the Batch API instead (costs money; off unless
+you choose it). The subscription route is not always free: with `triage_fallback = "batch_api"` (off by default), a
+real usage-limit rejection sends the rest to the Batch API, within `api_usd_cap_per_run` (or the run's `--usd-cap`)
+for the whole triage run, and the start line names that cap.
 
 ## The note
 
@@ -71,10 +74,13 @@ Each run has one note, `Literature/Discovery/Explore/<name>.md`: a header with t
 would read, grouped by the seed that brought them. Every paper line has a tick box, and a ticked paper is added to
 Zotero exactly as from a [weekly note](discovery.md#ticking-papers-into-zotero). The note is rewritten as triage
 goes on; everything between its two marker comments is replaced, and anything you write outside them is kept, as
-are the boxes you ticked.
+are the boxes you ticked. To write it again by hand from what the store holds (no network, no model), run
+`zotwise discovery explore note "Multimodal 2026-12-13"` (`-n` counts the papers it would list and writes
+nothing), or press Write note... beside the run in the app.
 
-For learning, a ticked explore paper counts as a save. Papers left unticked in an explore note never count as
-"not wanted": only the weekly notes do that.
+Explore teaches discovery nothing of its own. A paper you add from an explore note becomes an ordinary library
+paper, and counts for learning the way every library paper does, never as a save from a note. Papers left unticked
+in an explore note never count as "not wanted": only the weekly notes do that.
 
 ## Seeing the runs
 

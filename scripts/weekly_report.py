@@ -98,10 +98,14 @@ def usage(data_dir: Path, weekly_max: float, now: float) -> Dict[str, Any]:
 
 def start_cap(cfg: Config) -> Dict[str, str]:
     """Why a weekly run started by hand stops before its first step, "" when it may start: its first model
-    step's caps (ingest's), by the rule the control layer's start check uses."""
+    step's caps (ingest's), by the rule the control layer's start check uses. Ingest on the Batch API route reads
+    no subscription usage, so nothing stops the start; the later steps check their own caps."""
     from zotwise.sessions import thresholds_for
+    if cfg.extract_route == "batch_api":
+        return {"stop": ""}
     rule = thresholds_for(cfg, "ingest", None, None)
-    return {"stop": "" if rule.off else (rule.stop_reason(cfg.data_dir) or "")}
+    # The script takes no cap options, so the line names the cap and where it is set, not a flag to pass it.
+    return {"stop": "" if rule.off else (rule.stop_reason(cfg.data_dir, flag=False) or "")}
 
 
 def _consolidate_new(cfg: Config) -> int:
@@ -186,7 +190,8 @@ def auto_step(log_lines: Sequence[str], code: int) -> Dict[str, str]:
     if code == 0:
         cap = [x for x in stops if x.startswith(WEEKLY_CAP)]
         if cap:
-            return {"status": "stopped", "why": cap[-1][len("stop: "):]}
+            # `cap`: stopped only at the subscription cap, which a later step on the Batch API route does not read.
+            return {"status": "stopped", "why": cap[-1][len("stop: "):], "cap": "1"}
         done = [x for x in said if x.startswith("done: ")]
         return {"status": "ok", "why": done[-1][len("done: "):] if done else ""}
     if code == 2:
@@ -273,7 +278,7 @@ def add_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
     if code == 0:
         return {"status": "ok", "why": counts}
     if code == 1:
-        return {"status": "failed", "why": f"{counts}; the rest wait for the next run (a Zotero write failed)"}
+        return {"status": "failed", "why": f"{counts}; the rest wait for the next run (a Zotero write or the library read failed; see its run log)"}
     return {"status": "failed", "why": f"{counts}; exited {code}, the rest wait for the next run"}
 
 

@@ -207,8 +207,13 @@ def run_eval(cfg: Config, opts: Options, out: TextIO, extractor: Extractor = run
         alert(f"{target} exists: a run is never overwritten; choose another --name", out)
         return 1
     if in_weekly_window(now()):
+        # The same stop as one met partway: the weekly window is a usage stop (3), not an error.
         alert(f"not started: {WINDOW}", out)
-        return 1
+        return EXIT_LIMIT
+    if extractor is run_claude and shutil.which("claude") is None:
+        # Unreachable, as in every command that starts a session (2), not an error.
+        alert("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH", out)
+        return EXIT_UNREACHABLE
     with run_console(cfg.data_dir, run_id_for(f"ask-eval-{opts.name}"), out, verbose=verbose):
         try:
             with locks(cfg.data_dir, (LIBRARY,), f"ask eval {opts.name}", lambda m: say(m, out)):

@@ -7,8 +7,9 @@ every session (sessions.py). On the subscription route:
   note says `Triage skipped: weekly usage N% (cap M%); the candidates wait for next Sunday`, and so does the
   notification. They stay due (triage/inputs.py `due_rows` keeps every weekly candidate with no triage row).
 - 5-hour cap reached: wait inside the run until the reset plus 2 minutes, at most `max_wait_hours` in all, then go
-  on. Over the max wait: skipped as at the weekly cap, with the reason. The run holds its locks while waiting (it
-  runs at 06:00 Sunday, when nothing else runs).
+  on. Over the max wait: skipped as at the weekly cap, with the reason. The run lets go of its locks while waiting
+  (`sleep` is then the command's pause, which takes them again after it), so a run started by hand is not blocked
+  for hours.
 - an actual usage-limit rejection (not a cap) keeps `triage_fallback` as before.
 
 Only the scheduled run (scripts/discovery_run.sh, `--scheduled`) waits and skips like this. A run typed by hand or
@@ -77,7 +78,7 @@ def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_i
     """Step 4 of the Sunday run (sunday.py): triage within `[usage.triage]`, waiting out the 5-hour window and
     skipping at the weekly cap (module docstring). Without `wait` (a run by hand) a cap stops it at once with
     exit 3. `sleep` and `clock` are the tests'."""
-    opts = TriageOptions(cap_fallback=False)
+    opts = TriageOptions()
     if cfg.triage_mode == BATCH_API:
         code, stopped = triage_step_why(cfg, conn, items, run_id, opts, out, extractor, client_factory,
                                         version=version)
@@ -99,6 +100,9 @@ def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_i
             return SundayTriage(HAND_STOP_CODE, why, hand_stop=True)
         if d["action"] == "wait":
             say(f"wait {d['wait']} s: {d['message']}", out)
+            # Whatever triage wrote is committed before the locks are let go for the wait.
+            if conn is not None:
+                conn.commit()
             sleep(d["wait"])
             waited += d["wait"]
             continue

@@ -122,7 +122,9 @@ def _usage_refusal(cfg: Config, action: Action, checked: Mapping[str, Any], allo
     five, weekly = checked.get("five_hour_max"), checked.get("weekly_max")
     rule = thresholds_for(cfg, action.model_task, float(five) if five is not None else None,
                           float(weekly) if weekly is not None else None)
-    return None if rule.off else rule.stop_reason(cfg.data_dir)
+    # The hint to pass the cap for one run only helps an action that takes the cap options.
+    takes = any(q.name in ("five_hour_max", "weekly_max") for q in action.all_params())
+    return None if rule.off else rule.stop_reason(cfg.data_dir, flag=takes)
 
 
 def _forced(action: Action, checked: Mapping[str, Any], allow_batch: bool) -> List[str]:

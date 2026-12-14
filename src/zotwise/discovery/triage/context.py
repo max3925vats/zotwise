@@ -12,7 +12,7 @@ from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Set
 from ...config import Config
 from ...experiment.plan import skill_hash
 from ..bars import Bar, active_model, bar_by_version, current_bar
-from ..cuts import alerts_feed_on, CENTERED, excluded
+from ..cuts import alerts_feed_on, CENTERED, excluded, lacking_identifier
 from ..features import sighting_feeds
 from .examples import Examples, Extra, load_examples
 from .inputs import Hub, batch_hubs, hubs_tsv, load_hubs, paper_hubs, prompt_hash, record, two_verdicts
@@ -61,12 +61,14 @@ class Context:
         feeds = sighting_feeds(self.conn, ids)
         got = self.examples.for_rows(rows)
         # A skill that gives read or not also reads the no-identifier flag; older ones are sent what they knew.
-        flag = two_verdicts(self.skill_version)
+        # The flag uses the no-identifier cut's own test, so a paper with an arXiv, PubMed or PMC ID, an ISBN
+        # or an identifying alert link is never judged as having none.
+        bare = lacking_identifier(self.conn, ids, library=True) if two_verdicts(self.skill_version) else set()
         out = []
         for r in rows:
             examples, options = got[int(r["cand_id"])]
             out.append(record(r, feeds.get(int(r["cand_id"]), set()), examples,
-                              None if self.interests is not None else options, flag))
+                              None if self.interests is not None else options, int(r["cand_id"]) in bare))
         return out
 
     def hubs_text(self, records: Sequence[Dict[str, Any]]) -> Optional[str]:

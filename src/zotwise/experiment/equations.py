@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, List, Optional, Sequence, TextIO
 
+from .. import sessions
 from ..config import Config
 from ..console import item, progress, say
 from ..equations.checks import OutputUnreadable, parse_output
@@ -199,6 +200,11 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
         entries: List[Any] = []
         ok = True
         for b in range(1, n_batches + 1):
+            # Each session starts only under the experiment caps (-H and -W over them for one run).
+            why = sessions.usage_stop()
+            if why:
+                stopped, stop_code = why, EXIT_LIMIT
+                break
             with progress(None, f"repeat {n} of {opts.repeats}, session {b} of {n_batches}"):
                 res = run_session(inputs / f"batch-{b}", session_tmp(cfg.data_dir) / "experiments" / root.name / f"{arm}.{n}.{b}",
                                   folder / f"equations.{n}.{b}.log", protected_paths(cfg), model, effort, extractor,

@@ -88,18 +88,19 @@ One meaning everywhere, in `zotwise` and the scripts:
 | Command | What it does | |
 |---|---|---|
 | `zotwise discovery status` | Library vectors, candidates, the score in use; the weekly queue ("Due for weekly triage"), the last run's outcome in parts, and on lines of their own the papers held out of weekly triage (with the explore run they now belong to), explore-only papers and backlog or backfill papers | |
-| `zotwise discovery run` | The discovery run: first adds the ticked papers to Zotero (into `discovery_add_collection`; one Crossref request each), then feeds, score, triage, note. Its last line gives the outcome in parts, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. By hand it stops at a usage cap with exit 3 and no note (the fetched papers are stored); only the scheduled run (`--scheduled`, which `scripts/discovery_run.sh` passes) waits | **model** |
+| `zotwise discovery run` | The discovery run: first adds the ticked papers to Zotero (into `discovery_add_collection`; one Crossref request each), then feeds, score, triage, note. Its last line gives the outcome in parts, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. By hand it stops at a usage cap with exit 3 and no note (the fetched papers are stored); only the scheduled run (`--scheduled`, which the launchd agent's `scripts/discovery_run.sh --scheduled` passes) waits | **model** |
 | `zotwise discovery run --plan` | The requests a run would make; sends none | |
 | `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service; writes nothing | |
 | `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note (what the nightly collect runs) | |
-| `zotwise discovery triage` | Triage the due candidates | **model** |
+| `zotwise discovery triage` | Triage the due candidates; `--route`, `--usd-total` (Batch API: at most this this run, held to `api_usd_cap_per_run`) | **model** |
 | `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; no network, no model; `-n` lists what it would write | |
 | `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
 | `zotwise discovery add-ticked` | Add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed); a paper the store knows by no DOI, arXiv ID, PMID, PMC ID or ISBN is skipped and its line marked `no identifier, not added`; `-n` lists them and writes nothing | |
 | `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many and asks first (`--yes` does not ask) | |
 | `zotwise discovery explore (--collection NAME \| --recent DAYS)` | An [explore run](how-it-works/explore.md): the estimate, then the pull, score and note (network); `--estimate` stops after the estimate (it still asks OpenAlex and stores the seeds' OpenAlex IDs; `-n` writes nothing), `--yes` goes past `explore_max_papers`; `--name`, `--years`, `--all-citers`, `--no-citers` | |
 | `zotwise discovery explore list` / `show NAME` | The explore runs; one run seed by seed | |
-| `zotwise discovery explore triage NAME` | Triage an explore run's papers above the bar, highest first; `--limit`, `--route`, `--usd-cap` (this run's Batch API cap, over `api_usd_cap_per_run`) | **model** |
+| `zotwise discovery explore triage NAME` | Triage an explore run's papers above the bar, highest first; `--limit`, `--route`, `--usd-cap` (this run's Batch API cap, over `api_usd_cap_per_run`), `--usd-total` (lowers it) | **model** |
+| `zotwise discovery explore note NAME` | Write the run's note again from the store, keeping your ticks and text outside its markers (no network, no model); `-n` counts the papers it would list and writes nothing | |
 | `zotwise discovery explore migrate` | The held look-back papers become the run "Look-back, Nov to Dec 2026" (network: an OpenAlex count per seed); `-n` counts from the store and sends nothing | |
 | `zotwise discovery labels sync` | Labels from your saves and calibration ticks | |
 | `zotwise discovery fit` | A manual learned fit and its report | |
@@ -142,7 +143,7 @@ See [Control from chat and the terminal](control.md).
 | Script | What it does |
 |---|---|
 | `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now (typed in a terminal it first checks ingest's usage caps and stops with exit 3 at one, starting nothing, as the app does; the scheduled run lets each step check its own), `--install` and `--uninstall` the schedule |
-| `scripts/discovery_run.sh` | The discovery run; `-n` a check that probes Zotero (opens nothing), sends one small request to each service and writes nothing, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect |
+| `scripts/discovery_run.sh` | The discovery run; `-n` a check that probes Zotero (opens nothing), sends one small request to each service and writes nothing, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect; typed or started from the app it stops at once at a usage cap, and only `--scheduled` (the agent's start) waits |
 | `scripts/auto_run.sh` | Any model step in batches within the usage caps; `--check` shows the reading and the plan |
 
 ## Exit codes
@@ -151,9 +152,9 @@ Every command uses the same numbers, so the scheduled scripts and the app can ac
 
 | Code | Meaning |
 |---|---|
-| 0 | Finished, or nothing to do |
-| 1 | Any other stop, or an error (an unstable Zotero read included: Zotero answered) |
-| 2 | Zotero or Claude Code unreachable, or not signed in; also arguments refused |
-| 3 | A usage cap or a usage limit, in every command that starts model work |
+| 0 | Finished, or nothing to do; also a run that gave way to a scheduled run (it says so, and the same command resumes) |
+| 1 | Any other stop, or an error (an unstable Zotero read included, in `zotero inventory`, ingest, `discovery add-ticked` and `discovery run`: Zotero answered) |
+| 2 | Zotero or Claude Code unreachable (the `claude` command not on the PATH included), or not signed in; also arguments refused, Python's own argument errors included |
+| 3 | A usage cap or a usage limit, in every command that starts model work (`ask eval` at the weekly run's window included); also a dollar-cap stop |
 | 4 | The integrity-check thresholds are not set |
 | 5 | Another zotwise run holds a lock this command needs |

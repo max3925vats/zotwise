@@ -3,7 +3,7 @@
 from typing import List
 
 from ..model import Action, Group, p
-from .common import FIVE_HOUR, ROUTE, WEEKLY, WORKERS
+from .common import FIVE_HOUR, ROUTE, USD, WEEKLY, WORKERS
 
 GROUPS = [
     Group("discovery", "Discovery",
@@ -30,7 +30,8 @@ _RUN = Action(
          "hour. Candidates are only added, never removed.")
 _TRIAGE = Action(
     name="discovery.triage", group="discovery", kind="write", words=("discovery", "triage"), locks="discovery",
-    model_task="triage", long=True, paid="route", params=(CANDIDATES, BATCH, ROUTE, WORKERS, FIVE_HOUR, WEEKLY),
+    model_task="triage", long=True, paid="route",
+    params=(CANDIDATES, BATCH, ROUTE, USD, WORKERS, FIVE_HOUR, WEEKLY),
     line="Judge the due candidates against the library",
     help="Gives the scored candidates that wait for a verdict to a model in batches, which judges each read or "
          "not and names the hubs it bears on. A batch of 25 takes a few minutes. Verdicts are added "

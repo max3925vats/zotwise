@@ -135,17 +135,26 @@ def zotero_item(key: str, title: str, authors: List[Tuple[str, str]], year: Opti
                 item_type: str = "journalArticle", attachment_key: Optional[str] = "ATT00001",
                 **fields: Any) -> Dict[str, Any]:
     """One snapshot item; `authors` are (first, last) pairs, all of creator type author."""
+    # Every field the inventory writes (zotero/inventory.py, zotero/files.py), so code that filters on any of
+    # them (eligibility keeps only attachments that exist) sees what a real snapshot gives it.
+    sha = fake_sha256(attachment_key) if attachment_key is not None else None
     item: Dict[str, Any] = {
-        "item_key": key, "item_type": item_type, "title": title,
+        "item_key": key, "version": 1, "item_type": item_type, "title": title,
+        "first_author": ({"last": authors[0][1], "first": authors[0][0], "creator_type": "author"}
+                         if authors else None),
         "creators": [{"type": "author", "name": f"{last}, {first}", "first": first, "last": last}
                      for first, last in authors],
         "date": str(year) if year is not None else "", "year": year,
         "doi": None, "doi_source": None,
-        "publication_title": None, "book_title": None, "institution": None,
+        "publication_title": None, "book_title": None, "proceedings_title": None, "institution": None,
+        "tags": [], "abstract": None,
         "collections": [], "date_added": "2026-01-05T09:00:00Z", "date_modified": "2026-01-05T09:00:00Z",
         "attachments": [] if attachment_key is None else [
-            {"attachment_key": attachment_key, "link_mode": "imported_file", "is_pdf": True,
-             "sha256": fake_sha256(attachment_key)}],
+            {"attachment_key": attachment_key, "zotero_version": 1, "link_mode": "imported_file",
+             "content_type": "application/pdf", "filename": "paper.pdf",
+             "path": f"/Zotero/storage/{attachment_key}/paper.pdf", "path_source": "storage/<key>/<filename>", "is_pdf": True,
+             "exists": True, "size": 1024, "mtime_ns": 1, "sha256": sha, "starts_with_pdf": True,
+             "mime_wrapped": False, "sha256_read": sha}],
     }
     item.update(fields)
     return item

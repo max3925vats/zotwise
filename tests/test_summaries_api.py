@@ -138,9 +138,9 @@ def test_the_fallback_sends_what_a_usage_limit_left(env):
 
 def test_without_the_fallback_a_usage_limit_stops_with_exit_3(env):
     cfg, z, skill = env
-    code, text = _run(cfg, skill, _api(FakeSkillClient(make, cfg.summary_model)),
-                      FakeSummarize(mode="limit", data_dir=cfg.data_dir))
-    assert code == EXIT_LIMIT
+    client = FakeSkillClient(make, cfg.summary_model)
+    code, text = _run(cfg, skill, _api(client), FakeSummarize(mode="limit", data_dir=cfg.data_dir))
+    assert code == EXIT_LIMIT and client.sent() == []
 
 
 def test_dry_run_prices_one_request_per_concept(env):
@@ -161,3 +161,14 @@ def test_the_fallback_collects_an_open_batch_instead_of_dropping_it(env):
     assert code == EXIT_OK, text
     stored = read_current(cfg.summaries_path).keys()
     assert len(stored) == len(client.sent()) > 2 and "no longer due" not in text      # the open batch's two too
+
+
+def test_a_usage_cap_never_falls_back_to_the_batch_api(env):
+    from test_usage_caps_runs import usage_log
+    cfg, z, skill = env
+    cfg = cfg.__class__(**{**cfg.__dict__, "summary_fallback": "batch_api"})
+    usage_log(cfg.data_dir, 0.95, 0.1)
+    client = FakeSkillClient(make, cfg.summary_model)
+    code, text = _run(cfg, skill, _api(client), FakeSummarize(data_dir=cfg.data_dir))
+    assert code == EXIT_LIMIT, text
+    assert client.sent() == [] and "summary_fallback" not in text

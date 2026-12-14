@@ -82,7 +82,7 @@ def test_auto_step_reads_this_steps_auto_run_lines():
     cap = ["2026-11-24 18:31:00 batch: ...", "2026-11-24 19:00:00 stop: weekly cap reached (weekly 61% >= 60%); "
            "the window resets 2026-12-01 18:00 EST"]
     assert wr.auto_step(cap, 0) == {"status": "stopped", "why": "weekly cap reached (weekly 61% >= 60%); the "
-                                                                "window resets 2026-12-01 18:00 EST"}
+                                                                "window resets 2026-12-01 18:00 EST", "cap": "1"}
     err = ["2026-11-24 19:00:00 stop: zotwise exited 1; its full output: x.log", "2026-11-24 19:00:00 its last lines:"]
     assert wr.auto_step(err, 1) == {"status": "stopped", "why": "zotwise exited 1; its full output: x.log"}
     assert wr.auto_step([], 2)["status"] == "stopped"
@@ -381,6 +381,8 @@ def test_a_failed_add_ticked_is_failed_and_does_not_stop_the_run(tmp_path):
     _adds_store(cfg, [(1, "K1", "added", "2026-11-25T00:00:00+00:00", "n.md")])
     some = wr.add_step(cfg, 1, SINCE)
     assert some["status"] == "failed" and some["why"].startswith("1 added to Zotero, 0 already in Zotero;")
+    # 1 is also a library read that failed though Zotero answered (it moved under the read), so the note says both.
+    assert "a Zotero write or the library read failed; see its run log" in some["why"]
     steps = {**STEPS_OK, "add_ticked": step}
     assert wn.outcome(steps)["outcome"] == "completed"
 

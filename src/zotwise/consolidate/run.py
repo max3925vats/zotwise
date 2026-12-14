@@ -196,6 +196,10 @@ def run_consolidate(cfg: Config, dry_run: bool = False, extractor: Extractor = r
     if missing:
         out.write(missing + "\n")
         return 1
+    if extractor is run_claude and shutil.which("claude") is None:
+        # Unreachable, as in every command that starts a session (2), not an error.
+        out.write("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH\n")
+        return EXIT_UNREACHABLE
     run_id = utc_stamp()
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     with run_console(cfg.data_dir, f"{run_id}-consolidate", out, verbose=verbose):
@@ -234,7 +238,10 @@ def _invocation(cfg: Config, run_id: str, extractor: Extractor, out: TextIO, ski
             break
         why = usage() if usage is not None else None
         if why is not None:
+            # A cap ends the run as a usage limit does (exit 3); the gate still advances for the refusal below.
             say(f"Refusal fallback: no run on {label(model)}: {why}", out)
+            alert(f"Stopped: {why}", out)
+            code = EXIT_LIMIT
             break
         tally.went(model)
         fid = f"{run_id}-fallback{k}"

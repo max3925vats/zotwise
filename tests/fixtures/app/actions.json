@@ -3100,6 +3100,17 @@
      ]
     },
     {
+     "name": "usd_total",
+     "kind": "float",
+     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "api_usd_cap_per_run",
+     "minimum": 0.01,
+     "maximum": 500
+    },
+    {
      "name": "workers",
      "kind": "int",
      "help": "Sessions at once, 1 to 8; default session_workers.",
@@ -3143,7 +3154,7 @@
    "chat": false,
    "dry_run": false,
    "one_of": [],
-   "command": "zotwise discovery triage <limit> <batch> <route> <workers> <five_hour_max> <weekly_max>"
+   "command": "zotwise discovery triage <limit> <batch> <route> <usd_total> <workers> <five_hour_max> <weekly_max>"
   },
   {
    "name": "discovery.triage_trial",
@@ -3915,6 +3926,17 @@
      ]
     },
     {
+     "name": "usd_total",
+     "kind": "float",
+     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "api_usd_cap_per_run",
+     "minimum": 0.01,
+     "maximum": 500
+    },
+    {
      "name": "workers",
      "kind": "int",
      "help": "Sessions at once, 1 to 8; default session_workers.",
@@ -3958,7 +3980,67 @@
    "chat": false,
    "dry_run": false,
    "one_of": [],
-   "command": "zotwise discovery explore triage <name> <limit> <route> <workers> <five_hour_max> <weekly_max>"
+   "command": "zotwise discovery explore triage <name> <limit> <route> <usd_total> <workers> <five_hour_max> <weekly_max>"
+  },
+  {
+   "name": "explore.note",
+   "group": "explore",
+   "line": "Write explore note",
+   "help": "Rewrites the run's note in the Discovery folder's Explore folder from what the store holds: the papers triage would read, grouped by seed, with their tick boxes. Asks no outside service and starts no model work; your own text, ticks and marks in the note are kept. Triage rewrites it after every batch anyway.",
+   "kind": "write",
+   "warning": "",
+   "params": [
+    {
+     "name": "name",
+     "kind": "text",
+     "help": "The explore run's name, as Explore runs lists it.",
+     "required": true,
+     "many": false,
+     "default": null,
+     "prefill": ""
+    }
+   ],
+   "locks": "discovery",
+   "model_work": false,
+   "model_task": null,
+   "long": false,
+   "route": false,
+   "paid": "",
+   "network": false,
+   "chat": false,
+   "dry_run": false,
+   "one_of": [],
+   "command": "zotwise discovery explore note <name>"
+  },
+  {
+   "name": "explore.note.dry_run",
+   "group": "explore",
+   "line": "Write explore note (dry run)",
+   "help": "Rewrites the run's note in the Discovery folder's Explore folder from what the store holds: the papers triage would read, grouped by seed, with their tick boxes. Asks no outside service and starts no model work; your own text, ticks and marks in the note are kept. Triage rewrites it after every batch anyway. This is the dry run: it counts the papers the note would list and writes nothing.",
+   "kind": "read",
+   "warning": "",
+   "params": [
+    {
+     "name": "name",
+     "kind": "text",
+     "help": "The explore run's name, as Explore runs lists it.",
+     "required": true,
+     "many": false,
+     "default": null,
+     "prefill": ""
+    }
+   ],
+   "locks": "none",
+   "model_work": false,
+   "model_task": null,
+   "long": false,
+   "route": false,
+   "paid": "",
+   "network": false,
+   "chat": true,
+   "dry_run": true,
+   "one_of": [],
+   "command": "zotwise discovery explore note <name> --dry-run"
   },
   {
    "name": "explore.migrate.dry_run",
@@ -6737,7 +6819,7 @@
    "name": "discovery_run.now",
    "group": "scheduled",
    "line": "The discovery run, now",
-   "help": "Runs the discovery run once now: preconditions, the discovery run (feeds, scoring, triage in model sessions, the note), then a notification. After a real usage-limit rejection (not a usage cap) triage_fallback sends the rest to the Batch API, within api_usd_cap_per_run, when you let it use the Batch API. Takes about an hour.",
+   "help": "Runs the discovery run once now: preconditions, the discovery run (feeds, scoring, triage in model sessions, the note), then a notification. At a usage cap it stops at once and names the cap (only the scheduled run waits); the fetched papers are stored, and Judge the due candidates then Write note finish it later. When triage_fallback is on (off by default), a real usage-limit rejection (not a usage cap) sends the rest to the Batch API, within api_usd_cap_per_run, when you let it use the Batch API. Takes about an hour.",
    "kind": "write",
    "warning": "",
    "params": [],

@@ -8,7 +8,7 @@ max_tokens is past the SDK's limit for a request that is not streamed). The repl
 Cost: before anything is sent each request is priced (no network) and the run keeps within `api_usd_cap_per_run`,
 or `--usd-total` when lower, by the ceiling (every reply at max_tokens): the papers that fit go, in order, and the
 rest wait for the next run. The submitted batch is stored in `<arm>/batches.jsonl` and polled every `api_batch_poll_minutes` for
-up to 24 hours; a later run resumes a batch left open rather than submitting its papers again. The library lock is
+up to `api_batch_max_wait_hours`; a later run resumes a batch left open rather than submitting its papers again. The library lock is
 taken only while results are written (lock_waiting: a held lock is waited for), so a long Batch wait never blocks
 the match. The API key comes from the Keychain into memory only (triage's apikey.py), never printed or stored.
 """
@@ -222,7 +222,7 @@ def _send(cfg: Config, arm: Arm, mode: str, system: List[Dict[str, Any]], todo: 
         row = submit(folder, client, requests, {p.key: _meta(p) for p in stamped})
         say(f"Batch API: submitted {len(stamped)} requests, batch {row['batch_id']}; polling every "
             f"{minutes(cfg.api_batch_poll_minutes)} for up to "
-            "24 hours (a stopped run resumes it by id)", out)
+            f"{cfg.api_batch_max_wait_hours:g} hours (a stopped run resumes it by id)", out)
         _collect(cfg, arm, mode, row, root, client, sleep, clock, run_id, counts, out)
     say(f"Experiment API run {run_id}: " + (", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
                                              or "nothing to send"), out)
@@ -243,7 +243,8 @@ def _collect(cfg: Config, arm: Arm, mode: str, row: Dict[str, Any], root: Path, 
              sleep: Callable[[float], None], clock: Callable[[], float], run_id: str, counts: Dict[str, int],
              out: TextIO) -> None:
     batch_id = row["batch_id"]
-    if not wait_ended(client, batch_id, sleep, clock, poll_minutes=cfg.api_batch_poll_minutes):
+    if not wait_ended(client, batch_id, sleep, clock, max_wait=cfg.api_batch_max_wait_hours * 3600,
+                      poll_minutes=cfg.api_batch_poll_minutes):
         alert(f"Batch API: batch {batch_id} has not ended; the next run resumes it by id", out)
         return
     got: List[Tuple[str, Dict[str, Any], Any, Optional[str]]] = []

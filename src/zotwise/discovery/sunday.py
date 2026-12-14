@@ -21,8 +21,8 @@ from typing import Any, Dict, List, Optional, Sequence, TextIO
 from ..config import Config
 from ..console import alert, say
 from ..lock import BOTH, LockHeld, locks
-from ..exit_codes import EXIT_LOCK, EXIT_UNREACHABLE as EXIT_ZOTERO
-from ..zotero.api import PAGE_SIZE, Fetch, ZoteroUnreachable, http_fetch
+from ..exit_codes import EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE as EXIT_ZOTERO
+from ..zotero.api import PAGE_SIZE, Fetch, InventoryUnstable, ZoteroUnreachable, http_fetch
 from ..zotero.command import _write_json
 from ..zotero.inventory import build_inventory, previous_attachments
 from .labels import LabelStats, added_by_key, sync_labels
@@ -38,7 +38,13 @@ from .reference import CollectionError, from_inventory
 
 
 class InventoryError(Exception):
-    """Zotero's local API did not answer, or refused a stable read: nothing was written."""
+    """Zotero's local API did not answer, or refused a stable read: nothing was written. `code` is the exit the
+    command gives: 2 only when Zotero did not answer; a library that moved while it was read, a missing setting
+    or an unknown Reference collection is an error like any other (1), since Zotero answered or was never asked."""
+
+    def __init__(self, message: str, code: int = EXIT_STOP) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def refresh_inventory(cfg: Config, fetch: Optional[Fetch] = None) -> List[Dict[str, Any]]:
@@ -55,8 +61,10 @@ def refresh_inventory(cfg: Config, fetch: Optional[Fetch] = None) -> List[Dict[s
     try:
         inventory = build_inventory(fetch or http_fetch, cfg.zotero_api, cfg.zotero_data_dir, PAGE_SIZE,
                                     previous_attachments(path))
-    except ZoteroUnreachable as exc:      # InventoryUnstable is one too
+    except InventoryUnstable as exc:
         raise InventoryError(f"Zotero library read failed, nothing written: {exc}") from exc
+    except ZoteroUnreachable as exc:
+        raise InventoryError(f"Zotero library read failed, nothing written: {exc}", EXIT_ZOTERO) from exc
     cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
     _write_json(path, inventory)
     try:
@@ -169,7 +177,7 @@ def labels_command(cfg: Config, run_id: str, out: Optional[TextIO], fetch: Optio
                 items = refresh_inventory(cfg, fetch)
             except InventoryError as exc:
                 alert(str(exc), out)
-                return EXIT_ZOTERO
+                return exc.code
             conn = open_store(store_path(cfg.data_dir))
             try:
                 say(f"discovery labels sync: {len(items)} library items", out)

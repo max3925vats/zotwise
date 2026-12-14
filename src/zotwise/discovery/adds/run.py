@@ -152,7 +152,7 @@ def add_ticked_command(cfg: Config, dry_run: bool, run_id: str, out: Optional[Te
                 items = sunday.refresh_inventory(cfg, deps.fetch)
             except sunday.InventoryError as exc:
                 alert(str(exc), out)
-                return sunday.EXIT_ZOTERO
+                return exc.code
             result = ticks_step(cfg, items, out, deps, dry_run, tick_list)
     except LockHeld as exc:
         alert(str(exc), out)

@@ -384,3 +384,10 @@ def test_two_workers_run_every_session_and_the_manifest_records_the_count(env):
     assert not (session_tmp(cfg.data_dir) / "experiments" / root.name).exists()
     code, text = _exp(cfg, items=["K1"], workers=3, dry_run=True)
     assert "3 workers" in text and "The manifest records the workers" in text
+
+
+def test_a_usage_limit_stops_the_run_with_exit_3(env):
+    # 3, as in every command that starts model work, so a script waits it out instead of reading a failure.
+    tmp, z, cfg = env
+    code, text = _exp(cfg, FakeExtractor({"K2": "limit"}), items=["K1", "K2", "K3"])
+    assert code == 3 and "Stopped early: usage or rate limit" in text

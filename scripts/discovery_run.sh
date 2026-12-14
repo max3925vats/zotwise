@@ -9,10 +9,11 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage: scripts/discovery_run.sh [-n | --collect-only | --nightly | --install | --uninstall
-                                 | --install-nightly | --uninstall-nightly] [-q | -v]
+                                 | --install-nightly | --uninstall-nightly] [--scheduled] [-q | -v]
 
 The discovery run: preconditions, zotwise discovery run (starts model sessions for triage), a notification.
-With no option it runs once now, as the launchd agent does.
+With no option it runs once now and stops at once at a usage cap (exit 1, naming the cap): the papers it
+fetched are stored, and `zotwise discovery triage` then `zotwise discovery note` finish it later.
 
   -n, --dry-run    the preconditions (Zotero probed, never opened), then zotwise discovery run --dry-run: a
                    check that sends one small request to each service and writes nothing
@@ -28,6 +29,8 @@ With no option it runs once now, as the launchd agent does.
   --install-nightly    write and load the nightly collect agent (com.zotwise.collect) at
                        discovery_collect_time; refused while discovery_collect_nightly is false
   --uninstall-nightly  unload the nightly agent and remove its plist
+  --scheduled      how the launchd agent starts it: at the 5-hour cap it waits for the reset (up to
+                   max_wait_hours), at the weekly cap it skips triage and still writes the note
   -q, --quiet      the end line only; passed on to zotwise
   -v, --verbose    passed on to zotwise
   -h, --help       this help
@@ -43,8 +46,10 @@ EOF
 # shellcheck source=scripts/output_flags.sh
 source "$(dirname "${BASH_SOURCE[0]}")/output_flags.sh"
 MODE=""
+SCHEDULED=""
 for arg in "$@"; do
   take_output_flag "$arg" && continue
+  [[ $arg == --scheduled ]] && { SCHEDULED=1; continue; }
   [[ -z "$MODE" ]] || { usage >&2; exit 2; }
   case "$arg" in
     --dry-run|-n) MODE=dry ;;
@@ -55,12 +60,14 @@ for arg in "$@"; do
     --install-nightly) MODE=install_nightly ;;
     --uninstall-nightly) MODE=uninstall_nightly ;;
     -h|--help) usage; exit 0 ;;
-    *) echo "discovery_run.sh: unknown option $arg$(did_you_mean "$arg" --dry-run --collect-only --nightly --install --uninstall --install-nightly --uninstall-nightly --quiet --verbose --help)" >&2
+    *) echo "discovery_run.sh: unknown option $arg$(did_you_mean "$arg" --dry-run --collect-only --nightly --install --uninstall --install-nightly --uninstall-nightly --scheduled --quiet --verbose --help)" >&2
        exit 2 ;;
   esac
 done
 MODE="${MODE:-now}"
 check_output_flags
+# An agent installed before --scheduled existed starts the script bare; launchd names it in XPC_SERVICE_NAME.
+[[ ${XPC_SERVICE_NAME:-} == com.zotwise.discovery ]] && SCHEDULED=1
 
 # macOS: keep the Mac from idle sleep for the whole run, the lock wait included.
 if [[ $MODE == now && -z "${DISCOVERY_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
@@ -282,10 +289,14 @@ if [[ $MODE == collect ]]; then
 fi
 
 set +e
-# --scheduled: this run waits out a 5-hour usage cap and skips triage at the weekly one; a run by hand stops at either.
-"${ZOTWISE[@]}" discovery run --scheduled ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+# Only the launchd run passes --scheduled: it waits out a 5-hour usage cap and skips triage at the weekly one. A
+# run typed in a terminal or started from the app stops at once at either cap, holding no lock while you wait.
+"${ZOTWISE[@]}" discovery run ${SCHEDULED:+--scheduled} ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
 CODE=$?
 set -e
+# Preset, so a helper that prints nothing still notifies and ends the run as failed instead of stopping it under
+# set -u.
+N_outcome=failed N_notification="Discovery run: the report could not be read; see its run log"
 read_into N_ "${HELPER[@]}" notify --since "$STARTED" --code "$CODE"
 notify "$N_notification"
 say "end: $N_outcome"

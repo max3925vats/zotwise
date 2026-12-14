@@ -68,18 +68,21 @@ def session_options(args: argparse.Namespace) -> Dict[str, Any]:
     return {"workers": args.workers, "five_hour_max": args.five_hour_max, "weekly_max": args.weekly_max}
 
 
-def _usd(text: str) -> float:
+def usd_amount(text: str) -> float:
+    """A dollar amount for --usd-total: 0 or more."""
     value = float(text)
     if value < 0:
         raise argparse.ArgumentTypeError("must be 0 or more")
     return value
 
 
+
+
 def add_route_options(parser: argparse.ArgumentParser, key: str) -> None:
     """The route for this run, over config's `key`, and the Batch API cap."""
     parser.add_argument("--route", choices=("subscription", "batch_api"),
                         help=f"subscription sessions or the Batch API (default {key}); batch_api costs money")
-    parser.add_argument("--usd-total", type=_usd, metavar="X",
+    parser.add_argument("--usd-total", type=usd_amount, metavar="X",
                         help="batch_api: spend at most X US dollars this run (when lower than api_usd_cap_per_run)")
     add_poll_option(parser)
 

@@ -43,13 +43,13 @@ from ..triage.subscription import TRIAGE_SKILL_DIR
 from . import fetch
 from .dry import dry_start, dry_triage
 from .estimate import Estimate, Options, estimate, lines as estimate_lines
-from .note import note_path, write_note
+from .note import note_path, rebuild, write_note
 from .report import list_lines, show_lines
 from .seeds import SeedSet, from_collection, from_recent
 from .tables import ExploreRun, ensure, get_run, has_tables, save_run
-from .triage import Gate, add_totals, chunks, explore_rows
+from .triage import Gate, add_totals, chunks, explore_rows, run_cap
 
-WHATS = ("list", "show", "triage", "migrate")
+WHATS = ("list", "show", "triage", "note", "migrate")
 BudgetLine = Callable[[], str]
 
 
@@ -196,12 +196,6 @@ def _estimate_then_pull(cfg: Config, conn: sqlite3.Connection, items: Sequence[D
     return 1 if stats.stopped or stats.errors else 0
 
 
-def usd_cap(cfg: Config, args: argparse.Namespace) -> float:
-    """This run's Batch API cap: `--usd-cap` when given, else `api_usd_cap_per_run`."""
-    given = getattr(args, "usd_cap", None)
-    return cfg.api_usd_cap_per_run if given is None else float(given)
-
-
 def _triage(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
             extractor: Extractor, client_factory: Optional[Any]) -> int:
     name = args.explore_name
@@ -214,8 +208,9 @@ def _triage(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespa
         return dry_triage(cfg, args, route, gate, out)
     why = gate.stop()
     if why:
-        alert(f"discovery explore triage: not started: {why}", out)
-        return 1
+        # Giving way to the weekly run is a clean stop, not a failure: 0, as in every command.
+        say(f"discovery explore triage: not started: {why}; run it again later", out)
+        return EXIT_OK
     try:
         with locks(cfg.data_dir, (DISCOVERY,), f"discovery explore triage {args.run_id}", lambda m: say(m, out)):
             conn = open_store(store_path(cfg.data_dir))
@@ -245,20 +240,20 @@ def _triage_run(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str,
     todo = rows[:args.limit] if args.limit else rows
     # One tracker for the whole run, not one per chunk, so the cap (`--usd-cap`, else `api_usd_cap_per_run`) caps
     # the run. A subscription run spends on the Batch API only when a usage limit falls back to it.
-    spend = Spend(usd_cap(cfg, args))
+    spend = Spend(run_cap(cfg, args))
     may_spend = route == "batch_api" or cfg.triage_fallback == "batch_api"
     say(f"discovery explore triage {run.name}: {len(rows):,} above the bar still to triage"
         + (f", this run takes {len(todo):,} (--limit)" if len(todo) < len(rows) else "")
         + ", highest score first\n"
         + start_line(cfg.triage_model, cfg.triage_effort, route, spend.cap if may_spend else None), out)
-    opts = TriageOptions(route=route, cap_fallback=False, head_as_item=True)
-    code, stopped = EXIT_OK, ""
+    opts = TriageOptions(route=route, head_as_item=True)
+    code, stopped, gave_way = EXIT_OK, "", False
     totals = Totals(due=len(todo))
     day = datetime.now().astimezone().date()
     for chunk in chunks(todo):
         why = gate.stop()
         if why:
-            stopped = why
+            stopped, gave_way = why, True
             break
         try:
             t = triage(ctx, cfg, args.run_id, opts, out, extractor, client_factory, rows=chunk, spend=spend)
@@ -283,7 +278,8 @@ def _triage_run(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str,
     if route != "batch_api" and (usage := usage_line(cfg.data_dir)) is not None:
         say(usage, out)
     _end(result_line(f"explore {run.name}: triaged {done:,}, {left:,} left", cfg.data_dir, route), out)
-    return code if code != EXIT_OK else (1 if stopped else 0)
+    # Giving way to the weekly run between chunks is a clean stop too (0); any other stop without a code is 1.
+    return code if code != EXIT_OK else (1 if stopped and not gave_way else 0)
 
 
 def _read_only(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:
@@ -309,16 +305,58 @@ def _read_only(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> 
         conn.close()
 
 
+def _note(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:
+    """Rewrites the run's note from what the store holds: no network, no model. It takes the discovery lock, as
+    `discovery note` does, since it records the listed papers in `shown`; a dry run reads only."""
+    name, dry_run = args.explore_name, bool(getattr(args, "dry_run", False))
+    day = datetime.now().astimezone().date()
+
+    def build(conn: sqlite3.Connection) -> int:
+        run = get_run(conn, name) if has_tables(conn) else None
+        if run is None:
+            alert(f"discovery explore note: no explore run named {name!r} (`explore list`)", out)
+            return 2
+        version = active_model(conn, cfg)
+        rel, listed = rebuild(cfg, conn, run, version.model_version if version else None, day, dry_run)
+        what = f"would write {rel}" if dry_run else f"wrote {rel}"
+        _end(f"explore {run.name}: {what}, {listed:,} papers listed" + (" (dry run: nothing written)" if dry_run
+                                                                          else ""), out)
+        return 0
+
+    if dry_run:
+        conn = open_store_readonly(store_path(cfg.data_dir))
+        if conn is None:
+            alert("discovery explore note: no explore runs yet", out)
+            return 2
+        try:
+            return build(conn)
+        finally:
+            conn.close()
+    try:
+        with locks(cfg.data_dir, (DISCOVERY,), f"discovery explore note {args.run_id}", lambda m: say(m, out)):
+            conn = open_store(store_path(cfg.data_dir))
+            try:
+                ensure(conn)
+                return build(conn)
+            finally:
+                conn.close()
+    except LockHeld as exc:
+        alert(str(exc), out)
+        return EXIT_LOCK
+
+
 def explore_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
                     factory: Optional[EmbedderFactory], budget: BudgetLine, extractor: Extractor = run_claude,
                     client_factory: Optional[Any] = None) -> int:
-    if args.what in ("show", "triage") and not args.explore_name:
+    if args.what in ("show", "triage", "note") and not args.explore_name:
         alert(f"discovery explore {args.what}: name the run (`explore list` shows them)", out)
         return 2
     if args.what in ("list", "show"):
         return _read_only(cfg, args, out)
     if args.what == "triage":
         return _triage(cfg, items, args, out, extractor, client_factory)
+    if args.what == "note":
+        return _note(cfg, args, out)
     if args.what == "migrate":
         from .migrate import migrate_command
         return migrate_command(cfg, items, args, out)

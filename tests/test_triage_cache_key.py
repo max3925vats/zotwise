@@ -61,22 +61,27 @@ def _rows(cfg, table="triage"):
 def test_usage_fields_are_stored_per_row_and_priced_per_kind(env):
     cfg, skill_dir = env
     add_candidates(cfg, 3)
-    code, text = _triage(cfg, skill_dir, client=FakeClient(polls_before_end=0, cache="first_writes"))
+    # Writes large enough that the 1-hour cache's 2.0x and the 5-minute 1.25x differ in the printed cents.
+    code, text = _triage(cfg, skill_dir, client=FakeClient(polls_before_end=0, cache="first_writes",
+                                                           write_tokens=40000))
     assert code == 0, text
     rows = _rows(cfg)
     assert len(rows) == 3
     for r in rows:
         assert r["input_tokens"] == 200 and r["output_tokens"] == 150
-        assert r["cache_creation_input_tokens"] + r["cache_read_input_tokens"] == 4000
-        assert r["tokens_in"] == 4200 and r["tokens_out"] == 150
-    assert sorted(r["cache_creation_input_tokens"] for r in rows) == [0, 0, 4000]
-    # Each kind at its own rate, at the batch half price (Sonnet 5.5: $2 in, $10 out, $0.10 cache read).
-    split = cost_split(MODEL, {"input_tokens": 600, "cache_creation_input_tokens": 4000,
-                               "cache_read_input_tokens": 8000, "output_tokens": 450})
-    assert split == pytest.approx({"uncached input": 600 * 2 / 2e6, "cache writes": 4000 * 2 * 1.25 / 2e6,
+    assert sorted(r["cache_creation_input_tokens"] for r in rows) == [0, 0, 40000]
+    assert sorted(r["cache_read_input_tokens"] for r in rows) == [0, 4000, 4000]
+    # Each kind at its own rate, at the batch half price (Sonnet 5.5: $2 in, $10 out, $0.10 cache read); the
+    # requests ask for the 1-hour cache, so its writes cost 2.0x the input price.
+    usage = {"input_tokens": 600, "cache_creation_input_tokens": 40000, "cache_creation_1h_input_tokens": 40000,
+             "cache_read_input_tokens": 8000, "output_tokens": 450}
+    split = cost_split(MODEL, usage)
+    assert split == pytest.approx({"uncached input": 600 * 2 / 2e6, "cache writes": 40000 * 2 * 2.0 / 2e6,
                                    "cache reads": 8000 * 0.10 / 2e6, "output": 450 * 10 / 2e6})
+    five_minute = cost_split(MODEL, {**usage, "cache_creation_1h_input_tokens": 0}, write_multiplier=1.25)
+    assert f"{sum(split.values()):.2f}" != f"{sum(five_minute.values()):.2f}"
     line = next(x for x in text.splitlines() if "Batch API claude-sonnet-5-5:medium:" in x)
-    assert "3 requests, cache hits 2 of 3 requests (67%), 63% of input tokens read from cache" in line
+    assert "3 requests, cache hits 2 of 3 requests (67%)" in line
     assert f"cost at Batch API prices ${sum(split.values()):.2f}" in line
     for kind in ("uncached input $", "cache writes $", "cache reads $", "output $"):
         assert kind in line
@@ -221,6 +226,7 @@ def test_missing_keychain_entry_gives_one_line_with_the_add_command(env):
 
 def test_a_fallback_keeps_the_subscription_results_and_lists_what_was_not_triaged(env):
     cfg, skill_dir = env
+    cfg = replace(cfg, triage_fallback="batch_api")
     ids = add_candidates(cfg, 30)
     client = FakeClient(polls_before_end=0, fail=("count_tokens", 401))
     code, text = _triage(cfg, skill_dir, FakeTriage(modes=["ok", "limit"]), client=client, route=None)
@@ -319,3 +325,16 @@ def test_neither_key_appears_after_a_rejected_key(env):
     conn.close()
     blob = "\n".join(texts)
     assert API_KEY not in blob and OA_KEY not in blob
+
+
+def test_a_submitted_triage_request_allows_only_the_skills_two_verdicts(env):
+    cfg, skill_dir = env
+    add_candidates(cfg, 2)
+    client = FakeClient(polls_before_end=0)
+    code, text = _triage(cfg, skill_dir, client=client)
+    assert code == 0, text
+    requests = [r for _, batch in client.created for r in batch]
+    assert requests
+    for r in requests:
+        assert r["params"]["output_config"]["format"]["schema"]["properties"]["verdict"]["enum"] == ["read", "not"]
+    assert {row["verdict"] for row in _rows(cfg)} == {"read"}

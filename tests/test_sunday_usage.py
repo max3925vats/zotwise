@@ -4,6 +4,7 @@ Fake usage logs and a fake triage step or fake sessions; nothing starts `claude`
 """
 
 import importlib.util
+import argparse
 import io
 import json
 import os
@@ -94,7 +95,7 @@ def test_the_weekly_cap_reached_during_triage_stops_it_with_no_fallback(cfg, mon
     step = Step([(3, "usage threshold: weekly cap reached (weekly 61% >= 60%)")],
                 [lambda: usage_log(cfg.data_dir, 0.2, 0.61)])
     res, _ = _sunday(cfg, monkeypatch, step)
-    assert len(step.calls) == 1 and step.calls[0].cap_fallback is False
+    assert len(step.calls) == 1
     assert res.code == 0 and "weekly usage 61% (cap 60%)" in res.skipped
 
 
@@ -143,12 +144,18 @@ def env(tmp_path, monkeypatch):
     return c, skill(tmp_path)
 
 
-def _step(cfg, skill_dir, fake, client, cap_fallback):
+def triage_command_on(cfg, skill_dir, fake, client, out):
+    """`zotwise discovery triage` as typed by hand: its own options, none of the Sunday run's."""
+    from zotwise.discovery.triage.command import triage_command
+    args = argparse.Namespace(run_id="hand1", route=None, batch=25, limit=None, usd_total=None)
+    return triage_command(cfg, [], args, out, fake, lambda: client, skill_dir)
+
+
+def _step(cfg, skill_dir, fake, client):
     conn = open_store(store_path(cfg.data_dir))
     try:
         out = io.StringIO()
-        code, stopped = triage_step_why(cfg, conn, [], "sun1", TriageOptions(cap_fallback=cap_fallback), out, fake,
-                                        lambda: client, skill_dir)
+        code, stopped = triage_step_why(cfg, conn, [], "sun1", TriageOptions(), out, fake, lambda: client, skill_dir)
         return code, stopped, out.getvalue()
     finally:
         conn.close()
@@ -160,9 +167,26 @@ def test_a_cap_stop_on_sunday_sends_nothing_to_the_batch_api(env):
     usage_log(cfg.data_dir, 0.2, 0.7)
     sessions.configure(sessions.settings_for(cfg, "triage"))
     fake, client = FakeTriage(), FakeClient(polls_before_end=0)
-    code, stopped, text = _step(replace(cfg, triage_fallback="batch_api"), skill_dir, fake, client, False)
+    code, stopped, text = _step(replace(cfg, triage_fallback="batch_api"), skill_dir, fake, client)
     assert code == 3 and fake.calls == [] and client.created == []
     assert stopped.startswith("usage threshold") and "a stop at a usage cap sends nothing to the Batch API" in text
+
+
+def test_a_hand_triage_at_a_cap_exits_3_and_spends_nothing_with_the_fallback_on(env):
+    # The same rule by hand: only a real usage-limit rejection may go to the Batch API.
+    cfg, skill_dir = env
+    add_candidates(cfg, 3)
+    usage_log(cfg.data_dir, 0.95, 0.1)
+    sessions.configure(sessions.settings_for(cfg, "triage"))
+    fake, client = FakeTriage(), FakeClient(polls_before_end=0)
+    conn = open_store(store_path(cfg.data_dir))
+    try:
+        out = io.StringIO()
+        code = triage_command_on(replace(cfg, triage_fallback="batch_api"), skill_dir, fake, client, out)
+    finally:
+        conn.close()
+    assert code == 3 and fake.calls == [] and client.created == []
+    assert "a stop at a usage cap sends nothing to the Batch API" in out.getvalue()
 
 
 def test_a_real_usage_limit_on_sunday_still_falls_back(env):
@@ -172,7 +196,7 @@ def test_a_real_usage_limit_on_sunday_still_falls_back(env):
     sessions.configure(sessions.settings_for(cfg, "triage"))
     client = FakeClient(polls_before_end=0)
     code, _, text = _step(replace(cfg, triage_fallback="batch_api"), skill_dir, FakeTriage(modes=["ok", "limit"]),
-                          client, False)
+                          client)
     assert code == 0 and len(client.created) == 1, text
 
 
@@ -233,3 +257,54 @@ def test_by_hand_a_cap_reached_during_triage_stops_with_exit_3(cfg, monkeypatch)
     res, _ = _by_hand(cfg, monkeypatch, step, [])
     assert len(step.calls) == 1 and res.code == 3 and res.hand_stop
     assert "5-hour cap reached" in res.stopped
+
+
+def test_a_real_usage_limit_with_the_fallback_off_stops_and_submits_nothing(env):
+    cfg, skill_dir = env
+    add_candidates(cfg, 30)
+    usage_log(cfg.data_dir, 0.2, 0.3)
+    sessions.configure(sessions.settings_for(cfg, "triage"))
+    client = FakeClient(polls_before_end=0)
+    code, stopped, text = _step(replace(cfg, triage_fallback="none"), skill_dir, FakeTriage(modes=["ok", "limit"]),
+                                client)
+    assert code == 3 and client.created == [] and stopped.startswith("usage or rate limit"), text
+
+
+# The scheduled run lets go of both locks while it waits for the 5-hour window, and takes them again after.
+
+def test_the_scheduled_runs_wait_holds_no_lock(cfg, monkeypatch):
+    from zotwise.discovery import command, sunday
+    from zotwise.lock import lock_path
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": [], "collections": []}))
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(sunday, "refresh_inventory", lambda c: [])
+    monkeypatch.setattr(command, "ticks_step", lambda *a, **k: None)
+    files = lambda: [lock_path(cfg.data_dir, d).exists() for d in ("library", "discovery")]  # noqa: E731
+    seen = {}
+
+    def fake_run(cfg_, items, args, out, factory, extractor, client_factory, pause=None):
+        seen["before"] = files()
+        monkeypatch.setattr(time, "sleep", lambda s: seen.setdefault("during", files()))
+        pause(60)
+        seen["after"] = files()
+        return 0
+
+    monkeypatch.setattr(command, "_run", fake_run)
+    code = command.discovery_main(["run", "--scheduled"], io.StringIO())
+    assert code == 0
+    assert seen == {"before": [True, True], "during": [False, False], "after": [True, True]}
+
+
+def test_the_sunday_wait_sleeps_through_the_given_pause(cfg, monkeypatch):
+    usage_log(cfg.data_dir, 0.95, 0.3)
+    step = Step([(0, "")], [])
+    monkeypatch.setattr(sunday_usage, "triage_step_why", step)
+    paused = []
+
+    def pause(seconds):
+        paused.append(seconds)
+        usage_log(cfg.data_dir, 0.1, 0.3)
+
+    res = sunday_triage(cfg, None, [], "run1", io.StringIO(), sleep=pause, wait=True)
+    assert len(paused) == 1 and res.code == 0 and len(step.calls) == 1

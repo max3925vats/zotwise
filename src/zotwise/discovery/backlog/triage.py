@@ -72,11 +72,18 @@ class Outcome:
         return prefix + json.dumps(data, sort_keys=True)
 
 
-def _usd(cfg: Config, t: Totals) -> float:
-    try:
-        return cost(cfg.triage_model, t.usage[BATCH_API].as_dict(), write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
-    except UnknownModel:
-        return 0.0
+def _usd(t: Totals) -> float:
+    """What the run's Batch API requests cost, each model's share at its own price: a request a refusal model
+    answered is priced at that model, not at triage_model."""
+    total = 0.0
+    for (route, model, _), stats in t.cache.items():
+        if route != BATCH_API:
+            continue
+        try:
+            total += cost(model, stats.usage.as_dict(), write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
+        except UnknownModel:
+            continue
+    return total
 
 
 def _rows_for(conn: sqlite3.Connection, ids: Sequence[int], version: str, phash: str) -> List[sqlite3.Row]:
@@ -198,7 +205,7 @@ class Runner:
             if not rows:
                 break
             t = self._triage(rows)
-            spent = _usd(self.cfg, t)
+            spent = _usd(t)
             usd += spent
             self.o.usd += spent
             self.o.triaged += sum(t.by_route.values())

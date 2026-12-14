@@ -20,7 +20,8 @@ run's start ([weekly_run] in config.toml) to 12 hours after it. --limit and --dr
 Options [default]:
   -H, --five-hour-max PCT   subscription: wait at or over this 5-hour percent [triage cap]
   -W, --weekly-max PCT      subscription: stop at or over this weekly percent [triage cap]
-  -U, --usd-total X         batch_api or --fallback batch_api (required): stop once the spend reaches X
+  -U, --usd-total X         batch_api or --fallback batch_api (required): stop once the spend reaches X;
+                            zotwise's --usd-cap X beside it caps each batch [api_usd_cap_per_run]
   --batch N                 candidates per run [200]
   --total N                 stop after N triaged [unlimited]
   --max-wait HOURS          subscription: stop instead of waiting longer for a reset [triage cap]
@@ -108,9 +109,23 @@ for ((i = FIRST; i < ${#LV[@]}; i++)); do
     --fallback|--fallback=*) FALLBACK=1 ;;
     --variant|--variant=*) VARIANT=1 ;;
     --score|--score-ticks|--from-ticks|--left|--ticked) [[ $KIND != trial ]] || refuse "do not pass ${LV[$i]}: only an arm's run goes unattended" ;;
-    --usd-cap|--usd-cap=*) [[ -z "$USD_TOTAL" ]] || refuse "do not pass --usd-cap with --usd-total: the script sets it" ;;
   esac
 done
+# --usd-cap beside --usd-total is each batch's own cap (the app sends both); the script passes each batch
+# min(that cap, what is left of the total) and so takes the flag out of what it hands zotwise.
+USER_CAP=""
+if [[ -n "$USD_TOTAL" ]]; then
+  KEPT=()
+  for ((i = 0; i < ${#LV[@]}; i++)); do
+    case "${LV[$i]}" in
+      --usd-cap) USER_CAP="${LV[$((i + 1))]:-}"; i=$((i + 1)) ;;
+      --usd-cap=*) USER_CAP="${LV[$i]#--usd-cap=}" ;;
+      *) KEPT+=("${LV[$i]}") ;;
+    esac
+  done
+  LV=(${KEPT[@]+"${KEPT[@]}"})
+  [[ -z "$USER_CAP" ]] || is_number "$USER_CAP" || refuse "--usd-cap must be a number of dollars, got '$USER_CAP'"
+fi
 [[ "$ROUTE" == subscription || "$ROUTE" == batch_api ]] || refuse "--route subscription or --route batch_api is required"
 if [[ $KIND == trial ]]; then
   [[ $VARIANT -eq 1 ]] || refuse "triage-trial runs unattended only as an arm: give --variant B, C or D"
@@ -169,7 +184,10 @@ read_usage() {
   read_into READ decide --five-hour-max "$FIVE_MAX" --weekly-max "$WEEKLY_MAX" --max-wait "$MAX_WAIT"
 }
 SPENT=0
-cap_next() { CAP_action="" CAP_cap="" CAP_left=""; read_into CAP backlog-cap --total "$USD_TOTAL" --spent "$SPENT"; }
+cap_next() {
+  CAP_action="" CAP_cap="" CAP_left=""
+  read_into CAP backlog-cap --total "$USD_TOTAL" --spent "$SPENT" ${USER_CAP:+--per-run "$USER_CAP"}
+}
 
 # On the subscription route zotwise reads usage before each session start, so no session starts into a limit.
 THRESH=()

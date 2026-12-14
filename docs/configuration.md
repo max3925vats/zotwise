@@ -86,7 +86,7 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 | `extract_md_skill_dir`, `extract_mixed_skill_dir` | `""` | Folders of the experimental Markdown skills |
 | `extract_route`, `summary_route`, `equations_route`, `triage_mode` | `"subscription"` | Or `"batch_api"` |
 | `extract_fallback`, `summary_fallback`, `equations_fallback` | `"none"` | Where a usage limit's leftovers go: `"none"` or `"batch_api"` |
-| `triage_fallback` | `"batch_api"` | The same, for discovery triage, and on by default, so it can spend: the discovery run (scheduled or by hand) sends the rest to the Batch API after a real usage-limit rejection (not a usage cap); `discovery triage` typed on its own also at a cap. Always within `api_usd_cap_per_run`. Backlog and backfill triage take their own `--fallback` |
+| `triage_fallback` | `"none"` | The same, for discovery triage, off by default like the others. Turned on (`"batch_api"`) it can spend: `discovery triage`, the discovery run (scheduled or by hand) and explore triage on the subscription route send the rest to the Batch API after a real usage-limit rejection, never at a usage cap (there a hand run stops with exit 3 and spends nothing). Always within `api_usd_cap_per_run`. Backlog and backfill triage take their own `--fallback` |
 | `session_workers` | 1 | Sessions at once (1 to 8; a higher value is refused) |
 | `session_timeout_minutes` | 45 | A session running longer is stopped and its item fails |
 | `api_batch_max_wait_hours` | 6 | How long a Batch API run polls, discovery triage included |
@@ -102,7 +102,7 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 | Setting | Meaning |
 |---|---|
 | `crossref_mailto` | Your email, sent only to Crossref for its faster polite pool |
-| `arxiv_mailto` | An email for arXiv's User-Agent, sent only to arXiv; empty sends none |
+| `arxiv_mailto` | An email for arXiv's User-Agent, sent only to arXiv; empty sends none, and `zotwise doctor` warns, since arXiv may refuse a client that names no contact |
 | `openalex_api_key` | Secret; sent only to OpenAlex, as a header. Without it OpenAlex runs slowly on a small daily budget |
 | `s2_api_key` | Secret; sent only to Semantic Scholar. Without it the shared pool can throttle |
 | `hf_token` | Secret; used only for the one-time embedding model download |

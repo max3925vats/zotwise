@@ -3,13 +3,15 @@ paper-triage, in chunks, resumable.
 
 A paper already triaged (by the weekly run, the backlog, another explore run) is never triaged again, nor one
 in the library, cut, or failed twice under this prompt. It runs on the subscription under the triage task's
-[usage] caps (a cap stops it, exit 3), or on the Batch API with `--route batch_api` (off by default, as for the
-other triage). It never competes with the weekly run: it does not start, nor start another chunk, inside the
+[usage] caps (a cap stops it, exit 3, and spends nothing), or on the Batch API with `--route batch_api` (off by
+default, as for the other triage). The subscription route can spend too: after a real usage-limit rejection, when
+`triage_fallback = "batch_api"`, the rest goes to the Batch API within the run's cap, as weekly triage does. It never competes with the weekly run: it does not start, nor start another chunk, inside the
 window kept free for it (from 30 minutes before the weekly run's start to 12 hours after), and it gives way between
 chunks to a scheduled run waiting for the discovery lock. Stopped, it continues where it stopped when started
 again. The note is rewritten after every chunk.
 """
 
+import argparse
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -18,6 +20,16 @@ from typing import AbstractSet, Callable, List, Optional, Sequence
 from ...config import Config
 from ..triage.run import Totals
 from ..triage.store import FAILS_TO_GIVE_UP, CacheStats, Usage
+
+
+def run_cap(cfg: Config, args: argparse.Namespace) -> float:
+    """This run's Batch API cap: `--usd-cap` when given, else `api_usd_cap_per_run`; a lower `--usd-total` (the
+    app's dollar field) lowers it."""
+    given = getattr(args, "usd_cap", None)
+    cap = cfg.api_usd_cap_per_run if given is None else float(given)
+    total = getattr(args, "usd_total", None)
+    return cap if total is None else min(cap, float(total))
+
 
 CHUNK = 100
 BEFORE_WEEKLY = timedelta(minutes=30)

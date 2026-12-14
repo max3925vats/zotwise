@@ -233,7 +233,7 @@ def test_extracted_with_limit(env):
 def test_extracted_with_refusals(env, monkeypatch, capsys, argv, says):
     tmp, z, cfg = env
     monkeypatch.setattr(command, "load_config", lambda: cfg)
-    assert command.ingest_main(argv, io.StringIO()) == 1
+    assert command.ingest_main(argv, io.StringIO()) == 2               # arguments refused
     assert says in capsys.readouterr().err
 
 

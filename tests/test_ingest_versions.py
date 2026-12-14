@@ -248,5 +248,5 @@ def test_plain_rerun_is_unchanged_and_the_cli_keeps_limit_and_dry_run_to_older_o
     assert _keys(fake) == ["KA"]
     monkeypatch.setattr(command, "load_config", lambda: cfg)
     for argv in (["rerun"], ["rerun", "KA", "--dry-run"], ["rerun", "KA", "--limit", "1"]):
-        # A usage error is exit 1, not argparse's 2, which is kept for "unreachable".
-        assert command.ingest_main(argv, io.StringIO()) == 1
+        # Arguments refused are exit 2 in every command, argparse's own errors included.
+        assert command.ingest_main(argv, io.StringIO()) == 2

@@ -210,23 +210,25 @@ class Thresholds:
         """`--five-hour-max 100 --weekly-max 100`: no check for this run."""
         return self.five_hour_max >= 100 and self.weekly_max >= 100
 
-    def stop_reason(self, root: Path, now: Optional[float] = None) -> Optional[str]:
+    def stop_reason(self, root: Path, now: Optional[float] = None, flag: bool = True) -> Optional[str]:
         """None when a new session may start; else the one line saying why not. A reading that would make
         auto_run.sh wait (the 5-hour window over its cap) also stops new starts here, naming the window's reset
         time: a command typed by hand never sleeps, so the message promises no sleep. The line also
-        names the task's cap and the flag that passes it for one run."""
+        names the task's cap and, with `flag`, the option that passes it for one run (a script that takes no
+        cap options says only which cap and where it is set)."""
         at = time.time() if now is None else now
         d = decide(reading(root, at), self.five_hour_max, self.weekly_max, 0, at, can_wait=False)
         if d["action"] == "run":
             return None
-        return f"usage threshold: {d['message']}{self._whose(d['reason'])}"
+        return f"usage threshold: {d['message']}{self._whose(d['reason'], flag)}"
 
-    def _whose(self, reason: str) -> str:
+    def _whose(self, reason: str, flag: bool = True) -> str:
         """Which task's cap it was, from where, and the flag for one run past it (empty without a task)."""
         if not self.task:
             return ""
         weekly = reason == "weekly"
         source = self.weekly_source if weekly else self.five_hour_source
-        flag = "--weekly-max" if weekly else "--five-hour-max"
+        option = "--weekly-max" if weekly else "--five-hour-max"
         where = f", {source}" if source else ""
-        return f" ({self.task} cap{where}); to go past it for one run, add {flag} 100"
+        past = f"; to go past it for one run, add {option} 100" if flag else ""
+        return f" ({self.task} cap{where}){past}"

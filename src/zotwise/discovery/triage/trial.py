@@ -17,6 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, TextIO, Tuple
 
+from ... import sessions
 from ...config import EFFORTS
 from ...exit_codes import EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE as EXIT_LOGIN, EXIT_LIMIT
 from ...console import alert, item, say
@@ -78,6 +79,12 @@ def _subscription(ctx: Context, sample: str, model: str, effort: str, rows: Sequ
             t.stopped = f"{ctx.interests.path} changed during the run; make a new version file and start the arm again"
             t.code = EXIT_STOP
             alert(f"Stopped: {t.stopped}", out)
+            return
+        # Each arm's session is a triage session: it starts only under the triage caps, by hand too.
+        why = sessions.usage_stop()
+        if why:
+            t.stopped, t.code = why, EXIT_LIMIT
+            alert(f"Stopped: {why}; run the trial again to go on", out)
             return
         group = [queue.popleft() for _ in range(min(batch, len(queue)))]
         n += 1

@@ -24,7 +24,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
-from ...run_options import add_poll_option
+from ...run_options import add_poll_option, usd_amount
 from ...config import Config
 from ...console import alert, cut, examples, result, say, verbose_now
 from ...run_lines import result_line, usage_line
@@ -64,6 +64,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                                                                                "(default triage_mode; trial: "
                                                                                "subscription)")
     add_poll_option(parser)
+    parser.add_argument("--usd-total", type=usd_amount, metavar="X",
+                        help="triage, explore triage: batch_api: spend at most X US dollars this run (when lower "
+                             "than api_usd_cap_per_run, or explore's --usd-cap)")
     parser.add_argument("--configs", help=f"triage-trial: MODEL:EFFORT,... [{','.join(DEFAULT_CONFIGS)}; --variant: "
                                           "triage_model at triage_effort]")
     parser.add_argument("--sample", default=DEFAULT_SAMPLE, help="triage-trial: the sample's name [main]")
@@ -134,8 +137,8 @@ def triage_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.
     def body() -> int:
         conn = open_store(store_path(cfg.data_dir))
         try:
-            return triage_step(cfg, conn, items, args.run_id, TriageOptions(args.route, args.batch, args.limit), out,
-                               extractor, client_factory, skill_dir)
+            opts = TriageOptions(args.route, args.batch, args.limit, usd_total=getattr(args, "usd_total", None))
+            return triage_step(cfg, conn, items, args.run_id, opts, out, extractor, client_factory, skill_dir)
         finally:
             conn.close()
 

@@ -20,6 +20,7 @@ from typing import Optional, TextIO
 
 from ruamel.yaml import YAML
 
+from .. import sessions
 from ..console import current, item, progress, say
 from ..config import Config
 from ..consolidate.inputs import InputError, build_inputs
@@ -150,6 +151,11 @@ def _run(cfg: Config, root: Path, model: str, effort: str, skill: Path, repeats:
         kept = folder / f"proposals.{n}.yaml"
         if kept.exists():
             continue
+        # Each session starts only under the experiment caps (-H and -W over them for one run).
+        why = sessions.usage_stop()
+        if why:
+            stopped, stop_code = why, EXIT_LIMIT
+            break
         # A spinner while the session runs, then one line for the repeat.
         with progress(None, f"repeat {n} of {repeats}"):
             res = run_session(inputs, session_tmp(cfg.data_dir) / "experiments" / root.name / f"{arm}.{n}", folder / f"proposals.{n}.log", protected_paths(cfg),

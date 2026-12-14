@@ -44,6 +44,8 @@ older store): a dry run started after it never makes a paper due, one from befor
 `zotero_adds` records each ticked paper added to Zotero, or found there already (discovery/adds), so none is
 added twice. `identifiers_from` is set the same way: from then on a candidate keeps its arXiv, PubMed and PMC IDs and ISBN (new
 columns), which the no_identifier cut reads.
+Schema 14 makes due once more the papers judged `not` under paper-triage 0.3.0 that were flagged as having no
+identifier though they had one other than a DOI: their rows move to `triage_superseded`, once.
 """
 
 import json
@@ -61,7 +63,7 @@ from ..render.zotero_meta import normalize_for_compare
 from .merge import merge_candidates
 
 STORE_NAME = "discovery.sqlite"
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 # The backlog match runs beside the scheduled runs, so two
 # processes may write at once. A writer waits up to this long for the other's lock instead of failing.
 BUSY_TIMEOUT_S = 60.0
@@ -518,6 +520,30 @@ def _to_v13(conn: sqlite3.Connection) -> None:
     _tell(migration_line(conn, hold_lookback(conn, _now())))
 
 
+def _to_v14(conn: sqlite3.Connection) -> None:
+    """Schema 14: papers judged `not` under paper-triage 0.3.0 that have no DOI but another identifier were sent
+    to triage flagged as having none, which the skill always judges `not`. Their rows move to
+    `triage_superseded`, so each is due once more; this step runs once, so a second `not` stands."""
+    from .cuts import lacking_identifier
+    have = {r[1] for r in conn.execute("PRAGMA table_info(triage)")}
+    if "skill_version" not in have:
+        return
+    rows = conn.execute("SELECT t.cand_id FROM triage t JOIN candidates c USING (cand_id) "
+                        "WHERE t.skill_version = '0.3.0' AND t.verdict = 'not' AND (c.doi IS NULL OR c.doi = '')")
+    no_doi = {int(r[0]) for r in rows}
+    ids = sorted(no_doi - lacking_identifier(conn, no_doi, library=True))
+    if not ids:
+        return
+    conn.execute("CREATE TABLE IF NOT EXISTS triage_superseded AS SELECT * FROM triage WHERE 0")
+    marks = ", ".join("?" * len(ids))
+    conn.execute(f"INSERT INTO triage_superseded SELECT * FROM triage WHERE skill_version = '0.3.0' "
+                 f"AND verdict = 'not' AND cand_id IN ({marks})", ids)
+    conn.execute(f"DELETE FROM triage WHERE skill_version = '0.3.0' AND verdict = 'not' AND cand_id IN ({marks})",
+                 ids)
+    _tell(f"Discovery store: {len(ids)} papers judged not for lacking an identifier they have are due for "
+          "triage once more")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -555,7 +581,7 @@ def state_value(conn: sqlite3.Connection, key: str) -> Optional[str]:
 
 # user_version a step upgrades from -> the step. A new store skips them all (nothing to upgrade).
 MIGRATIONS = {1: _to_v2, 2: _to_v3, 3: _to_v4, 4: _to_v5, 5: _to_v6, 6: _to_v7, 7: _to_v8, 8: _to_v9, 9: _to_v10,
-              10: _to_v11, 11: _to_v12, 12: _to_v13}
+              10: _to_v11, 11: _to_v12, 12: _to_v13, 13: _to_v14}
 
 
 def open_store(path: Path) -> sqlite3.Connection:

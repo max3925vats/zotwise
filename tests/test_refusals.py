@@ -194,7 +194,7 @@ def test_refused_is_counted_like_any_other_refusal(env):
 def test_refused_takes_no_collection(env, monkeypatch):
     tmp, z, cfg = env
     monkeypatch.setattr(command, "load_config", lambda: cfg)
-    assert command.ingest_main(["--refused", "--collection", "X"], io.StringIO()) == 1
+    assert command.ingest_main(["--refused", "--collection", "X"], io.StringIO()) == 2       # arguments refused
 
 
 # --- run_claude: no automatic fallback ----------------------------------------------------------------------
@@ -332,3 +332,22 @@ def test_reclassification_after_a_kill_between_state_and_log_writes_only_the_lin
     assert mod.reclassify_refusals(cfg, io.StringIO()) == 0
     assert tuple(_db(cfg).execute("SELECT count FROM refusals WHERE item_key = 'KA'").fetchone()) == (2,)
     assert sum(1 for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines() if mod.OUTCOME in x) == 6
+
+
+def test_refused_without_model_sends_every_paper_to_the_first_listed_model(env):
+    # KA was refused once (not held), KB three times (held): both go to the first listed model, so neither is
+    # retried on the configured model that refused it.
+    from dataclasses import replace
+    tmp, z, cfg = env
+    for key in ("KA", "KB"):
+        z.item(key)
+    _run(env, FakeExtractor({"KA": "refusal:TEST0019"}), items=["KA"])
+    for _ in range(3):
+        _run(env, FakeExtractor({"KB": "refusal:TEST0009"}), items=["KB"])
+    listed = replace(cfg, extract_refusal_models=(("claude-opus-5", "high"),))
+    fake = FakeExtractor()
+    code = run_ingest(listed, Options(refused=True), fetch=z, extractor=fake, out=io.StringIO(),
+                      refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
+    assert code == 0 and len(fake.calls) == 2
+    assert [(c[c.index("--model") + 1], c[c.index("--effort") + 1]) for c in fake.calls] == \
+        [("claude-opus-5", "high")] * 2

@@ -275,3 +275,26 @@ def test_a_resumed_paid_batch_sends_its_refusals_down_the_list_on_this_runs_rout
         assert later.created[1:] == [] and fake.on(SONNET) == [[ids[0]]]
     else:
         assert fake.sessions == [] and [len(reqs) for _, reqs in later.created[1:]] == [1]
+
+
+class CapAfterMain(Refuses):
+    """The main model refuses every candidate, and its session leaves usage over the 5-hour cap."""
+
+    def __call__(self, argv, cwd, log_path):
+        code = super().__call__(argv, cwd, log_path)
+        from test_usage_caps_runs import usage_log
+        usage_log(data_dir_of(cwd), 0.95, 0.2)
+        return code
+
+
+def test_a_refusal_fallback_session_checks_the_caps_before_it_starts(env):
+    from zotwise import sessions
+    from test_usage_caps_runs import usage_log
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 1)
+    usage_log(cfg.data_dir, 0.2, 0.2)
+    sessions.configure(sessions.settings_for(cfg, "triage"))
+    fake = CapAfterMain({MAIN: set(ids)}, refused_mode="hard_refused")
+    got, text = _triage(cfg, skill_dir, fake)
+    assert fake.on(SONNET) == [], text
+    assert got == 3 and "5-hour" in text and _models(cfg) == {}

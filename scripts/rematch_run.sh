@@ -101,12 +101,15 @@ while :; do
   set -e
   # The pass's last lines (its result and progress) on the terminal too, unless --quiet.
   [[ $QUIET -eq 1 ]] || tail -n 2 "$LOG" | sed 's/^/  /' 
-  if [[ $CODE -eq 0 ]]; then
+  # A pass that gave way to a scheduled run exits 0, as every command does, and says so: it is not complete, so it
+  # waits and tries again like a stopped pass.
+  GAVE_WAY="$(tail -n "+$(( BEFORE + 1 ))" "$LOG" | grep -c 'Gave way to a scheduled run' || true)"
+  if [[ $CODE -eq 0 && "$GAVE_WAY" == "0" ]]; then
     say "done: the pass is complete after $PASS run(s); send data/discovery/rematch_report.md and alert_resolve_review.xlsx"
     exit 0
   fi
   # 1 is a pass that stopped partway, 5 a lock another run holds (a scheduled run, say): both wait and try again.
-  if [[ $CODE -ne 1 && $CODE -ne 5 ]]; then
+  if [[ $CODE -ne 0 && $CODE -ne 1 && $CODE -ne 5 ]]; then
     say "stop: zotwise exited $CODE; see $LOG"
     exit 1
   fi
@@ -125,6 +128,8 @@ while :; do
   fi
   if [[ -n "$BUDGET_LINE" ]]; then
     say "stopped pass on the OpenAlex daily budget; next one after its reset, in $(( WAIT / 60 )) min"
+  elif [[ $CODE -eq 0 ]]; then
+    say "the pass gave way to a scheduled run; next one in $WAIT_MINUTES min"
   else
     say "stopped pass; next one in $WAIT_MINUTES min"
   fi

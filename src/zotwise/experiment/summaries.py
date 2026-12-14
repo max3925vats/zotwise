@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence, TextIO
 
 from ruamel.yaml import YAML
 
+from .. import sessions
 from ..config import Config
 from ..console import current, item, progress, say
 from ..ingest.extract import Extractor, run_claude, utc_iso, utc_stamp
@@ -215,6 +216,11 @@ def _run(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: st
         entries: List[Any] = []
         ok = True
         for b in range(1, n_batches + 1):
+            # Each session starts only under the experiment caps (-H and -W over them for one run).
+            why = sessions.usage_stop()
+            if why:
+                stopped, stop_code = why, EXIT_LIMIT
+                break
             with progress(None, f"repeat {n} of {opts.repeats}, batch {b} of {n_batches}"):
                 res = run_session(inputs / f"batch-{b}", session_tmp(cfg.data_dir) / "experiments" / root.name / f"{arm}.{n}.{b}",
                                   folder / f"summaries.{n}.{b}.log", protected_paths(cfg), model, effort, extractor, skill)

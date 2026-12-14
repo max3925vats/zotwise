@@ -28,7 +28,9 @@ flowchart TD
 ```
 
 Each model step is skipped when its weekly cap is already reached, and a stopped model step skips the ones after
-it; the render runs whatever happened before it. Adding the ticked papers never stops the run: when Zotero cannot
+it; the render runs whatever happened before it. A step whose route key is `batch_api` reads no subscription usage:
+it runs within `api_usd_cap_per_run` even when the subscription caps are reached, and a step stopped only at a
+subscription cap does not skip it. Adding the ticked papers never stops the run: when Zotero cannot
 take them, the step is marked failed and the ticks wait for the next run. The note,
 `Literature/Runs/Weekly run YYYY-MM-DD.md`, lists each step's status (the add-ticked step with how many papers it
 added and how many were already in Zotero), the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
@@ -44,7 +46,11 @@ discovery follows it; `zotwise doctor` warns when an installed agent's time diff
 the two runs start under 12 hours apart. A run: preconditions, then `zotwise discovery run` (refresh the
 Zotero inventory, add the papers ticked in Discovery notes, sync labels, fetch the feeds, score, triage, write the
 note), then a notification. See
-[Discovery](discovery.md).
+[Discovery](discovery.md). Only the run launchd starts (the agent passes `--scheduled`) waits at the 5-hour cap
+and skips triage at the weekly one. `scripts/discovery_run.sh` typed in a terminal, and the app's The discovery run,
+now, stop at once at either cap and name it; the papers fetched are stored, and `zotwise discovery triage` then
+`zotwise discovery note` finish it later. An agent installed before this still counts as the scheduled run; install
+it again to write the flag into its plist.
 
 ## The nightly collect
 
@@ -77,6 +83,9 @@ reads your current usage from the last session's own report:
 Each task can have its own caps (`[usage.ingest]`, `[usage.summaries]`, `[usage.triage]` and so on). A command you
 type stops at a cap with exit code 3, after the sessions already running finish. The scripts instead wait for the
 5-hour window to reset (plus two minutes) and stop at the weekly cap. `-H` and `-W` override the caps for one run.
+A wait comes only between sessions, and a scheduled run holds no lock while it waits, so a command you start
+meanwhile is not blocked. Before its next session it takes its locks again; if another run took one meanwhile, it
+waits for it as at its start (up to 2 hours), then gives up with the reason.
 
 ```mermaid
 flowchart LR
@@ -104,7 +113,8 @@ Every model step except consolidate and the ask evaluation has two routes:
 
 A Batch API run is priced before it is sent and refused above `api_usd_cap_per_run` or a lower `--usd-total`.
 Each step can also send what a usage limit leaves over to the Batch API (`extract_fallback`, `summary_fallback`,
-`equations_fallback`, `triage_fallback`); only triage does by default. A step moves to `batch_api` only after a
+`equations_fallback`, `triage_fallback`), only after a real usage-limit rejection, never at a usage cap; all four
+are off by default. A step moves to `batch_api` only after a
 trial (`zotwise experiment ... --route batch_api`) shows the same quality as its sessions.
 
 ## Parallel sessions

@@ -19,6 +19,9 @@ to the Claude desktop app's MCP configuration beside the ask server's, then rest
 uv run zotwise mcp --print-config --control
 ```
 
+After you update zotwise, restart the app that runs `zotwise mcp` (the Claude desktop app, for both servers): a
+running server keeps the code it started with until then.
+
 A chat then has these tools:
 
 | Tool | What it returns |

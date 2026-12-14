@@ -66,12 +66,11 @@ class TriageOptions:
     route: Optional[str] = None      # --route; None: triage_mode
     batch: int = DEFAULT_BATCH
     limit: Optional[int] = None      # at most this many due candidates this run
-    # Whether a stop at a usage cap (not a usage-limit rejection) sends the rest to the Batch API under
-    # triage_fallback. The Sunday run passes False: at its caps the candidates wait for the next run instead.
-    cap_fallback: bool = True
     # A caller that runs triage once per batch (backlog, backfill) prints the start line itself, once; each
     # batch's own head line is then an item line (the log keeps it).
     head_as_item: bool = False
+    # --usd-total: this run's Batch API spend, held to api_usd_cap_per_run as every one-off run's total is.
+    usd_total: Optional[float] = None
 
 
 @dataclass
@@ -149,22 +148,16 @@ def _subscription(ctx: Context, cfg: Config, run_id: str, rows: Sequence[Any], o
     if settings.pooled:
         # Several sessions at once, or the usage check before each start.
         return subscription_parallel(ctx, cfg, run_id, rows, opts.batch, extractor, t, out, settings, _store, _fail,
-                                     prov, {"login": EXIT_LOGIN, "stop": EXIT_STOP, "limit": EXIT_LIMIT},
-                                     cap_fallback=opts.cap_fallback)
+                                     prov, {"login": EXIT_LOGIN, "stop": EXIT_STOP, "limit": EXIT_LIMIT})
     queue: Deque[Any] = deque(rows)
     halves: Deque[List[Any]] = deque()     # halves of refused batches, retried first on the main model
     alone: List[Any] = []                  # refused on their own by the main model
     consecutive = 0
     while queue or halves:
-        # The task's caps before each session; at one, the run ends like a usage limit (exit 3) and
-        # triage_fallback applies as after one.
+        # The task's caps before each session; at one, the run ends like a usage limit (exit 3) and sends nothing
+        # to the Batch API: only a real usage-limit rejection may, under triage_fallback.
         why = sessions.usage_stop()
         if why is not None:
-            left = [r for half in halves for r in half] + list(queue) + alone
-            if cfg.triage_fallback == BATCH_API and opts.cap_fallback:
-                alert(f"{why}; the remaining {len(left)} candidates go to the Batch API (triage_fallback)", out)
-                t.fell_back = len(left)
-                return left
             t.stopped, t.code = why, EXIT_LIMIT
             alert(f"Stopped: {t.stopped}; " + ("triage_fallback is none" if cfg.triage_fallback != BATCH_API
                                                else "a stop at a usage cap sends nothing to the Batch API"), out)
@@ -253,7 +246,9 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
     limit falls back to the Batch API is `cfg.triage_fallback`, which the backlog sets per invocation."""
     t = Totals()
     route_name = opts.route or cfg.triage_mode
-    spend = spend if spend is not None else Spend(cfg.api_usd_cap_per_run)
+    if spend is None:
+        cap = cfg.api_usd_cap_per_run
+        spend = Spend(cap if opts.usd_total is None else min(cap, opts.usd_total))
     api: Optional[BatchRoute] = None
     today = today or _today()
     t.key_warning = expiry_warning(cfg.anthropic_key_expires, today) or ""

@@ -221,3 +221,36 @@ def test_an_indented_comment_line_carries_on_the_key_above():
     got = scan(text)
     assert got.example("a").comment == "first half second half"
     assert got.example("b").comment == "b's own"
+
+
+def test_a_refusal_model_list_round_trips_through_set_and_load(files: tuple[Path, Path]) -> None:
+    # The app's Settings page saves the refusal-fallback lists and the fallback switches this way.
+    from zotwise.config import load_config
+    config, _ = files
+    code, text = _run(["set", "triage_refusal_models", '["claude-opus-5-5:high", "claude-sonnet-5-5:medium"]',
+                       "--apply"], files)
+    assert code == 0, text
+    assert load_config(config).triage_refusal_models == (("claude-opus-5-5", "high"), ("claude-sonnet-5-5", "medium"))
+    code, text = _run(["set", "triage_refusal_models", "[]", "--apply"], files)
+    assert code == 0 and load_config(config).triage_refusal_models == ()
+    code, text = _run(["set", "extract_fallback", "batch_api", "--apply"], files)
+    assert code == 0 and load_config(config).extract_fallback == "batch_api"
+
+
+def test_a_refusal_model_list_entry_the_config_check_refuses_is_refused(files: tuple[Path, Path]) -> None:
+    from zotwise.config import load_config
+    config, _ = files
+    main = load_config(config).summary_model
+    before = config.read_text()
+    code, text = _run(["set", "summary_refusal_models", f'["{main}:medium"]', "--apply"], files)
+    assert code == 1 and "refused, nothing written" in text and config.read_text() == before
+    code, text = _run(["set", "triage_refusal_models", '["not-a-model"]', "--apply"], files)
+    assert code == 1 and config.read_text() == before
+
+
+def test_show_names_the_models_and_efforts_a_model_list_picks_from(tmp_path) -> None:
+    from zotwise.config import EFFORTS
+    from zotwise.config_file.show import rows
+    from zotwise.discovery.triage.prices import PRICES
+    got = rows(tmp_path / "config.toml", tmp_path / "config.example.toml")
+    assert got["models"] == list(PRICES) and got["efforts"] == list(EFFORTS)

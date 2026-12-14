@@ -4,7 +4,7 @@ from dataclasses import replace
 from typing import List
 
 from ..model import Action, Group, dry, p
-from .common import FIVE_HOUR, ROUTE, WEEKLY, WORKERS
+from .common import FIVE_HOUR, ROUTE, USD, WEEKLY, WORKERS
 
 GROUPS = [
     Group("explore", "Explore",
@@ -46,6 +46,15 @@ _ESTIMATE = Action(
          "smaller. Pulls nothing, but stores the seeds' OpenAlex IDs and the explore tables for the pull; takes a "
          "minute for a large collection.")
 
+# No network and no model: the note is built from the store, under the discovery lock because it records the
+# listed papers as shown.
+_NOTE = Action(
+    name="explore.note", group="explore", kind="write", words=(*WORDS, "note"), locks="discovery", params=(NAME,),
+    line="Write explore note",
+    help="Rewrites the run's note in the Discovery folder's Explore folder from what the store holds: the papers "
+         "triage would read, grouped by seed, with their tick boxes. Asks no outside service and starts no model "
+         "work; your own text, ticks and marks in the note are kept. Triage rewrites it after every batch anyway.")
+
 EXPLORE: List[Action] = [
     _ESTIMATE,
     # Its -n reads the Zotero snapshot and the store only, so it reaches no outside service.
@@ -69,12 +78,16 @@ EXPLORE: List[Action] = [
     Action(name="explore.triage", group="explore", kind="write", words=(*WORDS, "triage"), locks="discovery",
            model_task="triage", long=True, paid="route",
            params=(NAME, p("limit", "int", "At most this many papers this start.", "--limit", minimum=1,
-                           cap="max_candidates"), ROUTE, WORKERS, FIVE_HOUR, WEEKLY),
+                           cap="max_candidates"), ROUTE, USD, WORKERS, FIVE_HOUR, WEEKLY),
            line="Triage an explore run",
            help="Judges the run's papers above the bar, highest score first, in model sessions of 100, and "
                 "rewrites the run's note after each. Stops at a usage cap, in the weekly run's window, or when a "
                 "scheduled run waits for the lock; start it again to go on. Papers already triaged are never "
                 "triaged again."),
+    _NOTE,
+    # The flag goes after the name: argparse would take `note --dry-run NAME` as no name.
+    replace(dry(_NOTE, note="This is the dry run: it counts the papers the note would list and writes nothing."),
+            fixed=(), tail=("--dry-run",)),
     Action(name="explore.migrate.dry_run", group="explore", kind="read", words=(*WORDS, "migrate"),
            fixed=("--dry-run",), line="What the look-back migration would do",
            help="Counts, rule by rule, which papers held for explore would form the run \"Look-back, Nov to Dec "

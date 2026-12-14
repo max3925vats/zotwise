@@ -81,6 +81,12 @@ read_into() {
   local prefix="$1" key value; shift
   while IFS='=' read -r key value; do printf -v "$prefix$key" '%s' "$value"; done < <("$@")
 }
+# A step's result (R_status, R_why, and R_cap=1 when it stopped only at a usage cap), preset so an empty helper
+# output reads as a stopped step instead of ending the run under set -u.
+step_result() {
+  R_status=stopped R_why="its result could not be read" R_cap=0
+  read_into R_ "$@"
+}
 
 S_data_dir=""
 read_into S_ "${HELPER[@]}" settings
@@ -166,6 +172,19 @@ caps_line() {
   local f="S_${1}_five" ff="S_${1}_five_from" w="S_${1}_weekly" wf="S_${1}_weekly_from" m="S_${1}_wait" mf="S_${1}_wait_from"
   echo "5-hour max ${!f}% (${!ff}), weekly max ${!w}% (${!wf}), max wait ${!m} h (${!mf})"
 }
+# Waits for the library lock, every LOCK_POLL seconds up to LOCK_WAIT; false with LW_WHY when it is still held.
+lock_wait() {
+  local waited=0
+  LW_WHY=""
+  while :; do
+    lock_state
+    [[ $L_state == held ]] || return 0
+    if [[ $waited -ge $LOCK_WAIT ]]; then LW_WHY="$L_name still held after 2 hours ($L_holder)"; return 1; fi
+    say "wait: the $L_name is held ($L_holder); waited $(( waited / 60 )) of 120 minutes"
+    sleep "$LOCK_POLL"
+    waited=$(( waited + LOCK_POLL ))
+  done
+}
 # Before consolidate, its own caps ([usage.consolidate]) through auto_usage.py decide, as auto_run.sh
 # reads them: 5-hour at or over its cap waits until the reset plus 2 minutes (no lock is held while waiting), at most
 # max_wait_hours in all, then reads again; weekly at or over its cap, or a wait past the max, skips it. Sets
@@ -179,7 +198,10 @@ consolidate_usage() {
     read_into D_ "${USAGE_HELPER[@]}" decide --five-hour-max "$S_consolidate_five" \
       --weekly-max "$S_consolidate_weekly" --max-wait "$left"
     case "$D_action" in
-      run) return 0 ;;
+      run)
+        # After a wait, a lock another run took meanwhile is waited for as at the start.
+        if [[ $waited -gt 0 ]] && ! lock_wait; then CW_WHY="$LW_WHY"; CW_PLAN="skip ($CW_WHY)"; fi
+        return 0 ;;
       wait)
         if [[ "${1:-}" == dry ]]; then CW_PLAN="wait ${D_wait} s (${D_message}), then run"; return 0; fi
         say "consolidate: wait ${D_wait} s: ${D_message}"
@@ -203,6 +225,10 @@ source "$REPO/scripts/preconditions.sh"
 
 if [[ $MODE == dry ]]; then
   lock_state
+  # Preset, so a helper that prints nothing leaves them unknown instead of ending the check under set -u.
+  U_five="?" U_weekly="?"
+  G_consolidate_new=0 G_consolidate_new_error="" G_summaries_due=0 G_summaries_due_error="" G_equations_due=0
+  G_equations_due_error=""
   read_into U_ "${HELPER[@]}" usage
   read_into G_ "${HELPER[@]}" gates
   echo "DRY RUN: nothing runs and nothing is written."
@@ -226,6 +252,7 @@ if [[ $MODE == dry ]]; then
   echo "summaries:     $G_summaries_due concepts due${G_summaries_due_error:+ (cannot read: $G_summaries_due_error)}; would $([[ $G_summaries_due -gt 0 ]] && echo "run auto_run.sh ... --batch 40 summaries --no-render" || echo skip) (read again after consolidate)"
   echo "equations:     $G_equations_due null equations due${G_equations_due_error:+ (cannot read: $G_equations_due_error)}; would $([[ $G_equations_due -gt 0 ]] && echo "run auto_run.sh ... --batch 80 equations fill --no-render" || echo skip)"
   echo "fallback:      ingest $S_fallback_ingest; consolidate $S_fallback_consolidate; summaries $S_fallback_summaries; equations $S_fallback_equations (refusal fallback lists)"
+  K_configured=0
   read_into K_ "${HELPER[@]}" check-gate --since "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   echo "check:         $([[ $K_configured -eq 1 ]] && echo "would run zotwise check --items <this run's new extractions>" || echo "skipped: the check thresholds are not set yet")"
   echo "render:        would run zotwise all"
@@ -249,31 +276,29 @@ STATE="$(mktemp "${TMPDIR:-/tmp}/weekly_run_state.XXXXXX")"
 trap 'rm -f "$STATE"' EXIT
 STARTED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "started=$STARTED" >> "$STATE"
+# Preset: a usage reading that prints nothing is unknown, not the end of the run under set -u.
+U_five="?" U_weekly="?" U_at=""
 read_into U_ "${HELPER[@]}" usage
 printf 'usage_before_five=%s\nusage_before_weekly=%s\nusage_before_at=%s\n' "$U_five" "$U_weekly" "$U_at" >> "$STATE"
 say "start: weekly run (max papers ${S_max_papers}; caps per step: ingest $(caps_line ingest); consolidate $(caps_line consolidate); summaries $(caps_line summaries); equations $(caps_line equations)); usage 5-hour ${U_five}%, weekly ${U_weekly}%"
 
 # Step 1: preconditions. A failed one ends the run with the note and the notification.
 PRE_WHY=""
-WAITED=0
-while :; do
-  lock_state
-  [[ $L_state == held ]] || break
-  if [[ $WAITED -ge $LOCK_WAIT ]]; then PRE_WHY="$L_name still held after 2 hours ($L_holder)"; break; fi
-  say "wait: the $L_name is held ($L_holder); waited $(( WAITED / 60 )) of 120 minutes"
-  sleep "$LOCK_POLL"
-  WAITED=$(( WAITED + LOCK_POLL ))
-done
+lock_wait || PRE_WHY="$LW_WHY"
 if [[ -z "$PRE_WHY" ]]; then
   PRE_WHY="$(claude_check)" && PRE_WHY=""
 fi
 if [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
   PRE_WHY="$ZOTERO_WHY"
 fi
+# MODEL_STOP: a step stopped, so the later model steps are skipped. HARD_STOP: it stopped for a reason other than
+# a subscription usage cap; a step on the Batch API route reads no subscription usage, so only that skips it.
 MODEL_STOP=0
+HARD_STOP=0
+stopped_here() { MODEL_STOP=1; [[ ${R_cap:-0} == 1 ]] || HARD_STOP=1; }
 if [[ -n "$PRE_WHY" ]]; then
   record preconditions stopped "$PRE_WHY"
-  MODEL_STOP=1
+  MODEL_STOP=1 HARD_STOP=1
 else
   record preconditions ok
 fi
@@ -285,7 +310,7 @@ if [[ -z "$PRE_WHY" ]]; then
   "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   CODE=$?
   set -e
-  read_into R_ "${HELPER[@]}" add-step --code "$CODE" --since "$STARTED"
+  step_result "${HELPER[@]}" add-step --code "$CODE" --since "$STARTED"
   record add_ticked "$R_status" "$R_why"
 else
   record add_ticked skipped "a precondition failed"
@@ -304,24 +329,28 @@ else
   "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --total "$S_max_papers" ingest
   CODE=$?
   set -e
-  read_into R_ "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
+  step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record ingest "$R_status" "$R_why"
-  [[ $R_status == stopped ]] && MODEL_STOP=1
+  [[ $R_status == stopped ]] && stopped_here
 fi
 
 # Steps 3 and 4 run only when due, and are skipped when the weekly cap is already reached.
+# $5 the step's route: a step on batch_api reads no subscription usage (as auto_run.sh); its dollar cap applies.
 gate() {   # $1 the gate's count, $2 its read error, $3 what none means, $4 the step (its weekly cap); sets GATE_WHY
   GATE_WHY=""
-  if [[ $MODEL_STOP -eq 1 ]]; then GATE_WHY="$(skip_reason)"; return; fi
+  if [[ $MODEL_STOP -eq 1 ]] && ! [[ "${5:-subscription}" == batch_api && $HARD_STOP -eq 0 ]]; then
+    GATE_WHY="$(skip_reason)"; return; fi
   if [[ -n "$2" ]]; then GATE_WHY="cannot tell whether it is due: $2"; return; fi
   if [[ "$1" -eq 0 ]]; then GATE_WHY="$3"; return; fi
+  [[ "${5:-subscription}" == batch_api ]] && return
+  U_weekly_cap=0 U_message=""
   read_into U_ "${HELPER[@]}" usage --task "$4"
   if [[ "$U_weekly_cap" -eq 1 ]]; then GATE_WHY="$U_message"; fi
 }
 
 G_consolidate_new=0 G_consolidate_new_error="" G_summaries_due=0 G_summaries_due_error="" G_equations_due=0
 G_equations_due_error=""
-[[ $MODEL_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
+[[ $HARD_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
 gate "$G_consolidate_new" "$G_consolidate_new_error" "no new concept names" consolidate
 if [[ -z "$GATE_WHY" ]]; then
   consolidate_usage
@@ -335,15 +364,16 @@ else
   "${ZOTWISE[@]}" consolidate ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   CODE=$?
   set -e
-  read_into R_ "${HELPER[@]}" code-step --step consolidate --code "$CODE" --since "$STARTED"
+  step_result "${HELPER[@]}" code-step --step consolidate --code "$CODE" --since "$STARTED"
   record consolidate "$R_status" "$R_why"
   # partial: some parts applied, not all; it stops the model steps as stopped does.
-  [[ $R_status == stopped || $R_status == partial ]] && MODEL_STOP=1
+  [[ $R_status == stopped ]] && stopped_here
+  [[ $R_status == partial ]] && MODEL_STOP=1 HARD_STOP=1
   # Applied merges change what is due: read the summaries gate again.
-  [[ $MODEL_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
+  [[ $HARD_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
 fi
 
-gate "$G_summaries_due" "$G_summaries_due_error" "nothing due" summaries
+gate "$G_summaries_due" "$G_summaries_due_error" "nothing due" summaries "$S_summary_route"
 if [[ -n "$GATE_WHY" ]]; then
   record summaries skipped "$GATE_WHY"
 else
@@ -353,13 +383,13 @@ else
   "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 40 summaries --no-render
   CODE=$?
   set -e
-  read_into R_ "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
+  step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record summaries "$R_status" "$R_why"
-  [[ $R_status == stopped ]] && MODEL_STOP=1
+  [[ $R_status == stopped ]] && stopped_here
 fi
 
 # Step 5: fill null equations from page images when any is due.
-gate "$G_equations_due" "$G_equations_due_error" "nothing due" equations
+gate "$G_equations_due" "$G_equations_due_error" "nothing due" equations "$S_equations_route"
 if [[ -n "$GATE_WHY" ]]; then
   record equations skipped "$GATE_WHY"
 else
@@ -369,7 +399,7 @@ else
   "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 80 equations fill --no-render
   CODE=$?
   set -e
-  read_into R_ "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
+  step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record equations "$R_status" "$R_why"
 fi
 
@@ -389,7 +419,7 @@ else
   "${ZOTWISE[@]}" check --items $K_keys ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   CODE=$?
   set -e
-  read_into R_ "${HELPER[@]}" code-step --step check --code "$CODE"
+  step_result "${HELPER[@]}" code-step --step check --code "$CODE"
   record check "$R_status" "$R_why"
 fi
 
@@ -401,11 +431,13 @@ else
   "${ZOTWISE[@]}" all ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   CODE=$?
   set -e
-  read_into R_ "${HELPER[@]}" code-step --step all --code "$CODE"
+  step_result "${HELPER[@]}" code-step --step all --code "$CODE"
   record render "$R_status" "$R_why"
 fi
 
-# Step 7: the note and the notification, whatever happened.
+# Step 7: the note and the notification, whatever happened. Preset, so a report that prints nothing still
+# notifies and ends the run as failed instead of stopping it under set -u.
+N_note="none written" N_notification="Weekly run: the report could not be read; see weekly_run.log" N_outcome=failed
 read_into N_ "${HELPER[@]}" report --state "$STATE"
 say "note: $N_note"
 say "notification: $N_notification"

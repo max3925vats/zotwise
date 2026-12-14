@@ -34,6 +34,7 @@ import json
 import logging
 import sqlite3
 import sys
+import time
 from datetime import datetime, timezone
 from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, Set, TextIO, Tuple
 
@@ -43,7 +44,7 @@ from ..config import Config, ConfigError, load_config
 from ..run_options import with_poll
 from ..console import alert, is_verbose, run_console, run_id_for, say
 from ..ingest.extract import Extractor, run_claude
-from ..lock import BOTH, DISCOVERY, LOCK_WAIT_SECONDS, LockHeld, held_by, lock_path, locks, run_locked, wanted_by
+from ..lock import BOTH, DISCOVERY, LOCK_WAIT_SECONDS, Held, LockHeld, held_by, lock_path, locks, run_locked, wanted_by
 from ..exit_codes import EXIT_LOCK
 from ..net.hosts import OPENALEX_WITH_KEY, host
 from ..net.services import crossref_client, europepmc_client, openalex_client, s2_client
@@ -244,7 +245,7 @@ def _seed_feeds(cfg: Config) -> SeedFeeds:
 
 def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
          factory: Optional[EmbedderFactory] = None, extractor: Extractor = run_claude,
-         client_factory: Optional[Any] = None) -> int:
+         client_factory: Optional[Any] = None, pause: Optional[Callable[[float], None]] = None) -> int:
     lists = load_lists(lists_dir(cfg.data_dir))
     feeds = choose_feeds(cfg.discovery_feeds, args.feeds)
     now = datetime.now(timezone.utc)
@@ -317,7 +318,8 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
         # Triage within [usage.triage]. The scheduled run waits out the 5-hour window and skips at the weekly
         # cap; a run by hand stops at either with exit 3 and leaves triage and the note for later.
         tri = sunday_triage(cfg, conn, items, args.run_id, out, extractor, client_factory,
-                            version=learned.get("version"), wait=bool(getattr(args, "scheduled", False)))
+                            version=learned.get("version"), wait=bool(getattr(args, "scheduled", False)),
+                            sleep=pause or time.sleep)
         if tri.hand_stop:
             return sunday.hand_stop(cfg, conn, args.run_id, before, tri.code, tri.stopped, out)
         return sunday.after_triage(cfg, conn, args.run_id, now, before, code, tri.code, tri.stopped, out,
@@ -419,16 +421,27 @@ def _real_run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Names
               factory: Optional[EmbedderFactory], extractor: Extractor, client_factory: Optional[Any]) -> int:
     """`discovery run` without --dry-run: the whole run under the library and discovery locks, waited for up to 2 hours (section
     14); the inventory is read afresh first, so labels see today's saves."""
+    held = Held(cfg.data_dir, BOTH, f"discovery run {args.run_id}", lambda m: say(m, out))
+
+    def pause(seconds: float) -> None:
+        # The scheduled run's wait for the 5-hour window comes between triage sessions, so nothing is half-written:
+        # it holds no lock while it waits, and takes both again (waiting, as at its start) before going on.
+        say("Both locks are let go while waiting; they are taken again before triage goes on", out)
+        held.wait_unlocked(seconds, wait=LOCK_WAIT_SECONDS)
+
     try:
-        with locks(cfg.data_dir, BOTH, f"discovery run {args.run_id}", lambda m: say(m, out), wait=LOCK_WAIT_SECONDS):
+        held.take(wait=LOCK_WAIT_SECONDS)
+        try:
             try:
                 items = sunday.refresh_inventory(cfg)
             except sunday.InventoryError as exc:
                 alert(str(exc), out)
-                return sunday.EXIT_ZOTERO
+                return exc.code
             # Ticked papers first: what is added is in Zotero before anything else reads the library.
             ticks_step(cfg, items, out, add_deps())
-            return _run(cfg, items, args, out, factory, extractor, client_factory)
+            return _run(cfg, items, args, out, factory, extractor, client_factory, pause=pause)
+        finally:
+            held.release()
     except LockHeld as exc:
         alert(str(exc), out)
         return EXIT_LOCK

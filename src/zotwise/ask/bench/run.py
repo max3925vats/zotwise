@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, TextIO
 from ...config import Config
 from ...console import alert, item, say
 from ...discovery.triage import apikey
+from ...exit_codes import EXIT_LIMIT, EXIT_OK, EXIT_UNREACHABLE
 from ...ingest.extract import utc_iso
 from ..eval_run import _NAME, run_dir
 from ..eval_set import EvalSetError, Question, load_questions, parse_only, run_order, select
@@ -170,10 +171,11 @@ def run_bench(cfg: Config, opts: Options, out: TextIO, run: Optional[Runner] = N
         f"question on {p.fallback.label() if p.fallback else 'none'}; cap ${p.cap:.2f} this run", out)
     say(target_line(spend.before), out)
     book = Book()
+    key_failed = False
     try:
         _ask_all(cfg, opts, p, rec, embedding, env, run, target, spend, book, meta, out)
     except apikey.KeyFailure as exc:
-        book.stopped = str(exc)
+        book.stopped, key_failed = str(exc), True
         alert(str(exc), out)
     finally:
         meta["ended"] = utc_iso()
@@ -181,7 +183,10 @@ def run_bench(cfg: Config, opts: Options, out: TextIO, run: Optional[Runner] = N
         append_ledger(ledger_path(cfg), opts.name, spend.spent, sum(a.calls for t in book.attempts.values()
                                                                     for a in t), meta["started"], meta["ended"])
     _end_lines(opts, p, book, spend, out)
-    return 2 if book.stopped else 0
+    if not book.stopped:
+        return EXIT_OK
+    # A key the API refuses is a login stop (2); every other stop is the dollar cap, which exits as a usage cap.
+    return EXIT_UNREACHABLE if key_failed else EXIT_LIMIT
 
 
 def _ask_all(cfg: Config, opts: Options, p: Plan, rec: Dict[str, Any], embedding: Path, env: Dict[str, str],

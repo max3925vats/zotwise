@@ -35,3 +35,23 @@ The first public release.
   Every command is in `--help`, model work marked; `control actions` marks network and paid actions. The weekly
   note says when each usage reading was taken and what the Batch API spent. `scripts/weekly_run.sh --now` typed in
   a terminal checks the usage caps before it starts, and the discovery check probes Zotero without opening it.
+- Money and caps: a usage cap never sends work to the Batch API (only a real usage limit does, and only with a
+  `*_fallback` switched on; `triage_fallback` is now off by default too), and a Batch API step of the weekly run
+  skips the subscription gates but keeps its dollar cap. Refusal fallback sessions, triage trial arms and the
+  `experiment consolidate`, `summaries` and `equations` sessions check the usage caps before each session
+  (the experiments take `-H` and `-W`). The app starts the triage actions on the Batch API with a dollar total and
+  warns in red when it is over the configured cap; Settings switch the Batch API fallbacks and edit the refusal
+  model lists. Backlog spend is priced at the model that answered, and Batch API runs say their real wait
+  (`api_batch_max_wait_hours`).
+- `ingest --refused` without `-m` sends every refused paper to the first of `extract_refusal_models`, held or not.
+  Triage's no-identifier flag uses the no-identifier cut's own test, so a paper with an arXiv, PubMed or other ID
+  but no DOI is no longer flagged (store schema 14). `zotwise discovery explore note` writes a run's note
+  from the store (Write note in the app).
+- Exit codes: arguments refused are 2, argparse's own included; a dollar-cap stop is 3; a run that gives way to a
+  scheduled run exits 0; an unstable Zotero read is 1 in `discovery add-ticked` and `discovery run` too;
+  `zotero authorize` exits 2 when Zotero does not answer; consolidate, `map name` and `ask eval` exit 2 when
+  `claude` is not on the PATH. The Sunday notification reads 5 as the held lock.
+- Scripts: a discovery run typed or started from the app stops at a cap instead of waiting (only the launchd run,
+  `--scheduled`, waits); a scheduled wait for the 5-hour window holds no lock and waits for one taken meanwhile;
+  an empty helper output no longer ends a weekly or discovery run with no note or notification.
+- `zotwise doctor` warns while `arxiv_mailto` is empty. After an update, restart the app that runs `zotwise mcp`.

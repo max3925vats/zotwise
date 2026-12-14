@@ -113,7 +113,7 @@ def test_the_usage_caps_keep_the_fallback_from_starting(env):
     fake = ByModel({MAIN: "refused"}, {})
     readings = iter([None, "usage threshold: weekly 81%"])     # the main session starts, the fallback does not
     code, text = _run(_with(cfg, (OPUS5, "high")), skill, fake, usage=lambda: next(readings))
-    assert code == 1 and fake.calls == [(MAIN, "high")]
+    assert code == 3 and fake.calls == [(MAIN, "high")]
     assert "Refusal fallback: no run on claude-opus-5:high: usage threshold: weekly 81%" in text
     assert last_run(cfg) is not None                     # advanced for the refusal, as today
 

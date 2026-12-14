@@ -74,6 +74,12 @@ STUB = r"""
   window.claude = { use: async () => desktop };
   // Once the dashboard has rendered: open History, then leave the recorded calls where the DOM dump shows them.
   setTimeout(() => { document.querySelector('[data-tab="history"]')?.click(); }, 1500);
+  // A test's own steps (an async function body) run after that, with `wait(ms)` and `set(node, value)` to hand.
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const set = (node, value) => { node.value = value; node.dispatchEvent(new Event("input", { bubbles: true }));
+                                 node.dispatchEvent(new Event("change", { bubbles: true })); };
+  setTimeout(async () => { try { await (async () => { __STEPS__ })(); } catch (e) { calls.stepError = String(e); } },
+             1800);
   setTimeout(() => {
     const pre = document.createElement("pre"); pre.id = "__calls"; pre.textContent = JSON.stringify(calls);
     document.body.append(pre);
@@ -102,13 +108,14 @@ def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[st
 
 
 def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
-           doctor: Optional[Dict[str, Any]] = None) -> str:
-    """The page's DOM after it rendered the snapshot (the fixture by default) and opened History."""
+           doctor: Optional[Dict[str, Any]] = None, steps: str = "") -> str:
+    """The page's DOM after it rendered the snapshot (the fixture by default) and opened History, then ran `steps`
+    (JavaScript statements, `await` allowed) as a person would click through the page."""
     exe = chrome()
     if exe is None:
         raise FileNotFoundError("no Chrome or Chromium to render the app with")
     html = APP.read_text(encoding="utf-8")
-    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor)))
+    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor))).replace("__STEPS__", steps)
     at = html.index('<script type="module">')
     with tempfile.TemporaryDirectory() as tmp:
         page = Path(tmp) / "index.html"

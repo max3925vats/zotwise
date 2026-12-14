@@ -98,10 +98,21 @@ def _corpus(path: Path) -> None:
     conn.close()
 
 
+def _own_file(att: Dict[str, Any], pdf_path: Path) -> Dict[str, Any]:
+    """Each attachment gets its own stored file (the first PDF's bytes plus a comment naming the key, so the
+    files differ), and the hash of that file, as the inventory records for every PDF it reads."""
+    key = att["attachment_key"]
+    path = pdf_path if key == pdf_path.parent.name else pdf_path.parent.parent / key / pdf_path.name
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(pdf_path.read_bytes() + f"\n% {key}\n".encode("ascii"))
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    return {**att, "path": str(path), "sha256": sha, "sha256_read": sha}
+
+
 def _snapshot(path: Path, pdf_path: Path) -> None:
     def item(key: str, title: str, year: int, doi: str, pdfs: List[Dict[str, Any]], **extra: Any) -> Dict[str, Any]:
-        # Each attachment carries its own hash, as the inventory records one for every PDF it reads.
-        pdfs = [{**p, "sha256": hashlib.sha256(p["attachment_key"].encode("utf-8")).hexdigest()} for p in pdfs]
+        pdfs = [_own_file(p, pdf_path) for p in pdfs]
         return {"item_key": key, "title": title, "year": year, "doi": doi, "attachments": pdfs,
                 "item_type": "journalArticle", "tags": [], "first_author": {"last": f"Author{key[0]}"},
                 "collections": [], "date_added": "2026-01-05T09:00:00Z", "date_modified": "2026-01-05T09:00:00Z",

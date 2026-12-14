@@ -21,11 +21,12 @@ import sys
 from pathlib import Path
 from typing import List, Optional, TextIO
 
+from .. import sessions
 from ..cli_args import Parser
 from ..config import EFFORTS, Config, ConfigError, load_config
 from ..console import run_console, run_id_for
 from ..ingest.input_modes import INPUT_MODES, PDF
-from ..run_options import add_poll_option, add_session_options, session_options, with_poll
+from ..run_options import add_caps_options, add_poll_option, add_session_options, session_options, with_poll
 from .consolidate import ConsolidateOptions, report_only, run_consolidate_experiment
 from .api import ApiOptions, run_api
 from .report import run_report
@@ -80,6 +81,7 @@ def experiment_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     cons.add_argument("--effort", choices=EFFORTS, help="the arm's effort (default: consolidate_effort)")
     cons.add_argument("--skill-dir", type=Path, help="skill folder to copy into each session (default: skill/consolidate)")
     # Consolidate runs on the subscription only; --dry-run prints one Batch API request's size.
+    add_caps_options(cons)
     cons.add_argument("--dry-run", action="store_true", help="print what one Batch API request would need; run nothing")
     summ = sub.add_parser("summaries", help="repeated summaries sessions on named concepts")
     summ.add_argument("--name", required=True, help="the experiment's folder name")
@@ -102,6 +104,8 @@ def experiment_main(argv: List[str], out: Optional[TextIO] = None) -> int:
                      help="skill folder to copy into each session (default: skill/transcribe-equations)")
     eqs.add_argument("--reference", type=Path, help="YAML of expected answers to compare with")
     _route_arguments(eqs)
+    for sub_parser in (summ, eqs):
+        add_caps_options(sub_parser)
     args = parser.parse_args(argv)
     try:
         cfg = load_config()
@@ -131,6 +135,9 @@ def _route_checks(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
 
 
 def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Config, out: TextIO) -> int:
+    if args.action in ("consolidate", "summaries", "equations"):
+        # Their subscription sessions check the experiment task's caps, with this run's options over them.
+        sessions.configure(sessions.settings_for(cfg, "experiment", None, args.five_hour_max, args.weekly_max))
     if args.action == "report":
         return run_report(cfg, args.name, out)
     if args.action == "api":

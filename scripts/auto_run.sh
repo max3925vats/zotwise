@@ -303,6 +303,13 @@ else
 fi
 DONE=0
 AFTER_LIMIT=0
+# A wait for the 5-hour window holds no lock: each batch is its own zotwise run. If another run takes a lock during
+# that wait, the next batch waits for it (every 5 minutes, up to 2 hours, as the weekly run waits at its start)
+# instead of ending the run.
+USAGE_WAITED=0
+LOCK_WAITED=0
+LOCK_WAIT="${AUTO_RUN_LOCK_WAIT:-7200}"
+LOCK_POLL=300
 while true; do
   if [[ -n "$GROUP_FILE" && $G -gt $GROUP_COUNT ]]; then
     say "done: last group (${GROUP_COUNT}) run; ${DONE} concepts stored ok in all"
@@ -331,6 +338,7 @@ while true; do
     wait)
       say "wait ${READ_wait} s: ${READ_message}"
       sleep "$READ_wait"
+      USAGE_WAITED=1
       continue ;;
   esac
   LIMIT=$BATCH
@@ -359,6 +367,7 @@ while true; do
   "${ZOTWISE[@]}" "${RUN_ARGS[@]}" --limit "$LIMIT" ${THRESH[@]+"${THRESH[@]}"} ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   CODE=$?
   set -e
+  if [[ "$CODE" -ne 5 ]]; then USAGE_WAITED=0 LOCK_WAITED=0; fi
   if [[ "$ROUTE" == batch_api ]]; then
     RS_usd=0
     while IFS='=' read -r key value; do printf -v "RS_$key" '%s' "$value"; done \
@@ -423,9 +432,21 @@ while true; do
         say "batch result: exit 3, stopped on a usage limit; reading usage again"
       fi ;;
     5)
-      # A lock held by another process: a command started by hand or a scheduled run. Waiting here could block
-      # that run's next step, so stop on every route; nothing of this batch ran.
+      # A lock held by another process: a command started by hand or a scheduled run. Taken while this run waited
+      # for the 5-hour window, it is waited for; otherwise waiting here could block that run's next step, so stop
+      # on every route. Nothing of this batch ran either way.
+      if [[ $USAGE_WAITED -eq 1 && $LOCK_WAITED -lt $LOCK_WAIT ]]; then
+        say "another zotwise run took a lock while this run waited for the 5-hour window; waited $(( LOCK_WAITED / 60 )) of $(( LOCK_WAIT / 60 )) minutes, checking every $(( LOCK_POLL / 60 )) minutes"
+        sleep "$LOCK_POLL"
+        LOCK_WAITED=$(( LOCK_WAITED + LOCK_POLL ))
+        continue
+      fi
       RUN_LOG="$(newest_run_log)"
+      if [[ $USAGE_WAITED -eq 1 ]]; then
+        say "stop: the lock another zotwise run took while this run waited is still held after $(( LOCK_WAIT / 3600 )) hours; its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
+        last_lines "$RUN_LOG"
+        exit 1
+      fi
       say "stop: zotwise exited 5, another zotwise run holds a lock (a command started by hand, or a scheduled run); start again once it has finished; its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
       last_lines "$RUN_LOG"
       exit 1 ;;

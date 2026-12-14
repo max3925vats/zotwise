@@ -18,6 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, List, Optional, Sequence, TextIO, Tuple
 
+from ... import sessions
 from ...config import Config
 from ...console import alert, say
 from ...ingest.extract import Extractor
@@ -87,6 +88,12 @@ def subscription_fallback(ctx: Context, cfg: Config, run_id: str, rows: Sequence
         refused: List[Any] = []
         for start in range(0, len(pending), batch):
             group = pending[start:start + batch]
+            # A fallback session is a session like any other: it starts only under the triage caps.
+            why = sessions.usage_stop()
+            if why:
+                t.stopped, t.code = why, STOP_LIMIT
+                alert(f"Stopped: {why}; the refused candidates not judged stay due", out)
+                return
             t.sessions += 1
             label = f"{run_id}-{t.sessions}"
             recs = ctx.records(group)

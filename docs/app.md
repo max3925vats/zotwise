@@ -57,7 +57,10 @@ is still in the logs and the terminal output.
   Batch API work asks for exactly the dollar numbers its command takes, named as the command names them: an auto
   run asks for usd total, the spend across the whole run (any amount), and, for backlog and backfill triage, usd
   cap, the cap per batch, prefilled with `api_usd_cap_per_run`; a one-off run asks for its own usd total, prefilled
-  the same way and at most that cap. The weekly run now checks your usage caps before it starts, and its dialog
+  the same way and held to that cap (discovery triage and explore triage too, on the Batch API route). A one-off
+  backlog, backfill or explore triage's usd cap is that run's own cap and may go above `api_usd_cap_per_run`, as on
+  the command line; the review then says so in red. A start whose fallback is the Batch API counts as a paid start
+  like the Batch API route itself. The weekly run now checks your usage caps before it starts, and its dialog
   says it starts model sessions. The review before a discovery or weekly run says it first adds the papers ticked
   in Discovery notes to Zotero. Stopping a weekly or discovery run from the running panel ends it without a note
   or a notification, and its dialog says so. On the Discovery page, Write note writes or refreshes the weekly note from the
@@ -87,7 +90,13 @@ is still in the logs and the terminal output.
   reason; Setup's fixes link here), FAQ, and All tasks, which lists every task in folding sections by group (Discovery
   splits again into the run, Explore, Scholar Alerts and the backlog), each with its choices, command and full `--help` text.
 - **Settings.** The menu bar item (off by default), notifications, the theme (system, light or dark), the zotwise
-  folder and `uv` path from Setup, and a Permissions button to change what the app may do on this Mac.
+  folder and `uv` path from Setup, and a Permissions button to change what the app may do on this Mac. Below
+  them, the four Batch API fallbacks (`extract_fallback`, `summary_fallback`, `equations_fallback`,
+  `triage_fallback`) are switches, all off by default: turned on, a run stopped by a real usage limit sends what is
+  left to the Batch API, which spends money within `api_usd_cap_per_run`; a stop at a usage cap never does. The five
+  refusal-fallback model lists (ingest, summaries, equations, consolidate, triage) are ordered `model:effort` lists,
+  picked from the models zotwise knows or typed for a newer one; empty means none. Each change is saved with
+  `zotwise config set KEY VALUE --apply`, so a value that loading `config.toml` would refuse is refused here.
 
 Everything refreshes every 30 seconds while the window is shown and every 5 minutes while it is hidden. If the
 zotwise folder is older than the app and lacks part of what the app reads, one banner says to update it.

@@ -13,6 +13,7 @@ import pytest
 from zotwise.discovery.store import open_store, store_path
 from zotwise.discovery.triage.batch import BatchRoute, KeyFailure, keychain_key
 from zotwise.discovery.triage.command import triage_command
+from zotwise.discovery.triage.inputs import output_schema
 from zotwise.discovery.triage.prices import cost
 from zotwise.discovery.triage.store import ensure_tables
 
@@ -28,9 +29,10 @@ def env(tmp_path, monkeypatch):
     return cfg, skill(tmp_path)
 
 
-def _triage(cfg, skill_dir, extractor=None, client=None, run_id="run1", route=None, batch=25, limit=None):
+def _triage(cfg, skill_dir, extractor=None, client=None, run_id="run1", route=None, batch=25, limit=None,
+            usd_total=None):
     out = io.StringIO()
-    args = argparse.Namespace(run_id=run_id, route=route, batch=batch, limit=limit)
+    args = argparse.Namespace(run_id=run_id, route=route, batch=batch, limit=limit, usd_total=usd_total)
     code = triage_command(cfg, [], args, out, extractor or FakeTriage(), (lambda: client) if client else None,
                           skill_dir)
     return code, out.getvalue()
@@ -119,7 +121,9 @@ def test_login_stops_with_exit_2_and_does_not_fall_back(env):
 
 
 def test_usage_limit_falls_back_to_the_batch_api(env):
+    from dataclasses import replace
     cfg, skill_dir = env
+    cfg = replace(cfg, triage_fallback="batch_api")
     ids = add_candidates(cfg, 30)
     client = FakeClient(polls_before_end=0)
     code, text = _triage(cfg, skill_dir, FakeTriage(modes=["ok", "limit"]), client=client)
@@ -217,6 +221,24 @@ def test_part_over_the_cap_submits_the_best_that_fit(env):
     assert "3 of 10 requests fit" in text
 
 
+def test_a_run_total_lower_than_the_config_cap_caps_the_run(env):
+    from dataclasses import replace
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 10)
+    client = FakeClient(polls_before_end=0, system_tokens=100_000)
+    one = cost(MODEL, {"input_tokens": 200, "cache_creation_input_tokens": 100_000, "output_tokens": 2000},
+               write_multiplier=2.0)
+    code, text = _triage(replace(cfg, api_usd_cap_per_run=one * 20), skill_dir, route="batch_api", client=client,
+                         usd_total=one * 3.5)
+    (_, requests), = client.created
+    assert [int(r["custom_id"][1:]) for r in requests] == ids[:3]
+    assert "3 of 10 requests fit" in text
+    # A total above the config cap is held to it, as every one-off run's --usd-total is (7 are still due).
+    code, text = _triage(replace(cfg, api_usd_cap_per_run=one * 2.5), skill_dir, route="batch_api", client=client,
+                         usd_total=one * 20, run_id="run2")
+    assert len(client.created) == 2 and len(client.created[1][1]) == 2
+
+
 def test_poll_every_five_minutes_until_ended():
     client = FakeClient(polls_before_end=3)
     sleeps = []
@@ -232,7 +254,7 @@ def test_poll_every_five_minutes_until_ended():
 def test_results_by_custom_id_with_errored_expired_and_refusal():
     client = FakeClient(outcomes={2: Outcome("errored"), 3: Outcome("expired"), 4: Outcome(stop_reason="refusal")})
     route = _route(client)
-    bid = route.submit(MODEL, "medium", SYSTEM, MSGS)
+    bid = route.submit(MODEL, "medium", SYSTEM, MSGS, output_schema(("read", "not")))
     res = route.collect(bid, [1, 2, 3, 4], OPTIONS, verdicts=("read", "not"))
     assert set(res.checked.verdicts) == {1}                         # results came back reversed
     assert res.failed == {2: "errored (overloaded_error)", 3: "expired", 4: "refusal"}
@@ -279,7 +301,9 @@ def test_key_comes_from_the_keychain_and_never_shows():
 
 
 def test_keys_never_appear_in_output_logs_or_rows(env, monkeypatch):
+    from dataclasses import replace
     cfg, skill_dir = env
+    cfg = replace(cfg, triage_fallback="batch_api")
     add_candidates(cfg, 30)
     made = []
 
@@ -321,3 +345,12 @@ def test_the_start_line_names_the_usd_cap_on_the_batch_api(env):
     code, text = _triage(cfg, skill_dir, route="batch_api", client=FakeClient(polls_before_end=0))
     assert code == 0, text
     assert "route batch_api, 1 worker; USD cap $7.5" in text and "no USD cap set" not in text
+
+
+def test_a_batch_api_run_says_its_configured_wait(env):
+    from dataclasses import replace
+    cfg, skill_dir = env
+    add_candidates(cfg, 2)
+    client = FakeClient(polls_before_end=0)
+    code, text = _triage(replace(cfg, api_batch_max_wait_hours=6.0), skill_dir, route="batch_api", client=client)
+    assert "for up to 6 hours" in text and "24 hours" not in text, text

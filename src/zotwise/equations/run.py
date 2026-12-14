@@ -454,8 +454,7 @@ def _sessions(cfg: Config, run: Sequence[Due], run_id: str, prov: Provenance, ex
         _subscription(runner, groups, out, totals)
         if models and not totals.stopped:
             equations_fallback.run_fallback(runner, runner.marked + list(direct), models, marks, totals.fallback)
-    if (cfg.equations_fallback == ROUTE and access.api is not None and totals.stopped
-            and totals.stopped.startswith("usage")):
+    if cfg.equations_fallback == ROUTE and access.api is not None and sessions.real_limit(totals.stopped):
         # equations_fallback: what the usage limit left goes to the Batch API, one request per paper.
         rest = [d for g in groups for d in g if d.eq.id not in runner.settled]
         say(f"Usage limit: the remaining {len(rest)} equations go to the Batch API (equations_fallback)", out)

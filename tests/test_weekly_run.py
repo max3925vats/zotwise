@@ -112,6 +112,10 @@ echo "$1" >> "$FAKE_DIR/sleeps"
 if [[ -f "$FAKE_DIR/sleep_resets_usage" ]]; then
   python3 "$FAKE_DIR/event.py" "$FAKE_DATA/logs/sessions/after_sleep.log" 0.05 0.2
 fi
+# Another run takes the library lock during the first wait when the test says so (its holder in the file).
+if [[ -f "$FAKE_DIR/take_lock_at_first_sleep" ]] && [[ $(wc -l < "$FAKE_DIR/sleeps") -eq 1 ]]; then
+  cp "$FAKE_DIR/take_lock_at_first_sleep" "$FAKE_DATA/library.lock"
+fi
 if [[ -f "$FAKE_DIR/release_lock_after" ]] && [[ $(wc -l < "$FAKE_DIR/sleeps") -ge $(cat "$FAKE_DIR/release_lock_after") ]]; then
   rm -f "$FAKE_DATA/library.lock" "$FAKE_DATA/ingest.lock"
 fi
@@ -454,6 +458,20 @@ def test_a_batch_api_route_key_caps_the_step_by_the_api_cap(fake):
     assert "would run auto_run.sh --usd-total 7 --total 25 ingest (route batch_api)" in r["out"]
 
 
+def test_a_batch_api_step_skips_the_subscription_gate_and_keeps_its_dollar_cap(fake):
+    # Over the weekly subscription cap, a step whose route is batch_api still runs, within api_usd_cap_per_run.
+    path = fake["data"].parent / "config.toml"
+    path.write_text(path.read_text().replace("[weekly_run]", 'summary_route = "batch_api"\napi_usd_cap_per_run = 7\n'
+                                             "[weekly_run]"))
+    _over_the_weekly_cap(fake)
+    _facts(fake, summaries_due=3)
+    _plan(fake, "summaries_plan", ["0 0 0 5 0"])
+    r = _run(fake, "--now")
+    assert "weekly cap reached" not in r["note"].split("Summaries", 1)[-1].split("\n", 1)[0], r["note"]
+    summaries = [c for c in r["calls"] if c.startswith("summaries")]
+    assert summaries and "--usd-total" in summaries[0], (r["calls"], r["log"], r["note"])
+
+
 def test_each_step_passes_its_own_tasks_caps(fake):
     # Per-step caps from [usage], not one pair from [weekly_run]; the dry run prints each with its source.
     path = fake["data"].parent / "config.toml"
@@ -490,6 +508,20 @@ def test_consolidate_waits_out_the_five_hour_window_then_runs(fake):
     assert "consolidate" in _commands(r)
     assert "consolidate: wait" in r["log"] and "5-hour 60% >= 50%, sleeping until" in r["log"]
     assert len(r["sleeps"]) == 1 and 3600 <= int(r["sleeps"][0]) <= 3800
+
+
+def test_a_lock_taken_during_the_consolidate_wait_is_waited_for(fake):
+    # The wait for the 5-hour window holds no lock; a run that took the library lock meanwhile is waited for.
+    _usage_tables(fake, "[usage.consolidate]\nfive_hour_max = 50\n")
+    _facts(fake, consolidate_new=2)
+    _plan(fake, "ingest_plan", ["0 0.6 0.2 AAAA1111 - -", "0 0.6 0.2 - - -"])
+    (fake["dir"] / "sleep_resets_usage").touch()
+    (fake["dir"] / "take_lock_at_first_sleep").write_text(f"pid {os.getpid()} summaries 20261124T000000Z\n")
+    (fake["dir"] / "release_lock_after").write_text("3")
+    r = _run(fake, "--now")
+    assert r["code"] == 0, r["out"]
+    assert "consolidate" in _commands(r)
+    assert r["sleeps"][1:] == ["60", "60"] and "the library lock is held" in r["log"]
 
 
 def test_consolidate_is_skipped_at_its_own_weekly_cap(fake):
@@ -562,7 +594,21 @@ def test_now_typed_in_a_terminal_stops_at_a_cap_before_anything(fake):
     r = _run(fake, "--now")
     assert r["code"] == 3, r["out"]
     assert r["calls"] == [] and r["notes"] == [] and r["osascript"] == []
-    assert "weekly cap reached" in r["out"] and "ingest" in r["out"]
+    assert "weekly cap reached" in r["out"] and "(ingest cap, " in r["out"]
+    # The script takes no cap flags, so the line names the cap and where it is set, never a flag to pass it.
+    assert "--weekly-max" not in r["out"] and "--five-hour-max" not in r["out"]
+
+
+def test_now_typed_with_ingest_on_the_batch_api_is_not_stopped_by_the_subscription_cap(fake):
+    path = fake["data"].parent / "config.toml"
+    path.write_text(path.read_text().replace("[weekly_run]", 'extract_route = "batch_api"\napi_usd_cap_per_run = 7\n'
+                                             "[weekly_run]"))
+    _over_the_weekly_cap(fake)
+    _facts(fake)
+    fake["env"]["WEEKLY_RUN_TERMINAL"] = "1"
+    r = _run(fake, "--now")
+    assert "weekly cap reached" not in r["out"].split("\n", 3)[0]
+    assert any(c.startswith("ingest") and "--usd-total" in c for c in r["calls"]), (r["calls"], r["out"])
 
 
 def test_now_from_the_schedule_starts_and_lets_each_step_check_its_caps(fake):
@@ -570,3 +616,28 @@ def test_now_from_the_schedule_starts_and_lets_each_step_check_its_caps(fake):
     _facts(fake)
     r = _run(fake, "--now")
     assert r["code"] == 1 and r["notes"] and "stopped at ingest: weekly cap reached" in r["note"]
+
+
+def _silence(fake, subcommand: str) -> None:
+    """A `uv` first on PATH that runs the real one, except that the helper subcommand named prints nothing."""
+    import shutil
+    real = shutil.which("uv")
+    bin_dir = Path(fake["env"]["PATH"].split(":")[0])
+    (bin_dir / "uv").write_text(f"""#!/usr/bin/env bash
+if [[ " $* " == *"_report.py {subcommand}"* ]]; then exit 0; fi
+exec "{real}" "$@"
+""")
+    (bin_dir / "uv").chmod(0o755)
+
+
+@pytest.mark.parametrize("subcommand", ["usage", "report"])
+def test_a_helper_that_prints_nothing_never_ends_the_run_without_a_notification(fake, subcommand):
+    # Every helper value the script reads is preset, so an empty output cannot stop it under set -u: the run goes
+    # on, and the notification still goes out.
+    _facts(fake)
+    _silence(fake, subcommand)
+    r = _run(fake, "--now")
+    assert "unbound variable" not in r["out"], r["out"]
+    assert len(r["osascript"]) == 1, r["out"]
+    if subcommand == "report":
+        assert r["code"] == 1 and "the report could not be read" in r["osascript"][0]

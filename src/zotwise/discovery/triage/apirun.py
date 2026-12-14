@@ -102,7 +102,7 @@ def api_round(route: BatchRoute, conn: Any, template: BatchRecord, system: List[
     spend.committed += rnd.estimate.ceiling_usd
     rnd.submitted = k
     say(f"Batch API: submitted {k} requests, batch {batch_id}; polling every {minutes(route.poll_minutes)} for up "
-        "to 24 hours", out)
+        f"to {route.max_wait_hours:g} hours", out)
     rnd.ended = route.wait(batch_id)
     if not rnd.ended:
         alert(f"Batch API: batch {batch_id} has not ended; the next run resumes it by id", out)

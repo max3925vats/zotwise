@@ -127,3 +127,14 @@ def test_the_fallback_sends_what_a_usage_limit_left(env):
     assert code == EXIT_OK, text
     assert "go to the Batch API (equations_fallback)" in text and _line(cfg)["fell_back"] == 3
     assert len(read_current(cfg.equations_path).rows) == 3
+
+
+def test_a_usage_cap_never_falls_back_to_the_batch_api(env):
+    from test_usage_caps_runs import usage_log
+    cfg, skill = env
+    cfg = cfg.__class__(**{**cfg.__dict__, "equations_fallback": "batch_api"})
+    usage_log(cfg.data_dir, 0.95, 0.1)
+    client = FakeSkillClient(make, cfg.equations_model)
+    code, text = _run(cfg, skill, _api(client), FakeTranscribe(data_dir=cfg.data_dir))
+    assert code == 3, text
+    assert client.sent() == [] and "equations_fallback" not in text

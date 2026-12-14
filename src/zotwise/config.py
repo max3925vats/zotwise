@@ -299,7 +299,7 @@ class Config:
     # after a usage limit, the model and effort, and the most a Batch API run may cost.
     discovery_dir: PurePosixPath = DISCOVERY_DIR
     triage_mode: str = "subscription"
-    triage_fallback: str = "batch_api"
+    triage_fallback: str = "none"
     triage_model: str = DEFAULT_TRIAGE_MODEL
     triage_effort: str = DEFAULT_TRIAGE_EFFORT
     # A versioned interests file a triage trial arm judges against in place of the hubs; None: not set.
@@ -688,7 +688,7 @@ def _triage(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
     if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap < 0:
         raise ConfigError(f"{path}: api_usd_cap_per_run must be a number of at least 0")
     return dict(triage_mode=_choice(raw, "triage_mode", path, TRIAGE_ROUTES, "subscription"),
-                triage_fallback=_choice(raw, "triage_fallback", path, TRIAGE_FALLBACKS, "batch_api"),
+                triage_fallback=_choice(raw, "triage_fallback", path, TRIAGE_FALLBACKS, "none"),
                 triage_model=_text(raw, "triage_model", path, DEFAULT_TRIAGE_MODEL),
                 triage_effort=_choice(raw, "triage_effort", path, EFFORTS, DEFAULT_TRIAGE_EFFORT),
                 triage_refusal_models=_model_efforts(raw, "triage_refusal_models", path,

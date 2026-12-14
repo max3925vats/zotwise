@@ -66,8 +66,10 @@ def test_each_contact_address_names_the_one_service_it_is_sent_to():
 
 def test_the_triage_fallback_says_it_follows_a_real_limit_not_a_cap_within_the_cap_per_run() -> None:
     text = EXAMPLE.read_text(encoding="utf-8")
+    assert 'triage_fallback = "none"' in text
     block = text.split("triage_fallback = ", 1)[1].split("# Parallelism", 1)[0]
-    assert "usage-limit rejection" in block and "not a usage cap" in block and "api_usd_cap_per_run" in block
+    assert "usage-limit rejection" in block and "never at a usage cap" in block and "api_usd_cap_per_run" in block
+    assert "off by default" in block
     for doc in ("docs/configuration.md", "docs/how-it-works/discovery.md"):
         page = (EXAMPLE.parent / doc).read_text(encoding="utf-8")
         assert "usage-limit rejection" in page and "api_usd_cap_per_run" in page, doc

@@ -107,7 +107,7 @@ def test_a_finished_run_notifies_the_note_and_its_counts(fake):
     _counts(fake)
     r = _run(fake)
     assert r["code"] == 0, r["out"]
-    assert r["calls"] == ["discovery run --scheduled"] and r["model"] == []
+    assert r["calls"] == ["discovery run"] and r["model"] == []
     assert len(r["osascript"]) == 1 and SUCCESS in r["osascript"][0] and "Literature vault" in r["osascript"][0]
     assert "\u2014" not in r["out"] + r["osascript"][0]
 
@@ -122,7 +122,8 @@ def test_a_failed_run_says_why_and_still_names_the_note(fake):
 
 
 def test_a_run_that_stopped_before_recording_says_why_from_its_exit_code(fake):
-    (fake["dir"] / "run_code").write_text("4")
+    # A lock still held after the 2-hour wait is exit 5, as in every command.
+    (fake["dir"] / "run_code").write_text("5")
     r = _run(fake)
     assert r["code"] == 1 and "Discovery run failed: the library or discovery lock was still held after 2 hours" in r["osascript"][0]
 
@@ -131,7 +132,7 @@ def test_the_script_does_not_wait_for_the_lock_itself(fake):
     (fake["data"] / "library.lock").write_text(f"pid {os.getpid()} ingest\n")
     _counts(fake)
     r = _run(fake)
-    assert r["code"] == 0 and r["sleeps"] == [] and r["calls"] == ["discovery run --scheduled"]
+    assert r["code"] == 0 and r["sleeps"] == [] and r["calls"] == ["discovery run"]
 
 
 def test_zotero_down_then_up_after_opening_it(fake):
@@ -139,7 +140,7 @@ def test_zotero_down_then_up_after_opening_it(fake):
     (fake["dir"] / "zotero_starts").touch()
     _counts(fake)
     r = _run(fake)
-    assert r["code"] == 0 and r["open"] == ["-a Zotero"] and r["calls"] == ["discovery run --scheduled"]
+    assert r["code"] == 0 and r["open"] == ["-a Zotero"] and r["calls"] == ["discovery run"]
 
 
 def test_zotero_never_up_stops_with_a_notification(fake):
@@ -191,7 +192,8 @@ def test_install_writes_the_sunday_plist_and_uninstall_removes_it(fake):
     got = plistlib.loads(plist.read_bytes())
     assert got["Label"] == "com.zotwise.discovery"
     assert got["StartCalendarInterval"] == {"Weekday": 0, "Hour": 6, "Minute": 0}
-    assert got["ProgramArguments"] == ["/bin/bash", str(SCRIPT)] and got["WorkingDirectory"] == str(REPO_ROOT)
+    assert got["ProgramArguments"] == ["/bin/bash", str(SCRIPT), "--scheduled"]
+    assert got["WorkingDirectory"] == str(REPO_ROOT)
     log = str(fake["data"] / "logs" / "runs" / "discovery_launchd.log")
     assert got["StandardOutPath"] == log and got["StandardErrorPath"] == log and got["RunAtLoad"] is False
     assert str(Path(fake["env"]["PATH"].split(":")[0])) in got["EnvironmentVariables"]["PATH"].split(":")
@@ -352,7 +354,7 @@ def test_quiet_passes_down_and_prints_only_the_end(fake):
     _counts(fake)
     r = _run(fake, "-q")
     assert r["code"] == 0, r["out"]
-    assert r["calls"] == ["discovery run --scheduled --quiet"]
+    assert r["calls"] == ["discovery run --quiet"]
     own = [x for x in r["out"].splitlines() if x[:2] == "20"]
     assert len(own) == 1 and " end: " in own[0]
 
@@ -360,3 +362,44 @@ def test_quiet_passes_down_and_prints_only_the_end(fake):
 def test_quiet_and_verbose_are_refused(fake):
     r = _run(fake, "-q", "-v")
     assert r["code"] == 2 and "cannot be used together" in r["out"] and r["calls"] == []
+
+
+# Only the run launchd starts waits at a cap; typed in a terminal or started from the app, it stops at once.
+
+def test_the_scheduled_start_passes_scheduled_and_a_typed_one_does_not(fake):
+    # The typed start is the plain one the tests above run: "discovery run", no flag.
+    _counts(fake)
+    r = _run(fake, "--scheduled")
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery run --scheduled"]
+
+
+def test_an_agent_installed_before_the_flag_still_runs_as_the_scheduled_run(fake):
+    # launchd names the agent's label in XPC_SERVICE_NAME; a plist written before --scheduled existed has no flag.
+    _counts(fake)
+    fake["env"]["XPC_SERVICE_NAME"] = "com.zotwise.discovery"
+    assert _run(fake)["calls"] == ["discovery run --scheduled"]
+
+
+def test_a_hand_run_stopped_at_a_cap_names_the_cap(fake):
+    stop = "usage threshold: 5-hour cap reached (5-hour 91% >= 90%)"
+    _counts(fake, {**COUNTS, "triage": {"code": 3, "stopped": stop}}, code=3)
+    r = _run(fake)
+    assert r["code"] == 1 and r["calls"] == ["discovery run"]
+    assert "5-hour cap reached" in r["osascript"][0]
+
+
+def test_a_notify_helper_that_prints_nothing_still_notifies(fake):
+    # N_ is preset, so an empty helper output cannot end the run under set -u with no notification.
+    import shutil
+    real = shutil.which("uv")
+    bin_dir = Path(fake["env"]["PATH"].split(":")[0])
+    (bin_dir / "uv").write_text(f"""#!/usr/bin/env bash
+if [[ " $* " == *"discovery_report.py notify"* ]]; then exit 0; fi
+exec "{real}" "$@"
+""")
+    (bin_dir / "uv").chmod(0o755)
+    r = _run(fake)
+    assert "unbound variable" not in r["out"], r["out"]
+    assert r["code"] == 1 and len(r["osascript"]) == 1
+    assert "the report could not be read" in r["osascript"][0]

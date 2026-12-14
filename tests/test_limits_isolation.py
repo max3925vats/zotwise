@@ -277,3 +277,19 @@ def test_reclassification_waits_for_the_lock(env):
     (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run other\n")
     out = io.StringIO()
     assert reclassify(cfg, out) == 5 and "another zotwise run" in out.getvalue()
+
+
+def test_an_unstable_library_read_exits_1_writing_nothing(env):
+    # Zotero answered, but the library moved under the read: an error (1), not "Zotero unreachable" (2).
+    from zotwise.zotero.api import InventoryUnstable
+    tmp, z, cfg = env
+    z.item("K0")
+
+    def moving(url):
+        if "start=" in url:                                      # the paged read, not the one-record probe
+            raise InventoryUnstable("items/top: read 1 records, Total-Results says 2")
+        return z(url)
+    out = io.StringIO()
+    code = run_ingest(cfg, Options(limit=1), fetch=moving, extractor=FakeExtractor(), out=out)
+    assert code == 1 and "Total-Results" in out.getvalue()
+    assert not (cfg.zotero_out_dir / "inventory.json").exists()

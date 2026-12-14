@@ -20,7 +20,7 @@ from ..lock import LIBRARY, LockHeld, locks
 from ..exit_codes import EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from .api import PAGE_SIZE, Fetch, InventoryUnstable, ZoteroUnreachable, http_fetch
 from .inventory import build_inventory, previous_attachments
-from .localwrite import KEYCHAIN_SERVICE, LocalWriteError, Send, authorize, urllib_send
+from .localwrite import KEYCHAIN_SERVICE, LocalWriteError, Send, ZoteroNotAnswering, authorize, urllib_send
 from .report import format_summary, summarize
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,10 @@ def run_authorize(send: Optional[Send] = None, runner: Optional[Callable[..., An
     say("Asking Zotero for a local API key: switch to Zotero and choose Always Allow in its dialog", None)
     try:
         stored = authorize(send or urllib_send, runner or subprocess.run)
+    except ZoteroNotAnswering as exc:
+        # Zotero unreachable is 2 in every command; open Zotero and run again.
+        say(f"zotero authorize: {exc}; open Zotero and run again", None)
+        return EXIT_UNREACHABLE
     except LocalWriteError as exc:
         say(f"zotero authorize: {exc}", None)
         return 1

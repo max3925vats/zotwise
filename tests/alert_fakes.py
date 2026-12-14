@@ -93,18 +93,28 @@ class FakeJson:
         key = url if url in self.answers else params.get("query")
         return self.answers.get(key or "")
 
+    @staticmethod
+    def _status(answer: int, url: str) -> None:
+        """An int answer is an HTTP status, raised as the real client does (net/http.py): a 404 is no answer
+        (None), a 429 or 5xx is an outage after its retries, any other 4xx is not."""
+        if answer == 404:
+            return
+        if answer == 429 or answer >= 500:
+            raise NetworkError(f"HTTP {answer} from {url} after 5 tries", status=answer)
+        raise NetworkError(f"HTTP {answer} from {url}", outage=False, status=answer)
+
     def get(self, url: str, params: Mapping[str, str]) -> Optional[Dict[str, Any]]:
         answer = self._find(url, params)
         if isinstance(answer, int):
-            raise NetworkError(f"HTTP {answer} from {url}", outage=False, status=answer)
+            self._status(answer, url)
+            return None
         return answer
 
     def get_text(self, url: str, params: Mapping[str, str]) -> Optional[str]:
         answer = self._find(url, params)
         if isinstance(answer, int):
-            if answer == 404:
-                return None
-            raise NetworkError(f"HTTP {answer} from {url}", outage=False, status=answer)
+            self._status(answer, url)
+            return None
         return answer
 
 

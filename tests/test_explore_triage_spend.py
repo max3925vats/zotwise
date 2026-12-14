@@ -76,7 +76,84 @@ def test_usd_cap_sets_this_runs_own_cap(pulled, monkeypatch, one_paper_chunks): 
     assert fake.spends[0].cap == 3.5 and "USD cap $3.5" in text
 
 
+def test_a_usd_total_from_the_app_lowers_the_runs_cap(pulled, monkeypatch, one_paper_chunks):  # noqa: F811
+    fake = FakeTriage([])
+    code, text = _run(monkeypatch, fake, "--usd-total", "2")
+    assert code == 0, text
+    assert fake.spends[0].cap == 2 and "USD cap $2" in text
+    fake = FakeTriage([])
+    code, text = _run(monkeypatch, fake, "--usd-cap", "3.5", "-U", "9")
+    assert fake.spends[0].cap == 3.5
+
+
 def test_a_negative_usd_cap_is_refused(pulled, monkeypatch, one_paper_chunks):  # noqa: F811
     fake = FakeTriage([])
     code, text = _run(monkeypatch, fake, "--usd-cap", "-1")
     assert code == 2 and fake.spends == []
+
+
+
+def test_on_the_subscription_a_start_line_with_a_dollar_cap_says_it_is_the_fallbacks():
+    # Explore triage (and every run whose fallback may spend) passes the cap on the subscription route: the line
+    # says the subscription route can still spend, after a real usage limit, up to that cap.
+    from zotwise.run_lines import start_line
+    line = start_line("m", "medium", "subscription", 20.0)
+    assert line.endswith("; Batch API fallback after a real usage limit, USD cap $20")
+    assert "USD" not in start_line("m", "medium", "subscription")
+
+
+# A real usage-limit rejection on the subscription: the rest goes to the Batch API only with triage_fallback on.
+
+def _limited(pulled, monkeypatch, fallback):  # noqa: F811
+    import io
+    from dataclasses import replace
+    from zotwise import sessions
+    from zotwise.discovery import command
+    from related_fakes import FakeFactory
+    from triage_fakes import FakeClient, FakeTriage
+    from test_usage_caps_runs import usage_log
+    cfg, _ = pulled
+    cfg = replace(cfg, triage_fallback=fallback)
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(explore_triage.Gate, "stop", lambda self: None)
+    usage_log(cfg.data_dir, 0.2, 0.3)
+    sessions.configure(sessions.settings_for(cfg, "triage"))
+    fake, client = FakeTriage(mode="limit"), FakeClient(polls_before_end=0)
+    out = io.StringIO()
+    code = command.discovery_main(["explore", "triage", "MM"], out, factory=FakeFactory(), extractor=fake,
+                                  client_factory=lambda: client)
+    return code, out.getvalue(), fake, client
+
+
+def test_on_the_subscription_a_real_limit_goes_to_the_batch_api_with_the_fallback_on(pulled, monkeypatch):  # noqa: F811
+    code, text, fake, client = _limited(pulled, monkeypatch, "batch_api")
+    assert len(fake.calls) == 1 and len(client.created) == 1, text
+    assert code == 0, text
+
+
+def test_on_the_subscription_a_real_limit_with_the_fallback_off_sends_nothing(pulled, monkeypatch):  # noqa: F811
+    code, text, fake, client = _limited(pulled, monkeypatch, "none")
+    assert len(fake.calls) == 1 and client.created == [], text
+    assert code == 3, text
+
+
+def test_a_run_that_gives_way_to_a_scheduled_run_exits_0(pulled, monkeypatch):  # noqa: F811
+    # Giving way to the weekly run (its window, or a run waiting for the discovery lock) is a clean stop: 0, as in
+    # every command, before the first chunk or between chunks; the run says so and resumes when started again.
+    monkeypatch.setattr(explore_command, "chunks", lambda rows: [[r] for r in rows])
+    answers = iter([None, "gave way to weekly run, waiting for the discovery lock"])
+    monkeypatch.setattr(explore_triage.Gate, "stop", lambda self: next(answers, "x"))
+    fake = FakeTriage([])
+    code, text = _run(monkeypatch, fake)
+    assert code == 0 and len(fake.spends) == 0, text
+    assert "gave way to weekly run" in text
+
+
+def test_a_run_that_gives_way_between_chunks_exits_0(pulled, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(explore_command, "chunks", lambda rows: [[r] for r in rows])
+    answers = iter([None, None, "inside the weekly run's window"])
+    monkeypatch.setattr(explore_triage.Gate, "stop", lambda self: next(answers, "x"))
+    fake = FakeTriage([])
+    code, text = _run(monkeypatch, fake)
+    assert code == 0 and len(fake.spends) == 1, text
+    assert "Stopped: inside the weekly run's window" in text

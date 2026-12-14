@@ -57,7 +57,7 @@ class Action:
     @property
     def dry(self) -> bool:
         """It carries a dry-run flag and writes nothing."""
-        return self.kind == "read" and any(f in DRY_FLAGS for f in self.fixed)
+        return self.kind == "read" and any(f in DRY_FLAGS for f in (*self.fixed, *self.tail))
 
     @property
     def route(self) -> bool:

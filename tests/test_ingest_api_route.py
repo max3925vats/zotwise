@@ -205,3 +205,24 @@ def test_the_fallback_never_overrides_another_stop():
     assert not _usage_stopped(r)
     r.stopped = "usage or rate limit at K1: limit"
     assert _usage_stopped(r)
+
+
+def test_a_usage_cap_never_falls_back_to_the_batch_api(env):
+    # Only a real usage-limit rejection may send the rest to the Batch API; a stop at the task's own cap spends
+    # nothing and exits 3.
+    from test_usage_caps_runs import usage_log
+    tmp, z, cfg = env
+    usage_log(cfg.data_dir, 0.95, 0.1)
+    client = FakeClient()
+    code, text = _ingest(_with(cfg, extract_fallback="batch_api"), z, _api(client), extractor=FakeExtractor())
+    assert code == 3, text
+    assert not _sent(client) and "extract_fallback" not in text
+
+
+def test_a_real_usage_limit_with_the_fallback_off_stops_and_submits_nothing(env):
+    tmp, z, cfg = env
+    client = FakeClient()
+    code, text = _ingest(_with(cfg, extract_fallback="none"), z, _api(client), extractor=FakeExtractor(
+        {"K2": "limit", "K1": "limit"}))
+    assert code == 3, text
+    assert not _sent(client)

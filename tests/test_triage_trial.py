@@ -309,3 +309,15 @@ def test_all_judged_trial_runs_no_session_and_rewrites_the_note(env):
     second = cfg.vault_root / cfg.discovery_dir / "Triage trial 2026-11-23 2.md"
     rows = _cost_table(second.read_text())
     assert len(rows) == 5 and "no price" not in second.read_text()
+
+
+def test_a_trial_arm_checks_the_triage_caps_before_each_session(env):
+    from zotwise import sessions
+    from test_usage_caps_runs import usage_log
+    cfg, skill_dir, ids = env
+    usage_log(cfg.data_dir, 0.95, 0.2)                          # over the 5-hour cap
+    sessions.configure(sessions.settings_for(cfg, "triage"))
+    fake = PerModel()
+    code, text = _trial(cfg, skill_dir, "--configs", THREE, extractor=fake)
+    assert code == 3 and fake.calls == [], text
+    assert "5-hour" in text
