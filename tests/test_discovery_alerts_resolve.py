@@ -284,3 +284,16 @@ def test_an_openalex_record_keeps_its_own_type_for_any_other_crossref_type():
     reg = Reg(oa, cr)
     rec = reg.lookup("10.1016/j.x.2026.1")
     assert rec is not None and reg.with_crossref(rec).work_type == "review"
+
+
+def test_a_crossref_preprint_record_takes_its_posted_date():
+    from zotwise.discovery.alerts.registry import crossref_record
+    item = {"DOI": "10.26434/chemrxiv-2024-x1", "title": [TITLE], "type": "posted-content",
+            "posted": {"date-parts": [[2024, 3, 7]]}, "issued": {"date-parts": [[2025]]}}
+    rec = crossref_record(item)
+    assert rec is not None and rec.cand.is_preprint
+    assert rec.cand.year == 2024 and rec.cand.pub_date == "2024-03-07"
+    # An article keeps its issued date even when Crossref also gives a posted one.
+    article = dict(item, type="journal-article")
+    rec = crossref_record(article)
+    assert rec is not None and not rec.cand.is_preprint and rec.cand.year == 2025

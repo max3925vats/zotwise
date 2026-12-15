@@ -19,6 +19,14 @@ ASK_RESULT_CHARS = 20_000
 _MIN_SHARE = 4
 
 
+def header_budget() -> int:
+    """The most characters a part-1 header may take and still leave its Markdown share inside the part limit.
+
+    Read at call time, so a changed ASK_RESULT_CHARS moves it too.
+    """
+    return ASK_RESULT_CHARS - ASK_RESULT_CHARS // _MIN_SHARE
+
+
 def split_parts(text: str, limit: int, first_limit: int) -> List[str]:
     """`text` cut into parts of at most `limit` characters (`first_limit` for part 1) at boundaries.
 
@@ -65,4 +73,4 @@ def paged(markdown: str, part: int, header: str, next_call: str) -> str:
     return body + ("" if body.endswith("\n") else "\n") + "\n" + tail + "\n"
 
 
-__all__ = ["ASK_RESULT_CHARS", "paged", "split_parts"]
+__all__ = ["ASK_RESULT_CHARS", "header_budget", "paged", "split_parts"]

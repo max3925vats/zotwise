@@ -132,7 +132,7 @@ def resolve_derived_from(raw: str, labels: List[EqLabel], citekey: str, in_table
     ident = parse_label(raw)
     wanted = _block_id(ident) if ident is not None else None
     # An unresolved raw label is interpolated record text, so it is escaped.
-    shown = f"Eq. {ident}" if ident is not None else esc(raw)
+    shown = f"Eq. {ident}" if ident is not None else esc(str(raw))
     # An entry naming a colliding id could mean either equation: no link, so no wrong edge is drawn.
     if wanted is not None and any(lab.raw and lab.norm == wanted for lab in labels):
         return f"{shown} (ambiguous)"

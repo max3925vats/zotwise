@@ -39,8 +39,11 @@ def due_now(cfg: Config, conn: Optional[sqlite3.Connection], skill_dir: Path = T
         return None         # a read-only store from before a table this needs
 
 
-def due_line(cfg: Config, conn: Optional[sqlite3.Connection]) -> str:
-    n = due_now(cfg, conn)
+def due_line(cfg: Config, conn: Optional[sqlite3.Connection], skill_dir: Path = TRIAGE_SKILL_DIR) -> str:
+    if skill_missing(skill_dir):
+        # Named on its own: the store and the bar may be fine, and the fix is to pin the skill.
+        return f"Due for weekly triage: unknown (no pinned paper-triage skill: {skill_dir} has no SKILL.md)"
+    n = due_now(cfg, conn, skill_dir)
     if n is None:
         return "Due for weekly triage: unknown (no store, no bar or no triage tables yet)"
     # Every condition of the query, so the line is not read as everything above the bar.

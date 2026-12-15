@@ -5,7 +5,7 @@
     zotwise ingest status
     zotwise ingest clear-hold KEY ...
     zotwise ingest release KEY ...
-    zotwise ingest rerun KEY ... [--model M] [--effort L]
+    zotwise ingest rerun KEY ... [--dry-run] [--model M] [--effort L]
     zotwise ingest rerun --older-only [KEY ...] [--limit N] [--dry-run] [--model M] [--effort L]
     zotwise ingest rerun --extracted-with MODEL [--model M] [--limit N] [--dry-run] [--effort L]
     zotwise ingest adopt --experiment NAME --arm ARM KEY=REPEAT ...
@@ -268,18 +268,20 @@ def _ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
 def _rerun(cfg: Config, argv: List[str], out: TextIO, parse_only: bool = False) -> int:
     """Plain `rerun KEY ...` as before; `--older-only` (keys optional) reruns only papers whose
     newest JSON is older than the pinned skill; `--extracted-with MODEL` (no keys) every paper MODEL wrote.
-    Only those two take --limit and --dry-run."""
+    Only those two take --limit; every form takes --dry-run, which lists what would be rerun and writes nothing."""
     parser = Parser(prog="zotwise ingest rerun")
     parser.add_argument("keys", nargs="*", metavar="KEY")
     parser.add_argument("--older-only", action="store_true",
-                        help="only papers whose newest JSON is at an older skill version; with no keys, all of them")
+                        help="only papers whose newest JSON is at an older skill version; with no keys, all of "
+                             "them. A listed key never extracted is refused and named: extract it with "
+                             "`ingest --items`")
     parser.add_argument("--extracted-with", metavar="MODEL",
                         help="every extracted paper whose note records MODEL, re-extracted with this run's model; "
                              "papers held for refusals on this run's model are skipped and listed")
     parser.add_argument("--limit", type=int,
                         help="with --older-only or --extracted-with: papers to extract this run (default all)")
     parser.add_argument("--dry-run", action="store_true",
-                        help="with --older-only or --extracted-with: list what would run; change nothing")
+                        help="list what would be rerun, with the cost line; change nothing")
     _run_options(parser)
     args = parser.parse_args(argv)
     if args.extracted_with is not None:
@@ -287,11 +289,11 @@ def _rerun(cfg: Config, argv: List[str], out: TextIO, parse_only: bool = False) 
     if not args.older_only:
         if not args.keys:
             parser.error("name the papers to rerun, or use --older-only")
-        if args.limit is not None or args.dry_run:
-            parser.error("--limit and --dry-run go with --older-only or --extracted-with")
+        if args.limit is not None:
+            parser.error("--limit goes with --older-only or --extracted-with")
         if parse_only:
             return 0
-        return run_ingest(with_poll(cfg, args), Options(limit=len(args.keys), rerun=args.keys, model=args.model,
+        return run_ingest(with_poll(cfg, args), Options(limit=len(args.keys), rerun=args.keys, dry_run=args.dry_run, model=args.model,
                                        effort=args.effort, **session_options(args), **route_options(args), no_fallback=args.no_fallback), out=out)
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")

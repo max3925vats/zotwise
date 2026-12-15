@@ -34,7 +34,7 @@ is still in the logs and the terminal output.
   than the configured one. Extract again opens a dry run in Control. Keep accepts the extraction you have and hides
   the row in this app only; zotwise's record of the refusal stays, and "Show the kept ones again" brings them back.
 - **History.** The latest weekly, discovery and auto runs and the control jobs, newest first, by plain name
-  ("Papers extracted", "Database rebuilt"), each with its outcome and Open note and Open log in the same place on
+  ("Papers extracted", "Database rebuilt"), each with its outcome (a short run cut off by its time limit shows as "timed out, ran partly") and Open note and Open log in the same place on
   every row (greyed out when the run has none; the task, length and who started it are on hover). A discovery run's
   outcome is given in parts, for example "feeds ok · triage stopped at 72 of 310 · no note", and Open note opens
   that run's own note, never an older one. A weekly run with no end line shows "running or stopped" and counts as
@@ -106,7 +106,7 @@ zotwise folder is older than the app and lacks part of what the app reads, one b
 
 The app reaches zotwise only through `zotwise control`, `zotwise doctor` and `zotwise config`, run with `uv` in
 your zotwise folder. Long work is started as a control job, so it keeps running if the window closes. The app never
-runs git and never edits zotwise's files except through `zotwise config set --apply`.
+runs git and never edits zotwise's files except through `zotwise config set --apply`. It uses system fonts and makes no font request.
 
 ## Publish your own copy
 

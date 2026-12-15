@@ -136,7 +136,7 @@ def scholar_alert_feed(window: Window, clients: Clients, conn: sqlite3.Connectio
         stats.sighted.append((row["msg_uid"], int(row["idx"])))
 
 
-def link_listings(conn: sqlite3.Connection, sighted: Iterable[Tuple[str, int]] = ()) -> int:
+def link_listings(conn: sqlite3.Connection, sighted: Iterable[Tuple[str, int]] = (), commit: bool = True) -> int:
     """Every listing with `cand_id` NULL and `match` set (never `ignored`) gets the candidate with its DOI, else
     its title key; so does every listing in `sighted` that matching has not reached (`match` NULL), since its
     title-only candidate was just stored. A listing linked to a candidate with no DOI whose match now has one is
@@ -166,5 +166,6 @@ def link_listings(conn: sqlite3.Connection, sighted: Iterable[Tuple[str, int]] =
         conn.execute("UPDATE alert_listings SET cand_id = ? WHERE msg_uid = ? AND idx = ?",
                      (int(row["to_id"]), row["msg_uid"], row["idx"]))
         linked += 1
-    conn.commit()
+    if commit:
+        conn.commit()
     return linked

@@ -55,3 +55,13 @@ The first public release.
   `--scheduled`, waits); a scheduled wait for the 5-hour window holds no lock and waits for one taken meanwhile;
   an empty helper output no longer ends a weekly or discovery run with no note or notification.
 - `zotwise doctor` warns while `arxiv_mailto` is empty. After an update, restart the app that runs `zotwise mcp`.
+- Honest dry runs and counts: `ingest rerun KEY -n` and `map name -n` are true dry runs (and `map name -n` is in the
+  control catalogue), summaries and equations status leave held and open-batch items out of Due and show them on their
+  own lines, and a Batch API wait is shared by all open batches. An unreadable corpus JSON is skipped and named
+  while the database keeps its previous rows, and `logs slim --apply` takes both locks.
+- New outcomes: `page_out_of_range` in checks (pages cited, none in the PDF) and `timed_out` for a control start whose
+  short run hit its time limit. The weekly note names hand runs that overlapped the weekly run and counts rows citing
+  pages the PDF lacks, the Sunday report has `no_run_row`, and the login check needs `loggedIn` true. The
+  discovery run check probes arXiv and PubMed, status names the bar in use, `summary_min_papers` also sets the map's
+  main hubs, ask search gives papers and concepts their own share, `pdf_pages` is paged, and the app uses system
+  fonts.

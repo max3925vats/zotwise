@@ -1,6 +1,6 @@
 """One API reply into one experiment run.
 
-The reply's first JSON object goes through the same checks as a session's JSON (ingest.extract): it parses,
+The reply's record (its first JSON object with a `source` key) goes through the same checks as a session's JSON (ingest.extract): it parses,
 `source.item_key` is the paper's key, pass B's schema check, and `source.pdf_sha256` is the hash given. A
 `refusal` stop reason is `refused` with its `stop_details` category; `max_tokens` is `failed`. A model other than
 the arm's is a model mismatch, kept as a session's is. The JSON lands as `<key>.1.json` through ingest's
@@ -51,16 +51,28 @@ def reply_text(message: Any) -> str:
 
 
 def first_object(text: str) -> Optional[Dict[str, Any]]:
-    """The first JSON object in the text, or None (a reply with prose around it still yields its object)."""
+    """The first JSON object with a `source` key in the text (the record), else the first JSON object, else None.
+
+    A reply with prose around it still yields its object, and a small JSON aside before the record (a page list,
+    a note) is passed over rather than taken for the record.
+    """
+    decoder = json.JSONDecoder()
+    first: Optional[Dict[str, Any]] = None
     start = text.find("{")
     while start >= 0:
         try:
-            value, _ = json.JSONDecoder().raw_decode(text[start:])
+            value, end = decoder.raw_decode(text, start)
         except ValueError:
             start = text.find("{", start + 1)
             continue
-        return value if isinstance(value, dict) else None
-    return None
+        if isinstance(value, dict):
+            if "source" in value:
+                return value
+            if first is None:
+                first = value
+        # Past the whole object: a key inside it is never taken for a record of its own.
+        start = text.find("{", end)
+    return first
 
 
 def usage_fields(model: str, message: Any, batch: bool) -> Dict[str, Any]:

@@ -343,7 +343,13 @@ def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
     ended_utc = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     steps = {name: {"status": state[f"step_{name}"], "why": state.get(f"why_{name}", "")}
              for name in weekly_note.STEPS if f"step_{name}" in state}
-    week = weekly_note.week_of(weekly_note.read_lines(cfg.data_dir / "run_log.jsonl"), started)
+    run_lines = weekly_note.read_lines(cfg.data_dir / "run_log.jsonl")
+    week = weekly_note.week_of(run_lines, started)
+    try:
+        auto = (cfg.data_dir / "auto_run.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        auto = None
+    weekly_note.mark_hand_runs(week, run_lines, started, None if auto is None else weekly_note.batch_spans(auto))
     ref = refused(cfg, week.summaries_run_ids)
     links = weekly_note.note_names(cfg.vault_root / cfg.layout.paper_dir, week.ok)
     before = {"five": _float(state.get("usage_before_five")), "weekly": _float(state.get("usage_before_weekly")),

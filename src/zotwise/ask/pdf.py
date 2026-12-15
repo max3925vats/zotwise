@@ -16,6 +16,7 @@ from pypdf import PdfReader
 from ..config import Config
 from ..ingest.queue import file_pdfs
 from ..preflight import PreflightError, read_bytes
+from . import parts
 from .common import Refusal, item_key, snapshot
 from .unextracted import INGEST_COMMAND, extracted_keys
 
@@ -93,3 +94,18 @@ def pdf_pages(cfg: Config, key: str, pages: str) -> Dict[str, Any]:
     return {"item_key": key, "page_count": total, "pages": out,
             "note": f"the PDF has {total} pages; not there: {', '.join(map(str, beyond))}" if beyond else None,
             "cite_as": "(Surname Year, p. N), N the PDF page number given here"}
+
+
+def pdf_text(cfg: Config, key: str, pages: str, part: int = 1) -> str:
+    """`pdf_pages` as Markdown in parts, as `paper` and `concept` come: a few dense pages, or a page whose text
+    layer pypdf reads twice, can pass the client's size limit for one tool result. The location lines come with
+    part 1; each page is headed with its PDF page number so a later part still says which page it is."""
+    result = pdf_pages(cfg, key, pages)
+    head = [f"item_key: {result['item_key']}", f"page_count: {result['page_count']}"]
+    if result.get("note"):
+        head.append(f"note: {result['note']}")
+    head.append(f"cite_as: {result['cite_as']}")
+    body = "".join(f"## PDF page {p['page']}\n\n{p['text'].rstrip()}\n\n" for p in result["pages"])
+    # parse_pages has let only digits, commas, dashes and spaces through, so the spec quotes safely.
+    return parts.paged(body, part, "\n".join(head) + "\n\n",
+                       f'pdf_pages("{result["item_key"]}", "{pages.strip()}", part={{n}})')

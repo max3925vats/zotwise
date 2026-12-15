@@ -13,22 +13,20 @@ session needs, which only a real run pays for.
 import argparse
 import sqlite3
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional, Sequence, Set, TextIO
+from typing import Any, Dict, List, Optional, Sequence, TextIO
 
 from ...config import Config
 from ...console import alert, cut, result, say
 from ...experiment.plan import skill_hash
 from ...run_lines import start_line
 from ..bars import active_model
-from ..cuts import alerts_feed_on, excluded
 from ..store import open_store_readonly, store_path
 from ..triage.inputs import load_hubs, prompt_hash
-from ..triage.store import in_pending
 from ..triage.subscription import TRIAGE_SKILL_DIR, skill_missing, skill_version
 from .estimate import SIMILAR_MAX, Estimate, Options, SeedCount, store_share, window_start
 from .seeds import SeedSet
 from .tables import CITERS, SIMILAR, asked_through, get_run, has_tables
-from .triage import CHUNK, Gate, explore_rows, run_cap
+from .triage import CHUNK, Gate, explore_rows, run_cap, triage_skip
 
 BATCH_API = "batch_api"
 NO_STORE = "no discovery store yet; a real run would create it, a dry run creates nothing"
@@ -137,16 +135,6 @@ def dry_start(cfg: Config, args: argparse.Namespace, seed_set: SeedSet, opts: Op
     return 0
 
 
-def _skip(cfg: Config, conn: sqlite3.Connection) -> Set[int]:
-    """What triage leaves out: the cuts that are on, and papers still out in a batch or an unsettled intent."""
-    removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude), alerts_feed_on(cfg))
-    try:
-        pending = in_pending(conn, "triage")
-    except sqlite3.OperationalError:
-        pending = set()         # a store from before the batch tables: nothing is out
-    return set(removal.union(cfg.discovery_cuts)) | pending
-
-
 def _due(cfg: Config, conn: sqlite3.Connection, name: str) -> Any:
     """(rows still to triage, or a reason a real run would stop)."""
     missing = skill_missing(TRIAGE_SKILL_DIR)
@@ -158,7 +146,7 @@ def _due(cfg: Config, conn: sqlite3.Connection, name: str) -> Any:
     if not load_hubs(cfg):
         return f"no hub summaries in {cfg.summaries_path}: triage names hubs from them"
     phash = prompt_hash(skill_hash(TRIAGE_SKILL_DIR), skill_version(TRIAGE_SKILL_DIR))
-    skip = _skip(cfg, conn)
+    skip = triage_skip(cfg, conn)
     if _has(conn, "triage") and _has(conn, "triage_failures"):
         return explore_rows(conn, name, bar.model_version, phash, skip)
     # The first triage creates its tables; until then nothing is triaged or failed, so every kept paper above the

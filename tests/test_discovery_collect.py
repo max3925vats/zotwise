@@ -146,3 +146,33 @@ def test_a_collect_only_sighting_makes_a_paper_due_for_the_hand_triage(tmp_path,
                      "VALUES (?, 'v', 0.9, 1, 't')", (cid,))
     conn.commit()
     assert {int(r["cand_id"]) for r in due_rows(conn, "v", "p", set())} == set(new)
+
+
+def test_plan_asks_each_dated_feed_from_its_own_collected_through_day(tmp_path, verbose):
+    """The plan shows the requests the run would send, so a feed collected nightly is asked from its own day."""
+    from zotwise.discovery.lists import Lists
+    from zotwise.discovery.plan import plan
+    from test_discovery_lists import WATCHLIST, AUTHORS, QUERIES
+    from zotwise.discovery.lists import load_lists
+    folder = tmp_path / "lists"
+    folder.mkdir()
+    for name, text in (("watchlist.toml", WATCHLIST), ("authors.toml", AUTHORS), ("queries.toml", QUERIES)):
+        (folder / name).write_text(text, encoding="utf-8")
+    lists: Lists = load_lists(folder)
+    conn = open_store(store_path(tmp_path))
+    set_state(conn, "collected_through:journal", "2026-12-12")
+    conn.commit()
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    out = io.StringIO()
+    assert plan(conn, lists, ["journal", "preprint"], [], WINDOW, now, out) == 0
+    text = out.getvalue()
+    gets = [ln for ln in text.splitlines() if ln.strip().startswith("GET ")]
+    journal = [g for g in gets if "issn:" in g]
+    assert journal and all("from-created-date:2026-12-05" in g for g in journal)
+    assert "journal: from 2026-12-05 (collected through 2026-12-12)" in text
+    # A feed never collected keeps the run's window.
+    assert any("2026-11-29" in g for g in gets if "issn:" not in g)
+    out = io.StringIO()
+    plan(conn, lists, ["journal"], [], WINDOW, now, out, since_given=True)
+    assert "from-created-date:2026-11-29" in out.getvalue()
+    conn.close()

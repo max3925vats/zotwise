@@ -21,7 +21,9 @@ from .pages import PdfText
 
 FOUND, NUMBER_MISMATCH, NOT_FOUND, NOT_VERIFIABLE, NO_PAGE = (
     "found", "number_mismatch", "not_found", "not_verifiable", "no_page")
-OUTCOMES = (FOUND, NUMBER_MISMATCH, NOT_FOUND, NOT_VERIFIABLE, NO_PAGE)
+# Pages were cited but none of them is in the PDF: apart from `no_page`, which says the location cites none.
+PAGE_OUT_OF_RANGE = "page_out_of_range"
+OUTCOMES = (FOUND, NUMBER_MISMATCH, NOT_FOUND, NOT_VERIFIABLE, NO_PAGE, PAGE_OUT_OF_RANGE)
 AS_WRITTEN, COLUMNS = "as_written", "columns"
 
 # The outcomes that mark a row for review.
@@ -136,8 +138,8 @@ def windows(cited: Sequence[int], count: int) -> List[Tuple[int, ...]]:
 @dataclass(frozen=True)
 class QuoteScore:
     """A quote scored on its pages: the best score, whether its numbers are in the aligned span there, and the
-    pages searched. `status` is `scored`, `no_page` (no cited page in the PDF) or `unreadable` (every cited
-    page unreadable to code)."""
+    pages searched. `status` is `scored`, `no_page` (no page cited), `page_out_of_range` (pages cited, none in
+    the PDF) or `unreadable` (every cited page unreadable to code)."""
 
     status: str
     score: Optional[float]
@@ -162,9 +164,10 @@ def score_quote(quote: str, location: Optional[str], pdf: PdfText, min_chars: Op
     quote's numbers is preferred over a higher-scoring one whose span does not (the quote found where its numbers
     are). `columns=False` leaves out the column reading and `symbols=False` the quote's symbol reading
 (calibration's comparison)."""
-    cited = [p for p in cited_pages(location) if 1 <= p <= len(pdf.pages)]
+    named = cited_pages(location)
+    cited = [p for p in named if 1 <= p <= len(pdf.pages)]
     if not cited:
-        return QuoteScore(NO_PAGE, None, None, ())
+        return QuoteScore(PAGE_OUT_OF_RANGE if named else NO_PAGE, None, None, ())
     searched = tuple(sorted({p for w in windows(cited, len(pdf.pages)) for p in w}))
     if all(pdf.pages[p - 1].unreadable(min_chars, max_bad_share) for p in cited):
         return QuoteScore("unreadable", None, None, searched)
@@ -195,8 +198,8 @@ def _better(new: Tuple[float, bool], old: Tuple[float, bool], threshold: Optiona
 def quote_outcome(qs: QuoteScore, threshold: float) -> str:
     """`found` at or above the threshold with the numbers present; `number_mismatch` at or above it
     with a number absent, however high the word score; `not_found` below it on readable pages."""
-    if qs.status == NO_PAGE:
-        return NO_PAGE
+    if qs.status in (NO_PAGE, PAGE_OUT_OF_RANGE):
+        return qs.status
     if qs.status == "unreadable" or qs.score is None:
         return NOT_VERIFIABLE
     if qs.score < threshold:

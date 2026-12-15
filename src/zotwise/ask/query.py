@@ -22,7 +22,11 @@ GUIDE_PATH = Path(__file__).resolve().parent / "schema_guide.md"
 
 # Authorizer actions a read needs: the statement itself, reading columns, calling functions, a recursive CTE.
 _ALLOWED = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
-_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
+# Quoted literals and identifiers, or comments, matched left to right in one pass: whichever starts first wins, so
+# `--` or `/*` inside 'a--b' stays text and a quote inside a comment opens nothing. An unclosed `/*` runs to the
+# end, as SQLite reads it.
+_LITERAL = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]"
+_LITERAL_OR_COMMENT = re.compile(_LITERAL + r"|--[^\n]*|/\*.*?(?:\*/|\Z)", re.DOTALL)
 _FIRST_WORD = re.compile(r"^\s*([A-Za-z]+)")
 # Enum-like columns whose live values schema() lists (study_type, kinds, relations).
 ENUM_COLUMNS: Tuple[Tuple[str, str], ...] = (
@@ -50,7 +54,7 @@ def check_statement(query: str) -> str:
     text = (query or "").strip()
     if not text:
         raise Refusal("empty query")
-    body = _COMMENT.sub(" ", text).strip().rstrip(";").strip()
+    body = _strip_comments(text).strip().rstrip(";").strip()
     if not sqlite3.complete_statement(body + ";") or ";" in _strip_strings(body):
         raise Refusal("only one statement per call")
     word = _FIRST_WORD.match(body)
@@ -59,9 +63,14 @@ def check_statement(query: str) -> str:
     return body
 
 
+def _strip_comments(sql: str) -> str:
+    """The statement with its comments blanked and every quoted literal kept byte for byte."""
+    return _LITERAL_OR_COMMENT.sub(lambda m: " " if m.group(0)[:2] in ("--", "/*") else m.group(0), sql)
+
+
 def _strip_strings(sql: str) -> str:
     """The text outside quoted literals and identifiers, so a ';' inside 'a;b' is not two statements."""
-    return re.sub(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]", "''", sql)
+    return re.sub(_LITERAL, "''", sql)
 
 
 def run_sql(cfg: Config, query: str, max_rows: int = SQL_MAX_ROWS, timeout_s: float = SQL_TIMEOUT_S) -> Dict[str, Any]:

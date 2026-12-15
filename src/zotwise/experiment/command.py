@@ -70,7 +70,7 @@ def experiment_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     add_poll_option(api)
     api.add_argument("--direct", action="store_true", help="one paper, sent on its own (not the Batch API)")
     api.add_argument("--dry-run", action="store_true", help="print the plan and the estimate; send nothing")
-    report = sub.add_parser("report", help="write <NAME>/report.md; downloads the embedding models the first time")
+    report = sub.add_parser("report", help="write <NAME>/report.md; embeds with the models already in the Hugging Face cache, downloads none")
     report.add_argument("--name", required=True)
     cons = sub.add_parser("consolidate", help="repeated consolidate sessions on one set of inputs")
     cons.add_argument("--name", required=True, help="the experiment's folder name")

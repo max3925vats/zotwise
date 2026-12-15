@@ -115,7 +115,14 @@ def _complete(folder: Path, files: Tuple[str, ...]) -> bool:
     return all((folder / f).exists() for f in files)
 
 
-def _fetch(repo: str, revision: str, files: Tuple[str, ...], token: Optional[str]) -> Tuple[Path, bool]:
+class NotCached(OSError):
+    """A cache-only load found the model missing from the Hugging Face cache, or only partly there."""
+
+
+def _fetch(repo: str, revision: str, files: Tuple[str, ...], token: Optional[str],
+           local_only: bool = False) -> Tuple[Path, bool]:
+    """The snapshot folder and whether it was cached. With `local_only` nothing is downloaded: a model not
+    completely in the cache raises NotCached."""
     import huggingface_hub
     from huggingface_hub.errors import LocalEntryNotFoundError
     adopt_library_loggers()
@@ -128,9 +135,12 @@ def _fetch(repo: str, revision: str, files: Tuple[str, ...], token: Optional[str
                                                         local_files_only=True, token=auth))
         if _complete(folder, files):
             return folder, True
+        if local_only:
+            raise NotCached(f"{repo}@{revision[:8]}: cached snapshot incomplete")
         logger.warning("embedding model %s@%s: cached snapshot incomplete, downloading again", repo, revision[:8])
     except LocalEntryNotFoundError:
-        pass
+        if local_only:
+            raise NotCached(f"{repo}@{revision[:8]}: not in the Hugging Face cache") from None
     folder = Path(huggingface_hub.snapshot_download(repo, revision=revision, allow_patterns=list(files), token=auth))
     if not _complete(folder, files):
         raise OSError(f"{repo}@{revision[:8]}: download incomplete, {len(files)} pinned files expected")
@@ -142,13 +152,15 @@ def _size(folder: Path, files: Tuple[str, ...]) -> int:
     return sum((folder / f).stat().st_size for f in files if (folder / f).exists())
 
 
-def download(c: Candidate, token: Optional[str]) -> Tuple[Path, Optional[Path], Download]:
-    """Fetch the pinned files (base, then adapter) into the Hugging Face cache, or find them there."""
+def download(c: Candidate, token: Optional[str],
+             local_only: bool = False) -> Tuple[Path, Optional[Path], Download]:
+    """Fetch the pinned files (base, then adapter) into the Hugging Face cache, or find them there (only find,
+    raising NotCached, with `local_only`)."""
     start = time.monotonic()
-    base, base_cached = _fetch(c.model, c.revision, c.files, token)
+    base, base_cached = _fetch(c.model, c.revision, c.files, token, local_only)
     adapter, adapter_cached = None, True
     if c.adapter:
-        adapter, adapter_cached = _fetch(c.adapter, c.adapter_revision or "", c.adapter_files, token)
+        adapter, adapter_cached = _fetch(c.adapter, c.adapter_revision or "", c.adapter_files, token, local_only)
     size = _size(base, c.files) + (_size(adapter, c.adapter_files) if adapter else 0)
     return base, adapter, Download(size, round(time.monotonic() - start, 1), base_cached and adapter_cached)
 
@@ -202,10 +214,12 @@ class _SentenceTransformer:
                                 show_progress_bar=False)[0].tolist()
 
 
-def load_candidate(c: Candidate, token: Optional[str]) -> Tuple[Embedder, Download, float]:
-    """Download if needed, then load on the CPU (deterministic across runs, fast enough at library scale).
+def load_candidate(c: Candidate, token: Optional[str],
+                   local_only: bool = False) -> Tuple[Embedder, Download, float]:
+    """Download if needed (never with `local_only`: a model not cached raises NotCached), then load on the CPU
+    (deterministic across runs, fast enough at library scale).
     Returns the embedder, what the download cost, and the load time in seconds."""
-    base, adapter, got = download(c, token)
+    base, adapter, got = download(c, token, local_only)
     logger.info("embedding model %s@%s: %s, %.0f MB", c.model, c.revision[:8],
                 "cached" if got.cached else f"downloaded in {got.seconds}s", got.bytes / 1e6)
     start = time.monotonic()

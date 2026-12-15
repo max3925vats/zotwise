@@ -224,13 +224,13 @@ def test_command_output_has_no_address_and_status_shows_the_months(tmp_path, mon
 
 @pytest.mark.parametrize("argv,msg", [(["--max-mb", "0"], "--max-mb must be at least 1"),
                                       (["--redo-month", "2026-13"], "--redo-month takes YYYY-MM")])
-def test_bad_options(tmp_path, monkeypatch, argv, msg):
+def test_bad_options(tmp_path, monkeypatch, capsys, argv, msg):
     cfg = _cfg(tmp_path)
     cfg.zotero_out_dir.mkdir(parents=True)
     (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}')
     monkeypatch.setattr(command, "load_config", lambda: cfg)
     out = io.StringIO()
-    assert command.discovery_main(["backlog", "harvest", *argv], out) == 2 and msg in out.getvalue()
+    assert command.discovery_main(["backlog", "harvest", *argv], out) == 2 and msg in capsys.readouterr().err
 
 
 def test_an_account_empty_at_the_first_harvest_is_searched_again_at_the_next(tmp_path):

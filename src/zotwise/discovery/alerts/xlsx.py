@@ -82,7 +82,7 @@ def write_xlsx(path: Path, header: Sequence[str], rows: Sequence[Sequence[Cell]]
             if isinstance(value, tuple):
                 text, url = value
                 if url:
-                    links.append((ref, url))
+                    links.append((ref, _clean(url)))
                 cells.append(_cell(ref, text, 2 if url else 0))
             else:
                 cells.append(_cell(ref, value, 1 if r == 1 else 0))

@@ -305,6 +305,37 @@ def test_report_known_overlaps_partial_cells_and_embeddings(env, monkeypatch):
     assert report_mod.REPORT == "report.md"
 
 
+def test_report_skips_a_model_that_is_not_cached_and_says_so(env, monkeypatch):
+    from zotwise.related.embeddings import NotCached
+    tmp, z, cfg = env
+    medium = "claude-opus-5-5_medium"
+    _put(cfg, medium, "K1", 1, _record("K1", ["a"], ["1"], []))
+    _put(cfg, medium, "K1", 2, _record("K1", ["a"], ["1"], []))
+
+    def only_bge(c, token):
+        # The report never downloads: a model missing from the cache is skipped, the others still run.
+        if c.model == "allenai/specter2_base":
+            raise NotCached(f"{c.model}: not in the Hugging Face cache")
+        return fake_loader(c, token)
+    out = io.StringIO()
+    assert run_report(cfg, "rep", out, loader=only_bge) == 0
+    text = (cfg.data_dir / "experiments" / "rep" / "report.md").read_text()
+    assert "### allenai/specter2_base\n\nSkipped: allenai/specter2_base: not in the Hugging Face cache" in text
+    assert "### BAAI/bge-base-en-v1.5" in text and "BAAI/bge-base-en-v1.5 cosine between repeats" in text
+    assert "allenai/specter2_base cosine between repeats" not in text
+    assert "skipped allenai/specter2_base" in out.getvalue()
+
+
+def test_the_default_report_loader_reads_only_the_cache(monkeypatch):
+    from zotwise.experiment import embed as embed_mod
+    from zotwise.related import embeddings
+    seen = []
+    monkeypatch.setattr(embeddings, "load_candidate", lambda c, token, local_only=False: seen.append(local_only))
+    embed_mod.cached_candidate(embeddings.BGE_BASE, None)
+    assert seen == [True]
+    assert report_mod.run_report.__defaults__ == (embed_mod.cached_candidate,)
+
+
 def test_missing_effort_line_said_when_no_effort_given(env):
     import dataclasses
     tmp, z, cfg = env

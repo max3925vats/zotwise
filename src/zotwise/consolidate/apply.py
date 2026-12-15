@@ -75,7 +75,13 @@ def accept(cfg: Config, ids: Sequence[str], out: TextIO) -> int:
     moved: List[int] = []
     for i in picked:
         entry = accepted(pending[i])
-        result = check([entry], vocabulary, read_entries(cfg.merges_path), read_entries(rejected_path(cfg)))
+        decided = read_entries(cfg.merges_path)
+        if _ordered(entry) in decided:
+            # An earlier accept wrote it and stopped before taking it off the pending list: finish that one.
+            moved.append(i)
+            say(f"Accepted {pending[i].get('id')}: {describe(entry)} (already in the merges file)", out)
+            continue
+        result = check([entry], vocabulary, decided, read_entries(rejected_path(cfg)))
         if result.dropped:
             say(f"Kept pending {pending[i].get('id')}: {result.dropped[0][1]}", out)
             continue

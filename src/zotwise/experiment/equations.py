@@ -6,7 +6,7 @@ session, batched as a production run, and due.json recording the equations and t
 no PDF), and every repeat of every arm reads that same copy. Each repeat's entries, from all its sessions, go to
 <arm>/equations.<n>.yaml with the session transcripts beside it; a line per session goes to
 equations_manifest.jsonl. A repeat with a kept file is skipped, so the same command resumes after a stop. The
-run ends with report.md (equations_report.py), compared with `--reference` when given. Takes the library lock.
+run ends with equations_report.md (equations_report.py), compared with `--reference` when given. Takes the library lock.
 """
 
 import json
@@ -21,6 +21,7 @@ from .. import sessions
 from ..config import Config
 from ..console import item, progress, say
 from ..equations.checks import OutputUnreadable, parse_output
+from ..eligibility import corpus_paths
 from ..equations.due import Due, DueError, attachments, corpus_records, pdf_for, record_nulls, storage_dir
 from ..equations.inputs import batches, write_batch
 from ..equations.pages import PageRenderer, ToolMissing, pdftoppm_renderer
@@ -33,6 +34,7 @@ from ..lock import LIBRARY, Held, LockHeld, locks
 from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from ..batch_api import ApiRun, BatchStore, api_run, with_total
 from ..logs.slim import slim_after_session
+from ..render.errors import RenderError
 from . import skill_arms as arms
 from .equations_report import DUE, INPUTS, MANIFEST, REPORT, write_report
 from .plan import PlanError, check_name, skill_hash
@@ -66,18 +68,27 @@ def arm_name(model: str, effort: str, skill: Path) -> str:
 def _build_inputs(cfg: Config, inputs: Path, keys: Sequence[str], render: PageRenderer) -> List[str]:
     """Every null equation of the named items, whatever the store holds; raises DueError."""
     records = corpus_records(cfg, keys)
+    no_snapshot = _no_snapshot(cfg)
     atts, storage = attachments(cfg.state_path), storage_dir(cfg)
     due: List[Due] = []
     skipped: List[Any] = []
     for key, record in records.items():
-        pdf = pdf_for(storage, atts.get(key))
+        # Without the Zotero snapshot a held-out paper cannot be told apart, and its current PDF may not be the
+        # one its equations were read from: no PDF is read for anyone until the snapshot is back.
+        pdf = None if no_snapshot else pdf_for(storage, atts.get(key))
         for eq in record_nulls(key, record):
             why = "no page" if eq.page is None else ("no PDF" if pdf is None else None)
             if why or pdf is None:
                 skipped.append({"id": eq.id, "label": eq.label, "why": why})
             else:
                 due.append(Due(eq, pdf))
-    lines, rows = [], []
+    head = [f"  No Zotero snapshot, so every equation counts as having no PDF until it is back ({no_snapshot})"] \
+        if no_snapshot else []
+    if not due:
+        # Kept inputs are never rebuilt, so inputs with nothing in them would hold the experiment empty for good.
+        raise DueError("\n".join(["no equation of these items can be transcribed", *head, _left_out(skipped)]))
+    lines: List[str] = []
+    rows: List[Any] = []
     for i, group in enumerate(batches(due), 1):
         written = write_batch(inputs / f"batch-{i}", group, render)
         skipped += [{"id": d.eq.id, "label": d.eq.label, "why": f"page not rendered: {why}"}
@@ -87,9 +98,20 @@ def _build_inputs(cfg: Config, inputs: Path, keys: Sequence[str], render: PageRe
         lines.append(f"  session {i}: {len(written.given)} equations, {written.pages} pages")
     record = {"batches": len(lines), "keys": sorted(records), "equations": rows, "skipped": skipped}
     (inputs / DUE).write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
-    if skipped:
-        lines.append(f"  left out: {len(skipped)} (" + "; ".join(f"{s['id']} {s['why']}" for s in skipped) + ")")
-    return lines
+    return head + lines + ([_left_out(skipped)] if skipped else [])
+
+
+def _left_out(skipped: List[Any]) -> str:
+    return f"  left out: {len(skipped)} (" + "; ".join(f"{s['id']} {s['why']}" for s in skipped) + ")"
+
+
+def _no_snapshot(cfg: Config) -> str:
+    """Why the Zotero snapshot cannot be read, or "" when it can."""
+    try:
+        corpus_paths(cfg)
+    except RenderError as exc:
+        return str(exc)
+    return ""
 
 
 def run_equations_experiment(cfg: Config, opts: EquationsOptions, extractor: Extractor = run_claude,
@@ -194,6 +216,7 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
     run_id = utc_stamp()
     stopped = None
     stop_code = EXIT_STOP   # what a stop exits with: 3 for a usage limit, 2 for a lost login
+    failed: List[int] = []  # repeats of this run with a failed session: not kept, so the same command runs them again
     for n in range(1, opts.repeats + 1):
         kept = folder / f"equations.{n}.yaml"
         if kept.exists():
@@ -235,6 +258,8 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
             break
         if ok:
             kept.write_text(_dump(entries), encoding="utf-8")
+        else:
+            failed.append(n)
     shutil.rmtree(session_tmp(cfg.data_dir) / "experiments" / root.name, ignore_errors=True)
     if any(root.glob("*/equations.*.yaml")):
         text = write_report(root, opts.reference.expanduser() if opts.reference else None)
@@ -243,6 +268,10 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
     if stopped:
         say(f"Stopped: {stopped}. The same command resumes.", out)
         return stop_code
+    if failed:
+        say(f"{len(failed)} of {opts.repeats} repeats failed (repeat {', '.join(map(str, failed))}), not kept; "
+            "the same command runs them again.", out)
+        return 1
     return 0
 
 

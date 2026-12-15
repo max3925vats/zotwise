@@ -222,6 +222,14 @@ def _same(a: Path, b: Path) -> bool:
     return a.expanduser().resolve() == b.expanduser().resolve()
 
 
+def _in_corpus(target: Path, out_dir: Path) -> bool:
+    """The corpus folder itself, or one record under it. Both sides resolved, so a data folder reached through a
+    symlink still counts as the library's corpus."""
+    if target.suffix == ".json":
+        return out_dir.expanduser().resolve() in target.expanduser().resolve().parents
+    return _same(target, out_dir)
+
+
 def _version_refused(args: argparse.Namespace, cfg: Config) -> Optional[str]:
     """Why a version render cannot run, or None. A version folder is an old or other extraction set: rendering it
     into the configured vault would replace every note with that version's and delete the hubs it does not claim,
@@ -304,7 +312,7 @@ def _passes(args: argparse.Namespace, cfg: Config, vault: Path, target: Path, in
         # The corpus render holds out items gone from Zotero or whose PDF is missing or changed, so they
         # count nowhere until restored or extracted again; a comparison render (a version folder) renders
         # what it is given.
-        in_corpus = target == cfg.out_dir or (target.suffix == ".json" and cfg.out_dir in target.resolve().parents)
+        in_corpus = _in_corpus(target, cfg.out_dir)
         corpus, held = split(paths, snapshot, cfg.state_path) if in_corpus else (paths, {})
         if held:
             step(f"Held out of the corpus: {len(held)} (" + ", ".join(f"{k} {WHY[w]}" for k, w in

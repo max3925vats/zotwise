@@ -17,6 +17,7 @@ from ..ingest.tools import transcript_warning
 from ..summaries.checks import (EXPLAINER_KEYS, SUMMARY_KEYS, OutputUnreadable, check_explainer, check_summary,
                                 cited_keys, length_warning, parse_output, words)
 from ..summaries.session import SUMMARIES_TOOLS
+from .metrics import jaccard
 
 INPUTS, DUE, MANIFEST, REPORT = "summaries-inputs", "due.json", "summaries_manifest.jsonl", "summaries_report.md"
 
@@ -51,8 +52,14 @@ def _raw_summary(entry: Optional[Dict[str, Any]]) -> List[str]:
     return [p for p in parts if isinstance(p, str)]
 
 
-def _jaccard(a: Set[str], b: Set[str]) -> float:
-    return len(a & b) / len(a | b) if a | b else 1.0
+def cited_agreement(cited: List[Set[str]]) -> str:
+    """Mean Jaccard of the cited keys over pairs of repeats, to two places; "" with no pair to judge.
+
+    A pair where neither repeat cited anything has no overlap to measure (shared over union is 0 over 0): it is
+    left out of the mean rather than counted as full agreement.
+    """
+    pairs = [j for a, b in combinations(cited, 2) if (j := jaccard(frozenset(a), frozenset(b))) is not None]
+    return f"{sum(pairs) / len(pairs):.2f}" if pairs else ""
 
 
 def arm_section(folder: Path, due: Dict[str, Any]) -> List[str]:
@@ -104,8 +111,7 @@ def arm_section(folder: Path, due: Dict[str, Any]) -> List[str]:
                          f"{x_check} | {_cell(kind)} | {x_words} | {', '.join(keys)} |")
         every = set.intersection(*cited) if cited else set()
         anyone = set.union(*cited) if cited else set()
-        pairs = [_jaccard(a, b) for a, b in combinations(cited, 2)]
-        mean = f"{sum(pairs) / len(pairs):.2f}" if pairs else ""
+        mean = cited_agreement(cited)
         overlap.append(f"| {_cell(c['canonical'])} | {len(every)} | {len(anyone)} | {mean} | "
                        f"{', '.join(failed)} |")
     warnings = []

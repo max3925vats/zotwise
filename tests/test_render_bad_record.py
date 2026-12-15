@@ -80,3 +80,32 @@ def test_an_unreadable_json_fails_its_note_alone_in_the_note_pass(tmp_path, capl
     assert report.failed == ["KBAD.json"]
     assert (vault / PAPER_DIR / "Aaa - 2000.md").exists() and (vault / PAPER_DIR / "Bbb - 2001.md").exists()
     assert any("KBAD.json" in r.getMessage() for r in caplog.records if r.levelname == "ERROR")
+
+
+@pytest.mark.parametrize("source", ["a string", ["a", "list"], 7])
+def test_record_version_names_an_odd_source_as_a_render_error(source):
+    from zotwise.render.fields import record_version
+    with pytest.raises(RenderError, match="source"):
+        record_version({"source": source})
+
+
+def test_a_corrupt_json_in_the_hub_pass_names_its_file(tmp_path):
+    from zotwise.render.hubs import collect_rows
+    bad = tmp_path / "BADD0001.json"
+    bad.write_text('{"source": ')
+    with pytest.raises(RenderError, match=r"BADD0001\.json"):
+        collect_rows([bad], ConceptIndex({}), {"BADD0001": "Bad - 2001.md"}, {})   # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("entry", [3, ["x"], True, {"a": 1}])
+def test_a_non_string_derived_from_entry_is_an_item_shape_violation(entry):
+    record = json.loads(json.dumps(NEW))
+    record["key_equations"][0]["derived_from"] = [entry]
+    with pytest.raises(RenderError, match="derived_from"):
+        check_item_shapes(record, "TEST0103")
+
+
+@pytest.mark.parametrize("entry", [["x"], True])
+def test_resolve_derived_from_does_not_crash_on_an_odd_entry(entry):
+    from zotwise.render.labels import resolve_derived_from
+    assert "(not in record)" in resolve_derived_from(entry, [], "K")   # type: ignore[arg-type]

@@ -26,7 +26,9 @@ full on every ingest and never edited, so what it says is what the newest extrac
   found on the PDF: `found` (the quote, or the value's numbers, are on the cited page), `number_mismatch` (the
   quote's words are there but a number in it is not), `not_found` (not on the pages cited, or for a parameter
   nowhere in the PDF text), `not_verifiable` (a figure, a scheme, or a page whose text code cannot read: say
-  nothing either way), `no_page` (the location names no PDF page), or null (not checked). `check` is a
+  nothing either way), `no_page` (the location names no PDF page), `page_out_of_range` (the location names PDF
+  pages, none of them in the PDF: say nothing either way; rows checked before this outcome existed say `no_page`
+  until their paper is checked again), or null (not checked). `check` is a
   text-layer signal, not a verdict: a single `not_found` or `number_mismatch` row is right about 1 time in 10
   (most are PDF text faults: a broken layout, a lost minus or `≈`, OCR `o` for `0`). Quote the row as the
   extraction gave it; you may mention the flag ("flagged by the text check"), but never call the value wrong

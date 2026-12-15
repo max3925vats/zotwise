@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from ...net.http import Blocked, BudgetExhausted, JsonClient, NetworkError
 from ...net.services import CROSSREF_API, DATACITE_API, EUROPE_PMC_SEARCH, OPENALEX_API
 from ..library_oa import BatchStats, fetch_batches
-from ..records import OPENALEX_SELECT, from_crossref, from_openalex, update_kind, updated_by
+from ..records import OPENALEX_SELECT, from_crossref, from_openalex, is_preprint_type, update_kind, updated_by
 from ..store import Candidate, normalize_doi
 
 logger = logging.getLogger(__name__)
@@ -80,7 +80,8 @@ def _updates(item: Mapping[str, Any], key: str) -> Tuple[Tuple[str, str], ...]:
 
 
 def crossref_record(item: Mapping[str, Any]) -> Optional[Record]:
-    cand = from_crossref(item)
+    # The type tells a preprint, whose date is when it was posted (Crossref's `issued` can be a later year).
+    cand = from_crossref(item, is_preprint=is_preprint_type(item.get("type")))
     if cand is None:
         return None
     retracted, withdrawn = updated_by(item)

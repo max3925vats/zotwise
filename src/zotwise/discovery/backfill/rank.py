@@ -28,8 +28,8 @@ def backfill_rank(conn: sqlite3.Connection, cfg: Config, items: Sequence[Dict[st
                   client: Optional[JsonClient], now: datetime,
                   factory: Optional[EmbedderFactory] = None) -> RankReport:
     """Scores the backfill-only candidates; `client` None skips enrichment (`--no-enrich`)."""
-    ours = backfill_only(conn)
-    report = rank(conn, cfg, items, client, now, factory, ours=ours, name="backfill")
+    report = rank(conn, cfg, items, client, now, factory, ours=backfill_only(conn), name="backfill")
+    ours = set(report.ids)
     scored, above = set(report.scored_ids), set(report.above_ids)
     counts: Dict[str, List[int]] = {}
     for cand_id, months in months_of(conn).items():

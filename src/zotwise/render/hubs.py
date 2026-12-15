@@ -56,6 +56,8 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
             # one gone mid-read is skipped and logged. Under the library lock nothing moves a JSON meanwhile.
             logger.warning("pass C: %s disappeared while being read; skipped", path.name)
             continue
+        except ValueError as exc:   # JSONDecodeError and UnicodeDecodeError are both ValueErrors
+            raise RenderError(f"pass C: {path.name} is not readable JSON: {exc}") from exc
         concepts = record.get("concepts") or {}
         buckets: Dict[str, List[str]] = {}
         phrases: Dict[str, List[str]] = {}

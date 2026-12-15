@@ -1,4 +1,5 @@
-"""The report of an equations experiment: <experiment>/report.md.
+"""The report of an equations experiment: <experiment>/equations_report.md (its own name, as consolidate and
+summaries have theirs, so an extraction experiment's report.md in the same folder is never overwritten).
 
 Per arm, per equation and repeat: the check result, the status and the confidence, and with a
 reference file whether the answer matches it: the same status, and for `transcribed` the same expression once
@@ -19,7 +20,8 @@ from ruamel.yaml import YAML
 from ..equations.checks import OutputUnreadable, check_entry, parse_output
 from ..equations.store import TRANSCRIBED
 
-INPUTS, DUE, MANIFEST, REPORT = "equations-inputs", "due.json", "equations_manifest.jsonl", "report.md"
+INPUTS, DUE, MANIFEST, REPORT = "equations-inputs", "due.json", "equations_manifest.jsonl", \
+    "equations_report.md"
 Reference = Dict[str, Dict[str, Any]]
 
 

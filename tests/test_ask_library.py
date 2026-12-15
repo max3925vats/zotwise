@@ -61,6 +61,24 @@ def test_search_caps_at_30(cfg):
     assert out["hit_count"] == library.SEARCH_MAX_HITS and out["truncated"]
 
 
+def test_search_all_gives_papers_and_concepts_each_their_own_share(cfg):
+    # bm25 from two indexes is on two scales: short concept rows would win a merged cut outright.
+    conn = sqlite3.connect(cfg.corpus_db_path)
+    conn.executemany("INSERT INTO fts (item_key, field, text) VALUES (?, 'limitations', ?)",
+                     [(A, "resin " + "filler " * 200)] * 40)
+    conn.executemany("INSERT INTO concept_fts (concept_key, part, text) VALUES (?, 'explainer', 'resin resin')",
+                     [("capto mmc",)] * 15)
+    conn.commit()
+    conn.close()
+    out = library.search(cfg, "resin", "all")
+    kinds = [h["kind"] for h in out["hits"]]
+    assert kinds.count("paper") == library.SEARCH_SHARE_PAPERS == 20
+    assert kinds.count("concept") == library.SEARCH_SHARE_CONCEPTS == 10
+    assert out["truncated"] and any("20 papers and 10 concepts" in n for n in out["notes"])
+    # A kind with fewer hits than its share leaves the other's share as it is.
+    assert [h["kind"] for h in library.search(cfg, "hydrophobic", "all")["hits"]].count("concept") == 1
+
+
 def test_search_on_a_build_without_concept_fts_says_so(cfg):
     conn = sqlite3.connect(cfg.corpus_db_path)
     conn.execute("DROP TABLE concept_fts")

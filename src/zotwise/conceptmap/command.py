@@ -3,7 +3,7 @@
 build     group the hubs from scratch (user edits kept), save data/concept_map.yaml, name the new groups with the
           pinned map-concepts skill (one session; --no-name skips it) and write the map notes
 name      name the unnamed machine groups; --machine names every machine group again (after a new skill version);
-          --try N names the first N groups into a check file and changes nothing
+          --try N names the first N groups into a check file and changes nothing; --dry-run lists what it would send
 place     place new hubs without a model and re-render the map notes (every render does this too)
 regroup   write a regroup proposal (data/concept_map_proposal.md); --accept folds it in, --reject drops it
 status    the map's counts
@@ -29,7 +29,8 @@ from ..sessions import thresholds_for
 from . import regroup as rg
 from .model import MapError
 from .naming import MAP_SKILL_DIR, due, skill_missing
-from .run import NameOptions, build, corpus_inputs, name_and_save, name_groups, place, render_map_notes, try_names
+from .run import (NameOptions, build, corpus_inputs, name_and_save, name_groups, name_plan, place, render_map_notes,
+                  try_names)
 from .status import status_lines
 from .store import load, save
 
@@ -57,6 +58,8 @@ def _parser() -> Parser:
     n.add_argument("--machine", action="store_true", help="name every machine group again (a new skill version)")
     n.add_argument("--try", dest="try_n", type=int, metavar="N",
                    help="name the first N groups into a check file; the map is not changed")
+    n.add_argument("--dry-run", action="store_true",
+                   help="list the groups a naming run would send; write nothing, no model")
     for p, what in ((b, "naming"), (n, "naming")):
         add_model_options(p, f"{what} model")
         add_fallback_option(p, "map_refusal_models")
@@ -86,7 +89,8 @@ def map_main(argv: List[str], out: Optional[TextIO] = None, extractor: Extractor
             alert(str(exc), out)
             return 1
         return 0
-    if args.action == "name" and extractor is run_claude and shutil.which("claude") is None:
+    if (args.action == "name" and not args.dry_run and extractor is run_claude
+            and shutil.which("claude") is None):
         # Naming starts a session: unreachable, as in every command that starts one (2), not an error.
         alert("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH", out)
         return EXIT_UNREACHABLE
@@ -150,10 +154,12 @@ def _run(cfg: Config, args: object, out: TextIO, extractor: Extractor) -> int:
         if not _naming_ready(cfg, args, out):
             return 1
         n = getattr(args, "try_n")
+        if n is not None and n < 1:
+            alert("--try needs at least 1 group", out)
+            return 1
+        if getattr(args, "dry_run"):
+            return name_plan(cfg, inputs, out, _options(cfg, args), n, rename_machine=getattr(args, "machine"))
         if n is not None:
-            if n < 1:
-                alert("--try needs at least 1 group", out)
-                return 1
             return try_names(cfg, inputs, n, out, _options(cfg, args), extractor, MAP_SKILL_DIR)
         return name_and_save(cfg, inputs, out, _options(cfg, args), extractor, MAP_SKILL_DIR,
                              rename_machine=getattr(args, "machine"))

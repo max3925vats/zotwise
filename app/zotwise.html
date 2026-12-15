@@ -4,10 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zotwise</title>
-<meta name="claude:search" content="A desktop control panel for zotwise, a research library pipeline that turns a Zotero library into Obsidian notes. It guides first-time setup, checks the install, shows a dashboard of the corpus, holds and usage, a history of runs and merges, and starts each zotwise action from task cards with a dry run first. A sidebar app in indigo with Bricolage Grotesque and IBM Plex.">
+<meta name="claude:search" content="A desktop control panel for zotwise, a research library pipeline that turns a Zotero library into Obsidian notes. It guides first-time setup, checks the install, shows a dashboard of the corpus, holds and usage, a history of runs and merges, and starts each zotwise action from task cards with a dry run first. A sidebar app in indigo on the system fonts.">
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access", "menu-bar", "notifications"]}</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
 /* A library workbench: a sidebar on the left that also drags the window, one working surface on the right.
    The corpus is the loudest thing on the dashboard; colour means state (green running or fine, amber needs a look,
@@ -17,9 +15,9 @@
   --accent:#4f46e5;--accent-ink:#fff;--accent-soft:#e7e6fc;
   --ok:#1f8a4c;--ok-soft:#dff3e7;--warn:#b86b00;--warn-soft:#fbefd9;--bad:#c4283a;--bad-soft:#fbe3e6;--idle:#8a90a8;
   --code:#f1f2f8;
-  --f-display:"Bricolage Grotesque","Avenir Next",system-ui,sans-serif;
-  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
-  --f-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --f-display:"Avenir Next",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-body:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:ui-monospace,"SF Mono",Menlo,monospace;
   --r:12px;color-scheme:light}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
   --bg:#0e0f1c;--panel:#161830;--panel2:#1b1e39;--ink:#e6e8f6;--muted:#9ba1c2;--line:#2b2f50;--grid:#202442;
@@ -1275,10 +1273,10 @@ function drawPanel() {
   if (RP.state === "idle") { box.hidden = true; return; }
   box.hidden = false;
   const done = RP.state !== "running";
-  const word = { running: "running", done: "finished", failed: "failed" }[RP.state];
+  const word = { running: "running", done: "finished", failed: "failed", timed_out: "timed out, ran partly" }[RP.state];
   const pre = el("pre", { class: "log term", text: RP.text || "" });
   fill(box, el("div", { class: "rp-head" },
-    el("span", { class: `dot ${RP.state === "failed" ? "fail" : "ok"}` }), el("b", { text: RP.title }), el("span", { class: "small muted", text: word }),
+    el("span", { class: `dot ${RP.state === "failed" ? "fail" : RP.state === "timed_out" ? "warn" : "ok"}` }), el("b", { text: RP.title }), el("span", { class: "small muted", text: word }),
     el("span", { style: "margin-left:auto;display:flex;gap:6px" },
       !done && RP.job ? el("button", { class: "btn sm danger", onclick: () => confirmStop(RP.job) }, "Stop") : null,
       done ? el("button", { class: "btn sm", onclick: () => { RP.open = !RP.open; drawPanel(); } }, RP.open ? "Hide output" : "Show output") : null,
@@ -1293,9 +1291,10 @@ async function runInPanel(a, params, batch, title) {
   drawPanel(); window.scrollTo(0, 0);
   let r; try { r = await runStart(a.name, params, batch); } catch (e) { r = { outcome: "refused", message: e.message }; }
   if (r.outcome === "started" && r.job_id) { S.myJobs.set(r.job_id, a.name); watchJob({ id: r.job_id, action: a.name }, RP.title); refresh(); return; }
-  Object.assign(RP, { text: [r.stdout, r.stderr, r.message].filter(Boolean).join("\n").trim() || "(no output)", state: r.outcome === "ran" && r.code === 0 ? "done" : "failed" });
+  Object.assign(RP, { text: [r.stdout, r.stderr, r.message].filter(Boolean).join("\n").trim() || "(no output)", state: r.outcome === "ran" && r.code === 0 ? "done" : r.outcome === "timed_out" ? "timed_out" : "failed" });
   keepLast(); drawPanel();
-  if (r.outcome === "ran") refresh();
+  // A timed-out run may have changed things before it was cut off, so the page reads the stores again too.
+  if (r.outcome === "ran" || r.outcome === "timed_out") refresh();
 }
 function watchJob(job, title) {
   clearTimeout(RP.timer);
@@ -1529,6 +1528,7 @@ const GUIDE = {
     { t: "Held: wrong PDF", k: "wrong PDF", sym: "A paper is listed as wrong PDF.", cause: "The PDF's first pages do not show the paper's title or DOI, so it may be another paper.", fix: "Check the PDF. If it is right, Release a wrong-PDF hold; if not, attach the right one in Zotero." },
     { t: "Held: shared PDF", k: "shared PDF", sym: "A paper is listed as shared PDF.", cause: "Two Zotero items share one PDF file.", fix: "Give each item its own PDF in Zotero." },
     { t: "A run stopped at the usage cap", k: "usage cap exit 3", sym: "A run ended early saying a cap was reached.", cause: "The five-hour or weekly usage passed the cap set in config.toml.", fix: "Wait for the window to reset (the Dashboard shows when), or raise the cap under [usage] in config.toml." },
+    { t: "A task timed out", k: "timed out", sym: "The running panel says the task timed out and ran partly.", cause: "A short task did not finish in time and was cut off, so it may have done some of its work.", fix: "Run its status task to see what state it left, then run it again." },
     { t: "Another run holds the lock", k: "lock", sym: "A task says another run is going.", cause: "Two runs that write the library cannot run at once.", fix: "Wait for the running one (it shows at the top of the page), or Stop it." },
   ],
   faq: [

@@ -1,5 +1,6 @@
 """`zotwise discovery alerts ...`: output, no address anywhere, the scrubber."""
 
+import contextlib
 import io
 import json
 import subprocess
@@ -35,8 +36,9 @@ def _cfg(tmp_path, monkeypatch, user=REAL, backlog=(MAIN,)) -> Config:
 
 def _main(argv):
     out = io.StringIO()
-    code = command.discovery_main(argv, out)
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(argv, out)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _fetch_fixtures(monkeypatch, names=("rel_author_pdf", "kw_query", "unknown_markup")):

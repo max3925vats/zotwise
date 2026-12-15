@@ -113,7 +113,9 @@ def record_version(record: Dict[str, Any]) -> Tuple[int, ...]:
     Raises:
         RenderError: When the version is missing or not dotted integers, naming the key that was read.
     """
-    source = record.get("source") or {}
+    source = record.get("source")
+    if not isinstance(source, dict):
+        source = {}   # a string or list there reads as no version, so the error below names it
     key = "schema_version" if source.get("schema_version") is not None else "skill_version"
     raw = str(source.get(key) or "")
     try:
@@ -212,6 +214,10 @@ def check_item_shapes(record: Dict[str, Any], citekey: str) -> None:
     numbered = [x for x in labels if x is not None and not isinstance(x, str)]
     if numbered:
         problems.append(f"key_equations: {len(numbered)} label(s) not a string")
+    derived = [d for x in equations if isinstance(x, dict) for d in x.get("derived_from") or []
+               if not isinstance(d, str)] if isinstance(equations, list) else []
+    if derived:
+        problems.append(f"key_equations: {len(derived)} derived_from entr(ies) not a string")
     params = record.get("key_parameters") or []
     strings = sum(isinstance(x, str) for x in params)
     objects = [x for x in params if isinstance(x, dict)]

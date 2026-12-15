@@ -35,6 +35,11 @@ take them, the step is marked failed and the ticks wait for the next run. The no
 `Literature/Runs/Weekly run YYYY-MM-DD.md`, lists each step's status (the add-ticked step with how many papers it
 added and how many were already in Zotero), the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
 and after (each with the time it was read), what the Batch API runs spent, open Batch API batches and the logs' size.
+A line under Steps names ingest, summaries or equations runs started by hand while the week's batch ran ("N hand
+runs overlapped the weekly run"); they are still counted above. The check line counts the rows that cite pages the
+PDF lacks (`page_out_of_range`) beside the new suspects and flagged rows. The scripts' login check passes only when
+`claude auth status` says it is logged in, and a refusal prints what claude said. A discovery run that exits 0 but
+left no run row is reported as `no_run_row` in the Sunday report, not as success.
 
 ## The discovery run
 
@@ -132,7 +137,9 @@ concept folders, and `data/discovery.lock` for the candidates store and the Disc
 always takes the library lock first. Dry runs and status commands take none. A lock left by a process that has
 died is cleared, and so is an empty lock file more than about a minute old (a process stopped before it wrote its
 id), which status and the app already show as free. Every take and release is logged by month under
-`data/logs/lock_history/`.
+`data/logs/lock_history/`. `zotwise logs slim --apply` takes both locks, library first, and stops with exit 5 while
+either is held. After a Ctrl-C while a Batch API run polls, the run line is appended to the run log without the
+library lock (the log is append-only), and the open batches stay for the next run to collect.
 
 ## Refusal fallback (opt-in)
 

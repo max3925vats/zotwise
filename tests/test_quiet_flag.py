@@ -34,8 +34,8 @@ def test_quiet_and_verbose_together_are_refused_before_anything_runs(argv, capsy
 
 
 def test_a_quiet_run_prints_the_start_line_and_the_result_only(tmp_path):
-    out = io.StringIO()
-    con = Console(out, io.StringIO(), tmp_path / "r.log", False, live=False, quiet=True)
+    out, err = io.StringIO(), io.StringIO()
+    con = Console(out, err, tmp_path / "r.log", False, live=False, quiet=True)
     sessions.configure(sessions.Settings(workers=2))
     with con.running():
         con.line("Ingest run X: 3 queued of 3 eligible\n" + start_line("m", "high"))
@@ -44,7 +44,8 @@ def test_a_quiet_run_prints_the_start_line_and_the_result_only(tmp_path):
         con.result("done: 1 ok, 1 failed")
     assert out.getvalue().splitlines() == [
         "Start: model m, effort high, route subscription, 2 workers; caps 5-hour 90%, weekly 60%",
-        "failed K2: no PDF", "done: 1 ok, 1 failed"]
+        "done: 1 ok, 1 failed"]
+    assert err.getvalue().splitlines() == ["failed K2: no PDF"]              # errors print under --quiet, on stderr
     assert "ok  K1" in (tmp_path / "r.log").read_text()               # the log keeps everything
 
 

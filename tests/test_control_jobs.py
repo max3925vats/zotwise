@@ -328,3 +328,10 @@ def test_a_check_twin_with_no_route_chosen_checks_the_subscription_route(cfg: Co
     assert chosen.argv[chosen.argv.index("--route") + 1] == "batch_api"
     assert chosen.argv[chosen.argv.index("--usd-total") + 1] == "3"
     assert chosen.argv[chosen.argv.index("--usd-cap") + 1] in ("20", "20.0")
+
+
+def test_a_short_run_that_times_out_is_timed_out_not_refused(cfg: Config, launch: Launch) -> None:
+    slow = Launch(zotwise=launch.zotwise, script=launch.script, short_timeout=0.5,
+                  extra_env=(*launch.extra_env, ("FAKE_SLEEP", "30")))
+    out = start(cfg, "db.status", {}, "app", launch=slow)
+    assert out.outcome == "timed_out" and "ran partly" in out.message and "0.5 s" in out.message

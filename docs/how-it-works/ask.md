@@ -32,13 +32,13 @@ block to paste into the Claude desktop app's MCP configuration:
 |---|---|
 | `schema` | A guide to the corpus database, then its live tables, values and row counts |
 | `sql` | One SELECT or WITH statement, at most 200 rows and 5 seconds |
-| `search` | Full-text search over papers, concept summaries or both |
+| `search` | Full-text search over papers, concept summaries or both; with both, up to 20 papers and 10 concepts, each kind ranked on its own |
 | `paper` | A rendered paper note, with its link and cite string |
-| `concept` | A rendered concept page; aliases resolve to the concept |
+| `concept` | A rendered concept page; aliases resolve to the concept. A concept with very many papers lists as many cites as fit in part 1 and names the `sql` call that lists the rest |
 | `related` | A paper's related papers with their reasons |
 | `citing_lineage` | What a paper cites in the library, or what cites it |
 | `outside_citations` | Works your papers cite that the library lacks, most cited first (asks OpenAlex) |
-| `pdf_pages` | Up to five pages of an extracted paper's PDF, for detail a note lacks |
+| `pdf_pages` | Up to five pages of an extracted paper's PDF, for detail a note lacks; in parts (`part`), like `paper` and `concept`, when the text is long |
 | `unextracted` | Papers in Zotero not yet extracted, by metadata, with the command to extract them |
 | `save_answer` | Saves an answer as a new note in the answers folder; never overwrites |
 

@@ -80,3 +80,12 @@ def test_the_hf_token_stays_out_of_embedding_lines_and_logs(tmp_path, caplog):
     with caplog.at_level(logging.DEBUG):
         lines = run_step(cfg, [out / "K1.json"], {}, factory)
     assert lines == ["FAILED: OSError"] and "hf_SECRET_TOKEN" not in caplog.text
+
+
+def test_persist_zone_is_created_in_a_note_with_crlf_line_endings():
+    body = ("\r\n<!-- MACHINE:BEGIN id=head -->\r\nh\r\n<!-- MACHINE:END id=head -->\r\n\r\n"
+            "<!-- MACHINE:BEGIN id=tail -->\r\nt\r\n<!-- MACHINE:END id=tail -->\r\n")
+    parsed = ParsedNote("type: paper\n", body, find_markers(body, Path("n.md")))
+    out = splice(parsed, "type: paper\n", {"head": "h2", "tail": "t2"}, Path("n.md"))
+    assert out.count("<!-- PERSIST:BEGIN -->") == 1
+    assert out.index("MACHINE:END id=head") < out.index("PERSIST:BEGIN") < out.index("MACHINE:BEGIN id=tail")

@@ -225,3 +225,15 @@ def test_previous_rows_are_not_carried_from_another_schema(cfg, monkeypatch):
     result = _build(cfg, index=False)
     assert result.ok, result.reason
     assert _rows(cfg, "SELECT item_key FROM papers") == [("AAAA0001",)]
+
+
+def test_a_failing_dangling_report_does_not_fail_a_finished_build(cfg, monkeypatch, caplog):
+    # The database is already in place when the dangling report runs; a failure there only costs the report.
+    def boom(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr("zotwise.db.build.hidden_citing", boom)
+    result = _build(cfg)
+    assert result.ok
+    assert cfg.corpus_db_path.is_file()
+    assert any("dangling" in r.getMessage() and "database is locked" in r.getMessage()
+               and r.levelname == "WARNING" for r in caplog.records)

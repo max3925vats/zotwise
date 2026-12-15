@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from ..batch_api import ApiRun, BatchStore, Reply, Request, api_run, collect, fit, minutes, wait, with_total
+from ..batch_api import ApiRun, BatchStore, Reply, Request, api_run, collect, fit, minutes, wait_all, with_total
 from ..batch_intent import UNRECONCILED
 from ..config import Config
 from ..console import Console, examples, item
@@ -149,12 +149,15 @@ def plan_lines(built: Built, fits: List[Request], cap: float) -> List[str]:
 
 
 def dry_plan(cfg: Config, queue: List[Candidate], ctx: Context, usd_total: Optional[float]) -> List[str]:
-    """The plan only, for --dry-run: requests built in a temporary folder outside data/, nothing sent or written."""
+    """The plan only, for --dry-run: requests built in a temporary folder outside data/, nothing sent or written.
+    `ctx.gate` is the run's attachment gate, so a paper the real run would hold is neither counted nor priced."""
     with tempfile.TemporaryDirectory(prefix="zotwise-api-plan-") as tmp:
-        built = build(cfg, queue, replace(ctx, gate=None), Path(tmp), set(), set())
+        built = build(cfg, queue, ctx, Path(tmp), set(), set())
     cap = api_run(cfg, usd_total).cap
     fits, _ = fit(built.requests, cap)
     lines = plan_lines(built, fits, cap)
+    if built.outcomes:
+        lines.append("  not sent: " + examples([f"{o.item_key} ({o.reason})" for o in built.outcomes]))
     pending = BatchStore(cfg.data_dir, KIND).pending()
     if pending:
         lines.append(f"  open batches to collect first: {', '.join(b['batch_id'] for b in pending)}")
@@ -185,30 +188,35 @@ def extract_api(conn: Any, queue: List[Candidate], ctx: Context, report: RunRepo
         report.api_waiting += [r.custom_id for r in rest] + list(built.left)
         if not fits and not store.blocking():
             return
+        # A rejected key or a missing package stops the route with its reason, never a traceback; the lock is
+        # held again by then, so the run's usual finish still runs under it.
         try:
             client = api.open_client()
+            for line in store.reconcile(client):     # intents a cut-off submit left
+                (con.error if UNRECONCILED in line else con.line)(line)
+            if fits:
+                batch_id = store.submit(client, fits, {"run_id": ctx.run_id})
+                # The first batch is the run's; a refusal fallback's come after it, within the same cap.
+                if report.api_submitted is None:
+                    report.api_submitted = batch_id
+                else:
+                    report.api_more_batches.append(batch_id)
+                report.api_ceiling += sum(r.ceiling_usd for r in fits)
+                con.line(f"Batch API: submitted {len(fits)} requests, batch {batch_id}; polling every "
+                         f"{minutes(api.poll_minutes)} for up to "
+                         f"{api.max_wait_hours:g} hours, the library lock released meanwhile")
+            ended = _wait_all(store, client, api, held, con)
+            for b in ended:
+                for reply in collect(client, b):
+                    _write(cfg, ctx, conn, report, con, reply, record, supersede, restore, queue)
+                store.close(b["batch_id"])
         except (KeyFailure, ApiUnavailable) as exc:
             report.stopped = str(exc)
             con.error(str(exc))
+            if held is not None and not held.held:
+                held.take(wait=LOCK_WAIT_SECONDS)
+            report.api_open = [b["batch_id"] for b in store.pending()]
             return
-        for line in store.reconcile(client):     # intents a cut-off submit left
-            (con.error if UNRECONCILED in line else con.line)(line)
-        if fits:
-            batch_id = store.submit(client, fits, {"run_id": ctx.run_id})
-            # The first batch is the run's; a refusal fallback's come after it, within the same cap.
-            if report.api_submitted is None:
-                report.api_submitted = batch_id
-            else:
-                report.api_more_batches.append(batch_id)
-            report.api_ceiling += sum(r.ceiling_usd for r in fits)
-            con.line(f"Batch API: submitted {len(fits)} requests, batch {batch_id}; polling every "
-                     f"{minutes(api.poll_minutes)} for up to "
-                     f"{api.max_wait_hours:g} hours, the library lock released meanwhile")
-        ended = _wait_all(store, client, api, held, con)
-        for b in ended:
-            for reply in collect(client, b):
-                _write(cfg, ctx, conn, report, con, reply, record, supersede, restore, queue)
-            store.close(b["batch_id"])
         report.api_open = [b["batch_id"] for b in store.pending()]
         if report.api_open:
             con.line(f"Batch API: still open, collected by the next run: {examples(report.api_open)}")
@@ -221,9 +229,9 @@ def _wait_all(store: BatchStore, client: Any, api: ApiRun, held: Optional[Held],
     pending = store.pending()
     if held is not None:
         held.release()
-    # No `finally`: a Ctrl-C or a signal while polling ends the run at once, without waiting for the lock again.
-    ended = [b for b in pending if wait(client, b["batch_id"], api.sleep, api.clock, api.max_wait_hours,
-                                        api.poll_minutes)]
+    # No `finally`: a Ctrl-C or a signal while polling ends the run at once, without waiting for the lock again
+    # (the run line is still appended then, without the lock: see the driver's run).
+    ended = wait_all(client, pending, api)
     if held is not None:
         con.line("Batch API: taking the library lock again to write the records")
         held.take(wait=LOCK_WAIT_SECONDS)

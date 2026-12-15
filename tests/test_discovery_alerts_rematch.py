@@ -266,3 +266,63 @@ def test_a_pass_that_gives_way_to_a_scheduled_run_exits_0_and_says_so(tmp_path, 
     out = io.StringIO()
     assert rc.rematch(cfg, argparse.Namespace(limit=None), out) == 0
     assert "Gave way to a scheduled run" in out.getvalue()
+
+
+def test_apply_is_one_transaction_so_a_stop_halfway_keeps_nothing(tmp_path, monkeypatch):
+    import sqlite3
+
+    import pytest
+    from zotwise.discovery.alerts import rematch
+    conn, _, _ = _store(tmp_path)
+    run_pass(conn, *_clients(), TitleRule(), None, tmp_path)
+    before = [tuple(r) for r in conn.execute("SELECT * FROM alert_listings ORDER BY idx")]
+    cands = [tuple(r) for r in conn.execute("SELECT cand_id, doi FROM candidates ORDER BY cand_id")]
+
+    def stop(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(rematch, "mark_in_library", stop)
+    with pytest.raises(sqlite3.OperationalError):
+        apply(conn, [], NOW)
+    conn.rollback()
+    assert [tuple(r) for r in conn.execute("SELECT * FROM alert_listings ORDER BY idx")] == before
+    assert [tuple(r) for r in conn.execute("SELECT cand_id, doi FROM candidates ORDER BY cand_id")] == cands
+
+
+def test_override_finds_a_listing_with_no_link(tmp_path):
+    from zotwise.discovery.alerts.matching import build_resolver
+    from zotwise.discovery.alerts.rematch import override
+    conn, _, _ = _store(tmp_path)
+    cr, oa = _clients()
+    run_pass(conn, cr, oa, TitleRule(), None, tmp_path)
+    conn.execute("UPDATE alert_listings SET resolved_url = NULL WHERE idx = 1")
+    conn.commit()
+    rows = [{"link": "", "raw alert title": "Membrane adsorbers for virus clearance", "action": "unmatched",
+             "reason": "not a paper"}]
+    report = override(conn, rows, build_resolver(cr, oa, TitleRule(), None), lambda: NOW)
+    assert dict(report.set) == {"unmatched": 1} and report.problems == []
+    assert conn.execute("SELECT match FROM alert_resolve WHERE idx = 1").fetchone()[0] == "unmatched"
+
+
+def test_the_report_counts_a_loser_in_a_batch_still_out_as_kept(tmp_path):
+    from zotwise.discovery.triage.store import ensure_tables
+    conn, review_id, _ = _store(tmp_path)
+    ensure_tables(conn)
+    conn.execute("INSERT INTO triage_batches (batch_id, purpose, cand_ids, status) VALUES ('b1', 'triage', ?, "
+                 "'submitted')", (f"[{review_id}]",))
+    conn.commit()
+    run_pass(conn, *_clients(), TitleRule(), None, tmp_path)
+    text = report_text(conn)
+    assert "Candidates that would lose all their sightings: 1; of those triaged 0, shown 0, labelled 0, in a " \
+           "Batch API request still out 1 (these are kept)." in text
+
+
+def test_a_control_character_in_a_link_leaves_the_sheet_readable(tmp_path):
+    import xml.dom.minidom
+    from zotwise.discovery.alerts.xlsx import write_xlsx
+    path = tmp_path / "sheet.xlsx"
+    write_xlsx(path, ["link"], [[("a link", "https://example.org/a\x0bb")]])
+    with zipfile.ZipFile(path) as z:
+        rels = z.read("xl/worksheets/_rels/sheet1.xml.rels").decode("utf-8")
+    xml.dom.minidom.parseString(rels)            # raises on a character XML 1.0 refuses
+    assert 'Target="https://example.org/ab"' in rels

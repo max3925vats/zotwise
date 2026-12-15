@@ -1,6 +1,7 @@
 """`discovery run --collect-only` with scoring, `discovery score [--report]`, `discovery status` and
 `discovery topics`, end to end against a fake web and a fake embedder."""
 
+import contextlib
 import dataclasses
 import io
 import json
@@ -88,8 +89,9 @@ def _setup(tmp_path, monkeypatch, web):
 
 def _main(argv):
     out = io.StringIO()
-    code = command.discovery_main(argv, out, FakeFactory())
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(argv, out, FakeFactory())
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _rows(text):

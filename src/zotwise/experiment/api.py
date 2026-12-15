@@ -195,6 +195,21 @@ def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[C
     except ApiUnavailable as exc:
         say(f"{exc}", out)
         return 1
+    except Exception as exc:   # noqa: BLE001  (re-raised unless the SDK raised it)
+        if not _sdk_error(exc):
+            raise
+        # A network or server error from the SDK is one line, not a traceback; a sent batch resumes by its id.
+        say(f"Anthropic API: {type(exc).__name__}: {exc}; the same command resumes", out)
+        return 1
+
+
+def _sdk_error(exc: BaseException) -> bool:
+    """True for an error the anthropic SDK raised (imported only here, as the route that needs it does)."""
+    try:
+        import anthropic  # noqa: PLC0415
+    except ImportError:
+        return False
+    return isinstance(exc, anthropic.APIError)
 
 
 def _fit(todo: List[Tuple[Paper, Estimate]], model: str, batch: bool, cap: float) -> List[Paper]:

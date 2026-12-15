@@ -90,3 +90,19 @@ def test_a_note_of_sixty_thousand_characters_comes_in_three_or_more_parts_that_j
     head, first = bodies[0].split("\n\n", 1)
     assert head.startswith(f"item_key: {A}\n")
     assert first + "".join(bodies[1:]) == body
+
+
+def test_a_concept_with_hundreds_of_papers_keeps_part_one_within_the_limit_and_points_to_sql():
+    from zotwise.ask.server import _as_text
+    cites = [{"item_key": f"K{i:07d}", "cite": f"[Author{i} 2019](obsidian://open?vault=V&file=Literature%2F"
+                                               f"Extractions%2FPaper%20K{i:07d}%20{'x' * 60}.md)"} for i in range(600)]
+    result = {"concept_key": "o'brien resin", "canonical": "O'Brien resin", "papers": 600, "hub_path": "h.md",
+              "obsidian_link": "obsidian://h", "paper_cites": cites, "markdown": PARA * 40}
+    one = _as_text(result, 1, 'concept("O\'Brien resin", part={n})')
+    body = one[: one.rindex("\npart ")] if "\npart 1 of" in one else one
+    assert len(body) <= parts.ASK_RESULT_CHARS
+    listed = one.count("](obsidian://open")
+    assert 0 < listed < 600
+    # The rest are one sql call away, and the quote in the key is doubled so the call runs as given.
+    assert (f"{600 - listed} more papers: sql(\"SELECT DISTINCT item_key FROM paper_concepts "
+            "WHERE concept_key = 'o''brien resin'\")") in one

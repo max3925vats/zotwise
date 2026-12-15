@@ -146,8 +146,9 @@ def test_a_usage_fallback_adds_its_requests_to_the_batches_counts(env, monkeypat
     code, text = _run(cfg, skill, _api(client), FakeSummarize(modes=["ok", "limit"], data_dir=cfg.data_dir))
     assert code == EXIT_OK, text
     line = _line(cfg)
-    # The batch stored before the limit and every request after it both count, and never more ok than run.
-    assert line["batches_ok"] == 1 + len(client.sent()) <= line["batches"]
+    # The batch stored before the limit and every request after it count; the ones planned but never started
+    # before the limit do not, so every one that ran came back ok.
+    assert line["batches_ok"] == 1 + len(client.sent()) == line["batches"]
 
 
 def test_without_the_fallback_a_usage_limit_stops_with_exit_3(env):
@@ -186,3 +187,30 @@ def test_a_usage_cap_never_falls_back_to_the_batch_api(env):
     code, text = _run(cfg, skill, _api(client), FakeSummarize(data_dir=cfg.data_dir))
     assert code == EXIT_LIMIT, text
     assert client.sent() == [] and "summary_fallback" not in text
+
+
+def _open_batch(cfg, skill):
+    client = FakeSkillClient(make, cfg.summary_model, status=["in_progress"])
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK and _line(cfg)["batches_open"] == ["msgbatch_1"], text
+    return len(client.sent())
+
+
+def test_status_due_leaves_out_concepts_in_an_open_batch(env):
+    from zotwise.summaries.command import run_status
+    cfg, z, skill = env
+    sent = _open_batch(cfg, skill)
+    out = io.StringIO()
+    assert run_status(cfg, out) == 0
+    text = out.getvalue()
+    assert "Due: 0 concepts" in text and f"In an open Batch API batch: {sent}" in text
+
+
+def test_the_dry_run_leaves_out_concepts_in_an_open_batch(env):
+    cfg, z, skill = env
+    sent = _open_batch(cfg, skill)
+    fake = FakeSummarize(data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, None, fake, dry_run=True)
+    assert code == EXIT_OK and fake.calls == []
+    assert "; due: 0 (" in text and "--limit" not in text and "Batches:" not in text
+    assert f"In an open Batch API batch, collected when it ends: {sent} concepts" in text

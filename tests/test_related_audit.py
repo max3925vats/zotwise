@@ -190,14 +190,16 @@ def test_load_related_tolerates_a_missing_table_and_null_columns(tmp_path):
 
 # RD-9: one line, not a traceback.
 
-def test_related_compare_reports_a_failure_in_one_line(tmp_path, monkeypatch):
+def test_related_compare_reports_a_failure_in_one_line(tmp_path, monkeypatch, capsys):
     cfg = config(tmp_path)
     monkeypatch.setattr("zotwise.related.compare.load_config", lambda: cfg)
     out = io.StringIO()
     assert related_main(["compare"], out) == 1
-    # One line for the failure, no traceback; then the run's log path.
+    # One line for the failure on stderr, no traceback; the run's log path on stdout.
     lines = out.getvalue().strip().splitlines()
-    assert len(lines) == 2 and lines[1].startswith("Log: ")
+    assert len(lines) == 1 and lines[0].startswith("Log: ")
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "Traceback" not in err
 
 
 def test_db_status_reports_a_corrupt_database(tmp_path):

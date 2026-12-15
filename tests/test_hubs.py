@@ -295,3 +295,14 @@ def test_path_guard_refuses_overlap(tmp_path, hub, briefing):
 
 def test_path_guard_accepts_configured_paths(tmp_path):
     check_paths(tmp_path)
+
+
+def test_a_surname_with_a_pipe_or_bracket_cannot_break_the_hub_link():
+    from zotwise.render.hub_render import _paper_cell, paper_row
+    from zotwise.render.paths import DEFAULT_LAYOUT
+    from zotwise.render.zotero_meta import PaperView
+    record = {"bib": {"authors": ["Ann Smith"], "year": 2001}}
+    view = PaperView("K", True, None, {"year": 2001}, ("Sm|ith [x]",), ())
+    row = paper_row("K", record, ["topics"], "Smith - 2001.md", view)
+    cell_text = _paper_cell(row, DEFAULT_LAYOUT)
+    assert cell_text == f"[[{DEFAULT_LAYOUT.paper_dir}/Smith - 2001.md\\|Smith x 2001]]"

@@ -127,6 +127,14 @@ def _plan(cfg: Config, opts: SummaryOptions) -> tuple:
     return lib, current, due, moves, held, direct, marks
 
 
+def _waiting(cfg: Config, due: Sequence[Due], direct: Sequence[Due]) -> Tuple[List[Due], List[Due], List[Due]]:
+    """(in an open summaries batch, due less those, direct less those). A concept in an open batch waits for it on
+    both routes, so neither a run nor its dry run sends or lists it."""
+    waiting = summaries_api.open_keys(cfg.data_dir)
+    return ([d for d in due if d.concept.key in waiting], [d for d in due if d.concept.key not in waiting],
+            [d for d in direct if d.concept.key not in waiting])
+
+
 def _models(cfg: Config, opts: SummaryOptions) -> Tuple[Model, ...]:
     """The refusal fallback list this run uses (none under --no-fallback)."""
     return models_for(cfg.summary_refusal_models, opts.no_fallback)
@@ -136,7 +144,7 @@ def _direct_line(direct: Sequence[Due]) -> str:
     return (f"Marked refused on this model, going straight to the fallback: {len(direct)}" if direct else "")
 
 
-def _held_line(held: Sequence[Due], model: str) -> str:
+def held_line(held: Sequence[Due], model: str) -> str:
     return (f"Skipped, refused on {model} before: {len(held)} (`summaries status` gives the retry command)"
             if held else "")
 
@@ -210,6 +218,7 @@ def _dry_run(cfg: Config, opts: SummaryOptions, out: TextIO, overrides: Sequence
     except (LibraryError, DueError) as exc:
         alert(str(exc), out)
         return EXIT_STOP
+    resumable, due, direct = _waiting(cfg, due, direct)
     run = due[:opts.limit]
     built = build(run, lib, stored)
     groups = batches(built)
@@ -224,12 +233,14 @@ def _dry_run(cfg: Config, opts: SummaryOptions, out: TextIO, overrides: Sequence
     fallback = header_line(_models(cfg, opts))
     if not fallback.endswith(": off"):
         say(fallback, out)
+    if resumable:
+        say(f"In an open Batch API batch, collected when it ends: {len(resumable)} concepts", out)
     say(f"Concepts with {cfg.summary_min_papers} or more papers: {qualifying}; due: {len(due)} ({_counts(due)})"
         + (f"; this run takes {len(run)} (--limit {opts.limit})" if len(due) > len(run) else ""), out)
     if moves:
         say(f"Stored text to follow a renamed concept: {len(moves)}", out)
     if held:
-        say(_held_line(held, cfg.summary_model), out)
+        say(held_line(held, cfg.summary_model), out)
     if direct[:max(0, opts.limit - len(run))]:
         say(_direct_line(direct[:max(0, opts.limit - len(run))]), out)
     if built and (opts.route or cfg.summary_route) == ROUTE:
@@ -304,15 +315,12 @@ def _run(cfg: Config, opts: SummaryOptions, run_id: str, extractor: Extractor, o
     if moves:
         _apply_moves(cfg, moves, lib)
         say(f"Stored text moved to the renamed concept's key: {len(moves)}", out)
-    # Concepts in an open summaries batch wait for it, on both routes.
-    waiting = summaries_api.open_keys(cfg.data_dir)
-    resumable = [d for d in due if d.concept.key in waiting]
-    due = [d for d in due if d.concept.key not in waiting]
+    resumable, due, direct = _waiting(cfg, due, direct)
     if resumable:
         say(f"In an open Batch API batch, collected when it ends: {len(resumable)} concepts", out)
     run = due[:opts.limit]
     # The concepts sent straight to the fallback share --limit, after the run's own.
-    direct = [d for d in direct if d.concept.key not in waiting][:max(0, opts.limit - len(run))]
+    direct = direct[:max(0, opts.limit - len(run))]
     models = _models(cfg, opts)
     prov = Provenance(run_id, cfg.summary_model, cfg.summary_effort, skill_hash(skill_dir))
     fallback = header_line(models)
@@ -324,7 +332,7 @@ def _run(cfg: Config, opts: SummaryOptions, run_id: str, extractor: Extractor, o
         # The refusal fallback is off by default, which says nothing new.
         + ("" if fallback.endswith(": off") else "\n" + fallback), out)
     if held:
-        say(_held_line(held, cfg.summary_model), out)
+        say(held_line(held, cfg.summary_model), out)
     if direct:
         say(_direct_line(direct), out)
     totals = RunTotals(held=[d.concept.canonical for d in held])
@@ -363,6 +371,9 @@ class Batches:
         self.logs = cfg.data_dir / "logs" / "summaries"
         self.consecutive = 0
         self.settled: Set[str] = set()      # concepts stored, refused or failed (not a usage limit's)
+        # Original batches that ran to an outcome other than a usage limit or a login stop: after a usage fallback,
+        # the batch total is these plus the requests sent, not the batches planned.
+        self.ran = 0
         # The concepts marked refused by this runner, in order, and each concept's last outcome.
         self.marked: List[Built] = []
         self.outcomes: Dict[str, str] = {}
@@ -401,6 +412,8 @@ class Batches:
         if res.outcome not in (USAGE_LIMIT, AUTH, REFUSED):
             # A refused batch is settled only for the concepts marked (mark below), not its halves still to run.
             self.settled.update(b.due.concept.key for b in group)
+        if res.outcome not in (USAGE_LIMIT, AUTH):
+            self.ran += original
         totals.seconds += res.seconds
         totals.usage.update({k: v for k, v in (res.usage or {}).items() if isinstance(v, (int, float))})
         names = self.names_of(group)
@@ -484,7 +497,9 @@ def _batches(cfg: Config, lib: Library, stored: Current, run: Sequence[Due], run
         rest = summaries_api.remaining(groups, runner.settled)
         say(f"Usage limit: the remaining {len(rest)} concepts go to the Batch API (summary_fallback)", out)
         totals.stopped, totals.fell_back = None, len(rest)
-        # Added to the batches already counted, so the run's batches and ok counts cover both routes.
+        # The batches that ran before the limit, then each request added, so the run's batches and ok counts cover
+        # both routes and a batch planned but never started is not counted beside the request that took it over.
+        totals.batches = runner.ran
         summaries_api.run_api(runner, rest, build(resumable, lib, stored), access.api, access.lock, add=True)
         totals.route = "subscription"
     return runner.prov

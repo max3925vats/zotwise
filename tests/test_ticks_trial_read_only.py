@@ -1,6 +1,7 @@
 """`discovery ticks import -n` and `discovery triage-trial --score` read the store and write nothing: no row, no
 table, no lock; only the ticks import's run log is new."""
 
+import contextlib
 import io
 import re
 
@@ -27,8 +28,9 @@ def _tables(path):
 def _ticks(monkeypatch, cfg, *argv):
     monkeypatch.setattr(command, "load_config", lambda: cfg)
     out = io.StringIO()
-    code = command.discovery_main(["ticks", "import", *argv], out)
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(["ticks", "import", *argv], out)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def test_ticks_import_dry_run_leaves_the_store_as_it_was(tmp_path, monkeypatch):

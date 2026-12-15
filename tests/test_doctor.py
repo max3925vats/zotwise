@@ -296,6 +296,20 @@ def test_add_collection_inside_reference_is_an_ok_inbox_outside_scope_warns(tmp_
     assert any("not inside scope_collections" in d for d in warned)
 
 
+def test_a_misspelled_add_collection_says_add_ticked_will_create_it(tmp_path):
+    _inventory_with(tmp_path, [{"key": "WORK", "name": "Work", "parent_key": None}])
+    found = _add_checks(tmp_path, 'discovery_add_collection = "Pendng Imports"\n')
+    notes = [x for x in found if "not found" in x.detail]
+    assert [(x.status, x.detail) for x in notes] == [
+        ("ok", 'add collection "Pendng Imports" not found; add-ticked will create it')]
+
+
+def test_an_existing_add_collection_gets_no_not_found_line(tmp_path):
+    _inventory_with(tmp_path, [{"key": "PI", "name": "Pending Imports", "parent_key": None}])
+    found = _add_checks(tmp_path, 'discovery_add_collection = "Pending Imports"\n')
+    assert not [x for x in found if "not found" in x.detail]
+
+
 def test_local_writes_unavailable_or_no_key_warns(tmp_path):
     assert _add_checks(tmp_path, "", writes="no")[-1].status == "warn"
     assert "not answer" in _add_checks(tmp_path, "", writes="down")[-1].detail

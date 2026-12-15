@@ -87,6 +87,7 @@ def render_line(render: Optional[Dict[str, Any]]) -> str:
             f"renamed {len(render['hubs_renamed'])}, moved {len(render.get('hubs_moved') or [])}, orphans deleted {len(render['hubs_deleted'])}, "
             f"parked {len(render['hubs_parked'])}; index +{len(render['concepts_added'])} "
             f"-{len(render['concepts_removed'])} concepts"
+            + (f"; {len(render['unreadable'])} unreadable record(s) skipped" if render.get("unreadable") else "")
             + (f"; {len(render['failed'])} failed" if render.get("failed") else ""))
 
 
@@ -156,6 +157,9 @@ def summary(r: RunReport, seconds: float, verbose: bool = False) -> List[str]:
     untitled = [f"{o.item_key} ({o.gate})" for o in r.outcomes if o.gate in (NO_TITLE, TITLE_TOO_SHORT)]
     if untitled:
         lines.append(f"Attachment gate passed without a usable title: {capped(untitled, verbose)}")
+    if r.render and r.render.get("unreadable"):
+        lines.append("Unreadable records skipped (not in the index, notes or hubs; the database keeps their "
+                     "previous rows): " + capped([f"{k} ({v})" for k, v in r.render["unreadable"].items()], verbose))
     if r.render and r.render.get("failed"):
         failed = r.render["failed"]
         lines.append(f"Render failures: {capped(failed if isinstance(failed, list) else [str(failed)], verbose)}")

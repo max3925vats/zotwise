@@ -1,6 +1,7 @@
 """--model, --effort, --collection, scope_collections and the pinned
 effort, end to end with the fake Zotero API and the fake extractor. No test runs claude."""
 
+import contextlib
 import dataclasses
 import io
 import json
@@ -36,9 +37,10 @@ def env(tmp_path: Path):
 
 def _run(cfg, z, extractor=None, **opts):
     out = io.StringIO()
-    code = run_ingest(cfg, Options(**opts), fetch=z, extractor=extractor or FakeExtractor(), out=out,
-                      refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = run_ingest(cfg, Options(**opts), fetch=z, extractor=extractor or FakeExtractor(), out=out,
+                          refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _rows(cfg):

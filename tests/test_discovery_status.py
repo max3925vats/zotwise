@@ -225,3 +225,65 @@ def test_the_backlog_and_backfill_lines_leave_out_cut_papers_and_count_under_the
     # Backfill alone: the one scored under another version is not counted as scored.
     assert ("Backfill candidates (not in the weekly run, outside the library, not cut): 2, scored under the bar "
             "in use 1, triaged 0") in lines
+
+
+# The model heading: the bar in use, learned or cold, and whether it is for the current library vectors.
+
+def _bars_for_library(tmp_path, other_day=1):
+    """A library embedded, a cold bar for its vectors (computed 2026-12-05), and a cold bar for another vector set
+    computed on `other_day` of December; one candidate scored above the first and under the second."""
+    from datetime import datetime, timezone
+    from zotwise.discovery.bars import Bar, _insert
+    from zotwise.discovery.score import keys_hash
+    from zotwise.discovery.vectors import library_matrices
+    cfg = _cfg(tmp_path)
+    embed_library(cfg, ITEMS, FakeFactory())
+    lib = library_matrices(cfg, ITEMS)
+    digest = keys_hash(lib.title_abstract_shas, lib.title_only_shas)
+    ours, other = f"cold-2026-12-05-{digest}", "cold-2026-12-01-ffffffff"
+    conn = open_store(store_path(cfg.data_dir))
+    _insert(conn, Bar(ours, 0.5, 0.4, 1, 3, datetime(2026, 12, 5, tzinfo=timezone.utc).isoformat()))
+    _insert(conn, Bar(other, 0.6, 0.45, 1, 3, datetime(2026, 12, other_day, tzinfo=timezone.utc).isoformat()))
+    cid = upsert(conn, Candidate("New paper", doi="10.1/n"), "journal", "1", "r", T0)
+    conn.executemany("INSERT INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
+                     "VALUES (?,?,?,?,?,?)", [(cid, ours, "{}", 0.9, 1, "t"), (cid, other, "{}", 0.1, 0, "t")])
+    conn.commit()
+    return cfg, conn, cid, ours
+
+
+def test_the_model_heading_is_the_cold_bar_in_use_with_its_counts(tmp_path):
+    cfg, conn, _, ours = _bars_for_library(tmp_path)
+    conn.close()
+    lines = command.status_lines(cfg, ITEMS)
+    model = next(i for i, ln in enumerate(lines) if ln.startswith("Cold model "))
+    assert lines[model] == f"Cold model {ours} (in use): bar title and abstract 0.5000, title only 0.4000"
+    assert lines[model + 1] == "  candidates scored 1, above the bar 1, unscored 0"
+
+
+def test_a_cold_bar_for_other_library_vectors_says_so(tmp_path):
+    cfg, conn, _, _ = _bars_for_library(tmp_path, other_day=10)
+    conn.close()
+    lines = command.status_lines(cfg, ITEMS)
+    model = next(i for i, ln in enumerate(lines) if ln.startswith("Cold model "))
+    assert lines[model].startswith("Cold model cold-2026-12-01-ffffffff (in use): bar title and abstract 0.6000")
+    assert lines[model + 1] == ("  computed for an earlier set of library vectors: the next run or `discovery score` "
+                                "computes the bar for the current set")
+    assert lines[model + 2] == "  candidates scored 1, above the bar 0, unscored 0"
+
+
+def test_the_model_heading_names_a_learned_bar_in_use(tmp_path):
+    from zotwise.discovery.bars import Bar, insert_learned
+    cfg, conn, cid, ours = _bars_for_library(tmp_path)
+    insert_learned(conn, "fit-1", 0.7, Bar(ours, 0.5, 0.4, 1, 3, "t"), T0)
+    conn.execute("INSERT INTO fits (fit_id, kind, base_version, fitted_at, model_kind, active_from, pos_weight, "
+                 "neg_weight, qualifies) VALUES ('fit-1', 'run', ?, ?, ?, ?, 5, 20, 1)",
+                 (ours, T0.isoformat(), cfg.discovery_learned_model, T0.isoformat()))
+    conn.execute("INSERT INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
+                 "VALUES (?, 'fit-1', '{}', 0.2, 0, 't')", (cid,))
+    conn.commit()
+    conn.close()
+    lines = command.status_lines(cfg, ITEMS)
+    model = next(i for i, ln in enumerate(lines) if ln.startswith("Learned model "))
+    assert lines[model] == f"Learned model fit-1 (in use, on the cold model {ours}): bar 0.7000"
+    assert lines[model + 1] == "  candidates scored 1, above the bar 0, unscored 0"
+    assert not any(ln.startswith("Cold model ") for ln in lines)

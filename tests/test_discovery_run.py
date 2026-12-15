@@ -1,5 +1,6 @@
 """`discovery run --collect-only`, `--plan`, `library-abstracts` and the window rule, against a fake web."""
 
+import contextlib
 import dataclasses
 import io
 import json
@@ -48,8 +49,9 @@ def _setup(tmp_path, monkeypatch, web: FakeWeb, items=LIBRARY) -> Config:
 
 def _main(argv) -> tuple:
     out = io.StringIO()
-    code = command.discovery_main(argv, out)
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(argv, out)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _openalex(path, params):
@@ -96,7 +98,8 @@ def test_dry_run_with_one_feed_failing(tmp_path, monkeypatch, caplog):
     assert "Scoring skipped: embedding_model and embedding_revision must be set in config.toml" in lines
     assert any(ln.startswith("europepmc failed: HTTP 400 from https://www.ebi.ac.uk/") for ln in lines)
     assert "OpenAlex budget left today: 99000 of 100000" in lines
-    assert lines[-1].startswith("Log: ")
+    # stdout ends with the log path; the feed's error is on stderr, after it here.
+    assert lines[-2].startswith("Log: ") and lines[-1].startswith("europepmc failed: ")
     conn = open_store(store_path(cfg.data_dir))
     run = conn.execute("SELECT kind, outcome, counts FROM runs").fetchone()
     assert (run["kind"], run["outcome"]) == ("dry_run", "failed: europepmc")

@@ -71,7 +71,7 @@ done, the run stops (exit 3, as at a usage cap) and the rest wait for the next s
 ## The note
 
 Each run has one note, `Literature/Discovery/Explore/<name>.md`: a header with the target and options, the numbers
-(seeds, papers by source, above the bar, triaged, read, still to triage), the classics, then the papers triage
+(seeds, papers by source, above the bar, triaged, read, still to triage, which is what `explore triage` would take now: not in the library, not cut, not in a batch still out, not failed twice), the classics, then the papers triage
 would read, grouped by the seed that brought them. Every paper line has a tick box, and a ticked paper is added to
 Zotero exactly as from a [weekly note](discovery.md#ticking-papers-into-zotero). The note is rewritten as triage
 goes on; everything between its two marker comments is replaced, and anything you write outside them is kept, as

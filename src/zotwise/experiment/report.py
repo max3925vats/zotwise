@@ -12,12 +12,11 @@ from typing import Any, Dict, List, Optional, Sequence, TextIO
 from ..checks.rows import thresholds
 from ..console import say
 from ..config import Config
-from ..related.embeddings import load_candidate
 from ..related.profile import corpus_profiles
 from ..render.corpus import newest_per_key
 from ..render.zotero_meta import Snapshot, load_snapshot
 from . import alternatives
-from .embed import Loader, ModelResult, embedding_results
+from .embed import Loader, ModelResult, cached_candidate, embedding_results
 from .metrics import AGREEMENT, ARRAYS, SETS, Runs, Stat, agreement_value, count, coverage, load_runs, \
     mean_pairwise, stat, value_set
 from .plan import REPORT, Arm, PlanError, check_name
@@ -125,6 +124,10 @@ def _embeddings(results: List[ModelResult], arms: List[str]) -> List[str]:
              "is shared over union of two runs' top 5, shared is how many of the 5 they share.", ""]
     pairs = list(itertools.combinations(arms, 2))
     for r in results:
+        if r.skipped:
+            lines += [f"### {r.model}", "", f"Skipped: {r.skipped}. The report downloads nothing; `zotwise related "
+                      "compare` fetches it.", ""]
+            continue
         lines += [f"### {r.model}", "", f"{r.embedded} profiles embedded, {r.cached} from the experiment cache.", ""]
         rows = [["cosine between repeats", *(fmt(_of([s for s in r.within.get(a, {}).values() if s.n]), 3)
                                              for a in arms)],
@@ -175,7 +178,7 @@ def _per_paper(runs: Runs, arms: List[str], keys: List[str], results: List[Model
                  for w in SETS]
         rows += [[f, *(", ".join(str(agreement_value(runs[a][k][n], f)) for n in sorted(runs[a][k])) for a in have)]
                  for f in AGREEMENT]
-        for r in results:
+        for r in (r for r in results if not r.skipped):
             rows.append([f"{r.model} cosine between repeats", *(fmt(r.within.get(a, {}).get(k, stat([])), 3) for a in have)])
             rows.append([f"{r.model} top 5 per repeat", *("; ".join(",".join(r.top[(a, k, n)])
                                                                    for n in sorted(runs[a][k]) if (a, k, n) in r.top)
@@ -197,7 +200,7 @@ def render_report(name: str, runs: Runs, arms: Dict[str, Arm], outcomes: Dict[st
     return "\n".join(lines).rstrip() + "\n"
 
 
-def run_report(cfg: Config, name: str, out: TextIO, loader: Loader = load_candidate) -> int:
+def run_report(cfg: Config, name: str, out: TextIO, loader: Loader = cached_candidate) -> int:
     try:
         check_name(name)
     except PlanError as exc:
@@ -214,6 +217,9 @@ def run_report(cfg: Config, name: str, out: TextIO, loader: Loader = load_candid
     path: Path = root / REPORT
     path.write_text(render_report(name, runs, arms, outcomes, manifest, results), encoding="utf-8")
     say(f"Wrote {path}", out)
+    for r in results:
+        if r.skipped:
+            say(f"Embeddings: skipped {r.model} ({r.skipped})", out)
     if alternatives.wanted(arms):
         # More than one input mode, or an API arm.
         inventory = json.loads((cfg.zotero_out_dir / "inventory.json").read_text(encoding="utf-8"))

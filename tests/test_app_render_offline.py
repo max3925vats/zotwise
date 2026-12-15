@@ -8,7 +8,8 @@ from app_render import APP, chrome_command, page_for_chrome
 
 def test_the_page_handed_to_chrome_links_no_web_font() -> None:
     html = APP.read_text(encoding="utf-8")
-    assert "fonts.googleapis.com" in html          # the app itself still asks for its fonts
+    # The app itself asks for no font host either: it uses the system font stack.
+    assert "fonts.googleapis.com" not in html and "fonts.gstatic.com" not in html
     page = page_for_chrome(html, "<script></script>")
     assert "fonts.googleapis.com" not in page and "fonts.gstatic.com" not in page
     assert "<script></script>" in page

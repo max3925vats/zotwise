@@ -1,6 +1,7 @@
 """`discovery backfill triage`: the backlog's runner over a window
 of publication months, on the backlog triage tests' fakes."""
 
+import contextlib
 import io
 import json
 
@@ -47,12 +48,13 @@ def _seed(cfg, n, months=("2024-03",), start=0):
 
 def _run(argv, extractor=None, client=None, what="backfill", prefix=RESULT):
     out = io.StringIO()
-    code = command.discovery_main([what, "triage", *argv], out, extractor=extractor or FakeTriage(write=_writer(())),
-                                  client_factory=(lambda: client) if client else None)
-    text = out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main([what, "triage", *argv], out, extractor=extractor or FakeTriage(write=_writer(())),
+                                      client_factory=(lambda: client) if client else None)
+    text = out.getvalue()      # the command's own lines; errors are on stderr
     line = [x for x in text.splitlines() if x.startswith(prefix)]
     assert len(line) == 1, text
-    return code, text, json.loads(line[0][len(prefix):])
+    return code, text + err.getvalue(), json.loads(line[0][len(prefix):])
 
 
 def _store(cfg):

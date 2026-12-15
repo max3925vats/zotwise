@@ -139,7 +139,8 @@ def _retracted(oa: Optional[sqlite3.Connection], items: List[Dict[str, Any]]) ->
     flags = {r["item_key"]: r["is_retracted"] for r in oa.execute("SELECT item_key, is_retracted FROM works")}
     library = {i["item_key"]: i for i in items}
     rows = [{"item_key": k, "title": library[k].get("title") or ""} for k in sorted(library) if flags.get(k) == 1]
-    return rows, sum(1 for k in library if flags.get(k) is not None)
+    # Only items with a DOI are in the "items OpenAlex knows" count it is shown against.
+    return rows, sum(1 for k, i in library.items() if i.get("doi") and flags.get(k) is not None)
 
 
 def retracted_for(cfg: Config, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

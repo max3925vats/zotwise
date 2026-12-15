@@ -3,6 +3,7 @@ concepts.yaml, notenames.yaml, the corpus JSONs and the Zotero snapshot. Reads o
 """
 
 import json
+import logging
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -17,6 +18,8 @@ from ..render.hubs import collect_rows
 from ..render.passes import INDEX_NAME, _load_yaml, load_notenames
 from ..render.zotero_meta import load_snapshot, paper_view
 from .keys import absorbed, key_moves
+
+logger = logging.getLogger(__name__)
 
 
 class LibraryError(Exception):
@@ -85,7 +88,13 @@ def _extracted_at(record: Dict[str, Any]) -> str:
 def _papers(paths: Sequence[Path], snapshot: Dict[str, Any], notenames: Dict[str, str]) -> Dict[str, Paper]:
     found: Dict[str, Paper] = {}
     for path in paths:
-        record = json.loads(path.read_bytes())
+        try:
+            record = json.loads(path.read_bytes())
+        except FileNotFoundError:
+            # Moved away since the corpus was listed (a run in another window): left out of this read, as a
+            # paper no longer in the corpus would be; the next read sees the corpus as it then is.
+            logger.warning("%s: gone since the corpus was listed, left out", path.stem)
+            continue
         view = paper_view(path.stem, record, snapshot)
         year = view.bib.get("year")
         found[path.stem] = Paper(

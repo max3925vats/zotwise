@@ -191,7 +191,7 @@ class _Handler(logging.Handler):
 
 
 class Console:
-    """One run's output. `out` carries the command's own lines, `err` the log lines, as before."""
+    """One run's output. `out` carries the command's own lines, `err` the log lines and errors."""
 
     def __init__(self, out: TextIO, err: TextIO, log_path: Optional[Path], verbose: bool,
                  live: Optional[bool] = None, quiet: bool = False) -> None:
@@ -260,8 +260,8 @@ class Console:
         self.file_log.info("%s", text)
 
     def error(self, text: str) -> None:
-        """Errors always print."""
-        self.write(text, self.out, "error")
+        """Errors always print, on `err`: a caller that pipes stdout, or keeps only its last line, still sees them."""
+        self.write(text, self.err, "error")
         self.file_log.error("%s", text)
 
     # Live line
@@ -493,12 +493,23 @@ def examples(keys: Sequence[str], n: int = CUT) -> str:
 
 
 def alert(text: str, out: Optional[TextIO] = None) -> None:
-    """An error line: always printed, through the run's console when there is one."""
+    """An error line: always printed, through the run's console when there is one. Printed on stderr, never
+    stdout, so a caller that pipes stdout (or --quiet, which keeps only stdout's last line) still sees it; a
+    stream of the caller's own (a buffer it collects) still gets it there."""
     con = current()
     if con is not None and _to_console(out, con):
         con.error(text)
+    elif _is_stdout(out):
+        sys.stderr.write(text + "\n")
+        sys.stderr.flush()
     else:
         (out or sys.stdout).write(text + "\n")
+
+
+def _is_stdout(out: Optional[TextIO]) -> bool:
+    """`out` is the process's stdout: none given, sys.stdout, or the --quiet stand-in (which would keep only its
+    last line, so an error written to it could vanish)."""
+    return out is None or out is sys.stdout or out is sys.__stdout__ or isinstance(out, LastLine)
 
 
 @contextmanager

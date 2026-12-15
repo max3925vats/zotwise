@@ -61,6 +61,9 @@ def add_collection(cfg: Config, p: Probes, offline: bool) -> List[Check]:
     found = [c for c in collections if c.get("name") == name and c.get("key")]
     key = str(found[0]["key"]) if found else ""
     out = []
+    if collections and not found:
+        # Add-ticked creates a missing collection, so a typo here would quietly start a second one: say so.
+        out.append(Check(OK, "add ticked", f'add collection "{name}" not found; add-ticked will create it'))
     if key and cfg.discovery_reference_collections and _covered(cfg.discovery_reference_collections,
                                                                 collections, key):
         # A paper in any Reference collection is a Reference paper whatever else it is in, so adding it to a

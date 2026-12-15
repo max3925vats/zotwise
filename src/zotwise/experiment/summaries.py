@@ -209,6 +209,7 @@ def _run(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: st
     run_id = utc_stamp()
     stopped = None
     stop_code = EXIT_STOP   # what a stop exits with: 3 for a usage limit, 2 for a lost login
+    failed: List[int] = []  # repeats of this run with a failed session: not kept, so the same command runs them again
     for n in range(1, opts.repeats + 1):
         kept = folder / f"summaries.{n}.yaml"
         if kept.exists():
@@ -249,12 +250,18 @@ def _run(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: st
             break
         if ok:
             kept.write_text(_dump(entries), encoding="utf-8")
+        else:
+            failed.append(n)
     shutil.rmtree(session_tmp(cfg.data_dir) / "experiments" / root.name, ignore_errors=True)
     if any(folder.glob("summaries.*.yaml")):
         show_report(root, write_report(root), out)
     if stopped:
         say(f"Stopped: {stopped}. The same command resumes.", out)
         return stop_code
+    if failed:
+        say(f"{len(failed)} of {opts.repeats} repeats failed (repeat {', '.join(map(str, failed))}), not kept; "
+            "the same command runs them again.", out)
+        return 1
     return 0
 
 

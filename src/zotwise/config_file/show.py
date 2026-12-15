@@ -106,7 +106,8 @@ def _verdict(name: str, present: bool, placeholder: bool, error: Optional[str], 
         return "fail: not a key of the template"
     if placeholder:
         return "fail: placeholder left"
-    if error and (f" {name} " in f" {error} " or f"{name}:" in error or f"{name} " in error):
+    # The key as a whole word: `model` must not fail because the error names `summary_model`.
+    if error and re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", error):
         return f"fail: {error}"
     if not present:
         return "default"

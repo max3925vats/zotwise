@@ -12,6 +12,7 @@ from datetime import date, datetime
 from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, TextIO, Tuple
 
 from ..console import say, verbose_now
+from .collect import collected_through, feed_window
 from .feeds import Clients, FeedResult, Window, author_feed, europepmc_feed, journal_feed, preprint_feed, topic_feed
 from .library_oa import BATCH, SELECT, library_dois, topics_due
 from .feeds.s2_recs import RECS_FIELDS, RECS_LIMIT, RECS_URL
@@ -157,7 +158,9 @@ def _detail(lines: List[str], out: Optional[TextIO]) -> None:
 
 def plan(conn: Optional[sqlite3.Connection], lists: Lists, feeds: Sequence[str], items: Sequence[Dict[str, Any]],
          window: Window, now: datetime, out: Optional[TextIO] = None, cuts: Sequence[str] = (),
-         exclude: AbstractSet[str] = frozenset(), overlap_days: int = 7) -> int:
+         exclude: AbstractSet[str] = frozenset(), overlap_days: int = 7, since_given: bool = False) -> int:
+    """Lists each feed's first requests. A dated feed collected nightly is asked from its own collected-through day
+    less the overlap, as the run asks it, so the plan shows the requests the run would really send."""
     types_cut = "types" in cuts
     say(f"discovery run plan: window {window.start.isoformat()} to {window.end.isoformat()}; "
         f"feeds {', '.join(feeds)}; nothing is sent", out)
@@ -169,17 +172,21 @@ def plan(conn: Optional[sqlite3.Connection], lists: Lists, feeds: Sequence[str],
         clients = Clients(client, client, client, client)
         result = FeedResult(name)
         extra: List[str] = []
+        asked = feed_window(conn, name, window, overlap_days, since_given)
+        if asked != window:
+            say(f"{name}: from {asked.start.isoformat()} (collected through "
+                f"{collected_through(conn, name)})", out)
         if name == "journal":
-            journal_feed(window, clients, lists.journals, result, types_cut)
+            journal_feed(asked, clients, lists.journals, result, types_cut)
         elif name == "author":
-            author_feed(window, clients, lists.authors, result, types_cut)
+            author_feed(asked, clients, lists.authors, result, types_cut)
         elif name == "europepmc":
-            europepmc_feed(window, clients, lists.queries, result)
+            europepmc_feed(asked, clients, lists.queries, result)
         elif name == "preprint":
-            preprint_feed(window, clients, result)
+            preprint_feed(asked, clients, result)
         elif name == "topic":
             extra, topic_ids = _topic_plan(conn, items, now, exclude)
-            topic_feed(window, clients, topic_ids, result, types_cut, "primary_topic" in cuts)
+            topic_feed(asked, clients, topic_ids, result, types_cut, "primary_topic" in cuts)
         elif name == "scholar_alert":
             extra = ["  reads the alerts account over read-only IMAP (the cache first), then matches new listings "
                      "through OpenAlex DOI batches and Crossref title queries"]
@@ -196,7 +203,7 @@ def plan(conn: Optional[sqlite3.Connection], lists: Lists, feeds: Sequence[str],
             _detail(extra, out)
             continue
         elif name in ("s2_similar", "keyword"):
-            extra, n = _findpapers_plan(name, conn, lists, items, window, now)
+            extra, n = _findpapers_plan(name, conn, lists, items, asked, now)
             say(f"{name}: {n} findpapers calls (its own requests and pacing, not counted below)", out)
             _detail(extra, out)
             continue

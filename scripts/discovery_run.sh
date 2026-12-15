@@ -220,9 +220,12 @@ fi
 
 PRE_WHY=""
 PRE_WHY="$(claude_check)" && PRE_WHY=""
-if [[ -z "$PRE_WHY" && $MODE == dry ]]; then
+if [[ $MODE == dry ]]; then
+  # A dry run reports the login check and goes on, so the rest of the preview is still shown.
+  [[ -n "$PRE_WHY" ]] && say "claude login check: $PRE_WHY; the real run would stop here"
   # The check only probes Zotero: it opens nothing, as weekly_run.sh's dry run does.
   zotero_up || say "Zotero's local API does not answer; the real run would open Zotero and wait up to 2 minutes"
+  PRE_WHY=""
 elif [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
   PRE_WHY="$ZOTERO_WHY"
 fi

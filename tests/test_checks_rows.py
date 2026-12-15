@@ -5,8 +5,8 @@ import sqlite3
 from zotwise.checks import store
 from zotwise.checks.duplicates import duplicates
 from zotwise.checks.pages import read_text
-from zotwise.checks.quotes import FOUND, NO_PAGE, NOT_FOUND, NOT_VERIFIABLE, NUMBER_MISMATCH, QuoteScore, \
-    cited_pages, quote_outcome, score_quote
+from zotwise.checks.quotes import FOUND, NO_PAGE, NOT_FOUND, NOT_VERIFIABLE, NUMBER_MISMATCH, PAGE_OUT_OF_RANGE, \
+    QuoteScore, cited_pages, quote_outcome, score_quote
 from zotwise.checks.rows import PARAMETERS, RESULTS, Thresholds, check_paper, check_result_row
 
 from checks_fakes import text_pdf
@@ -59,9 +59,14 @@ def test_a_quote_not_on_its_pages_is_not_found():
     assert outcome == NOT_FOUND and score < 85
 
 
-def test_a_quote_with_no_pdf_page_or_beyond_the_pdf_is_no_page():
+def test_a_quote_with_no_pdf_page_is_no_page_and_one_beyond_the_pdf_is_page_out_of_range():
     assert check_result_row({"evidence_quote": "x was 1", "evidence_location": "p. 59"}, PDF, T)[0] == NO_PAGE
-    assert check_result_row({"evidence_quote": "x was 1", "evidence_location": "PDF p. 40"}, PDF, T)[0] == NO_PAGE
+    # A page was cited, so "no page" would mislead: the PDF has no such page.
+    out = check_result_row({"evidence_quote": "x was 1", "evidence_location": "PDF p. 40"}, PDF, T)
+    assert out[0] == PAGE_OUT_OF_RANGE and out[2] == ""
+    # One cited page inside the PDF is enough to search.
+    assert check_result_row({"evidence_quote": "x was 1", "evidence_location": "PDF pp. 5, 40"}, PDF, T)[0] \
+        not in (NO_PAGE, PAGE_OUT_OF_RANGE)
 
 
 def test_a_quote_on_an_unreadable_page_is_not_verifiable():
@@ -88,6 +93,8 @@ def test_a_table_value_without_a_quote_is_checked_on_its_page():
     assert check_result_row(found, PDF, T)[0] == FOUND
     assert check_result_row(missing, PDF, T)[0] == NOT_FOUND
     assert check_result_row({"value": "3", "evidence_location": "Table 2"}, PDF, T)[0] == NO_PAGE
+    assert check_result_row({"value": "3", "evidence_location": "PDF p. 40; Table 2"}, PDF, T)[0] \
+        == PAGE_OUT_OF_RANGE
 
 
 def test_a_figure_value_or_one_on_an_unreadable_page_is_not_verifiable():

@@ -8,6 +8,7 @@ import json
 import plistlib
 import sys
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -122,6 +123,50 @@ def test_week_reads_only_this_runs_lines():
                                                    ["HELD0001"])
     assert (w.merges_applied, w.merges_pending, w.summaries, w.explainers) == (3, 1, 2, 4)
     assert w.summaries_run_ids == ["S1"]
+
+
+def _stamp(iso_utc: str, plus_s: int = 0) -> str:
+    """An auto_run.log time stamp (local time) for a UTC instant."""
+    when = datetime.fromisoformat(iso_utc.replace("Z", "+00:00")).astimezone() + timedelta(seconds=plus_s)
+    return when.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _auto_log(*spans: tuple) -> list:
+    """Batch start and result lines, as auto_run.sh writes them, for (start, end) UTC instants."""
+    out = []
+    for begin, end in spans:
+        out += [f"{_stamp(begin)} batch: usage ok; running ingest --limit 10", f"{_stamp(end)} batch result: exit 0"]
+    return out
+
+
+def test_runs_outside_every_auto_run_batch_are_named_as_hand_runs_and_still_counted():
+    lines = LINES + [{"type": "run", "run_id": "H1", "started": "2026-11-25T00:00:00Z", "outcomes": {"ok": 6},
+                      "usd_spent": 0.0}]
+    # The weekly run's batches cover R1 and R2 only; H1 started between them.
+    spans = wn.batch_spans(_auto_log(("2026-11-24T23:30:30Z", "2026-11-24T23:45:00Z"),
+                                      ("2026-11-24T23:49:50Z", "2026-11-24T23:55:00Z"),
+                                      ("2026-11-25T00:15:00Z", "2026-11-25T00:30:00Z"),
+                                      ("2026-11-25T00:39:50Z", "2026-11-25T00:45:00Z")))
+    w = wn.week_of(lines, SINCE)
+    wn.mark_hand_runs(w, lines, SINCE, spans)
+    assert w.hand_runs == ["ingest, 6 papers, $0.00"]
+    text = wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
+    assert "1 hand run overlapped the weekly run (ingest, 6 papers, $0.00); counted above" in text
+    # Counted as before: the week's totals still include the hand run's papers.
+    assert wn.week_of(lines, SINCE).ok == w.ok
+
+
+def test_no_hand_run_line_when_every_run_sits_in_a_batch_or_the_auto_log_is_unreadable():
+    spans = wn.batch_spans(_auto_log(("2026-11-24T23:30:30Z", "2026-11-24T23:55:00Z"),
+                                      ("2026-11-25T00:15:00Z", "2026-11-25T00:30:00Z"),
+                                      ("2026-11-25T00:39:50Z", "2026-11-25T00:45:00Z")))
+    w = wn.week_of(LINES, SINCE)
+    wn.mark_hand_runs(w, LINES, SINCE, spans)
+    assert w.hand_runs == []
+    assert "hand run" not in wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
+    # No auto_run.log to tell the weekly run's batches by: nothing is called a hand run.
+    wn.mark_hand_runs(w, LINES, SINCE, None)
+    assert w.hand_runs == []
 
 
 def test_note_names_from_frontmatter(tmp_path):
@@ -239,6 +284,19 @@ def test_the_note_gives_the_check_line():
     assert wn.check_line(wn.week_of(LINES, SINCE)) == "Check: not run"
     assert "## Check\n\nCheck: 1 new suspects" in wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
     assert wr.code_step("check", 4)["why"] == "zotwise check refused: the check thresholds are not set"
+
+
+def test_the_check_line_counts_rows_citing_pages_the_pdf_lacks():
+    lines = LINES + [{"type": "check", "run_id": "K1", "started": "2026-11-25T00:50:00Z", "new_suspects": [],
+                      "flagged_rows": 0, "flagged_keys": [], "page_out_of_range_rows": 2,
+                      "page_out_of_range_keys": ["BBBB2222"]}]
+    w = wn.week_of(lines, SINCE)
+    assert wn.check_line(w) == ("Check: 0 new suspects, 0 flagged rows, 2 rows citing pages the PDF lacks "
+                                "(page out of range in BBBB2222)")
+    # A run log line from before the outcome existed reads as none.
+    old = wn.week_of(LINES + [{"type": "check", "run_id": "K0", "started": "2026-11-25T00:50:00Z",
+                               "flagged_rows": 1, "flagged_keys": ["AAAA1111"]}], SINCE)
+    assert wn.check_line(old) == "Check: 0 new suspects, 1 flagged rows (flagged in AAAA1111)"
 
 
 def test_a_consolidate_that_applied_some_parts_is_partial_and_stops_the_run(tmp_path):

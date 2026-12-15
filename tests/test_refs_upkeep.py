@@ -100,7 +100,7 @@ def _held(cfg: Config) -> Path:
     return path
 
 
-def test_refs_resolve_exits_with_the_lock_message_while_held(env, monkeypatch):
+def test_refs_resolve_exits_with_the_lock_message_while_held(env, monkeypatch, capsys):
     tmp, z, cfg = env
     lock_path = _held(cfg)
     (cfg.data_dir / "zotero").mkdir()
@@ -112,7 +112,7 @@ def test_refs_resolve_exits_with_the_lock_message_while_held(env, monkeypatch):
     monkeypatch.setattr(refs_command, "make_clients", no_network)
     out = io.StringIO()
     assert refs_command.refs_main(["resolve"], out=out) == 5
-    assert "another zotwise run" in out.getvalue() and lock_path.exists()
+    assert "another zotwise run" in capsys.readouterr().err and lock_path.exists()
     out = io.StringIO()
     assert refs_command.refs_main(["status"], out=out) == 0          # status takes no lock
 
@@ -180,3 +180,15 @@ def test_cached_item_without_the_flag_counts_as_due_once(refs_cfg):
     assert [c["filter"] for c in oa.calls] == ["doi:10.1/a"]
     resolve(refs_cfg, items, [], Clients(FakeCrossref(), oa), now=later)
     assert len(oa.calls) == 1 and status(refs_cfg, items, [])["coverage"]["flag_known"] == 1
+
+
+def test_flag_known_counts_only_items_that_still_have_a_doi(refs_cfg):
+    items = [_item("A", "10.1/a"), _item("B", "10.1/b")]
+    resolve(refs_cfg, items, [], Clients(FakeCrossref(), FakeOpenAlex({"10.1/a": ("WA", []), "10.1/b": ("WB", [])})),
+            now=T0)
+    # B lost its DOI in Zotero since; its cache row still holds a flag, but the denominator no longer has it.
+    no_doi = {**items[1], "doi": None}
+    s = status(refs_cfg, [items[0], no_doi], [])
+    assert s["coverage"]["flag_known"] == 1
+    c = s["coverage"]
+    assert c["flag_known"] <= c["with_list"] + c["without_list"] - c["not_in_openalex"]

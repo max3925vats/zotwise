@@ -62,6 +62,13 @@ def test_outside_drops_a_work_whose_doi_is_in_the_library(cfg):
     assert "W3" not in [w["openalex_id"] for w in _outside(cfg, [A], fake)["works"]]
 
 
+def test_outside_total_leaves_out_works_dropped_as_in_the_library_by_doi(cfg):
+    fake = FakeWorks({"W1": ("Shared classic", 1990, None), "W3": ("Really B", 2015, "10.1/B")})
+    out = _outside(cfg, [A], fake)
+    # Every work left is listed, so nothing was cut, and the total counts only works outside the library.
+    assert out["outside_works_total"] == len(out["works"]) and not out["truncated"]
+
+
 def test_outside_failed_fetch_caches_nothing_and_says_so(cfg):
     fake = FakeWorks({"W1": ("Shared classic", 1990, None)})
     fake.down = True
@@ -127,6 +134,25 @@ def test_pdf_pages_repairs_a_mime_wrapped_copy_and_never_touches_storage(tmp_pat
     assert pdf.pdf_pages(cfg, A, "1")["pages"][0]["text"].strip() == "First page text"
     assert stored.read_bytes() == before and stored.stat().st_mtime_ns == mtime
     assert sorted(p.name for p in stored.parent.iterdir()) == ["paper.pdf"]
+
+
+def test_pdf_pages_through_the_server_come_in_parts_under_the_size_limit(cfg, monkeypatch):
+    from zotwise.ask import parts
+    # Five dense pages (or a page with duplicated text layers) can pass the client's result size limit.
+    big = [{"page": p, "text": ("Dense line of page text.\n" * 1200)} for p in (1, 2, 3)]
+    monkeypatch.setattr(pdf, "pdf_pages", lambda c, key, pages: {
+        "item_key": A, "page_count": 3, "pages": big, "note": None, "cite_as": "(Surname Year, p. N)"})
+    server = build_server(cfg)
+
+    def text(part):
+        return asyncio.run(server.call_tool("pdf_pages", {"item_key": A, "pages": "1-3", "part": part})).content[0].text
+    one = text(1)
+    assert one.startswith(f"item_key: {A}\npage_count: 3\n") and "## PDF page 1" in one
+    total = int(one.rsplit("part 1 of ", 1)[1].split(";", 1)[0])
+    assert total >= 2 and f'call pdf_pages("{A}", "1-3", part=2)' in one
+    texts = [one] + [text(n) for n in range(2, total + 1)]
+    assert all(len(t[: t.rindex("\npart ")]) <= parts.ASK_RESULT_CHARS for t in texts)
+    assert sum(t.count("Dense line") for t in texts) == 3600
 
 
 @pytest.mark.parametrize("key, reason", [(B, "no PDF"), (C, "has 2 PDFs"), ("ZZZZ0000", "not in the Zotero")])

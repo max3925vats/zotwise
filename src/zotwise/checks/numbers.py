@@ -12,7 +12,7 @@ from typing import Optional, Tuple
 
 from .match import found_in, numbers, numbers_in
 from .pages import PdfText
-from .quotes import FOUND, NO_PAGE, NOT_FOUND, NOT_VERIFIABLE, cited_pages
+from .quotes import FOUND, NO_PAGE, NOT_FOUND, NOT_VERIFIABLE, PAGE_OUT_OF_RANGE, cited_pages
 
 _TABLE = re.compile(r"\btables?\b", re.IGNORECASE)
 _FIGURE = re.compile(r"\b(fig\.?|figs\.?|figures?|schemes?)(?=\W|\d|$)", re.IGNORECASE)
@@ -38,9 +38,10 @@ def check_table_value(value: Optional[str], location: Optional[str], pdf: PdfTex
     check applies). A table takes precedence over a figure named beside it."""
     if not cites_table(location):
         return NumberCheck(NOT_VERIFIABLE, ()) if cites_figure(location) else None
-    pages = tuple(p for p in cited_pages(location) if 1 <= p <= len(pdf.pages))
+    named = cited_pages(location)
+    pages = tuple(p for p in named if 1 <= p <= len(pdf.pages))
     if not pages:
-        return NumberCheck(NO_PAGE, ())
+        return NumberCheck(PAGE_OUT_OF_RANGE if named else NO_PAGE, ())
     needed = numbers(value or "")
     if not needed or all(pdf.pages[p - 1].unreadable(min_chars, max_bad_share) for p in pages):
         return NumberCheck(NOT_VERIFIABLE, pages)

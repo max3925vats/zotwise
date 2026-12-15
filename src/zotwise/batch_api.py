@@ -35,7 +35,8 @@ def _guarded(fn: Any, *args: Any, **kwargs: Any) -> Any:
     from .discovery.triage.apikey import guarded
     return guarded(fn, *args, **kwargs)
 
-__all__ = ["ApiRun", "BatchStore", "api_run", "with_total", "minutes", "Reply", "Request", "collect", "fit", "get", "submit", "wait"]
+__all__ = ["ApiRun", "BatchStore", "api_run", "with_total", "minutes", "Reply", "Request", "collect", "fit", "get", "submit", "wait",
+           "wait_all"]
 
 
 def get(obj: Any, name: str, default: Any = None) -> Any:
@@ -205,6 +206,21 @@ def wait(client: Any, batch_id: str, sleep: Callable[[float], None], clock: Call
     """Polls every `poll_minutes` until the batch has ended (True) or `max_wait_hours` pass (False)."""
     from .discovery.triage.batch import wait_ended
     return wait_ended(client, batch_id, sleep, clock, max_wait_hours * 3600, poll_minutes)
+
+
+def wait_all(client: Any, batches: Sequence[Dict[str, Any]], api: "ApiRun") -> List[Dict[str, Any]]:
+    """The batches that end within one wait of `api.max_wait_hours` shared by all of them: N batches still running
+    wait that long in all, not N times. A batch reached after the deadline is still looked at once, so one that has
+    ended meanwhile is collected."""
+    start: Optional[float] = None
+    ended = []
+    for b in batches:
+        now = api.clock()
+        start = now if start is None else start
+        left = max(0.0, api.max_wait_hours * 3600 - (now - start)) / 3600
+        if wait(client, b["batch_id"], api.sleep, api.clock, left, api.poll_minutes):
+            ended.append(b)
+    return ended
 
 
 def minutes(n: int) -> str:

@@ -1,6 +1,6 @@
 """`zotwise experiment equations` with a fake session and page renderer: inputs
 built once, repeats kept, nothing stored, and the comparison with a small reference (whitespace removed, differing
-pairs side by side in report.md). No test runs claude or pdftoppm."""
+pairs side by side in equations_report.md). No test runs claude or pdftoppm."""
 
 import io
 from pathlib import Path
@@ -94,7 +94,9 @@ def test_experiment_compares_with_the_reference_and_stores_nothing(env):
     arms = [p.name for p in root.iterdir() if p.is_dir() and p.name != "equations-inputs"]
     assert len(arms) == 1 and sorted(p.name for p in (root / arms[0]).glob("equations.?.yaml")) == [
         "equations.1.yaml", "equations.2.yaml"]
-    report = (root / "report.md").read_text()
+    # Its own report file: an extraction experiment's report.md of the same name is left alone.
+    assert not (root / "report.md").exists()
+    report = (root / "equations_report.md").read_text()
     assert "Matches the reference (whitespace removed): repeat 1 1 of 3, repeat 2 1 of 3" in report
     assert "| AAAA0001#1 | Eq. 1 | 3 | transcribed high, match | transcribed high, match |" in report
     assert "#### AAAA0001#3 (Eq. 3), repeat 1" in report
@@ -131,3 +133,28 @@ def test_unknown_key_and_missing_skill_write_nothing(env, tmp_path):
     assert "not in the corpus" in out.getvalue()
     assert run_equations_experiment(cfg, EquationsOptions("e4", ("AAAA0001",), skill_dir=tmp_path / "no"),
                                     FakeTranscribe(), io.StringIO(), FakeRenderer()) == 1
+
+
+def test_without_a_snapshot_every_equation_counts_as_having_no_pdf(env):
+    cfg, skill, _ = env
+    # Without the snapshot a held-out paper cannot be told apart, and its current PDF may not be the one its
+    # equations were read from: no PDF is read for anyone, and the reason is said.
+    (cfg.zotero_out_dir / "inventory.json").unlink()
+    out, renderer, fake = io.StringIO(), FakeRenderer(), FakeTranscribe()
+    code = run_equations_experiment(cfg, EquationsOptions("e5", ("AAAA0001", "BBBB0002"), 1, skill_dir=skill),
+                                    fake, out, renderer)
+    assert code == 1, out.getvalue()
+    assert renderer.calls == [] and fake.calls == []
+    assert "No Zotero snapshot" in out.getvalue() and "nothing written" in out.getvalue()
+    assert "left out: 3 (AAAA0001#1 no PDF; AAAA0001#3 no PDF; BBBB0002#1 no PDF)" in out.getvalue()
+    # No inputs are kept, so the same command builds them once the snapshot is back.
+    assert not (cfg.data_dir / "experiments" / "e5" / "equations-inputs").exists()
+
+
+def test_a_failed_repeat_exits_1(env):
+    cfg, skill, _ = env
+    out = io.StringIO()
+    code = run_equations_experiment(cfg, EquationsOptions("e6", ("AAAA0001",), 2, skill_dir=skill),
+                                    FakeTranscribe(modes=["bad_yaml", "bad_yaml"]), out, FakeRenderer())
+    assert code == 1, out.getvalue()
+    assert "2 of 2 repeats failed" in out.getvalue()

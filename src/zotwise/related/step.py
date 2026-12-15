@@ -103,6 +103,10 @@ def run_step(cfg: Config, paths: Sequence[Path], snapshot: Snapshot,
         stats = embed_profiles(corpus_profiles(paths, snapshot), cfg.embedding_model, cfg.embedding_revision,
                                cfg.embeddings_path, cfg.hf_token, factory)
     except Exception as exc:  # a download or model failure must not cost the run its render
-        logger.error("embeddings step failed, render continues with what is cached: %s", type(exc).__name__)
+        # The message says what failed (a path, a status). A download library could echo the token it was
+        # given, so it is cut out before anything is logged.
+        message = str(exc).replace(cfg.hf_token, "[token]") if cfg.hf_token else str(exc)
+        logger.error("embeddings step failed, render continues with what is cached: %s: %s",
+                     type(exc).__name__, message)
         return [f"FAILED: {type(exc).__name__}"]
     return [stats.line()]

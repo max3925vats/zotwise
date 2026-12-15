@@ -17,8 +17,8 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..checks.pages import PdfText, PdfUnavailable, item_text
-from ..checks.quotes import (FOUND, NOT_FOUND, NOT_VERIFIABLE, NUMBER_MISMATCH, cites_excerpt_positions,
-                             map_record_pages)
+from ..checks.quotes import (FOUND, NOT_FOUND, NOT_VERIFIABLE, NUMBER_MISMATCH, PAGE_OUT_OF_RANGE,
+                             cites_excerpt_positions, map_record_pages)
 from ..checks.rows import FIELDS, PARAMETERS, RESULTS, Thresholds, check_result_row, dict_items, whole_pdf
 from ..checks.numbers import check_parameter_value
 from ..config import Config
@@ -179,6 +179,7 @@ def checks_section(cfg: Config, snapshot_items: Dict[str, Dict[str, Any]], arms:
                    records: Records, t: Optional[Thresholds]) -> List[str]:
     lines = ["## 3. Checks against the PDF", "", "The row checks of `zotwise check`, read-only, on each run's JSON. A "
              "result row whose location cites no PDF page is searched over the whole PDF (counted as `whole PDF`). "
+             "A result row citing only pages the PDF lacks is counted as page_out_of_range, not searched. "
              "Share found is found over found, number_mismatch and not_found.", ""]
     if t is None:
         return lines + ["Not run: the check thresholds are not set in config.toml.", ""]
@@ -200,7 +201,8 @@ def checks_section(cfg: Config, snapshot_items: Dict[str, Dict[str, Any]], arms:
                 for name, n in got[f].items():
                     agg[name] = agg.get(name, 0) + n
             body.append([k, a, *_check_cells(got[RESULTS], True), *_check_cells(got[PARAMETERS], False)])
-    head = ["paper", "arm", *(f"results {o}" for o in (*CHECK_OUTCOMES, "share found", "whole PDF")),
+    head = ["paper", "arm", *(f"results {o}" for o in (*CHECK_OUTCOMES, PAGE_OUT_OF_RANGE, "share found",
+                                                     "whole PDF")),
             *(f"parameters {o}" for o in (*CHECK_OUTCOMES, "share found"))]
     lines += ["", *_table(head, body), "Summed over papers:", ""]
     lines += _table(head[1:], [[a, *_check_cells(totals.get((a, RESULTS), {}), True),
@@ -209,8 +211,14 @@ def checks_section(cfg: Config, snapshot_items: Dict[str, Dict[str, Any]], arms:
 
 
 def _check_cells(c: Dict[str, int], whole: bool) -> List[str]:
+    """`whole` marks the results cells. A result row whose cited pages are all past the PDF's end (a page
+    the row names that the PDF lacks; a row naming none is searched over the whole PDF instead, so `no_page`
+    never arises here) gets its own column and stays out of the share found; parameters are searched over the
+    whole PDF, so neither applies to them."""
     judged = c.get(FOUND, 0) + c.get(NUMBER_MISMATCH, 0) + c.get(NOT_FOUND, 0)
     cells = [str(c.get(o, 0)) for o in CHECK_OUTCOMES]
+    if whole:
+        cells.append(str(c.get(PAGE_OUT_OF_RANGE, 0)))
     cells.append(f"{c.get(FOUND, 0) / judged:.2f}" if judged else "")
     if whole:
         cells.append(str(c.get("whole PDF", 0)))

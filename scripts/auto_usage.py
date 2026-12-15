@@ -57,7 +57,6 @@ import argparse
 import json
 import math
 import os
-import re
 import sys
 import time
 import tomllib
@@ -74,6 +73,7 @@ from zotwise.usage import (  # noqa: F401  (the tests and older callers read the
 from zotwise.usage_caps import TASKS, UsageError, parse_usage  # noqa: E402
 from zotwise.config import DEFAULT_API_USD_CAP  # noqa: E402
 from zotwise import subscription_only  # noqa: E402
+from zotwise.weekly_settings import WeeklyRun, WeeklyRunError, parse_weekly_run  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -339,19 +339,19 @@ WINDOW_AFTER_MIN = 12 * 60
 _WEEK_MIN = 7 * 24 * 60
 # Monday first, as datetime.weekday() counts.
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-_HHMM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
 
 def weekly_start(config: Optional[Path] = None) -> Tuple[int, int, int]:
-    """The weekly run's start from `[weekly_run]` as (weekday, Monday 0; hour; minute), Tuesday 18:30 when a key is
-    absent or malformed (load_config refuses a malformed one, so the weekly run itself never starts on it)."""
-    table = config_value("weekly_run", {}, config)
-    table = table if isinstance(table, dict) else {}
-    day = str(table.get("weekday", "Tuesday")).strip().lower()
-    days = [d.lower() for d in _DAYS]
-    found = _HHMM.match(str(table.get("time", "18:30")).strip())
-    hour, minute = (int(found.group(1)), int(found.group(2))) if found else (18, 30)
-    return (days.index(day) if day in days else 1), hour, minute
+    """The weekly run's start from `[weekly_run]` as (weekday, Monday 0; hour; minute), read by the same parser
+    load_config uses. Tuesday 18:30 when the table is absent or that parser refuses it (the weekly run itself
+    never starts on a refused one)."""
+    table = config_value("weekly_run", None, config)
+    try:
+        weekly = parse_weekly_run(table, config or Path("config.toml"))
+    except WeeklyRunError:
+        weekly = WeeklyRun()
+    # The parser counts weekdays from Sunday 0 (launchd's); this module counts from Monday 0.
+    return (weekly.weekday_number - 1) % 7, weekly.hour, weekly.minute
 
 
 def _words(minute_of_week: int) -> str:

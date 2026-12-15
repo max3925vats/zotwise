@@ -272,6 +272,14 @@ def test_first_object_skips_prose():
     assert first_object("no json {here") is None
 
 
+def test_first_object_passes_a_small_object_before_the_record():
+    # A reply may show a small JSON aside (a page list, a note) before the record itself.
+    text = 'Pages used: {"pages": [1, 2]}\n\n{"source": {"item_key": "K1"}, "x": {"y": 1}}'
+    assert first_object(text) == {"source": {"item_key": "K1"}, "x": {"y": 1}}
+    # With no record at all, the first object still comes back, so the check names what was wrong with it.
+    assert first_object('{"a": 1} then {"b": 2}') == {"a": 1}
+
+
 def test_unknown_model_sends_nothing(env):
     tmp, cfg, lab = env
     code, text = _api(cfg, NoClient(), input="pdf", items=["K1"], model="claude-unknown-1")
@@ -352,3 +360,19 @@ def test_a_pdf_whose_pages_cannot_be_counted_is_left_out_and_named(env):
     code, text = _api(cfg, NoClient(), input="pdf", items=["K1", "K2"], dry_run=True)
     assert code == 0 and "1 requests to send" in text, text
     assert "K2 (pages could not be counted)" in text
+
+
+def test_an_sdk_error_is_one_line_and_exit_1(env):
+    import anthropic
+
+    class Failing(FakeClient):
+        def __init__(self):
+            super().__init__()
+
+            def stream(**params):
+                raise anthropic.APIError("Connection error.", request=None, body=None)
+            self.messages.stream = stream
+    tmp, cfg, lab = env
+    code, text = _api(cfg, Failing(), input="pdf", items=["K1"], direct=True)
+    assert code == 1, text
+    assert "Anthropic API" in text and "Connection error" in text and "Traceback" not in text

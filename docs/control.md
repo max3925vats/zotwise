@@ -118,7 +118,8 @@ A start is refused, with one plain line saying why, when:
 
 A long action started from the app or a terminal starts as a job that runs on its own, so it keeps going when the
 app closes. A chat's dry run is never a job: it runs to its end and returns its output. Its output goes to `data/logs/control/<job id>.log`, and every start, refusal and stop is one line of
-`data/logs/control/actions.jsonl`. A short action runs straight away (two minutes at most) and returns its output.
+`data/logs/control/actions.jsonl`. A short action runs straight away (two minutes at most) and returns its output. One that is cut off by that limit
+ends as `timed_out` ("ran partly and may have changed things"), and the terminal start exits 1.
 
 ## Changing settings from the terminal
 

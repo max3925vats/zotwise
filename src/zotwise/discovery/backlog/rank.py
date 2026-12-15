@@ -32,6 +32,7 @@ class RankReport:
     name: str = "backlog"             # the command, for the report's first line
     # The backfill's counts per month of publication: month -> (candidates, scored, above the bar).
     months: Dict[str, List[int]] = field(default_factory=dict)
+    ids: List[int] = field(default_factory=list)              # the candidates counted: ours, outside the library
     scored_ids: List[int] = field(default_factory=list)       # scored under the current version, not cut
     above_ids: List[int] = field(default_factory=list)
 
@@ -50,11 +51,15 @@ def rank(conn: sqlite3.Connection, cfg: Config, items: Sequence[Dict[str, Any]],
     skips enrichment (`--no-enrich`)."""
     ours = alert_backlog_only(conn) if ours is None else ours
     stats = score_candidates(cfg, conn, items, client, now, factory, only=set(ours))
-    report = RankReport(stats, candidates=len(ours), scored_now=stats.scored, name=name)
+    # Scoring has just set `in_library`: papers already in the library are left out of every count here, as the
+    # backlog and backfill status lines leave them out.
+    library = {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 1")}
+    ours = set(ours) - library
+    report = RankReport(stats, candidates=len(ours), scored_now=stats.scored, name=name, ids=sorted(ours))
     if stats.bar is None:
         return report
     version = stats.bar.model_version
-    rows = conn.execute("SELECT s.cand_id, s.score, s.above_bar, c.title_only, c.in_library FROM scores s "
+    rows = conn.execute("SELECT s.cand_id, s.score, s.above_bar, c.title_only FROM scores s "
                         "JOIN candidates c USING (cand_id) WHERE s.model_version = ?", (version,)).fetchall()
     mine = [r for r in rows if int(r["cand_id"]) in ours and int(r["cand_id"]) not in stats.excluded]
     report.title_only = sum(1 for r in mine if r["title_only"])
@@ -66,7 +71,7 @@ def rank(conn: sqlite3.Connection, cfg: Config, items: Sequence[Dict[str, Any]],
         report.above[kind] = f"{n} of {len(group)}" + (f" ({n / len(group):.0%})" if group else "")
     report.deciles = _decile_points([float(r["score"]) for r in mine])
     triaged = {int(r[0]) for r in conn.execute("SELECT DISTINCT cand_id FROM triage")}
-    report.left = sum(1 for r in mine if not r["in_library"] and int(r["cand_id"]) not in triaged)
+    report.left = sum(1 for r in mine if int(r["cand_id"]) not in triaged)
     return report
 
 

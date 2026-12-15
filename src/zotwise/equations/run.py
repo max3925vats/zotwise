@@ -100,10 +100,11 @@ class RunTotals:
     fallback: Tally = field(default_factory=Tally)
 
 
-def plan_lines(p: Plan, run: Sequence[Due], limit: int) -> List[str]:
-    """The counts a dry run and a run start with."""
-    lines = [f"Null equations in the corpus: {len(p.nulls)}; due: {len(p.due)}"
-             + (f"; this run takes {len(run)} (--limit {limit})" if len(p.due) > len(run) else ""),
+def plan_lines(p: Plan, due: Sequence[Due], run: Sequence[Due], limit: int) -> List[str]:
+    """The counts a dry run and a run start with. `due`: the plan's due equations less those waiting in an open
+    batch, so the --limit note appears only when --limit cut something."""
+    lines = [f"Null equations in the corpus: {len(p.nulls)}; due: {len(due)}"
+             + (f"; this run takes {len(run)} (--limit {limit})" if len(due) > len(run) else ""),
              f"Already answered for this extraction: {len(p.stored)}; no page: {len(p.no_page)}; "
              f"no PDF: {len(p.no_pdf)}", *no_snapshot_line(p)]
     if p.held:
@@ -187,9 +188,13 @@ def _dry_run(cfg: Config, opts: FillOptions, out: TextIO, overrides: Sequence[st
     except DueError as exc:
         alert(str(exc), out)
         return EXIT_STOP
-    run = p.due[:opts.limit]
+    # The same split as the run: equations in an open batch wait for it and are not sent.
+    waiting = equations_api.open_ids(cfg.data_dir)
+    resumable = [d for d in p.due if d.eq.id in waiting]
+    due = [d for d in p.due if d.eq.id not in waiting]
+    run = due[:opts.limit]
     direct, _ = split_direct(cfg, p, _models(cfg, opts))
-    direct = direct[:max(0, opts.limit - len(run))]
+    direct = [d for d in direct if d.eq.id not in waiting][:max(0, opts.limit - len(run))]
     groups = batches(run)
     say("DRY RUN: nothing written but this run's log.", out)
     route = opts.route or cfg.equations_route
@@ -201,7 +206,9 @@ def _dry_run(cfg: Config, opts: FillOptions, out: TextIO, overrides: Sequence[st
     fallback = header_line(_models(cfg, opts))
     if not fallback.endswith(": off"):
         say(fallback, out)
-    say("\n".join(plan_lines(p, run, opts.limit)), out)
+    if resumable:
+        say(f"In an open Batch API batch, collected when it ends: {len(resumable)} equations", out)
+    say("\n".join(plan_lines(p, due, run, opts.limit)), out)
     if direct:
         say(_direct_line(direct), out)
     if run and (opts.route or cfg.equations_route) == ROUTE:
@@ -266,7 +273,8 @@ def _run(cfg: Config, opts: FillOptions, run_id: str, extractor: Extractor, out:
     # Equations in an open equations batch wait for it, on both routes.
     waiting = equations_api.open_ids(cfg.data_dir)
     resumable = [d for d in p.due if d.eq.id in waiting]
-    run = [d for d in p.due if d.eq.id not in waiting][:opts.limit]
+    due = [d for d in p.due if d.eq.id not in waiting]
+    run = due[:opts.limit]
     models = _models(cfg, opts)
     direct, marks = split_direct(cfg, p, models)
     # The equations sent straight to the fallback share --limit, after the run's own.
@@ -280,7 +288,7 @@ def _run(cfg: Config, opts: FillOptions, run_id: str, extractor: Extractor, out:
                      access.api.cap if access.api is not None and access.route == ROUTE else None)
         + "".join("\n" + line for line in overrides)
         + ("" if fallback.endswith(": off") else "\n" + fallback), out)
-    say("\n".join(plan_lines(p, run, opts.limit)), out)
+    say("\n".join(plan_lines(p, due, run, opts.limit)), out)
     if direct:
         say(_direct_line(direct), out)
     totals = RunTotals(held=[d.eq.id for d in p.held])
@@ -326,6 +334,9 @@ class _Sessions:
         self.logs = cfg.data_dir / "logs" / "equations"
         self.consecutive = 0
         self.settled: Set[str] = set()      # equations stored, refused or failed (not a usage limit's)
+        # Sessions that ran to an outcome other than a usage limit or a login stop: after a usage fallback, the
+        # session total is these plus the requests sent, not the sessions planned.
+        self.ran = 0
         self.done_type = _Done
         # The equations marked refused by this runner, in order; each equation's last outcome; whether
         # this runner is a refusal fallback's (its sessions are not the run's own in the counts).
@@ -387,12 +398,15 @@ class _Sessions:
         totals, out = self.totals, self.out
         where = f"fallback session {i}/{self.count}" if self.fallback else f"session {i}/{self.count}"
         totals.page_failed += [f"{d.eq.id} (PDF p. {d.eq.page}): {why}" for d, why in done.written.page_failed]
+        # A page that would not render is settled for this run: a usage fallback would only fail it again.
+        self.settled.update(d.eq.id for d, _ in done.written.page_failed)
         if not done.written.given:
             alert(f"skipped        {where}  no page could be rendered", out)
             return None
         res, given, checked = done.res, done.written.given, done.checked
         if res.outcome not in (USAGE_LIMIT, AUTH):
             self.settled.update(d.eq.id for d in given)
+            self.ran += not self.fallback
         totals.seconds += res.seconds
         totals.usage.update({k: v for k, v in (res.usage or {}).items() if isinstance(v, (int, float))})
         if checked is not None:
@@ -459,7 +473,9 @@ def _sessions(cfg: Config, run: Sequence[Due], run_id: str, prov: Provenance, ex
         rest = [d for g in groups for d in g if d.eq.id not in runner.settled]
         say(f"Usage limit: the remaining {len(rest)} equations go to the Batch API (equations_fallback)", out)
         totals.stopped, totals.fell_back = None, len(rest)
-        # Added to the sessions already counted, so the run's batches and ok counts cover both routes.
+        # The sessions that ran before the limit, then each request added, so the run's batches and ok counts cover
+        # both routes and a session planned but never started is not counted beside the request that took it over.
+        totals.batches = runner.ran
         equations_api.run_api(runner, rest, resumable, access.api, access.lock, more=True)
         totals.route = "subscription"
     return runner.prov

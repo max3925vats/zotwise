@@ -15,11 +15,15 @@ import argparse
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import AbstractSet, Callable, List, Optional, Sequence
+from typing import AbstractSet, Callable, List, Optional, Sequence, Set
 
 from ...config import Config
+from ...experiment.plan import skill_hash
+from ..cuts import alerts_feed_on, excluded
+from ..triage.inputs import prompt_hash
 from ..triage.run import Totals
-from ..triage.store import FAILS_TO_GIVE_UP, CacheStats, Usage
+from ..triage.store import FAILS_TO_GIVE_UP, CacheStats, Usage, in_pending
+from ..triage.subscription import TRIAGE_SKILL_DIR, skill_missing, skill_version
 
 
 def run_cap(cfg: Config, args: argparse.Namespace) -> float:
@@ -47,6 +51,37 @@ def explore_rows(conn: sqlite3.Connection, name: str, version: str, phash: str,
         "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
         "AND f.fails >= ?) ORDER BY s.score DESC, c.cand_id", (version, name, phash, FAILS_TO_GIVE_UP)).fetchall()
     return [r for r in rows if int(r["cand_id"]) not in skip]
+
+
+def triage_skip(cfg: Config, conn: sqlite3.Connection) -> Set[int]:
+    """What triage leaves out: the cuts that are on, and papers still out in a batch or an unsettled intent."""
+    removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude), alerts_feed_on(cfg))
+    try:
+        pending = in_pending(conn, "triage")
+    except sqlite3.OperationalError:
+        pending = set()         # a store from before the batch tables: nothing is out
+    return set(removal.union(cfg.discovery_cuts)) | pending
+
+
+def still_to_triage(cfg: Config, conn: sqlite3.Connection, name: str, version: Optional[str]) -> int:
+    """How many of the run's papers triage would take now under `version`: the same rows `explore triage` reads,
+    so papers in the library, cut, in a batch still out or failed twice under this prompt are not counted."""
+    if version is None:
+        return 0
+    phash = "" if skill_missing(TRIAGE_SKILL_DIR) else prompt_hash(skill_hash(TRIAGE_SKILL_DIR),
+                                                                    skill_version(TRIAGE_SKILL_DIR))
+    skip = triage_skip(cfg, conn)
+    try:
+        return len(explore_rows(conn, name, version, phash, skip))
+    except sqlite3.OperationalError:
+        # Before the first triage creates its tables nothing is triaged or failed: every kept paper above the
+        # bar, outside the library and not left out, is still to triage.
+        rows = conn.execute(
+            "SELECT c.cand_id FROM candidates c JOIN scores s USING (cand_id) WHERE s.model_version = ? "
+            "AND s.above_bar = 1 AND c.in_library = 0 "
+            "AND c.cand_id IN (SELECT cand_id FROM explore_papers WHERE name = ? AND dropped IS NULL)",
+            (version, name)).fetchall()
+        return sum(1 for r in rows if int(r[0]) not in skip)
 
 
 def weekly_window(cfg: Config, now: datetime) -> Optional[str]:
@@ -107,4 +142,4 @@ def chunks(rows: Sequence[sqlite3.Row], size: int = CHUNK) -> List[List[sqlite3.
     return [list(rows[i:i + size]) for i in range(0, len(rows), size)]
 
 
-__all__ = ["CHUNK", "Gate", "add_totals", "chunks", "explore_rows", "weekly_window"]
+__all__ = ["CHUNK", "Gate", "add_totals", "chunks", "explore_rows", "still_to_triage", "triage_skip", "weekly_window"]

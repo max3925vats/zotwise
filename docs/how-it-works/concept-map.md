@@ -16,7 +16,7 @@ flowchart LR
 
 `zotwise map build` groups the hubs with code, not a model:
 
-1. Every hub with at least `summary_min_papers` papers is a node. Two hubs are linked when papers mention both,
+1. Every hub with at least `summary_min_papers` papers is a node (the same number sets which hubs get a summary and the main folder, so there is no separate map key; when no group reaches four hubs, the build warns and leaves every hub unplaced). Two hubs are linked when papers mention both,
    weighted by the papers they share over the smaller hub's papers.
 2. A community search (Louvain, with a fixed seed, so the same library gives the same groups) splits the graph
    into groups. A group of more than about 120 hubs is split once more.
@@ -95,6 +95,7 @@ goes away has its note removed, or moved to `_orphaned` when you wrote in it. Ev
 | `zotwise map build` | Group the hubs, name the groups, write the notes; on an existing map, fold the new grouping in | **model** |
 | `zotwise map build --no-name`, `--dry-run` | The same without naming, or only the counts | |
 | `zotwise map name` | Name the unnamed groups (`--machine`: every machine group) | **model** |
+| `zotwise map name -n` | List the groups a naming run would send, the unplaced hubs offered and the model; starts no model and writes nothing | |
 | `zotwise map name --try N` | Name the first N groups into a check file under `data/logs/map/`; the map is unchanged | **model** |
 | `zotwise map place [--dry-run]` | Place new hubs and write the notes | |
 | `zotwise map regroup` | Write a regroup proposal; `--accept` or `--reject` it | |

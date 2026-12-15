@@ -158,3 +158,14 @@ def test_a_model_mismatch_row_whose_json_was_moved_aside_is_not_the_newest(tmp_p
     conn.close()
     assert el.latest_from_state(path)["K"].sha256_read == "old"
     assert isinstance(sq.connect(path), sq.Connection)
+
+
+def test_a_changed_pdf_left_out_of_this_run_is_not_said_to_be_queued_again(lib):
+    z, cfg = lib
+    (z.storage / "A0CHNG00" / "paper.pdf").write_bytes(b"%PDF-1.4\nanother file\n%%EOF\n")
+    # --limit 0: nothing runs this time, so no paper may be reported as queued again.
+    code, text = _run(cfg, z, limit=0, dry_run=True)
+    assert "queued again" not in text
+    fake = FakeExtractor()
+    code, text = _run(cfg, z, fake, limit=0)
+    assert fake.calls == [] and "Queued again" not in text

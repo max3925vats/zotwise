@@ -2,6 +2,7 @@
 loading nothing from the user's own setup, and the one-time reclassification; the exit codes.
 Built from the real transcript of the first limit hit (tests/fixtures/transcripts). No test runs claude."""
 
+import contextlib
 import io
 import json
 import os
@@ -44,9 +45,10 @@ def env(tmp_path: Path):
 def _run(env, extractor=None, **opts):
     tmp, z, cfg = env
     out = io.StringIO()
-    code = run_ingest(cfg, Options(**opts), fetch=z, extractor=extractor or FakeExtractor(), out=out,
-                      refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = run_ingest(cfg, Options(**opts), fetch=z, extractor=extractor or FakeExtractor(), out=out,
+                          refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _log(cfg):
@@ -279,7 +281,7 @@ def test_reclassification_waits_for_the_lock(env):
     assert reclassify(cfg, out) == 5 and "another zotwise run" in out.getvalue()
 
 
-def test_an_unstable_library_read_exits_1_writing_nothing(env):
+def test_an_unstable_library_read_exits_1_writing_nothing(env, capsys):
     # Zotero answered, but the library moved under the read: an error (1), not "Zotero unreachable" (2).
     from zotwise.zotero.api import InventoryUnstable
     tmp, z, cfg = env
@@ -291,7 +293,7 @@ def test_an_unstable_library_read_exits_1_writing_nothing(env):
         return z(url)
     out = io.StringIO()
     code = run_ingest(cfg, Options(limit=1), fetch=moving, extractor=FakeExtractor(), out=out)
-    assert code == 1 and "Total-Results" in out.getvalue()
+    assert code == 1 and "Total-Results" in capsys.readouterr().err
     assert not (cfg.zotero_out_dir / "inventory.json").exists()
 
 

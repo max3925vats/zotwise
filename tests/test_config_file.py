@@ -295,3 +295,12 @@ def test_set_without_apply_builds_its_diff_in_memory_and_writes_no_copy(files: t
     code, text = _run(["set", "ingest_limit", "0"], files)
     assert code != 0
     assert config.read_text() == text_before and config.parent.stat().st_mtime_ns == folder_before
+
+
+def test_a_config_error_fails_only_the_key_it_names() -> None:
+    from zotwise.config_file.show import _verdict
+    error = "/c/config.toml: summary_model must be a non-empty string"
+    # `model` is a word inside `summary_model`, not the key the error is about.
+    assert _verdict("model", True, False, error, None, "current") == "ok"
+    assert _verdict("summary_model", True, False, error, None, "current").startswith("fail:")
+    assert _verdict("effort", True, False, "consolidate_effort 'x' unknown; allowed: low, high", None, "current") == "ok"

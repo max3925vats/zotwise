@@ -118,6 +118,10 @@ def group_hubs(inputs: MapInputs) -> Grouping:
         members.setdefault(gi, set()).add(k)
     small = {gi for gi, m in members.items() if len(m) < MIN_GROUP}
     big = {gi: m for gi, m in members.items() if gi not in small}
+    if keys and not big:
+        # Otherwise the map comes out empty with every hub unplaced and nothing says why.
+        logger.warning("no group: no community of the %d main hubs reaches %d hubs, so every hub is left unplaced; "
+                       "lower summary_min_papers to bring more hubs onto the map", len(keys), MIN_GROUP)
     neighbours = inputs.neighbours()
     unplaced: List[str] = []
     joins: Dict[str, int] = {}

@@ -2,7 +2,7 @@
 
     zotwise logs status          # sizes and file counts by kind, and what slimming would save; read only
     zotwise logs slim            # what slimming would do, per kind; writes nothing
-    zotwise logs slim --apply    # slims every transcript not yet slimmed; takes the library lock
+    zotwise logs slim --apply    # slims every transcript not yet slimmed; takes both locks
 """
 
 import logging
@@ -128,7 +128,9 @@ def run_slim(cfg: Config, apply: bool, out: TextIO) -> int:
                    + ("; zotwise logs slim --apply slims them" if n else ""), out)
             return 0
         try:
-            with locks(cfg.data_dir, (LIBRARY,), "logs slim", lambda m: say(m, out)):
+            # Both locks: a run under either may be writing a transcript, and a lock found free at the start
+            # could be taken while slimming. The dry run only reads, so it checks without taking.
+            with locks(cfg.data_dir, (LIBRARY, DISCOVERY), "logs slim", lambda m: say(m, out)):
                 return _apply(cfg, out)
         except LockHeld as exc:
             alert(str(exc), out)
@@ -171,7 +173,7 @@ def logs_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     else:
         p = command_parser("zotwise logs slim", SLIM_LINE, ["zotwise logs slim", "zotwise logs slim --apply"])
         p.add_argument("--apply", action="store_true",
-                       help="slim them (takes the library lock); without it, only what would be slimmed is shown")
+                       help="slim them (takes the library and discovery locks); without it, only what would be slimmed is shown")
         apply = bool(p.parse_args(argv[1:]).apply)
     try:
         cfg = load_config()

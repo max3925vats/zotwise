@@ -1,6 +1,7 @@
 """Ingest safety: killed runs, sessions that errored or wrote elsewhere, reruns, signals and the lock
 Each test reproduces one finding of a code audit. No test runs claude: every session is FakeExtractor."""
 
+import contextlib
 import io
 import json
 import os
@@ -41,9 +42,10 @@ def env(tmp_path: Path):
 def _run(env, extractor=None, **opts):
     tmp, z, cfg = env
     out = io.StringIO()
-    code = run_ingest(cfg, Options(**opts), fetch=z, extractor=extractor or FakeExtractor(), out=out,
-                      refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = run_ingest(cfg, Options(**opts), fetch=z, extractor=extractor or FakeExtractor(), out=out,
+                          refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _db(cfg) -> sqlite3.Connection:
@@ -256,13 +258,16 @@ def test_old_temp_folders_are_swept_at_run_start(env):
 
 # IN-7: a missing claude is exit 2 before the queue. TF-4: a PDF missing at copy is a non-counting skip.
 
-def test_missing_claude_exits_2_counting_nothing(env, monkeypatch):
+def test_missing_claude_exits_2_counting_nothing(env, monkeypatch, capsys):
     tmp, z, cfg = env
     z.item("K1")
     monkeypatch.setattr(driver.shutil, "which", lambda name: None)
     out = io.StringIO()
     code = run_ingest(cfg, Options(), fetch=z, out=out, refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
-    assert code == 2 and out.getvalue().count("\n") == 2 and "claude" in out.getvalue()
+    err = capsys.readouterr().err
+    # The log path on stdout, the one error line on stderr.
+    assert code == 2 and out.getvalue().startswith("Log: ") and out.getvalue().count("\n") == 1
+    assert err.count("\n") == 1 and "claude" in err
     assert not (cfg.data_dir / "state.sqlite").exists() and not (cfg.data_dir / "library.lock").exists()
 
 
@@ -313,3 +318,24 @@ def test_zotero_inventory_refuses_while_the_lock_is_held(env):
     assert run_inventory(cfg, fetch=z, out=out) == 5 and "another zotwise run" in out.getvalue()
     assert not (cfg.data_dir / "zotero" / "inventory.json").exists()
 
+
+
+def test_a_serial_run_never_excuses_a_session_write_by_an_earlier_runs_own_write(env):
+    import hashlib
+    from zotwise.ingest.protected import forget_writes, wrote
+    tmp, z, cfg = env
+    z.item("KESC", added="2025-02-01")
+    stray = _vdir(cfg) / "STALE001.json"
+    # An earlier run in this process recorded these bytes at this path as its own write.
+    forget_writes()
+    wrote(stray, hashlib.sha256(b"stale").hexdigest())
+
+    class Writes(FakeExtractor):
+        def __call__(self, argv, cwd, log_path):
+            stray.parent.mkdir(parents=True, exist_ok=True)
+            stray.write_bytes(b"stale")
+            return super().__call__(argv, cwd, log_path)
+
+    code, text = _run(env, Writes(), limit=1)
+    forget_writes()
+    assert code == 1 and "STALE001.json" in text and "a protected path changed" in text

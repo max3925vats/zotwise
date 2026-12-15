@@ -19,7 +19,7 @@ from ..waiting import discovery_run_live
 from .adds import add_counts
 from .alerts.command import status_line as alerts_status_line
 from .backfill.command import candidate_counts as backfill_counts
-from .bars import active_model, current_bar
+from .bars import Bar, active_model, stored_bar
 from .budget_file import status_line as budget_status_line
 from .cuts import CENTERED, alerts_feed_on, excluded, on_line
 from .fit.command import status_lines as fit_status_lines
@@ -28,7 +28,8 @@ from .queue import backlog_only_ids, due_line, explore_only, held_out
 from .reference import REFERENCE, learning, reference_line
 from .store import candidate_count, not_weekly, open_store_readonly, store_path
 from .triage.apikey import expiry_warning
-from .vectors import OPENALEX, ZOTERO, PaperText, library_texts, vector_counts
+from .score import keys_hash
+from .vectors import OPENALEX, ZOTERO, PaperText, library_shas, library_texts, vector_counts
 
 
 def snapshot_line(cfg: Config) -> str:
@@ -41,11 +42,18 @@ def snapshot_line(cfg: Config) -> str:
     return f"Zotero snapshot: {day.isoformat()} (the library counts below read it)"
 
 
-def _version_in_use(conn: Any, cfg: Config) -> Optional[str]:
-    try:
-        bar = active_model(conn, cfg)
-    except sqlite3.OperationalError:
+def _bar_in_use(conn: Any, cfg: Config) -> Optional[Bar]:
+    """The bar in use, as triage reads it: the learned one when one is on, else the newest cold bar."""
+    if conn is None:
         return None
+    try:
+        return active_model(conn, cfg)
+    except sqlite3.OperationalError:
+        return None     # a read-only store from before the bars columns
+
+
+def _version_in_use(conn: Any, cfg: Config) -> Optional[str]:
+    bar = _bar_in_use(conn, cfg)
     return bar.model_version if bar else None
 
 
@@ -63,7 +71,7 @@ def store_lines(conn: Optional[sqlite3.Connection]) -> List[str]:
     return lines
 
 
-def cut_lines(conn: Any, cfg: Config) -> List[str]:
+def cut_lines(conn: Any, cfg: Config, digest: Optional[str] = None) -> List[str]:
     """The cuts that are on, what each removes, then the model block."""
     if conn is None:
         return [on_line(cfg.discovery_cuts)]
@@ -78,27 +86,50 @@ def cut_lines(conn: Any, cfg: Config) -> List[str]:
         lines.append(f"  retired because their topics are in topic_exclude ({', '.join(cfg.topic_exclude)}): "
                      f"{len(removal.by_exclusion)}")
     lines.extend(f"  {n}" for n in removal.notes)
-    return lines + score_lines(conn, cfg, set(gone))
+    return lines + score_lines(conn, cfg, set(gone), digest)
 
 
-def score_lines(conn: Any, cfg: Config, gone: Set[int]) -> List[str]:
-    """The newest cold model and its bars, then the candidates outside the library (less what a cut that is on
-    removes) scored under the bar in use, above it, and unscored in two parts: those the weekly run never scores
-    (backlog, backfill or explore only, or with no sighting) and the rest."""
-    cold = current_bar(conn, CENTERED in cfg.discovery_cuts)
-    if cold is None:
+def _model_heading(bar: Bar) -> str:
+    fmt = lambda v: "-" if v is None else f"{v:.4f}"   # noqa: E731
+    if bar.learned:
+        return (f"Learned model {bar.model_version} (in use, on the cold model {bar.base_version}): bar "
+                f"{fmt(bar.title_abstract)}")
+    return (f"Cold model {bar.model_version} (in use): bar title and abstract {fmt(bar.title_abstract)}, title only "
+            f"{fmt(bar.title_only)}")
+
+
+def _other_vectors(conn: Any, cfg: Config, bar: Bar, digest: Optional[str]) -> bool:
+    """Whether the cold bar in use (or the learned bar's base) was computed for a library vector set other than the
+    current one (`digest`, its key hash): the next run or `discovery score` computes a bar for the current set."""
+    if digest is None:
+        return False    # no embedding model configured: the current set cannot be told
+    try:
+        current = stored_bar(conn, digest, CENTERED in cfg.discovery_cuts)
+    except sqlite3.OperationalError:
+        return False
+    return current is None or current.model_version != (bar.base_version if bar.learned else bar.model_version)
+
+
+def score_lines(conn: Any, cfg: Config, gone: Set[int], digest: Optional[str] = None) -> List[str]:
+    """The bar in use (learned or cold, as triage reads it), then the candidates outside the library (less what a
+    cut that is on removes) scored under it, above it, and unscored in two parts: those the weekly run never scores
+    (backlog, backfill or explore only, or with no sighting) and the rest. The heading and the counts under it name
+    the same bar; with `digest`, the key hash of the current library vectors, a bar computed for another vector set
+    says so."""
+    bar = _bar_in_use(conn, cfg)
+    if bar is None:
         return ["Model: none yet (run `discovery score`)"]
-    version = _version_in_use(conn, cfg) or cold.model_version
+    version = bar.model_version
     outside = {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 0")} - gone
     rows = conn.execute("SELECT cand_id, above_bar FROM scores WHERE model_version = ?", (version,)).fetchall()
     above = {int(r[0]): int(r[1] or 0) for r in rows if int(r[0]) in outside}
     unscored = outside - set(above)
     never = unscored & not_weekly(conn)
-    fmt = lambda v: "-" if v is None else f"{v:.4f}"   # noqa: E731
     parts = (f" ({len(never)} the weekly run never scores: backlog, backfill or explore only, or no sighting; "
              f"{len(unscored) - len(never)} weekly-scorable)") if unscored else ""
-    return [f"Cold model {cold.model_version}: bar title and abstract {fmt(cold.title_abstract)}, title only "
-            f"{fmt(cold.title_only)}",
+    stale = (["  computed for an earlier set of library vectors: the next run or `discovery score` computes the "
+              "bar for the current set"] if _other_vectors(conn, cfg, bar, digest) else [])
+    return [_model_heading(bar), *stale,
             f"  candidates scored {len(above)}, above the bar {sum(above.values())}, unscored {len(unscored)}{parts}"]
 
 
@@ -206,8 +237,7 @@ def adds_line(cfg: Config, conn: Optional[sqlite3.Connection]) -> str:
             f'{done.get("already", 0)} were in Zotero already')
 
 
-def _library_lines(cfg: Config, items: Sequence[Dict[str, Any]]) -> List[str]:
-    texts: List[PaperText] = library_texts(cfg, items)
+def _library_lines(cfg: Config, texts: Sequence[PaperText], items: Sequence[Dict[str, Any]]) -> List[str]:
     with_abstract = [t for t in texts if t.title_abstract]
     by_source = {s: sum(1 for t in with_abstract if t.abstract_source == s) for s in (ZOTERO, OPENALEX)}
     # library_texts leaves out Reference papers and items without a title: two different reasons, counted apart.
@@ -228,7 +258,11 @@ def _library_lines(cfg: Config, items: Sequence[Dict[str, Any]]) -> List[str]:
 
 
 def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[date] = None) -> List[str]:
-    lines = _library_lines(cfg, items)
+    texts = library_texts(cfg, items)
+    lines = _library_lines(cfg, texts, items)
+    # The key hash of the library vectors the next scoring reads: the bar stored for it is the cold bar in use.
+    shas = library_shas(cfg, texts)
+    digest = None if shas is None else keys_hash(*shas)
     conn = open_store_readonly(store_path(cfg.data_dir))
     try:
         lines.append(f"Candidates in the store: {candidate_count(conn)}")
@@ -241,9 +275,9 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
             lines.extend(explore_waiting(cfg, conn))
         lines.append(reference_line(cfg, items))
         lines.append(adds_line(cfg, conn))
-        lines.extend(cut_lines(conn, cfg))
+        lines.extend(cut_lines(conn, cfg, digest))
         lines.append(alerts_status_line(cfg, conn))
-        version = _version_in_use(conn, cfg) if conn is not None else None
+        version = _version_in_use(conn, cfg)
         gone = _cut_ids(conn, cfg)
         lines.append(backlog_status_line(conn, version, gone))
         lines.append(backfill_status_line(conn, version, gone))

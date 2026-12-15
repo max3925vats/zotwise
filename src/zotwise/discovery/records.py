@@ -163,6 +163,11 @@ def arxiv_of(value: Any) -> Optional[str]:
     return m.group(1) if m else None
 
 
+def is_preprint_type(work_type: Any) -> bool:
+    """Whether a Crossref or OpenAlex work type is a preprint's."""
+    return str(work_type or "").lower() in _PREPRINT_TYPES
+
+
 def from_crossref(item: Mapping[str, Any], is_preprint: Optional[bool] = None) -> Optional[Candidate]:
     """A Crossref `/works` item; None for an item with no title (nothing to judge it by)."""
     title = title_text(_first(item.get("title")))

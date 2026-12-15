@@ -178,10 +178,35 @@ def test_collect_only_runs_the_collect_without_a_notification(fake):
     assert "end: zotwise discovery run --collect-only exited 0" in r["out"]
 
 
-def test_dry_run_with_a_failed_precondition_sends_no_notification(fake):
+def test_dry_run_reports_a_failed_login_check_and_goes_on_with_the_dry_run(fake):
     (fake["dir"] / "logged_out").touch()
     r = _run(fake, "--dry-run")
-    assert r["code"] == 1 and r["calls"] == [] and r["osascript"] == []
+    # The check is reported, not exited on: the dry run still shows the caps, locks and what would run.
+    assert r["code"] == 0 and r["calls"] == ["discovery run --dry-run"] and r["osascript"] == []
+    assert "claude is not logged in" in r["out"] and "the real run would stop here" in r["out"]
+    assert "triage caps:" in r["out"] and "locks:" in r["out"]
+
+
+def _claude_says(fake, text: str, code: int = 0) -> None:
+    """Replace the fake claude by one whose `auth status` prints `text` and exits `code`."""
+    path = Path(fake["env"]["PATH"].split(":")[0]) / "claude"
+    path.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' '{text}'\nexit {code}\n")
+    path.chmod(0o755)
+
+
+def test_a_login_check_without_logged_in_true_refuses_and_shows_what_claude_said(fake):
+    _claude_says(fake, "Not authenticated. Run claude /login")
+    r = _run(fake)
+    assert r["code"] == 1 and r["calls"] == []
+    assert "claude is not logged in" in r["osascript"][0]
+    assert "Not authenticated. Run claude /login" in r["osascript"][0]
+
+
+def test_a_login_check_with_logged_in_true_passes_in_any_spacing(fake):
+    _claude_says(fake, '{"loggedIn":true}')
+    r = _run(fake)
+    # Past the preconditions: the run itself started.
+    assert r["calls"] == ["discovery run"] and "preconditions: ok" in r["out"]
 
 
 def test_install_writes_the_sunday_plist_and_uninstall_removes_it(fake):
@@ -305,6 +330,15 @@ def test_notification_texts():
     assert dr.notification(None, 2)["notification"] == ("Discovery run failed: claude is not logged in, Zotero did not "
                                                         "answer, or the API key failed")
     assert "exited 9; see its run log" in dr.notification(None, 9)["notification"]
+
+
+def test_exit_zero_with_no_run_row_is_its_own_outcome_not_a_failure():
+    got = dr.notification(None, 0)
+    assert got["outcome"] == "no_run_row"
+    assert "no run row found" in got["notification"] and "failed" not in got["notification"]
+    assert "exited 0" not in got["notification"]
+    # A nonzero exit with no row is still a failure.
+    assert dr.notification(None, 9)["outcome"] == "failed"
 
 
 def test_the_notification_counts_the_notes_real_sections_and_names_the_runs_own_note():

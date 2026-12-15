@@ -345,7 +345,13 @@ def build_database(cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index
         logger.error("corpus database build failed, previous database kept: %s", reason)
         return BuildResult(False, reason)
     logger.info("corpus database: %s", ", ".join(f"{t} {n}" for t, n in counts.items()))
-    found = _dangling(cfg, final, index_dir)
+    # The database is already in place, so a report that cannot be made must not turn the build into a failure.
+    try:
+        found = _dangling(cfg, final, index_dir)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        logger.warning("corpus database: the report of summaries and answers citing papers outside the corpus "
+                       "could not be made (dangling check skipped): %s", exc)
+        found = Dangling([], [], [])
     for key in found.due:
         logger.warning("concept summaries cite %s, which is not in the corpus (gone, or held out on its PDF)", key)
     if found.hidden:

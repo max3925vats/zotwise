@@ -299,13 +299,16 @@ def test_writer_needs_a_key(tmp_path):
 # The command: `zotwise discovery add-ticked [--dry-run]`, and `zotwise zotero authorize`.
 
 def _main(cfg, monkeypatch, argv, deps):
+    import contextlib
     import io
     from zotwise.discovery import command, sunday
     monkeypatch.setattr(command, "load_config", lambda: cfg)
     monkeypatch.setattr(command, "add_deps", lambda: deps)
     monkeypatch.setattr(sunday, "refresh_inventory", lambda c, fetch=None: [])
-    out = io.StringIO()
-    return command.discovery_main(argv, out), out.getvalue()
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stderr(err):
+        code = command.discovery_main(argv, out)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def test_add_ticked_command_dry_run_reads_the_snapshot_and_writes_nothing(tmp_path, monkeypatch):
@@ -550,7 +553,7 @@ def _unstable(monkeypatch, cfg, tmp_path):
     return replace(cfg, zotero_api="http://127.0.0.1:23119/api", zotero_data_dir=tmp_path)
 
 
-def test_an_unstable_library_read_in_add_ticked_exits_1_not_unreachable(tmp_path, monkeypatch):
+def test_an_unstable_library_read_in_add_ticked_exits_1_not_unreachable(tmp_path, monkeypatch, capsys):
     # Zotero answered, so this is an error (1), not "Zotero unreachable" (2).
     import io
     from zotwise.discovery import command
@@ -559,10 +562,10 @@ def test_an_unstable_library_read_in_add_ticked_exits_1_not_unreachable(tmp_path
     monkeypatch.setattr(command, "add_deps", lambda: Deps(send=FakeZotero(), runner=_keychain))
     out = io.StringIO()
     assert command.discovery_main(["add-ticked"], out) == 1, out.getvalue()
-    assert "library changed while it was read" in out.getvalue()
+    assert "library changed while it was read" in capsys.readouterr().err
 
 
-def test_an_unstable_library_read_in_discovery_run_exits_1(tmp_path, monkeypatch):
+def test_an_unstable_library_read_in_discovery_run_exits_1(tmp_path, monkeypatch, capsys):
     import io
     from zotwise.discovery import command
     cfg = _unstable(monkeypatch, config(tmp_path), tmp_path)
@@ -572,7 +575,7 @@ def test_an_unstable_library_read_in_discovery_run_exits_1(tmp_path, monkeypatch
     monkeypatch.setattr(command, "_run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
     out = io.StringIO()
     assert command.discovery_main(["run", "--scheduled"], out) == 1, out.getvalue()
-    assert "library changed while it was read" in out.getvalue()
+    assert "library changed while it was read" in capsys.readouterr().err
 
 
 def test_authorize_exits_2_when_zotero_does_not_answer():

@@ -1,6 +1,7 @@
 """`discovery backlog triage` by window, in ranked batches, with the stopping rule and the recall check.
 Fake sessions and a fake Batch API only."""
 
+import contextlib
 import io
 import json
 import time
@@ -112,14 +113,15 @@ def _writer(relevant):
 
 def _run(argv, extractor=None, client=None):
     out = io.StringIO()
-    code = command.discovery_main(["backlog", "triage", *argv], out, extractor=extractor or FakeTriage(write=_writer(())),
-                                  client_factory=(lambda: client) if client else None)
-    text = out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(["backlog", "triage", *argv], out, extractor=extractor or FakeTriage(write=_writer(())),
+                                      client_factory=(lambda: client) if client else None)
+    text = out.getvalue()      # the command's own lines; errors are on stderr
     line = [x for x in text.splitlines() if x.startswith(RESULT)]
     # The last line of the command's own output; the run console adds only its log path after it.
     lines = [x for x in text.splitlines() if not x.startswith("Log: ")]
     assert len(line) == 1 and lines[-1] == line[0], text
-    return code, text, json.loads(line[0][len(RESULT):])
+    return code, text + err.getvalue(), json.loads(line[0][len(RESULT):])
 
 
 def _store(cfg):

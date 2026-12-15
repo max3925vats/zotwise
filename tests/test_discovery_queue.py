@@ -83,3 +83,13 @@ def test_the_due_line_names_every_condition_of_the_queue(tmp_path):
     assert queue.due_line(cfg, conn) == (
         "Due for weekly triage: 2 (above the bar in use or a weekly Scholar Alert, seen by a weekly run, outside the "
         "library, not triaged, not held, not cut, not in a pending batch)")
+
+
+def test_the_due_line_says_no_pinned_skill_when_that_is_why_nothing_is_told(tmp_path):
+    cfg = make_config(tmp_path)
+    add_candidates(cfg, 3, below=(2,))
+    conn = open_store(store_path(cfg.data_dir))
+    ensure_tables(conn)
+    missing = tmp_path / "no-skill"
+    assert queue.due_line(cfg, conn, missing) == (
+        f"Due for weekly triage: unknown (no pinned paper-triage skill: {missing} has no SKILL.md)")

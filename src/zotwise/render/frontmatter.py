@@ -81,13 +81,19 @@ def paper_tags(record: Dict[str, Any]) -> List[str]:
     return [f"{PAPER_TAG_PREFIX}{t}" for t in types if t]
 
 
-def _user_tags(existing: Any, prefix: str) -> List[Any]:
-    """Tags outside the machine prefix, in their existing order."""
+def _user_tags(existing: Any, prefix: str, note: Path) -> List[Any]:
+    """Tags outside the machine prefix, in their existing order.
+
+    Raises:
+        RenderError: When the hand-written `tags` is neither a list nor a string, naming the note.
+    """
     if existing is None:
         return []
     if isinstance(existing, str):
         # Obsidian accepts a bare string and reads `a, b` as two tags; keep each one.
         existing = [t.strip() for t in existing.split(",") if t.strip()]
+    if not isinstance(existing, list):
+        raise RenderError(f"{note.name}: frontmatter `tags` is not a list or a string")
     return [t for t in existing if not str(t).startswith(prefix)]
 
 
@@ -140,7 +146,7 @@ def merge(existing_yaml: Optional[str], keys: Dict[str, Any], note: Path,
             raise RenderError(f"{note.name}: frontmatter does not round-trip byte-identically")
     keys = dict(keys)
     if "tags" in keys:
-        keys["tags"] = [*keys["tags"], *_user_tags(data.get("tags"), tag_prefix)]
+        keys["tags"] = [*keys["tags"], *_user_tags(data.get("tags"), tag_prefix, note)]
     retired = [key for key in retired_keys if key in data]
     changed = bool(retired)
     for key in retired:

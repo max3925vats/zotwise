@@ -133,3 +133,11 @@ def test_a_param_given_twice_collects_a_list() -> None:
 def test_stop_of_an_unknown_job_is_refused(cfg: Config) -> None:
     code, text = _run(["stop", "20261208T1502Z-ingest", "--json"])
     assert code == 1 and json.loads(text)["outcome"] == "refused"
+
+
+def test_a_timed_out_start_prints_its_own_line_and_exits_1(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zotwise.control.jobs import Outcome
+    monkeypatch.setattr(command.jobs_mod, "start", lambda *a, **k: Outcome(
+        "timed_out", "db.status timed out after 120 s; the command ran partly", "db.status"))
+    code, text = _run(["start", "db.status", "--yes"])
+    assert code == 1 and "timed out" in text and "ran partly" in text

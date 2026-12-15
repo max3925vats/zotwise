@@ -26,7 +26,7 @@ HELP: Dict[str, Tuple[str, List[str]]] = {
                                 ["zotwise experiment run -N x -k K1 K2 --repeats 3 -n"]),
     "zotwise experiment api": ("one Messages or Batch API request per paper (costs money)",
                                 ["zotwise experiment api -N x -k K1 -n"]),
-    "zotwise experiment report": ("write the experiment's report.md (downloads the embedding models the first time)",
+    "zotwise experiment report": ("write the experiment's report.md (embeds with the models already in the Hugging Face cache, downloads none)",
                                    ["zotwise experiment report -N x"]),
     "zotwise experiment consolidate": ("repeated consolidate sessions on one set of inputs" + MODEL,
                                         ["zotwise experiment consolidate -N x -n"]),

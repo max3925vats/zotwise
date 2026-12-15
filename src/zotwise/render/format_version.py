@@ -7,4 +7,4 @@ escaping rule, filename rule or hub table column. Do not raise it for changes th
 byte as it was (refactors, speed, logging, error messages).
 """
 
-RENDER_FORMAT_VERSION = 16
+RENDER_FORMAT_VERSION = 17

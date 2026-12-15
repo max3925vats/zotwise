@@ -73,3 +73,18 @@ def test_rank_command_no_enrich(tmp_path, monkeypatch):
     out = io.StringIO()
     assert command.discovery_main(["backfill", "rank", "--no-enrich"], out, factory=FakeFactory()) == 0, out.getvalue()
     assert "Enrichment skipped (--no-enrich)" in out.getvalue() and "scored now 2" in out.getvalue()
+
+
+def test_rank_and_status_count_backfill_candidates_alike_leaving_out_the_library(tmp_path):
+    from zotwise.discovery.backfill.command import candidate_counts
+    cfg = _cfg(tmp_path)
+    conn = _store(cfg)
+    ids = _seed(conn)
+    # One backfill paper is in the library by DOI: neither count holds it.
+    library = [*LIBRARY, {"item_key": "LIBAPR01", "title": "Depth filtration of harvest", "doi": "10.7/apr"}]
+    report = backfill_rank(conn, cfg, library, None, NOW, FakeFactory())
+    assert conn.execute("SELECT in_library FROM candidates WHERE cand_id = ?", (ids["apr"],)).fetchone()[0] == 1
+    assert report.candidates == candidate_counts(conn)[0] == 1
+    assert ids["apr"] not in report.scored_ids
+    assert {m: c[0] for m, c in report.months.items()} == {"2024-03": 1, "2024-04": 1}
+    assert "backfill rank: 1 backfill-only candidates" in "\n".join(rank_lines(report))

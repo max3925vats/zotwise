@@ -53,9 +53,14 @@ def recheck_matches(client: JsonClient, conn: sqlite3.Connection, now: datetime,
     for row in rows[:limit] if limit else rows:
         if not string_surname_ok(row["reference_string"], row["cr_family"]):
             _demote(conn, row, "surname", now, stats)
+        elif not row["doi"]:
+            # Nothing to look up: an empty DOI would fetch Crossref's works list page and "confirm" the row
+            # from whatever record that returns. It stays as it was, unconfirmed.
+            logger.warning("refs-recheck skipped a matched string with no DOI: %s", row["reference_string"][:120])
+            continue
         else:
             try:
-                body = client.get(f"{CROSSREF_API}/works/{urllib.parse.quote(row['doi'] or '', safe='')}", {})
+                body = client.get(f"{CROSSREF_API}/works/{urllib.parse.quote(row['doi'], safe='')}", {})
             except Blocked as exc:
                 stats.failed += 1
                 stats.stopped = str(exc)

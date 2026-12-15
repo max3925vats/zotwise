@@ -133,6 +133,53 @@ def test_a_dry_run_writes_nothing_but_its_log(lib):
     assert "Hubs ask cannot read: " in text
 
 
+def test_a_dry_run_reads_and_reports_before_calibration(lib):
+    tmp, z, cfg = lib
+    code, text = _check(replace(cfg, check_quote_threshold=None), dry_run=True)
+    # It lists what is due and says a real check would refuse; it writes nothing.
+    assert code == 0 and "Would check 2 papers" in text and "not set yet" in text
+    assert not cfg.checks_path.exists()
+
+
+def test_a_paper_that_left_the_library_is_left_out_of_suspects_and_counts_but_kept(lib, monkeypatch):
+    tmp, z, cfg = lib
+    _check(cfg)
+    real = run_mod.load_library
+
+    def without_bad(c):
+        lib_ = real(c)
+        # As eligibility shows a paper taken out of the library: still extracted, no longer in the corpus.
+        return replace(lib_, why_out={**lib_.why_out, BAD[0]: "removed"})
+    monkeypatch.setattr(run_mod, "load_library", without_bad)
+    code, text = _check(cfg)
+    assert "Suspects: 0" in text and "BADPAPR2" not in text.split("Rows, all checked papers:")[1]
+    assert "Rows, all checked papers: found 1, number_mismatch 0, not_found 0" in text
+    line = [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()][-1]
+    assert line["suspects"] == []
+    assert _check(cfg, dry_run=True, keys_only=True) == (0, "")
+    # The stored rows stay, so the paper coming back needs no new check.
+    assert ("BADPAPR2", "results", 2) in _rows(cfg)
+    monkeypatch.setattr(run_mod, "load_library", real)
+    code, text = _check(cfg)
+    assert "Check: 0 papers checked, 2 up to date" in text and "Suspects: 1" in text
+    line = [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()][-1]
+    assert line["suspects"] == ["BADPAPR2"]
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_rows_citing_pages_past_the_pdf_are_counted_in_the_log_line(lib, workers):
+    tmp, z, cfg = lib
+    path = cfg.data_dir / "out" / CURRENT / f"{GOOD[0]}.json"
+    record = json.loads(path.read_text())
+    record["quantitative_results"][0]["evidence_location"] = "Results, PDF p. 40"
+    path.write_text(json.dumps(record))
+    code, text = _check(replace(cfg, check_workers=workers))
+    assert _rows(cfg)[("GOODPAP1", "results", 1)] == "page_out_of_range"
+    assert "page_out_of_range 1" in text
+    line = [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()][-1]
+    assert line["page_out_of_range_rows"] == 1 and line["page_out_of_range_keys"] == ["GOODPAP1"]
+
+
 def test_a_changed_pdf_is_not_checked(lib):
     tmp, z, cfg = lib
     (z.storage / "A0GOODPA" / "paper.pdf").write_bytes(text_pdf(["Another file"]))

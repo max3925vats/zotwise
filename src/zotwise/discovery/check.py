@@ -10,7 +10,9 @@ moved, no model session, no note and no run log. In order:
   below read the new schema;
 - Zotero's local API answers, and the snapshot's seeds under the seed rule (recent_seeds.py) and its Reference
   papers;
-- one small request per feed's service (a count or one page), to see each answers;
+- one small request per feed's service (a count or one page), to see each answers; arXiv and PubMed, which
+  findpapers asks for the keyword and s2_similar feeds, get one request each too, and a failure there is a
+  warning naming the service, never a failed check (findpapers goes on with its other sources);
 - what a real run would do: the window, the feeds, the seeds, papers due for triage now, papers held for
   explore, and the triage usage caps.
 Exit 0 when every check passed, 1 when any failed.
@@ -26,7 +28,9 @@ from ..config import Config
 from ..console import alert, say
 from ..legacy_names import keychain_services
 from ..lock import BOTH, held_by, lock_path
-from ..net.services import CROSSREF_API, OPENALEX_API
+from ..net.hosts import HostProfile, Lane, host
+from ..net.http import HttpClient
+from ..net.services import ARXIV_API_URL, CROSSREF_API, OPENALEX_API, USER_AGENT
 from ..usage_caps import caps_for
 from .alerts.imap import AlertAccessError, Source, close_session, open_session
 from .feeds import Window
@@ -39,12 +43,22 @@ from .s2 import S2_GRAPH
 from .store import SCHEMA_VERSION, open_store_readonly, store_path
 from .triage.apikey import KEYCHAIN_SERVICE as ANTHROPIC_SERVICE
 
-OK, FAIL, NOTE = "ok", "FAIL", "note"
+OK, FAIL, NOTE, WARN = "ok", "FAIL", "note", "WARN"
 IMAP_SERVICE = "zotwise-scholar-imap"
 # Which service each feed asks, so one probe covers every feed of a service.
 FEED_SERVICE = {"journal": "crossref", "preprint": "crossref", "author": "openalex", "topic": "openalex",
                 "citation": "openalex", "europepmc": "europepmc", "s2_recs": "semanticscholar",
                 "s2_similar": "semanticscholar", "keyword": "semanticscholar", "scholar_alert": "imap"}
+# The further sources findpapers asks for a feed: probed once each, a failure only warned about.
+FEED_EXTRA = {"keyword": "arxiv", "s2_similar": "pubmed"}
+PUBMED_SEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+# The check's one PubMed request, well under NCBI's three a second without a key.
+PUBMED_PROBE = HostProfile("pubmed", {"all": Lane(1.0, 1)}, {"get": "all"}, 1)
+
+
+def pubmed_client() -> HttpClient:
+    """NCBI's E-utilities for the check's one search: no key, no contact, the User-Agent only."""
+    return HttpClient(host(PUBMED_PROBE), {"User-Agent": USER_AGENT}, {}, lambda url, params: "get")
 
 
 @dataclass
@@ -59,6 +73,8 @@ class Probes:
         ["security", "find-generic-password", *args], capture_output=True, check=False).returncode == 0)
     imap: Callable[[Source], None] = field(default=lambda src: close_session(open_session(src)))
     zotero_up: Callable[[], bool] = field(default=lambda: False)
+    arxiv: Any = None       # read with get_text: arXiv answers Atom
+    pubmed: Any = None
 
 
 @dataclass
@@ -69,6 +85,8 @@ class Report:
     def line(self, state: str, what: str, text: str) -> None:
         if state == FAIL:
             self.failed.append(what)
+            alert(f"{state:<4}  {what}: {text}", self.out)
+        elif state == WARN:
             alert(f"{state:<4}  {what}: {text}", self.out)
         else:
             say(f"{state:<4}  {what}: {text}", self.out)
@@ -113,12 +131,12 @@ def _schema(conn: Optional[sqlite3.Connection], rep: Report) -> bool:
     return True
 
 
-def _probe(name: str, call: Callable[[], Any], rep: Report, feeds: Sequence[str]) -> None:
-    users = ", ".join(f for f in feeds if FEED_SERVICE.get(f) == name)
+def _probe(name: str, call: Callable[[], Any], rep: Report, feeds: Sequence[str], failed: str = FAIL) -> None:
+    users = ", ".join(f for f in feeds if FEED_SERVICE.get(f) == name or FEED_EXTRA.get(f) == name)
     try:
         call()
     except Exception as exc:  # noqa: BLE001  any failure of a probe is the thing being checked
-        rep.line(FAIL, name, f"did not answer ({type(exc).__name__}: {str(exc)[:160]}); feeds {users}")
+        rep.line(failed, name, f"did not answer ({type(exc).__name__}: {str(exc)[:160]}); feeds {users}")
         return
     rep.line(OK, name, f"answers (feeds {users})")
 
@@ -142,6 +160,14 @@ def _probes(cfg: Config, feeds: Sequence[str], seed_doi: Optional[str], probes: 
             # A seed's own DOI: Semantic Scholar is only ever sent seed DOIs.
             _probe("semanticscholar", lambda: probes.s2.get(f"{S2_GRAPH}/paper/DOI:{seed_doi}",
                                                             {"fields": "title"}), rep, feeds)
+    extra = {FEED_EXTRA.get(f) for f in feeds}
+    if "arxiv" in extra and probes.arxiv is not None:
+        _probe("arxiv", lambda: probes.arxiv.get_text(ARXIV_API_URL, {"search_query": "all:chromatography",
+                                                                      "max_results": "1"}), rep, feeds, WARN)
+    if "pubmed" in extra and probes.pubmed is not None:
+        _probe("pubmed", lambda: probes.pubmed.get(PUBMED_SEARCH, {"db": "pubmed", "term": "chromatography",
+                                                                  "retmax": "1", "retmode": "json"}),
+               rep, feeds, WARN)
     if "imap" in asked:
         if not cfg.scholar_imap_user:
             rep.line(NOTE, "imap", "scholar_alert is off (scholar_imap_user not set)")

@@ -1,5 +1,6 @@
 """`discovery explore`: seeds, the estimate, the pull and score, the note, triage gating, list and show."""
 
+import contextlib
 import io
 import json
 import urllib.request
@@ -117,8 +118,9 @@ def _similar(eng, doi, title, since, until, result, stats, secret):
 
 def _main(argv, factory=None):
     out = io.StringIO()
-    code = command.discovery_main(argv, out, factory=factory or FakeFactory())
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(argv, out, factory=factory or FakeFactory())
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def test_explore_estimate_only_pulls_nothing(tmp_path, monkeypatch):
@@ -346,3 +348,56 @@ def test_explore_note_waits_for_no_one_when_the_discovery_lock_is_held(tmp_path,
         code, text = _main(["explore", "note", "R"])
     assert code == 5, text
     assert not note_path(cfg, "R")[0].exists()
+
+
+def test_a_failed_source_is_named_and_the_counts_are_what_was_stored(tmp_path, monkeypatch):
+    from zotwise.net.http import NetworkError
+    cfg, _ = _setup(tmp_path, monkeypatch, {"W900": 4, "W901": 5000, "W902": 2})
+
+    def similar(eng, doi, title, since, until, result, stats, secret):
+        if doi == "10.5/lib0":
+            raise NetworkError("PubMed did not answer", outage=True)
+        return _similar(eng, doi, title, since, until, result, stats, secret)
+
+    monkeypatch.setattr(fetch, "similar_one", similar)
+    monkeypatch.setattr(fetch.LazyEngine, "get", lambda self: object())
+    code, text = _main(["explore", "--collection", "Multimodal", "--name", "MM"])
+    conn = open_store(store_path(cfg.data_dir))
+    counts = json.loads(conn.execute("SELECT counts FROM runs WHERE kind = 'explore'").fetchone()[0])
+    stored = {s: n for s, n in conn.execute("SELECT source, COUNT(*) FROM explore_papers WHERE name = 'MM' "
+                                            "GROUP BY source")}
+    # The seed's citers were stored before its similar call failed: they stay, and are counted.
+    assert counts["citers"] == stored["citers"] == 2
+    assert counts["similar"] == stored["similar"] == 2
+    assert counts["errors"] == ["similar for 10.5/lib0: PubMed did not answer"]
+    pulled = {r[0]: r[1] for r in conn.execute("SELECT doi, pulled FROM explore_seeds WHERE name = 'MM'")}
+    assert pulled["10.5/lib0"] == 1
+
+
+def test_the_notes_still_to_triage_is_what_triage_would_take(tmp_path):
+    from zotwise.experiment.plan import skill_hash
+    from zotwise.discovery.triage.inputs import prompt_hash
+    from zotwise.discovery.triage.store import FAILS_TO_GIVE_UP
+    from zotwise.discovery.triage.subscription import TRIAGE_SKILL_DIR, skill_version
+    cfg = _cfg(tmp_path)
+    conn, ids = _run_with_papers(cfg)
+    more = []
+    for i in (3, 4):
+        cid = upsert(conn, Candidate(f"Paper {i}", doi=f"10.7/{i}", authors=({"family": "Lee"},)), "citation",
+                     "10.5/lib0", "explore-1", NOW)
+        conn.execute("INSERT INTO explore_papers (name, cand_id, seed_doi, source, dropped) VALUES "
+                     "('R', ?, '10.5/lib0', 'citers', NULL)", (cid,))
+        conn.execute("INSERT INTO scores (cand_id, model_version, score, above_bar, scored_at) VALUES (?,?,?,?,?)",
+                     (cid, "v1", 0.8, 1, NOW.isoformat()))
+        more.append(cid)
+    # Paper 1 is in the library, paper 3 failed twice under this prompt, paper 4 is in a batch still out.
+    conn.execute("UPDATE candidates SET in_library = 1 WHERE cand_id = ?", (ids[1],))
+    phash = prompt_hash(skill_hash(TRIAGE_SKILL_DIR), skill_version(TRIAGE_SKILL_DIR))
+    conn.execute("INSERT INTO triage_failures (cand_id, prompt_hash, fails) VALUES (?, ?, ?)",
+                 (more[0], phash, FAILS_TO_GIVE_UP))
+    conn.execute("INSERT INTO triage_batches (batch_id, purpose, cand_ids, status) VALUES ('b1', 'triage', ?, "
+                 "'submitted')", (f"[{more[1]}]",))
+    conn.commit()
+    write_note(cfg, conn, get_run(conn, "R"), "v1", date(2026, 12, 13))
+    text = note_path(cfg, "R")[0].read_text(encoding="utf-8")
+    assert "still to triage 1" in text

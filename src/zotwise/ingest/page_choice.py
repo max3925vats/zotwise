@@ -29,7 +29,9 @@ from ..checks.pages import decode_glyphs, make_page, normalise
 UNREADABLE, OVER_60 = "unreadable", "over_60"
 MAX_SHARE = 0.60
 UNREADABLE_SHARE = 0.5
-_CAPTION = re.compile(r"^(?:fig\.?|figure|table|scheme)\s*(?:\d+|[ivxlcdm]+\b)")
+# A label, whitespace (or only the dot of "fig."), then a number or a roman numeral from i to xxxix. Captions number
+# far below 40, and only i, v and x are allowed, so a word like "mix", "did" or "civil" is never read as a number.
+_CAPTION = re.compile(r"^(?:fig\.\s*|(?:fig|figure|table|scheme)\s+)(?:\d|(?:x{1,3}(?:ix|iv|v?i{0,3})|ix|iv|vi{0,3}|i{1,3})\b)")
 
 
 @dataclass(frozen=True)

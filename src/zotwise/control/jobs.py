@@ -62,7 +62,8 @@ class Launch:
 
 @dataclass
 class Outcome:
-    """What a start or stop did: refused, planned (checked, not run), ran (short), started (long) or stopped."""
+    """What a start or stop did: refused, planned (checked, not run), ran (short), timed_out (a short run that
+    did not finish in time, so the command ran partly), started (long) or stopped."""
 
     outcome: str
     message: str
@@ -229,7 +230,9 @@ def _run_short(action: Action, argv: List[str], env: Dict[str, str], launch: Lau
         done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
                               cwd=REPO_ROOT, timeout=limit, check=False)
     except subprocess.TimeoutExpired:
-        return Outcome("refused", f"{action.name} did not finish within {limit:g} s", action.name, argv)
+        # Not "refused": the command did start, so some of its work may be done.
+        return Outcome("timed_out", f"{action.name} timed out after {limit:g} s; the command ran partly and may "
+                                    "have changed things", action.name, argv)
     except OSError as exc:
         return Outcome("refused", f"could not run {argv[0]}: {exc}", action.name, argv)
     return Outcome("ran", f"{action.name} exited {done.returncode}", action.name, argv, code=done.returncode,

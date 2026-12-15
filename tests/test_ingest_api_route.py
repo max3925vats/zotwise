@@ -255,3 +255,47 @@ def test_a_reply_whose_final_json_appeared_meanwhile_is_skipped_not_failed(env):
     finally:
         conn.close()
     assert "already exists" in text
+
+
+def test_dry_run_leaves_out_papers_the_attachment_gate_would_hold(env, monkeypatch):
+    from zotwise.ingest import driver
+    from zotwise.ingest.extract import GATE_HOLDS
+    tmp, z, cfg = env
+    # The run's gate holds K2 as a wrong PDF, so the plan counts and prices K1 only.
+    monkeypatch.setattr(driver, "make_gate", lambda cfg, items, released=None:
+                        lambda key, pdf: (GATE_HOLDS, 0.1) if key == "K2" else None)
+    code, text = _ingest(cfg, z, _api(FakeClient()), route="batch_api", dry_run=True)
+    assert code == 0 and "Route: batch_api; 1 requests" in text
+    assert not (cfg.data_dir / "ingest_batches.jsonl").exists() and not (cfg.data_dir / "state.sqlite").exists()
+
+
+def test_a_key_rejected_while_polling_stops_the_route_without_a_traceback(env):
+    from zotwise.discovery.triage.apikey import REJECTED, KeyFailure
+    tmp, z, cfg = env
+    client = FakeClient()
+
+    def retrieve(batch_id):
+        raise KeyFailure(REJECTED)
+    client.messages.batches.retrieve = retrieve
+    code, text = _ingest(cfg, z, _api(client), route="batch_api")
+    assert code != 0 and REJECTED in text
+    assert _run_line(cfg).get("stopped") == REJECTED
+    assert _rows(cfg) == {}
+
+
+def test_a_ctrl_c_while_polling_still_appends_the_run_line_with_the_lock_released(env):
+    from zotwise.lock import LIBRARY, held_by, lock_path
+    tmp, z, cfg = env
+    api = _api(FakeClient(status=["in_progress"]))
+    seen = []
+
+    def sleep(_):
+        seen.append(held_by(lock_path(cfg.data_dir, LIBRARY)))
+        raise KeyboardInterrupt
+    api.sleep = sleep
+    code, text = _ingest(cfg, z, api, route="batch_api")
+    assert code == 130 and seen == [None]
+    # The run log is append-only and read by the weekly note and the usage line, so the line goes in even though
+    # the lock was released for polling and is not waited for again.
+    assert _run_line(cfg)["interrupted"] == "Ctrl-C"
+    assert not lock_path(cfg.data_dir, LIBRARY).exists() or held_by(lock_path(cfg.data_dir, LIBRARY)) is None

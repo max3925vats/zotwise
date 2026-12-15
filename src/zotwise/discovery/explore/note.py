@@ -20,6 +20,7 @@ from ...config import Config
 from ..labels import READ_LIKE_SQL
 from ..note import _item, hub_linker, item_lines, write_atomic
 from .tables import CITERS, SIMILAR, ExploreRun
+from .triage import still_to_triage
 
 EXPLORE_DIR = "Explore"
 SECTION = "explore"
@@ -89,9 +90,12 @@ def _kept_lines(old: str) -> Dict[int, str]:
     return out
 
 
-def header_lines(run: ExploreRun, counts: Dict[str, int], seeds: Sequence[sqlite3.Row], day: date) -> List[str]:
+def header_lines(run: ExploreRun, counts: Dict[str, int], seeds: Sequence[sqlite3.Row], day: date,
+                 left: Optional[int] = None) -> List[str]:
+    """The note's header; `left`, what triage would take now, when known (else above the bar less triaged)."""
     opts = run.options
-    left = max(0, counts["above"] - counts["above_triaged"])
+    if left is None:
+        left = max(0, counts["above"] - counts["above_triaged"])
     seeded = [s for s in seeds if s["skipped"] is None]
     skipped: Dict[str, int] = {}
     for s in seeds:
@@ -158,7 +162,8 @@ def write_note(cfg: Config, conn: sqlite3.Connection, run: ExploreRun, version: 
     path, rel = note_path(cfg, run.name)
     old = path.read_text(encoding="utf-8") if path.exists() else ""
     body, listed = body_lines(conn, cfg, run, version, _kept_lines(old))
-    head = header_lines(run, _counts(conn, run.name, version), _seeds(conn, run.name), day)
+    head = header_lines(run, _counts(conn, run.name, version), _seeds(conn, run.name), day,
+                        still_to_triage(cfg, conn, run.name, version))
     block = "\n".join([START, *head, "", *body, END])
     if START in old and END in old:
         before, rest = old.split(START, 1)

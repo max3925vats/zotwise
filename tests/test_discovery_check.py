@@ -35,7 +35,7 @@ def _tree(root: Path) -> dict:
             for p in sorted(root.rglob("*")) if p.is_file() and not p.name.endswith(("-wal", "-shm"))}
 
 
-def _check(tmp_path, monkeypatch, probes, items=ITEMS, store=True):
+def _check(tmp_path, monkeypatch, probes, items=ITEMS, store=True, feeds="journal,author,europepmc"):
     cfg = _setup(tmp_path, monkeypatch, FakeWeb({}), items)
     if store:
         conn = open_store(store_path(cfg.data_dir))
@@ -44,7 +44,7 @@ def _check(tmp_path, monkeypatch, probes, items=ITEMS, store=True):
     monkeypatch.setattr(command, "check_probes", lambda c: probes)
     before = _tree(tmp_path)
     out = io.StringIO()
-    code = command.discovery_main(["run", "--dry-run", "--feeds", "journal,author,europepmc"], out)
+    code = command.discovery_main(["run", "--dry-run", "--feeds", feeds], out)
     assert _tree(tmp_path) == before          # store, Zotero snapshot, notes, logs: nothing written
     return code, out.getvalue()
 
@@ -93,3 +93,50 @@ def test_a_store_the_next_run_would_upgrade_is_said_and_the_check_stops(tmp_path
 def test_dry_run_is_a_check_on_its_own(tmp_path, monkeypatch, extra):
     _setup(tmp_path, monkeypatch, FakeWeb({}), ITEMS)
     assert command.discovery_main(["run", "--dry-run", *extra], io.StringIO()) == 2
+
+
+class TextAnswers(Answers):
+    """arXiv answers Atom text, so its probe reads text."""
+
+    def get_text(self, url, params):
+        self.calls.append(url)
+        if self.fail:
+            raise OSError("403 Forbidden")
+        return "<feed/>"
+
+
+def test_arxiv_and_pubmed_are_probed_for_the_findpapers_feeds(tmp_path, monkeypatch):
+    arxiv, pubmed = TextAnswers(), Answers()
+    probes = Probes(Answers(), Answers(), Answers(), Answers(), keychain=lambda a: True, zotero_up=lambda: True,
+                    arxiv=arxiv, pubmed=pubmed)
+    code, text = _check(tmp_path, monkeypatch, probes, feeds="keyword,s2_similar")
+    assert code == 0, text
+    assert "ok    arxiv: answers (feeds keyword)" in text
+    assert "ok    pubmed: answers (feeds s2_similar)" in text
+    assert arxiv.calls == ["https://export.arxiv.org/api/query"]
+    assert pubmed.calls == ["https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"]
+
+
+def test_a_failed_arxiv_or_pubmed_probe_is_a_warning_never_a_stop(tmp_path, monkeypatch):
+    probes = Probes(Answers(), Answers(), Answers(), Answers(), keychain=lambda a: True, zotero_up=lambda: True,
+                    arxiv=TextAnswers(fail=True), pubmed=Answers(fail=True))
+    code, text = _check(tmp_path, monkeypatch, probes, feeds="keyword,s2_similar")
+    assert code == 0, text
+    assert "WARN  arxiv: did not answer (OSError: 403 Forbidden); feeds keyword" in text
+    assert "WARN  pubmed: did not answer (OSError: down); feeds s2_similar" in text
+    assert text.rstrip().endswith("Check passed")
+
+
+def test_arxiv_and_pubmed_are_not_probed_without_their_feeds(tmp_path, monkeypatch):
+    arxiv, pubmed = TextAnswers(), Answers()
+    probes = Probes(Answers(), Answers(), Answers(), Answers(), keychain=lambda a: True, zotero_up=lambda: True,
+                    arxiv=arxiv, pubmed=pubmed)
+    code, text = _check(tmp_path, monkeypatch, probes)
+    assert code == 0 and arxiv.calls == [] and pubmed.calls == []
+
+
+def test_the_dry_run_help_names_every_probed_service():
+    from zotwise.discovery.args import OWN_HELP
+    text = OWN_HELP[("run", "dry_run")]
+    for name in ("Crossref", "OpenAlex", "Europe PMC", "Semantic Scholar", "arXiv", "PubMed", "IMAP"):
+        assert name in text

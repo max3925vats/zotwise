@@ -164,7 +164,15 @@ every screen agrees. Papers outside that queue each have a line of their own and
   own papers the same way.
 
 Every "above the bar" on the screen means the bar in use (the learned score once it is on), as triage uses it. The
-first line dates the Zotero snapshot the library counts read; the feed counts are sightings across every run, so a
+model heading says which: "Cold model ... (in use)" with its two bars, or "Learned model ... (in use, on the cold
+model ...)" with its bar, and the counts under it use that same bar. When the stored cold bar was computed for an
+earlier set of library vectors, a line says so and that the next run or `discovery score` computes it for the current
+set. When the weekly queue cannot be told because the `paper-triage` skill is not pinned, the due line reads "unknown
+(no pinned paper-triage skill: ...)". In the preprint pass line, a merge held back by a Batch API request still out
+counts as "merges deferred", not as merged into a stored candidate. The Scholar Alert rematch report counts the
+candidates in a Batch API request still out as kept, not as losing all their sightings. The run check
+(`discovery run -n`) also probes arXiv and PubMed when the keyword or s2_similar feed is on; a failure there is a
+warning, never a stop. The first line dates the Zotero snapshot the library counts read; the feed counts are sightings across every run, so a
 paper found by two feeds counts in both; and the unscored count says how many of those papers the weekly run never
 scores (backlog, backfill or explore only) and how many it will.
 

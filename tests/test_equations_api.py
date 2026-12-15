@@ -138,8 +138,9 @@ def test_a_usage_fallback_adds_its_requests_to_the_sessions_counts(env, monkeypa
     code, text = _run(cfg, skill, _api(client), fake)
     assert code == EXIT_OK, text
     line = _line(cfg)
-    # The session stored before the limit and every request after it both count, and never more ok than run.
-    assert line["batches_ok"] == 1 + len(client.sent()) <= line["batches"]
+    # The session stored before the limit and every request after it count; the ones planned but never started
+    # before the limit do not, so every one that ran came back ok.
+    assert line["batches_ok"] == 1 + len(client.sent()) == line["batches"]
 
 
 def test_a_usage_cap_never_falls_back_to_the_batch_api(env):
@@ -151,3 +152,45 @@ def test_a_usage_cap_never_falls_back_to_the_batch_api(env):
     code, text = _run(cfg, skill, _api(client), FakeTranscribe(data_dir=cfg.data_dir))
     assert code == 3, text
     assert client.sent() == [] and "equations_fallback" not in text
+
+
+def _open_batch(cfg, skill):
+    client = FakeSkillClient(make, cfg.equations_model, status=["in_progress"])
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK and _line(cfg)["batches_open"] == ["msgbatch_1"], text
+
+
+def test_status_due_leaves_out_equations_in_an_open_batch(env):
+    from zotwise.equations.command import run_status
+    cfg, skill = env
+    _open_batch(cfg, skill)
+    out = io.StringIO()
+    assert run_status(cfg, out) == 0
+    text = out.getvalue()
+    assert f"Due on {cfg.equations_model}: 0" in text
+    assert "In an open Batch API batch: 3" in text
+
+
+@pytest.mark.parametrize("dry", [False, True])
+def test_the_plan_line_claims_no_limit_cut_for_equations_in_an_open_batch(env, dry):
+    cfg, skill = env
+    _open_batch(cfg, skill)
+    fake = FakeTranscribe(data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, None, fake, dry_run=dry)
+    assert code == EXIT_OK and fake.calls == []
+    assert "--limit" not in text and "due: 0" in text
+    assert "In an open Batch API batch, collected when it ends: 3 equations" in text
+
+
+def test_a_page_that_failed_is_not_sent_again_on_the_usage_fallback(env):
+    cfg, skill = env
+    cfg = cfg.__class__(**{**cfg.__dict__, "equations_fallback": "batch_api"})
+    renderer = FakeRenderer(fail=[4])
+    client = FakeSkillClient(make, cfg.equations_model)
+    out = io.StringIO()
+    code = run_fill(cfg, FillOptions(no_render=True), extractor=FakeTranscribe(mode="limit", data_dir=cfg.data_dir),
+                    out=out, skill_dir=skill, verbose=True, renderer=renderer, api=_api(client))
+    assert code == EXIT_OK, out.getvalue()
+    assert sum(1 for c in renderer.calls if c[1] == 4) == 1          # rendered once, not again on the fallback
+    line = _line(cfg)
+    assert len(line["page_failed"]) == 1 and line["fell_back"] == 2

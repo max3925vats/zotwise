@@ -66,6 +66,12 @@ service served a model other than the one requested is kept but flagged as a mod
 
 A run stops after three failures in a row.
 
+An unreadable corpus JSON never stops the render: it is left out of the notes and hubs, named in the log and the
+summary ("Unreadable records skipped"), and the corpus database keeps that paper's previous rows until the file is
+fixed. A Batch API run waits at most `api_batch_max_wait_hours` in all for its open batches, not per batch; if the key
+is rejected while polling, the run stops with the reason and the next run collects the open batches. In the summary,
+the changed-PDF papers said to be queued again are only those in this run's queue.
+
 ## Useful commands
 
 ```bash

@@ -828,7 +828,7 @@ def library_keys(items: Iterable[Dict[str, Any]]) -> Tuple[set, set]:
     return dois, keys
 
 
-def mark_in_library(conn: sqlite3.Connection, items: Iterable[Dict[str, Any]]) -> int:
+def mark_in_library(conn: sqlite3.Connection, items: Iterable[Dict[str, Any]], commit: bool = True) -> int:
     """Set `in_library` on every candidate: its DOI is in the library, or failing that its normalised
     title plus first author surname matches a library item's, or its preprint's DOI is in the library (then
     `library_has_preprint` and the library item's title are set too, for the notes). Returns how many are in the
@@ -848,7 +848,8 @@ def mark_in_library(conn: sqlite3.Connection, items: Iterable[Dict[str, Any]]) -
         marked += hit or has_preprint
     conn.executemany("UPDATE candidates SET in_library = ?, library_has_preprint = ?, library_preprint_title = ? "
                      "WHERE cand_id = ?", updates)
-    conn.commit()
+    if commit:
+        conn.commit()
     return marked
 
 

@@ -123,7 +123,7 @@ def test_labels_sync_command_refreshes_the_inventory_and_reports(tmp_path, monke
     assert command.discovery_main(["labels"], out) == 2
 
 
-def test_labels_sync_stops_when_zotero_does_not_answer(tmp_path, monkeypatch):
+def test_labels_sync_stops_when_zotero_does_not_answer(tmp_path, monkeypatch, capsys):
     cfg = config(tmp_path)
     cfg.zotero_out_dir.mkdir(parents=True)
     (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}')
@@ -132,7 +132,7 @@ def test_labels_sync_stops_when_zotero_does_not_answer(tmp_path, monkeypatch):
     # No zotero_api in this config: nothing is read and nothing written. A missing setting is an error (1), not
     # "Zotero did not answer" (2).
     assert command.discovery_main(["labels", "sync"], out) == 1
-    assert "zotero_api" in out.getvalue()
+    assert "zotero_api" in capsys.readouterr().err
 
 
 def test_a_save_only_into_a_reference_collection_clears_an_unsaved_negative_and_adds_no_positive(tmp_path):

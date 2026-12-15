@@ -68,7 +68,7 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 |---|---|---|
 | `consolidate_model`, `consolidate_effort` | `claude-opus-5-5`, `high` | Concept merges |
 | `summary_model`, `summary_effort` | `claude-opus-5-5`, `high` | Concept summaries |
-| `summary_min_papers` | 3 | Papers a concept needs for a summary and a short explainer |
+| `summary_min_papers` | 3 | Papers a concept needs for a summary and a short explainer; also the main/sparse hub split and which hubs are nodes of the concept map (no separate map key) |
 | `explainer_long_min_papers` | 5 | Papers a concept needs for a long explainer |
 | `summary_refresh_min_added` | 2 | New papers that make a summary due again |
 | `equations_model`, `equations_effort` | `claude-opus-5-5`, `high` | Equations fill |
@@ -89,7 +89,7 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 | `triage_fallback` | `"none"` | The same, for discovery triage, off by default like the others. Turned on (`"batch_api"`) it can spend: `discovery triage`, the discovery run (scheduled or by hand) and explore triage on the subscription route send the rest to the Batch API after a real usage-limit rejection, never at a usage cap (there a hand run stops with exit 3 and spends nothing). Always within `api_usd_cap_per_run`. Backlog and backfill triage take their own `--fallback` |
 | `session_workers` | 1 | Sessions at once (1 to 8; a higher value is refused) |
 | `session_timeout_minutes` | 45 | A session running longer is stopped and its item fails |
-| `api_batch_max_wait_hours` | 6 | How long a Batch API run polls, discovery triage included |
+| `api_batch_max_wait_hours` | 6 | How long a Batch API run polls, discovery triage included; one wait shared by all the run's open batches, not per batch |
 | `api_batch_poll_minutes` | 5 | How often a Batch API run asks whether its batch has ended (at least 1); `--poll-minutes N` sets it for one run |
 | `api_usd_cap_per_run` | 20 | The most one Batch API run may spend, in US dollars: ingest, summaries, equations, triage and the experiments. A `--usd-total` can only lower it; the `--usd-cap` of backlog, backfill and explore triage sets that run's cap in its place |
 | `check_workers` | 0 | Processes for the checks; 0 is the core count minus one |

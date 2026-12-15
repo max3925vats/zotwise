@@ -4,6 +4,7 @@ The store is filled by a real fetch (a fake IMAP server) and parse, with one lis
 scrubbed fixture and one sample file; then each dry run must leave every file as it was, take no lock, send no
 request and open no IMAP session."""
 
+import contextlib
 import csv
 import io
 
@@ -23,8 +24,9 @@ from test_explore_dry_runs import snapshot
 
 def _main(argv):
     out = io.StringIO()
-    code = command.discovery_main(argv, out)
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(argv, out)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _refuse(*_a, **_k):

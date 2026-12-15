@@ -1,6 +1,7 @@
 """Ingest end to end, with the fake Zotero API and the fake extractor.
 No test runs claude: every extraction goes through FakeExtractor."""
 
+import contextlib
 import hashlib
 import io
 import json
@@ -39,9 +40,10 @@ def env(tmp_path: Path):
 def _run(env, extractor=None, **opts):
     tmp, z, cfg = env
     out = io.StringIO()
-    code = run_ingest(cfg, Options(**opts), fetch=z, extractor=extractor or FakeExtractor(), out=out,
-                      refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = run_ingest(cfg, Options(**opts), fetch=z, extractor=extractor or FakeExtractor(), out=out,
+                          refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _db(cfg) -> sqlite3.Connection:
@@ -235,7 +237,9 @@ def test_zotero_unreachable_exits_2_writing_nothing(env):
     z.item("K1")
     z.down = True
     code, text = _run(env)
-    assert code == 2 and text.count("\n") == 2 and "\nLog: " in text
+    # One line on each stream: stdout's log path, then the error on stderr.
+    lines = text.splitlines()
+    assert code == 2 and len(lines) == 2 and lines[0].startswith("Log: ") and "unreachable" in lines[1]
     assert only_run_logs(cfg.data_dir)                                   # lock released, nothing but the log
 
 

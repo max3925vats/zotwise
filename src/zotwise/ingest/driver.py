@@ -38,7 +38,7 @@ from .collections import CollectionError, in_scope, resolve as resolve_collectio
 from .extract import AUTH, FAILED, MODEL_MISMATCH, OK, REFUSED, SKIPPED, USAGE_LIMIT, WRONG_PDF, Context, Extractor, \
     Outcome, extract_one, run_claude, set_aside, utc_iso, utc_stamp
 from .gate import GATE_SKIPPED, make_gate
-from .own_writes import holding
+from .own_writes import forget_writes, holding
 from .protected import CHANGED, protected_paths, shown
 from .queue import WRONG_PDF as WRONG_PDF_REASON
 from .queue import EXTRACTED, HELD, Candidate, decide, extracted_elsewhere, extracted_keys, order, read_record, \
@@ -405,10 +405,11 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
         refused_new = sel.never_extracted(opts.rerun, decided)
         explicit = [k for k in opts.rerun if k not in refused_new] if opts.rerun else rerun
         skipped_blocked = {**{k: blocked[k] for k in explicit if k in blocked}, **refused_new}
-    elif opts.rerun and not opts.dry_run:
+    elif opts.rerun:
         # Only a paper whose one obstacle is its existing JSON is re-extracted; a paper held after failures or
         # ineligible keeps its JSON in the corpus (a refusal hold does not block it). Its JSON
-        # moves aside just before its own extraction (_extract_all), not here.
+        # moves aside just before its own extraction (_extract_all), not here, so a dry run computes the same
+        # list and moves nothing.
         rerun = [k for k in opts.rerun if k in decided and decided[k].reason == EXTRACTED and k not in blocked]
         skipped_blocked = {k: blocked[k] for k in opts.rerun if k in blocked}
     for key in rerun:
@@ -421,7 +422,6 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
         on_this_pdf = wrong.get(key) is not None and wrong.get(key) in {c.sha256_read, c.sha256_zotero}
         decided[key] = replace(c, reason=HELD if key in held else WRONG_PDF_REASON if on_this_pdf else None)
     requeued = [k for k in requeued if decided[k].reason is None]
-    report.pdf_requeued = requeued
     report.ineligible = {k: c.reason for k, c in decided.items() if c.reason}
     report.invalid_json = sorted(k for k, c in decided.items() if c.invalid_json)
     if not opts.dry_run:
@@ -463,6 +463,10 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
     default_limit = len(ordered) if opts.older_only or opts.refused or opts.extracted_with else cfg.ingest_limit
     queue = ordered[:opts.limit if opts.limit is not None else default_limit]
     report.queue = queue
+    # Only the changed-PDF papers this run takes: one past --limit, outside the scope or in an open batch waits,
+    # and is named when a run queues it.
+    in_queue = {c.item_key for c in queue}
+    report.pdf_requeued = [k for k in requeued if k in in_queue]
     report.ordered = ordered
     report.fallback_direct = {c.item_key: f"{redirect[c.item_key][0]}:{redirect[c.item_key][1]}" for c in queue
                               if c.item_key in redirect}
@@ -476,8 +480,10 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
     report.caps_line = sessions.caps_line(cfg, "ingest", report.route, sessions.current().thresholds)
     if opts.dry_run:
         if report.route == api_route.ROUTE:
+            # The run's own gate (read-only), so the plan's count and cost leave out the papers it would hold.
             ctx_plan = Context(run_id=report.run_id, data_dir=cfg.data_dir, version=report.version,
-                               model=report.model or "", effort=report.effort or cfg.effort, **inputs)
+                               model=report.model or "", effort=report.effort or cfg.effort,
+                               gate=make_gate(cfg, by_key, st.attachment_releases(conn)), **inputs)
             for line in api_route.dry_plan(cfg, queue, ctx_plan, opts.usd_total):
                 con.line(line)
         # The references step as a plan only: counted from the caches read-only, no network, nothing written.
@@ -538,6 +544,9 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
         report.error = f"{type(exc).__name__}: {exc}"
         raise
     finally:
+        # Written whatever ended the run. After a Ctrl-C while the Batch API route polls, the library lock is
+        # released and not taken again, so this one append happens without it: the run log is append-only, one
+        # line per write, and the weekly note and the usage line read it, so a run left out of it would be lost.
         append_log(cfg.data_dir / "run_log.jsonl", report.run_line(started, utc_iso()))
     lines = summary.summary(report, time.monotonic() - t0, con.verbose)
     for line in lines:
@@ -683,6 +692,9 @@ def _extract_all(conn, queue: List[Candidate], ctx: Context, report: RunReport, 
                 report.stopped, report.usage_threshold = why, True
                 return
             bar.active(f"{c.item_key}  {c.title[:summary.TITLE]}")
+            # One session at a time: the run's writes before this one are in its starting snapshot, so the record
+            # of them is cleared and none from an earlier paper or run can excuse what this session writes.
+            forget_writes()
             start = len(report.outcomes)
             stop = fb.walk(conn, c.item_key, ctx, lambda used: _extract_paper(
                 conn, c, used, report, con, rerun, out_dir, pdf_changed or set()), lambda: report.outcomes[-1])

@@ -222,22 +222,22 @@ def test_topic_feed_uses_the_stored_list(tmp_path, monkeypatch):
     assert report.notes == ["Topic list: 1 topics (of 2026-11-01)"]
 
 
-def test_command_refuses_without_months_and_holds_the_lock(tmp_path, monkeypatch):
+def test_command_refuses_without_months_and_holds_the_lock(tmp_path, monkeypatch, capsys):
     cfg = _cfg(tmp_path)
     (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": ITEMS}), encoding="utf-8")
     monkeypatch.setattr(command, "load_config", lambda: cfg)
     monkeypatch.setattr(bc, "load_lists", lambda path: LISTS)
     out = io.StringIO()
     assert command.discovery_main(["backfill", "harvest", "--to", "2024-03"], out) == 2
-    assert "--from YYYY-MM is required" in out.getvalue()
+    assert "--from YYYY-MM is required" in capsys.readouterr().err
     out = io.StringIO()
     assert command.discovery_main(["backfill", "harvest", "--from", "2024-03", "--to", "2024-03", "--feeds",
                                    "scholar_alert"], out) == 2
-    assert "scholar_alert has no backfill" in out.getvalue()
+    assert "scholar_alert has no backfill" in capsys.readouterr().err
     (cfg.data_dir / "discovery.lock").write_text(f"pid {os.getpid()} zotwise ingest\n", encoding="utf-8")
     out = io.StringIO()
     assert command.discovery_main(["backfill", "harvest", "--from", "2024-03", "--to", "2024-03"], out) == 5
-    assert "holds" in out.getvalue()
+    assert "holds" in capsys.readouterr().err
     assert not conn_has_backfill(cfg)
 
 

@@ -69,21 +69,27 @@ _MAP_PLACE = Action(
          "ones unplaced (listed on Map.md) and re-renders the map notes. Every render does this too. Takes "
          "seconds.")
 
+_MAP_NAME = Action(
+    name="map.name", group="concepts", kind="write", words=("map", "name"), locks="library",
+    model_task="map", long=True,
+    params=(p("machine", "bool", "Name every machine group again (after a new skill version).",
+              "--machine"),
+            p("try_n", "int", "Name only the first N groups into a check file; the map is not changed.",
+              "--try", minimum=1),
+            MODEL, EFFORT, FIVE_HOUR, WEEKLY, NO_FALLBACK),
+    line="Name the concept map's groups",
+    help="Names the groups that have no name yet (or, with machine, every group you have not decided) in "
+         "one model session of the map-concepts skill, and re-renders the map notes. Groups you renamed or "
+         "moved are never sent.")
+
 CONCEPTS: List[Action] = [
     _MAP_BUILD,
     dry(_MAP_BUILD, keep=("no_name",),
         note="This is the dry run: it groups the hubs and prints the counts, writes nothing and starts no model."),
-    Action(name="map.name", group="concepts", kind="write", words=("map", "name"), locks="library",
-           model_task="map", long=True,
-           params=(p("machine", "bool", "Name every machine group again (after a new skill version).",
-                     "--machine"),
-                   p("try_n", "int", "Name only the first N groups into a check file; the map is not changed.",
-                     "--try", minimum=1),
-                   MODEL, EFFORT, FIVE_HOUR, WEEKLY, NO_FALLBACK),
-           line="Name the concept map's groups",
-           help="Names the groups that have no name yet (or, with machine, every group you have not decided) in "
-                "one model session of the map-concepts skill, and re-renders the map notes. Groups you renamed or "
-                "moved are never sent."),
+    _MAP_NAME,
+    dry(_MAP_NAME, keep=("machine", "try_n", "model", "effort"),
+        note="This is the dry run: it lists the groups a naming run would send, writes nothing and starts no "
+             "model."),
     _MAP_PLACE,
     dry(_MAP_PLACE),
     Action(name="map.regroup", group="concepts", kind="write", words=("map", "regroup"), locks="library",

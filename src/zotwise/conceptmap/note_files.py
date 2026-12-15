@@ -60,7 +60,10 @@ def _map_id(text: str, path: Path) -> Optional[str]:
     try:
         fm, _ = split_frontmatter(text, path)
         data = YAML(typ="safe", pure=True).load(fm) or {}
-    except Exception:  # RenderError or one of ruamel's error types: not one of ours
+    except Exception as exc:  # RenderError or one of ruamel's error types
+        # Kept as the user's own, so a new note of the same name is refused; the warning says why.
+        logger.warning("map note %s: unreadable frontmatter (%s), treated as not a map note and left alone",
+                       path.name, exc)
         return None
     if not isinstance(data, dict) or data.get("type") != NOTE_TYPE:
         return None
@@ -73,7 +76,8 @@ def _untouched(text: str, path: Path) -> bool:
     try:
         parsed = parse(path, IDS, text=text)
         data = YAML(typ="safe", pure=True).load(parsed.frontmatter) or {}
-    except Exception:  # unreadable means touched: keep it
+    except Exception as exc:  # unreadable means touched: keep it
+        logger.warning("map note %s: unreadable (%s), kept as edited by hand", path.name, exc)
         return False
     if not isinstance(data, dict) or set(data) - set(KEYS):
         return False
@@ -93,13 +97,26 @@ def write_notes(folder: Path, notes: List[MapNote], dry_run: bool = False) -> Ma
     folder_exists = folder.is_dir()
     texts: Dict[Path, str] = {}
     by_id: Dict[str, Path] = {}
+    held: Dict[str, List[Path]] = {}
     if folder_exists:
         for path in sorted(folder.glob("*.md")):
             text = read_note(path)
             texts[path] = text
             note_id = _map_id(text, path)
-            if note_id is not None and note_id not in by_id:
-                by_id[note_id] = path
+            if note_id is not None:
+                held.setdefault(note_id, []).append(path)
+    # A map_id in two notes (a copied note, say): which one the user means is theirs to say, so neither is
+    # written, renamed, parked or deleted until one of them goes.
+    clashing = set()
+    for note_id, paths in sorted(held.items()):
+        if len(paths) == 1:
+            by_id[note_id] = paths[0]
+            continue
+        clashing.add(note_id)
+        files = " and ".join(p.name for p in paths)
+        report.failed.append(f"{files}: one map_id {note_id}")
+        logger.error("FAILED map notes %s share map_id %s: left alone; delete all but one, "
+                     "or take map_id out of the others", files, note_id)
     wanted = {n.note_id for n in notes}
     # Orphans first, so a parked or deleted note frees its filename for a note that needs it.
     for note_id, path in sorted(by_id.items()):
@@ -122,6 +139,8 @@ def write_notes(folder: Path, notes: List[MapNote], dry_run: bool = False) -> Ma
         texts.pop(path, None)
     names = {fold(p.stem): p for p in texts}
     for note in notes:
+        if note.note_id in clashing:
+            continue
         target = folder / f"{note.stem}.md"
         old = by_id.get(note.note_id)
         if old is not None and old not in texts:

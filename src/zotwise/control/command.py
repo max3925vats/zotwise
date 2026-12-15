@@ -142,7 +142,7 @@ def _start(cfg: Config, rest: List[str], out: TextIO) -> int:
         if done.outcome == "ran":
             lines = [x for x in (done.stdout.rstrip(), done.stderr.rstrip()) if x] + lines
         _lines(lines, out)
-    if done.outcome == "refused":
+    if done.outcome in ("refused", "timed_out"):
         return 1
     return done.code if done.outcome == "ran" and done.code is not None else 0
 

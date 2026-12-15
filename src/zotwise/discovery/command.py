@@ -48,7 +48,7 @@ from ..ingest.extract import Extractor, run_claude
 from ..lock import BOTH, DISCOVERY, LOCK_WAIT_SECONDS, Held, LockHeld, held_by, lock_path, locks, run_locked, wanted_by
 from ..exit_codes import EXIT_LOCK
 from ..net.hosts import OPENALEX_WITH_KEY, host
-from ..net.services import crossref_client, europepmc_client, openalex_client, s2_client
+from ..net.services import arxiv_client, crossref_client, europepmc_client, openalex_client, s2_client
 from ..related.embeddings import EmbedderFactory
 from .alerts.command import REFRESH_FIXTURES
 from .alerts.match import TitleRule
@@ -76,7 +76,7 @@ from .reference import CollectionError, from_inventory
 from .budget_file import keep_saved
 from .lists import ListError, lists_dir, load_lists
 from .plan import plan
-from .check import Probes, check_run, window_reader
+from .check import Probes, check_run, pubmed_client, window_reader
 from ..zotero.api import ZoteroUnreachable
 from ..zotero.api import http_fetch as zotero_http_fetch
 from .fit.command import fit_command
@@ -272,7 +272,7 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
         try:
             return plan(conn, lists, feeds, items, window_for(conn, now.date(), cfg.discovery_overlap_days,
                                                               args.since), now, out, cfg.discovery_cuts,
-                        frozenset(cfg.topic_exclude), cfg.discovery_overlap_days)
+                        frozenset(cfg.topic_exclude), cfg.discovery_overlap_days, args.since is not None)
         finally:
             if conn is not None:
                 conn.close()
@@ -369,7 +369,8 @@ def check_probes(cfg: Config) -> Probes:
         except ZoteroUnreachable:
             return False
     return Probes(crossref_client(cfg.crossref_mailto), openalex_client(cfg.openalex_api_key), europepmc_client(),
-                  s2_client(cfg.s2_api_key), zotero_up=zotero_up)
+                  s2_client(cfg.s2_api_key), zotero_up=zotero_up, arxiv=arxiv_client(cfg.arxiv_mailto),
+                  pubmed=pubmed_client())
 
 
 COLLECT_HOLDER = "discovery run --collect-only"
@@ -436,8 +437,8 @@ def _preprint_step(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[s
 
 def _real_run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
               factory: Optional[EmbedderFactory], extractor: Extractor, client_factory: Optional[Any]) -> int:
-    """`discovery run` without --dry-run: the whole run under the library and discovery locks, waited for up to 2 hours (section
-    14); the inventory is read afresh first, so labels see today's saves."""
+    """`discovery run` without --dry-run: the whole run under the library and discovery locks, waited for up to 2
+    hours; the inventory is read afresh first, so labels see today's saves."""
     held = Held(cfg.data_dir, BOTH, f"discovery run {args.run_id}", lambda m: say(m, out))
 
     def pause(seconds: float) -> None:

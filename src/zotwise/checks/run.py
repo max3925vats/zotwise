@@ -25,7 +25,7 @@ from . import pool, store
 from .hubs import hub_line
 from .attachments import TITLE_NOT_FOUND
 from .pages import PdfUnavailable, item_text
-from .quotes import FLAGGED, FOUND, NOT_FOUND, NUMBER_MISMATCH, OUTCOMES
+from .quotes import FLAGGED, FOUND, NOT_FOUND, NUMBER_MISMATCH, OUTCOMES, PAGE_OUT_OF_RANGE
 from .rows import FIELDS, PARAMETERS, Thresholds, check_paper, dict_items, thresholds
 
 REFUSED = ("zotwise check: the check thresholds are not set yet; run `zotwise check calibrate` and set them "
@@ -45,6 +45,22 @@ class Report:
     new_suspects: List[str] = field(default_factory=list)
     flagged_rows: int = 0                                          # in this run's papers
     flagged_keys: List[str] = field(default_factory=list)
+    # Rows citing only pages the PDF does not have, in this run's papers: a sign of a wrong page reading or the
+    # wrong file, counted apart from flagged rows for the weekly note.
+    out_of_range_rows: int = 0
+    out_of_range_keys: List[str] = field(default_factory=list)
+
+    def add(self, key: str, outcomes: List[str]) -> None:
+        """One checked paper's row outcomes into the run's tallies."""
+        self.checked.append(key)
+        flagged = sum(1 for o in outcomes if o in FLAGGED)
+        self.flagged_rows += flagged
+        if flagged:
+            self.flagged_keys.append(key)
+        beyond = outcomes.count(PAGE_OUT_OF_RANGE)
+        self.out_of_range_rows += beyond
+        if beyond:
+            self.out_of_range_keys.append(key)
 
 
 def _now() -> str:
@@ -86,12 +102,14 @@ def plan(lib: Library, done: Dict[str, Tuple[Optional[str], Optional[str]]], ite
     return due
 
 
-def suspects(conn: sqlite3.Connection, t: Thresholds,
-             released: Optional[Mapping[str, str]] = None) -> Dict[str, List[str]]:
+def suspects(conn: sqlite3.Connection, t: Thresholds, released: Optional[Mapping[str, str]] = None,
+             keep: Optional[Set[str]] = None) -> Dict[str, List[str]]:
     """Key -> why, for papers with a whole-paper failure only: wrong_pdf
     (unless `ingest release` accepted the very file checked), duplicate_content, or at least `suspect_rows`
     quotes not_found making up at least `suspect_share` of the paper's scored quotes. Number mismatches never
-    count: most are text-layer faults. `released` maps a key to the sha256_read release accepted."""
+    count: most are text-layer faults. `released` maps a key to the sha256_read release accepted. With `keep`,
+    papers outside it (no longer in the library, or no longer eligible) are left out; their stored rows stay, so
+    a paper that comes back needs no new check."""
     # A quote row is a results row with a score (a number check has none); scored means on a readable page.
     counts: Dict[str, Tuple[int, int]] = {}
     for r in conn.execute(f"SELECT item_key, SUM(outcome = ?) missing, COUNT(*) scored FROM row_checks "
@@ -102,6 +120,8 @@ def suspects(conn: sqlite3.Connection, t: Thresholds,
     for r in conn.execute("SELECT item_key, attachment_outcome, duplicate_of, sha256_read FROM paper_checks "
                           "ORDER BY item_key"):
         key = r["item_key"]
+        if keep is not None and key not in keep:
+            continue
         why = []
         if r["attachment_outcome"] == TITLE_NOT_FOUND and (released or {}).get(key) != r["sha256_read"]:
             why.append("wrong_pdf")
@@ -143,11 +163,7 @@ def _check_one(conn: sqlite3.Connection, lib: Library, key: str, t: Thresholds, 
     store.write_paper(conn, key, [(r.field, r.position, r.outcome, r.score, r.pages) for r in result.rows],
                       a.outcome if a else None, a.score if a else None, _now(), pdf.sha256_read,
                       lib.extracted_at(key))
-    report.checked.append(key)
-    flagged = sum(1 for r in result.rows if r.outcome in FLAGGED)
-    report.flagged_rows += flagged
-    if flagged:
-        report.flagged_keys.append(key)
+    report.add(key, [r.outcome for r in result.rows])
 
 
 def _write_one(conn: sqlite3.Connection, lib: Library, key: str, result: Tuple[str, Any], report: Report) -> None:
@@ -158,17 +174,13 @@ def _write_one(conn: sqlite3.Connection, lib: Library, key: str, result: Tuple[s
         return
     rows, outcome, score, sha = payload
     store.write_paper(conn, key, rows, outcome, score, _now(), sha, lib.extracted_at(key))
-    report.checked.append(key)
-    flagged = sum(1 for r in rows if r[2] in FLAGGED)
-    report.flagged_rows += flagged
-    if flagged:
-        report.flagged_keys.append(key)
+    report.add(key, [r[2] for r in rows])
 
 
-def _counts(conn: sqlite3.Connection, keys: Optional[Set[str]] = None) -> str:
+def _counts(conn: sqlite3.Connection, keys: Set[str]) -> str:
     counts = {o: 0 for o in OUTCOMES}
     for r in conn.execute("SELECT item_key, outcome FROM row_checks"):
-        if keys is None or r["item_key"] in keys:
+        if r["item_key"] in keys:
             counts[r["outcome"]] = counts.get(r["outcome"], 0) + 1
     return ", ".join(f"{o} {n}" for o, n in counts.items())
 
@@ -199,14 +211,17 @@ def _log_line(cfg: Config, report: Report) -> None:
     line = {"type": "check", "run_id": report.run_id, "started": report.started, "ended": _now(),
             "checked": report.checked, "not_checked": report.not_checked, "suspects": report.suspects,
             "new_suspects": report.new_suspects, "flagged_rows": report.flagged_rows,
-            "flagged_keys": report.flagged_keys}
+            "flagged_keys": report.flagged_keys, "page_out_of_range_rows": report.out_of_range_rows,
+            "page_out_of_range_keys": report.out_of_range_keys}
     with (cfg.data_dir / "run_log.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(line) + "\n")
 
 
 def run_check(cfg: Config, items: Optional[List[str]], dry_run: bool, keys_only: bool, out: TextIO) -> int:
     t = thresholds(cfg)
-    if t is None:
+    # A dry run reads and reports, and plan() needs no threshold, so only a real check (and the stored suspects,
+    # which the suspect rule decides) refuses before calibration.
+    if t is None and not (dry_run and not keys_only):
         out.write(REFUSED + "\n")
         return EXIT_UNSET
     report = Report(run_id=run_id_for("check"), started=_now())
@@ -214,10 +229,11 @@ def run_check(cfg: Config, items: Optional[List[str]], dry_run: bool, keys_only:
     # run log, and the keys straight to `out`.
     with run_console(cfg.data_dir, report.run_id, io.StringIO() if keys_only else out):
         try:
-            if dry_run and keys_only:
-                return _stored_suspects(cfg, t, out)
+            if dry_run and not keys_only:
+                return _dry_run(cfg, items, report, out, t is None)
+            assert t is not None
             if dry_run:
-                return _dry_run(cfg, items, report, out)
+                return _stored_suspects(cfg, t, out)
             with locks(cfg.data_dir, (LIBRARY,), "check"):
                 return _locked(cfg, items, t, report, keys_only, out)
         except LockHeld as exc:
@@ -228,7 +244,7 @@ def run_check(cfg: Config, items: Optional[List[str]], dry_run: bool, keys_only:
             return 1
 
 
-def _dry_run(cfg: Config, items: Optional[List[str]], report: Report, out: TextIO) -> int:
+def _dry_run(cfg: Config, items: Optional[List[str]], report: Report, out: TextIO, unset: bool) -> int:
     lib = load_library(cfg)
     conn = store.open_readonly(cfg.checks_path)
     done = store.checked(conn) if conn is not None else {}
@@ -236,6 +252,9 @@ def _dry_run(cfg: Config, items: Optional[List[str]], report: Report, out: TextI
         conn.close()
     due = plan(lib, done, items, report)
     say("DRY RUN: nothing written but this run's log.", out)
+    if unset:
+        say("The check thresholds are not set yet, so a real check would refuse: run `zotwise check calibrate` "
+            "and set them in config.toml.", out)
     say(f"Would check {len(due)} papers ({report.up_to_date} up to date, {len(report.not_checked)} not checkable)"
         + (f": {examples(due)}" if due else ""), out)
     for line in cut([f"  not checked {key}: {why}" for key, why in sorted(report.not_checked.items())]):
@@ -251,7 +270,7 @@ def _stored_suspects(cfg: Config, t: Thresholds, out: TextIO) -> int:
     if conn is None:
         return 0
     try:
-        for key in suspects(conn, t, _released(cfg)):
+        for key in suspects(conn, t, _released(cfg), load_library(cfg).eligible):
             out.write(key + "\n")
     finally:
         conn.close()
@@ -266,7 +285,7 @@ def _locked(cfg: Config, items: Optional[List[str]], t: Thresholds, report: Repo
         released = _released(cfg)
         # Taken before any reset, so a paper that was a suspect under the old thresholds and still is one counts
         # as known, not new.
-        before = set(suspects(conn, t, released))
+        before = set(suspects(conn, t, released, lib.eligible))
         if store.get_meta(conn, "thresholds") != _threshold_key(t):
             # New thresholds: every stored outcome was decided on others, so everything is due again.
             conn.execute("DELETE FROM paper_checks")
@@ -293,7 +312,7 @@ def _locked(cfg: Config, items: Optional[List[str]], t: Thresholds, report: Repo
                     bar.advance()
         store.write_duplicates(conn, lib.duplicates())
         conn.commit()
-        found = suspects(conn, t, released)
+        found = suspects(conn, t, released, lib.eligible)
         report.suspects = sorted(found)
         report.new_suspects = sorted(set(found) - before)
         if keys_only:
@@ -305,7 +324,8 @@ def _locked(cfg: Config, items: Optional[List[str]], t: Thresholds, report: Repo
             for line in cut([f"  not checked {key}: {why}" for key, why in sorted(report.not_checked.items())]):
                 say(line, out)
             say(f"Rows this run: {_counts(conn, set(report.checked))}", out)
-            say(f"Rows, all checked papers: {_counts(conn)}", out)
+            # Rows of papers that left the library are kept for their return, not counted.
+            say(f"Rows, all checked papers: {_counts(conn, lib.eligible)}", out)
             for line in _suspect_lines(conn, lib, found):
                 say(line, out)
             say(hub_line(cfg), out)

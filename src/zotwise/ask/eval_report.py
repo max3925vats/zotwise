@@ -134,11 +134,13 @@ def report_text(cfg: Config, folder: Path) -> str:
         if rec.get("setup_warning"):
             said.append(f"user setup showed up: {rec['setup_warning']}")
         lines.append(f"- Q{q.id}: " + ("; ".join(said) if said else "no flags"))
-    lines += ["", "## Totals", ""] + _totals(records, checked)
+    lines += ["", "## Totals", ""] + _totals(asked, records, checked)
     return "\n".join(lines) + "\n"
 
 
-def _totals(records: Dict[int, Dict[str, Any]], checked: Dict[int, Checked]) -> List[str]:
+def _totals(asked: List[Question], records: Dict[int, Dict[str, Any]], checked: Dict[int, Checked]) -> List[str]:
+    """The run's totals. Every asked question is in the denominators, so a question whose answer file is missing
+    counts as not met rather than shrinking the base the rate is read against."""
     outcomes: Dict[str, int] = {}
     tokens: Dict[str, float] = {}
     for r in records.values():
@@ -150,16 +152,21 @@ def _totals(records: Dict[int, Dict[str, Any]], checked: Dict[int, Checked]) -> 
     for c in checked.values():
         for k, v in c.tools.items():
             tools[k] = tools.get(k, 0) + v
-    groups = [m for c in checked.values() for m in c.groups_met]
-    answered = [c for c in checked.values() if not c.stopped]
+    # A question with no answer file has none of its must-cite groups met.
+    groups = [m for q in asked for m in (checked[q.id].groups_met if q.id in checked else [False] * len(q.must_cite))]
+    not_stopped = [q for q in asked if records[q.id]["outcome"] not in STOPPED]
+    missing = [q.id for q in asked if q.id not in checked]
     return [
         "- Outcomes: " + ", ".join(f"{k} {v}" for k, v in sorted(outcomes.items())),
-        f"- Skill used: {sum(1 for c in checked.values() if c.skill_used)} of {len(checked)} answers",
+        f"- No answer file: {len(missing)} of {len(asked)} asked"
+        + (f" ({', '.join(f'Q{i}' for i in missing)})" if missing else ""),
+        f"- Skill used: {sum(1 for c in checked.values() if c.skill_used)} of {len(asked)} asked",
         f"- Links: {sum(c.links for c in checked.values())} obsidian, "
         f"{sum(len(c.invented) for c in checked.values())} invented, "
         f"{sum(len(c.relabelled) for c in checked.values())} relabelled, {sum(len(c.http) for c in checked.values())} http",
         f"- Must-cite groups met: {sum(groups)} of {len(groups)}",
-        f"- Trace lines: {sum(1 for c in answered if c.trace)} of {len(answered)} answers not stopped; em dashes: "
+        f"- Trace lines: {sum(1 for q in not_stopped if q.id in checked and checked[q.id].trace)} of "
+        f"{len(not_stopped)} asked and not stopped; em dashes: "
         f"{sum(c.em_dashes for c in checked.values())}",
         "- Tool calls: " + (", ".join(f"{k} {v}" for k, v in sorted(tools.items())) or "none"),
         f"- Notes read: {sum(len(c.notes_read) for c in checked.values())}; PDF page calls: "

@@ -214,6 +214,23 @@ def library_matrices(cfg: Config, items: Sequence[Dict[str, Any]]) -> LibraryVec
     return LibraryVectors(ta_keys, ta, t_keys, t, ta_shas, t_shas)
 
 
+def library_shas(cfg: Config, texts: Sequence[PaperText]) -> Optional[Tuple[List[str], List[str]]]:
+    """(title and abstract, title only) cache keys of the library texts already embedded, the keys the next
+    scoring's library vectors carry (`library_matrices`), read without loading a vector; None while no model is
+    set."""
+    if not cfg.embedding_model or not cfg.embedding_revision:
+        return None
+    conn = cache.open_readonly(cfg.embeddings_path)
+    try:
+        have = cache.cached_shas(conn, cfg.embedding_model, cache_revision(cfg.embedding_model, cfg.embedding_revision))
+    finally:
+        if conn is not None:
+            conn.close()
+    ta = [cache.profile_sha(t.title_abstract) for t in texts if t.title_abstract]
+    t = [cache.profile_sha(t.title_only) for t in texts]
+    return [s for s in ta if s in have], [s for s in t if s in have]
+
+
 def vector_counts(cfg: Config, texts: Sequence[PaperText]) -> Optional[Dict[str, int]]:
     """How many texts of each kind are cached for the configured model; None while no model is set."""
     if not cfg.embedding_model or not cfg.embedding_revision:

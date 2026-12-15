@@ -2,6 +2,7 @@
 real run end to end (store, hubs, database), refresh and supersede, a dropped part keeping its previous text,
 the stop rules and exit codes, and `summaries status`. No test runs claude."""
 
+import contextlib
 import io
 import json
 import os
@@ -41,9 +42,10 @@ def env(tmp_path: Path):
 
 def _run(cfg, skill, fake=None, **opts):
     out = io.StringIO()
-    code = run_summaries(cfg, SummaryOptions(**opts), extractor=fake or FakeSummarize(data_dir=cfg.data_dir),
-                         out=out, skill_dir=skill, verbose=True)
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = run_summaries(cfg, SummaryOptions(**opts), extractor=fake or FakeSummarize(data_dir=cfg.data_dir),
+                             out=out, skill_dir=skill, verbose=True)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _hub(cfg, name: str = CONCEPT) -> str:
@@ -386,8 +388,9 @@ def test_status_lists_marked_concepts_with_the_retry_command(env, monkeypatch):
     assert f"Refused on a model: 3 concepts\n  on {cfg.summary_model}: 3" in text
     names = " ".join(f'"{n}"' for n in sorted(refused))
     assert f"  retry: uv run zotwise summaries --concepts {names} --model claude-opus-5\n" in text
-    # The marked concepts still count as due.
-    assert "Due: 3 concepts" in text
+    # Due is what a run would send: a run on the same model holds the marked concepts back, and so does Due.
+    assert "Due: 0 concepts" in text
+    assert f"Skipped, refused on {cfg.summary_model} before: 3" in text
 
 
 def test_status_says_none_without_marks(env):
@@ -420,3 +423,25 @@ def test_retry_command_quotes_names_for_the_shell():
                           Refused("b", "claude-opus-5", "plain", "r", "2026-11-18T00:00:00+00:00")])
     assert '  retry: uv run zotwise summaries --concepts "say \\"hi\\" \\$HOME" --model claude-opus-5' in lines
     assert '  retry with another model: uv run zotwise summaries --concepts "plain" --model MODEL' in lines
+
+
+
+def test_a_json_moved_away_while_the_library_is_read_is_skipped(env, monkeypatch, caplog):
+    from zotwise.summaries import library as library_mod
+    cfg, z, skill = env
+    real = library_mod.collect_rows
+    gone = []
+
+    def rows_then_gone(paths, *args, **kwargs):
+        rows = real(paths, *args, **kwargs)
+        paths[0].rename(paths[0].with_suffix(".moved"))        # moved away after the rows were read
+        gone.append(paths[0].stem)
+        return rows
+    monkeypatch.setattr(library_mod, "collect_rows", rows_then_gone)
+    with caplog.at_level("WARNING", logger="zotwise.summaries.library"):
+        lib = library_mod.load_library(cfg)
+    assert gone[0] not in lib.papers and lib.papers
+    assert all(gone[0] not in c.papers for c in lib.concepts.values())
+    assert any(gone[0] in r.getMessage() for r in caplog.records)
+    out = io.StringIO()
+    assert run_status(cfg, out) == 0

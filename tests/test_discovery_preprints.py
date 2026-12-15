@@ -151,6 +151,24 @@ def test_a_preprint_merges_into_a_stored_published_version_keeping_its_judgement
     assert tuple(row) == (pre, "biorxiv")
 
 
+def test_a_merge_held_back_by_a_batch_still_out_counts_as_deferred_not_merged(tmp_path):
+    from zotwise.discovery.triage.store import ensure_tables
+    conn = _store(tmp_path)
+    ensure_tables(conn)
+    pre = "10.1101/2021.07.13.452154"
+    src = _preprint(conn, pre)
+    upsert(conn, Candidate(TITLE, doi=PUBLISHED, work_type="journal-article"), "journal", "0021-9673", "run-0", NOW)
+    conn.execute("INSERT INTO triage_batches (batch_id, purpose, cand_ids, status) VALUES ('b1', 'triage', ?, "
+                 "'submitted')", (f"[{src}]",))
+    conn.commit()
+    biorxiv = FakeJson({f"https://api.biorxiv.org/details/biorxiv/{pre}": {"collection": [{"published": PUBLISHED}]}})
+    stats = _run(conn, _finder(_published_oa(), biorxiv=biorxiv), pp.new_due(conn, "run-1", version=V))
+    assert conn.execute("SELECT COUNT(*) FROM candidates WHERE cand_id = ?", (src,)).fetchone()[0] == 1
+    assert stats.merged == 0 and stats.waiting == 1
+    line = stats.lines("Published versions")[0]
+    assert "merged into a stored candidate 0" in line and "1 merge deferred" in line
+
+
 def test_a_published_verdict_is_kept_over_the_preprints(tmp_path):
     conn = _store(tmp_path)
     pre = "10.1101/2021.07.13.452154"

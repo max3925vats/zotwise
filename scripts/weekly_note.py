@@ -8,9 +8,9 @@ scripts/weekly_report.py), and the vault's paper notes for wikilinks. Never from
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 # Adding the ticked papers comes first after the preconditions, so this week's ingest sees them. It never stops
 # the run: when it fails its status is `failed` and the ticks wait for the next run.
@@ -45,6 +45,9 @@ class Week:
     new_suspects: List[str] = field(default_factory=list)
     flagged_rows: int = 0
     flagged_keys: List[str] = field(default_factory=list)
+    # Rows citing only pages the PDF does not have (outcome page_out_of_range), in the papers the check ran on.
+    out_of_range_rows: int = 0
+    out_of_range_keys: List[str] = field(default_factory=list)
     # The refusal fallback's counts per step, then per model: [sent, stored, still refused].
     fallback: Dict[str, Dict[str, List[int]]] = field(default_factory=dict)
     # Papers refused this week and then extracted, with the model that extracted them.
@@ -54,6 +57,8 @@ class Week:
     map_unplaced: Optional[int] = None
     # US dollars the week's Batch API runs spent, from their run log lines.
     usd_spent: float = 0.0
+    # Runs started by hand while the weekly run was going, described; they are counted in the totals above too.
+    hand_runs: List[str] = field(default_factory=list)
 
 
 def read_lines(run_log: Path) -> List[Dict[str, Any]]:
@@ -111,6 +116,8 @@ def week_of(lines: Sequence[Dict[str, Any]], since: str) -> Week:
             w.new_suspects += [k for k in _keys(e.get("new_suspects")) if k not in w.new_suspects]
             w.flagged_rows += _int(e.get("flagged_rows"))
             w.flagged_keys += [k for k in _keys(e.get("flagged_keys")) if k not in w.flagged_keys]
+            w.out_of_range_rows += _int(e.get("page_out_of_range_rows"))
+            w.out_of_range_keys += [k for k in _keys(e.get("page_out_of_range_keys")) if k not in w.out_of_range_keys]
         elif kind == "equations":
             for target, counts in ((w.equations_by_status, e.get("stored_by_status")),
                                    (w.equations_by_confidence, e.get("transcribed_by_confidence"))):
@@ -128,6 +135,77 @@ def week_of(lines: Sequence[Dict[str, Any]], since: str) -> Week:
     # A paper refused and then extracted (by a refusal fallback model) is listed as ingested only.
     w.refused = [k for k in w.refused if k not in w.ok]
     return w
+
+
+_STAMP = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (.*)$")
+_BATCH_START = re.compile(r"^(batch: |group \d+ of )")
+_BATCH_END = re.compile(r"^(batch result: |group \d+ result: |stop: |done: )")
+# auto_run.log stamps have whole seconds and a run line's start follows its batch's start line, so a run counts
+# as inside a batch a little either side of it.
+SPAN_SLACK = timedelta(seconds=3)
+# The run log line types auto_run.sh batches write, and what the note calls each.
+BATCH_KINDS = {"run": "ingest", "summaries": "summaries", "equations": "equations fill"}
+
+
+def batch_spans(auto_log_lines: Sequence[str]) -> List[Tuple[datetime, datetime]]:
+    """The time spans of auto_run.sh batches (aware datetimes) from auto_run.log lines: from a batch's start line
+    to the line that ends it (its result, a stop, done, or the next batch's start; the last line when none)."""
+    spans: List[Tuple[datetime, datetime]] = []
+    begin: Optional[datetime] = None
+    last: Optional[datetime] = None
+    for raw in auto_log_lines:
+        found = _STAMP.match(raw.strip())
+        if not found:
+            continue
+        try:
+            at = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M:%S").astimezone()
+        except ValueError:
+            continue
+        last = at
+        text = found.group(2)
+        if _BATCH_START.match(text):
+            if begin is not None:
+                spans.append((begin, at))
+            begin = at
+        elif _BATCH_END.match(text) and begin is not None:
+            spans.append((begin, at))
+            begin = None
+    if begin is not None and last is not None:
+        spans.append((begin, last))
+    return spans
+
+
+def _started(e: Dict[str, Any]) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(str(e.get("started")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def mark_hand_runs(w: Week, lines: Sequence[Dict[str, Any]], since: str,
+                   spans: Optional[Sequence[Tuple[datetime, datetime]]]) -> None:
+    """Names the ingest, summaries and equations runs started at or after `since` outside every batch of the
+    weekly run, so the note can say they overlapped it. They stay in the week's counts: the weekly run's own steps
+    carry no run id, so they cannot be told apart to take out. `spans` None (no auto_run.log to read) names none."""
+    if spans is None:
+        return
+    for e in lines:
+        kind = BATCH_KINDS.get(str(e.get("type")))
+        at = _started(e)
+        if kind is None or at is None or str(e.get("started") or "") < since:
+            continue
+        if any(b - SPAN_SLACK <= at <= f + SPAN_SLACK for b, f in spans):
+            continue
+        spent = e.get("usd_spent")
+        usd = float(spent) if isinstance(spent, (int, float)) and not isinstance(spent, bool) else 0.0
+        if kind == "ingest":
+            outcomes = e.get("outcomes")
+            what = f"{sum(_int(v) for v in outcomes.values()) if isinstance(outcomes, dict) else 0} papers"
+        elif kind == "summaries":
+            what = f"{_int(e.get('summaries'))} summaries"
+        else:
+            what = f"{_int(e.get('equations_ok'))} equations"
+        w.hand_runs.append(f"{kind}, {what}, ${usd:.2f}")
 
 
 # The run log line types that carry `refusal_fallback`, by the step they belong to.
@@ -194,9 +272,11 @@ def check_line(w: Week) -> str:
     """"Check: 1 new suspects, 3 flagged rows" with the keys of each."""
     if not w.check_ran:
         return "Check: not run"
-    line = f"Check: {len(w.new_suspects)} new suspects, {w.flagged_rows} flagged rows"
+    line = f"Check: {len(w.new_suspects)} new suspects, {w.flagged_rows} flagged rows" + (
+        f", {w.out_of_range_rows} rows citing pages the PDF lacks" if w.out_of_range_rows else "")
     parts = [f"new suspects {_listed(w.new_suspects)}" if w.new_suspects else "",
-             f"flagged in {_listed(w.flagged_keys)}" if w.flagged_keys else ""]
+             f"flagged in {_listed(w.flagged_keys)}" if w.flagged_keys else "",
+             f"page out of range in {_listed(w.out_of_range_keys)}" if w.out_of_range_keys else ""]
     parts = [p for p in parts if p]
     return line + (f" ({'; '.join(parts)})" if parts else "") + \
         (" (`uv run zotwise check --suspects`)" if w.new_suspects else "")
@@ -260,6 +340,10 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
         step = steps.get(name) or {"status": "not reached"}
         why = f" ({step['why']})" if step.get("why") else ""
         lines.append(f"- {TITLES[name]}: {step.get('status')}{why}")
+    if w.hand_runs:
+        n = len(w.hand_runs)
+        lines.append(f"- {n} hand run{'s' if n > 1 else ''} overlapped the weekly run ({'; '.join(w.hand_runs)}); "
+                     "counted above")
     linked = [(f"[[{links[k]}]]" if k in links else k)
               + (f" ({w.after_refusal[k]} after a refusal)" if k in w.after_refusal else "") for k in w.ok]
     lines += ["", "## Papers", "", f"Ingested: {len(w.ok)}" + (f": {', '.join(linked)}" if linked else ""),
@@ -307,6 +391,7 @@ def weekly_line(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: W
             "explainers": w.explainers, "concepts_refused": concepts_refused,
             "equations_filled": w.equations_by_status, "equations_confidence": w.equations_by_confidence,
             "check_new_suspects": w.new_suspects, "check_flagged_rows": w.flagged_rows,
+            "check_page_out_of_range_rows": w.out_of_range_rows,
             "usage_before": usage_before, "usd_spent": round(w.usd_spent, 4),
             "usage_after": usage_after, "note": note,
             # Only when a refusal fallback ran this week.

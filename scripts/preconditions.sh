@@ -13,8 +13,10 @@ claude_check() {
   command -v claude >/dev/null || { echo "claude command not found (install Claude Code or fix PATH)"; return 1; }
   local out code=0
   out="$(claude auth status 2>&1)" || code=$?
-  if [[ $code -ne 0 ]] || printf '%s' "$out" | grep -Eq '"loggedIn"[[:space:]]*:[[:space:]]*false'; then
-    echo "claude is not logged in (run claude, then /login)"
+  # Logged in only when the output says so: an unknown or changed output format must not pass as logged in.
+  if [[ $code -ne 0 ]] || ! printf '%s' "$out" | grep -Eq '"loggedIn"[[:space:]]*:[[:space:]]*true'; then
+    # Say what claude printed (one line), so a changed output format is obvious.
+    echo "claude is not logged in (run claude, then /login); claude auth status said: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"
     return 1
   fi
 }

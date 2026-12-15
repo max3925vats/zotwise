@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS row_checks (
     item_key TEXT,
     field TEXT,                   -- results (quantitative_results) or parameters (key_parameters)
     position INTEGER,             -- 1-based, as in the corpus tables
-    outcome TEXT,                 -- found, number_mismatch, not_found, not_verifiable, no_page
+    outcome TEXT,                 -- found, number_mismatch, not_found, not_verifiable, no_page, page_out_of_range
     score REAL,                   -- the quote score; NULL for a number check
     pages_searched TEXT,          -- "6,7"
     checked_at TEXT,

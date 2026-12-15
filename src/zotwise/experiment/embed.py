@@ -1,4 +1,7 @@
-"""The report's embedding part, with each candidate model (downloaded from Hugging Face the first time).
+"""The report's embedding part, with each candidate model already in the Hugging Face cache.
+
+The report is an offline step: it never downloads a model. A candidate missing from the cache is skipped and the
+report says so (`related compare` or any related works run fetches it).
 
 Each run's profile (the text related works embeds) is embedded; so are the current corpus papers, the neighbours
 a run is ranked against. Every vector goes to <experiment>/embeddings.sqlite, never to the production
@@ -13,7 +16,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from ..related import cache
-from ..related.embeddings import CANDIDATES, Candidate, Download, Embedder, cache_revision, load_candidate
+from ..related import embeddings
+from ..related.embeddings import CANDIDATES, Candidate, Download, Embedder, NotCached, cache_revision
 from ..related.profile import profile_text
 from ..related.step import embed_profiles
 from ..render.zotero_meta import Snapshot
@@ -26,6 +30,11 @@ Loader = Callable[[Candidate, Optional[str]], Tuple[Embedder, Download, float]]
 RunId = Tuple[str, str, int]      # (arm, item key, repeat)
 
 
+def cached_candidate(c: Candidate, token: Optional[str]) -> Tuple[Embedder, Download, float]:
+    """load_candidate from the cache only; raises NotCached for a model not completely there."""
+    return embeddings.load_candidate(c, token, local_only=True)
+
+
 @dataclass
 class ModelResult:
     model: str
@@ -36,6 +45,7 @@ class ModelResult:
     top_across: Dict[Tuple[str, str], Dict[str, Tuple[Stat, Stat]]] = field(default_factory=dict)
     embedded: int = 0
     cached: int = 0
+    skipped: str = ""      # why the model was not used (not in the cache); empty when it was
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -108,5 +118,11 @@ def model_result(c: Candidate, runs: Runs, corpus: Dict[str, str], snapshot: Sna
 
 
 def embedding_results(runs: Runs, corpus: Dict[str, str], snapshot: Snapshot, root: Path, token: Optional[str],
-                      loader: Loader = load_candidate) -> List[ModelResult]:
-    return [model_result(c, runs, corpus, snapshot, root / CACHE_NAME, token, loader) for c in CANDIDATES.values()]
+                      loader: Loader = cached_candidate) -> List[ModelResult]:
+    results = []
+    for c in CANDIDATES.values():
+        try:
+            results.append(model_result(c, runs, corpus, snapshot, root / CACHE_NAME, token, loader))
+        except NotCached as exc:
+            results.append(ModelResult(c.model, skipped=str(exc)))
+    return results

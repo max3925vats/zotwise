@@ -15,6 +15,10 @@ from .common import (Refusal, cites, corpus, has_table, item_key, obsidian_link,
                      title_year)
 
 SEARCH_MAX_HITS = 30
+# Scope `all`: paper and concept hits come from two FTS indexes whose bm25 scores are on different scales (other
+# document lengths and term statistics), so one merged cut could drop a kind wholesale. Each kind gets its own share.
+SEARCH_SHARE_PAPERS = 20
+SEARCH_SHARE_CONCEPTS = 10
 RELATED_MAX = 10
 LINEAGE_MAX = 50
 SCOPES = ("papers", "concepts", "all")
@@ -22,16 +26,17 @@ DIRECTIONS = ("cites", "cited_by")
 _WORD = re.compile(r"\w+", re.UNICODE)
 
 
-def _match(conn: sqlite3.Connection, sql: str, text: str) -> List[sqlite3.Row]:
+def _match(conn: sqlite3.Connection, sql: str, text: str, limit: int) -> List[sqlite3.Row]:
     """FTS5 MATCH with the text as given (phrases, OR, NEAR work); text FTS5 cannot parse falls back
-    to its words as quoted terms, all required, so stray punctuation never fails a search."""
+    to its words as quoted terms, all required, so stray punctuation never fails a search. One row past
+    `limit`, so the caller knows whether it cut."""
     try:
-        return conn.execute(sql, (text, SEARCH_MAX_HITS + 1)).fetchall()
+        return conn.execute(sql, (text, limit + 1)).fetchall()
     except sqlite3.OperationalError:
         words = _WORD.findall(text)
         if not words:
             return []
-        return conn.execute(sql, (" ".join(f'"{w}"' for w in words), SEARCH_MAX_HITS + 1)).fetchall()
+        return conn.execute(sql, (" ".join(f'"{w}"' for w in words), limit + 1)).fetchall()
 
 
 def search(cfg: Config, text: str, scope: str = "all") -> Dict[str, Any]:
@@ -39,14 +44,17 @@ def search(cfg: Config, text: str, scope: str = "all") -> Dict[str, Any]:
         raise Refusal(f"scope must be one of {', '.join(SCOPES)}")
     if not (text or "").strip():
         raise Refusal("empty search text")
-    hits: List[Dict[str, Any]] = []
+    paper_max = SEARCH_SHARE_PAPERS if scope == "all" else SEARCH_MAX_HITS
+    concept_max = SEARCH_SHARE_CONCEPTS if scope == "all" else SEARCH_MAX_HITS
+    papers: List[Dict[str, Any]] = []
+    concepts: List[Dict[str, Any]] = []
     notes: List[str] = []
     with corpus(cfg) as conn:
         if scope in ("papers", "all"):
             for r in _match(conn, "SELECT f.item_key, f.field, snippet(fts, 2, '[', ']', '...', 16) AS snippet, "
                                   "bm25(fts) AS score, p.title, p.year FROM fts f JOIN papers p USING (item_key) "
-                                  "WHERE fts MATCH ? ORDER BY score LIMIT ?", text):
-                hits.append({"kind": "paper", "item_key": r["item_key"], "field": r["field"], "title": r["title"],
+                                  "WHERE fts MATCH ? ORDER BY score LIMIT ?", text, paper_max):
+                papers.append({"kind": "paper", "item_key": r["item_key"], "field": r["field"], "title": r["title"],
                              "year": r["year"], "snippet": r["snippet"], "score": r["score"]})
         if scope in ("concepts", "all"):
             if not has_table(conn, "concept_fts"):
@@ -56,21 +64,20 @@ def search(cfg: Config, text: str, scope: str = "all") -> Dict[str, Any]:
                                       "snippet(concept_fts, 2, '[', ']', '...', 16) AS snippet, "
                                       "bm25(concept_fts) AS score FROM concept_fts f "
                                       "LEFT JOIN concepts c USING (concept_key) "
-                                      "WHERE concept_fts MATCH ? ORDER BY score LIMIT ?", text):
-                    hits.append({"kind": "concept", "concept_key": r["concept_key"], "canonical": r["canonical"],
+                                      "WHERE concept_fts MATCH ? ORDER BY score LIMIT ?", text, concept_max):
+                    concepts.append({"kind": "concept", "concept_key": r["concept_key"], "canonical": r["canonical"],
                                  "field": r["field"], "snippet": r["snippet"], "score": r["score"]})
+        cut = len(papers) > paper_max or len(concepts) > concept_max
+        # Each kind in its own bm25 order (lower is better), papers first; scores compare only within a kind.
+        hits = papers[:paper_max] + concepts[:concept_max]
         paper_cites = cites(conn, cfg.vault_root, [h["item_key"] for h in hits if h["kind"] == "paper"])
     for h in hits:
         if h["kind"] == "paper":
             h["cite"] = paper_cites.get(h["item_key"])
-    # bm25 is lower-is-better in both indexes; merged by it, then cut.
-    hits.sort(key=lambda h: h["score"])
-    cut = len(hits) > SEARCH_MAX_HITS
-    hits = hits[:SEARCH_MAX_HITS]
-    for h in hits:
         h["score"] = round(h["score"], 3)
     if cut:
-        notes.append(f"cut at {SEARCH_MAX_HITS} hits: use more specific terms")
+        notes.append(f"cut at {paper_max} papers and {concept_max} concepts: use more specific terms" if scope == "all"
+                     else f"cut at {SEARCH_MAX_HITS} hits: use more specific terms")
     return {"hits": hits, "hit_count": len(hits), "truncated": cut, "notes": notes}
 
 

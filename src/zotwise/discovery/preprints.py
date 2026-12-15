@@ -126,7 +126,7 @@ class PublishedStats:
     found: Counter = field(default_factory=Counter)        # per source
     merged: int = 0               # into a published version already stored
     created: int = 0              # published candidates created
-    waiting: int = 0              # merges left for a Batch API request still out
+    waiting: int = 0              # merges deferred: the preprint is in a Batch API request still out
     library_flagged: int = 0      # published versions whose preprint is in the library
     left: int = 0                 # a service was down: looked up again later
     stopped: str = ""
@@ -150,7 +150,8 @@ class PublishedStats:
                 + (f" ({by})" if by else "") + f"; merged into a stored candidate {self.merged}, new published "
                 f"candidates {self.created}, library preprints flagged {self.library_flagged}")
         if self.waiting:
-            line += f", {self.waiting} merges waiting for a Batch API request"
+            line += (f", {self.waiting} merge{'' if self.waiting == 1 else 's'} deferred (the preprint is in a "
+                     "Batch API request still out)")
         if self.left:
             line += f"; {self.left} left for a later run (a service did not answer)"
         out = [line]
@@ -206,7 +207,9 @@ class _Pass:
             self.conn.execute("UPDATE candidates SET preprint_doi = COALESCE(preprint_doi, ?) WHERE cand_id = ?",
                               (doi, dst))
             merge_candidates(self.conn, src, dst, moved)
-            self.stats.merged += 1
+            # A merge held back by a batch still out is counted as deferred below, not as merged.
+            if not moved[WAITING]:
+                self.stats.merged += 1
         else:
             dst = upsert(self.conn, replace(found.cand, preprint_doi=doi), "", "", "", self.now(), self.library_ids,
                          moved=moved, commit=False, sighting=False)

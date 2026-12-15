@@ -2,6 +2,7 @@
 A refused batch is retried in halves on the same model until only concepts refused on their own are marked.
 Fake sessions only: a trigger concept refuses every batch it is in. No test runs claude."""
 
+import contextlib
 import io
 import json
 from pathlib import Path
@@ -52,9 +53,10 @@ class Triggers:
 
 def _run(cfg, skill, fake, **opts):
     out = io.StringIO()
-    code = run_summaries(cfg, SummaryOptions(limit=6, **opts), extractor=fake, out=out, skill_dir=skill,
-                         verbose=True)
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = run_summaries(cfg, SummaryOptions(limit=6, **opts), extractor=fake, out=out, skill_dir=skill,
+                             verbose=True)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _marked(cfg) -> List[str]:

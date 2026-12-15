@@ -176,8 +176,9 @@ def override(conn: sqlite3.Connection, rows: Sequence[Dict[str, str]], resolver:
     for n, row in enumerate(rows, start=2):
         link, title = row.get("link") or "", row.get("raw alert title") or ""
         action, reason = (row.get("action") or "").strip(), (row.get("reason") or "").strip()
-        keys = conn.execute("SELECT msg_uid, idx, raw_title, raw_authors_venue FROM alert_listings WHERE resolved_url = ? "
-                            "AND raw_title = ?", (link, title)).fetchall()
+        # A listing with no link has NULL there, and the sheet shows it as an empty cell: IS matches both.
+        keys = conn.execute("SELECT msg_uid, idx, raw_title, raw_authors_venue FROM alert_listings WHERE resolved_url IS ? "
+                            "AND raw_title = ?", (link or None, title)).fetchall()
         if not keys:
             report.problems.append(f"row {n}: no listing has this link and title")
             continue
@@ -313,9 +314,10 @@ def apply(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: dateti
                 conn.execute(f"DELETE FROM {table} WHERE cand_id = ?", (cid,))
         conn.execute("DELETE FROM candidates WHERE cand_id = ?", (cid,))
         report.deleted.append(cid)
+    # Committed once, after the links and the library flags: a stop anywhere above keeps nothing.
+    report.linked = link_listings(conn, commit=False)
+    mark_in_library(conn, items, commit=False)
     conn.commit()
-    report.linked = link_listings(conn)
-    mark_in_library(conn, items)
     return report
 
 

@@ -2,14 +2,14 @@
 
 import json
 from dataclasses import replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import pytest
 
 from map_fakes import make_db
 from zotwise.conceptmap import store
 from zotwise.conceptmap.grouping import group_hubs, place_sparse
-from zotwise.conceptmap.inputs import first_sentence, read_inputs
+from zotwise.conceptmap.inputs import Hub, MapInputs, first_sentence, read_inputs
 from zotwise.conceptmap.model import USER, ConceptMap, Group, MapError
 from zotwise.conceptmap.naming import Named, apply_names, check_reply, due, write_inputs
 from zotwise.conceptmap.note_files import write_notes
@@ -358,3 +358,53 @@ def test_groups_of_lists_every_group(inputs):
     cmap = replace(cmap, groups=(replace(g0, pinned=("lonely hub",)), *cmap.groups[1:]))
     assert cmap.groups_of()["lonely hub"] == [g0.id]
     assert isinstance(Group("g-x").named, bool)
+
+
+def test_a_warning_when_no_community_is_big_enough_to_be_a_group(caplog):
+    # Three main hubs that share papers make one community, too small to be a group, so every hub is unplaced.
+    hubs = {k: Hub(k, k, 3, f"{k}.md") for k in ("a", "b", "c")}
+    few = MapInputs(hubs, {("a", "b"): 2, ("a", "c"): 2, ("b", "c"): 2}, [], {}, 3)
+    with caplog.at_level("WARNING", logger="zotwise.conceptmap.grouping"):
+        g = group_hubs(few)
+    assert g.groups == ()
+    assert g.unplaced == ("a", "b", "c")
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("3 main hubs" in m and "unplaced" in m for m in warned)
+
+
+def test_the_config_comment_says_summary_min_papers_also_sets_the_maps_main_hubs():
+    # The map has no threshold of its own, so the one key that sets it has to say so where it is set.
+    text = (Path(__file__).resolve().parents[1] / "config.example.toml").read_text(encoding="utf-8")
+    block = text[:text.index("summary_min_papers =")].rsplit("\n\n", 1)[-1]
+    assert "map" in block.lower()
+
+
+def _named(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    return apply_names(cmap, Named({g.id: (f"Group {i}", "Covers things.", "other")
+                                    for i, g in enumerate(cmap.groups)}, {}), "t")
+
+
+def test_an_unreadable_map_note_is_named_in_a_warning(inputs, tmp_path, caplog):
+    folder = tmp_path / "Map"
+    folder.mkdir()
+    # Frontmatter that is not YAML: the note cannot be told apart from the user's own, so it is kept, and the
+    # warning says why the new note of that name cannot be written.
+    (folder / "Map.md").write_text("---\ntype: concept-map\nmap_id: [unclosed\n---\n\nbody\n")
+    with caplog.at_level("WARNING", logger="zotwise.conceptmap.note_files"):
+        report = write_notes(folder, all_notes(view(_named(inputs), inputs, MAP_DIR)))
+    assert "Map" in report.failed
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("Map.md" in m and "frontmatter" in m for m in warned)
+
+
+def test_two_notes_with_one_map_id_are_reported(inputs, tmp_path):
+    cmap = _named(inputs)
+    folder = tmp_path / "Map"
+    write_notes(folder, all_notes(view(cmap, inputs, MAP_DIR)))
+    (folder / "Copy of Group 0.md").write_text((folder / "Group 0.md").read_text())
+    report = write_notes(folder, all_notes(view(cmap, inputs, MAP_DIR)))
+    assert any("Copy of Group 0.md" in f and "map_id" in f and "Group 0.md" in f for f in report.failed)
+    # Neither copy is deleted or parked: which one the user means is theirs to say.
+    assert (folder / "Copy of Group 0.md").exists() and (folder / "Group 0.md").exists()
+    assert not report.deleted and not report.parked

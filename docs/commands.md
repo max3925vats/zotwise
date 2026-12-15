@@ -5,10 +5,12 @@
 
 Commands marked **model** start Claude Code sessions on your subscription (or, on the `batch_api` route, API
 requests that cost money); **paid** ones send Anthropic API requests that cost money. Almost every one of them has
-a dry run (`-n`) that shows what it would do and starts nothing. Three have none and refuse `-n` rather than run
-for real: `map name` (its `--try N` is a smaller real run: model sessions that name the first N groups into a check file and change nothing else), `ingest rerun KEY` for named papers (`-n` goes with
-`--older-only` or `--extracted-with`), and the `experiment summaries` and `experiment equations` arms on the
-subscription (their dry run is on the `batch_api` route).
+a dry run (`-n`) that shows what it would do and starts nothing. Only the `experiment summaries` and
+`experiment equations` arms on the subscription have none and refuse `-n` rather than run for real (their dry run is
+on the `batch_api` route). `map name -n` lists the groups a naming run would send and starts no model (its
+`--try N` is a smaller real run: model sessions that name the first N groups into a check file and change nothing
+else), and `ingest rerun KEY -n` lists what would be rerun, with the cost line on the `batch_api` route, and writes
+nothing.
 
 ## Every command
 
@@ -20,6 +22,9 @@ subscription (their dry run is on the `batch_api` route).
 
 Every run writes its full log to `data/logs/runs/<run id>.log` whatever the verbosity, and the default output ends
 with that path.
+
+Errors and alerts go to stderr, under `--quiet` too, so a caller that pipes or captures stdout still sees them
+(capture `2>&1` to keep both). The command's own lines and its result line stay on stdout.
 
 ## Short flags
 
@@ -44,7 +49,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise ingest status` | Skill versions, failures, refusals, holds, model and metadata mismatches | |
 | `zotwise ingest release KEY` | Clear a false wrong-PDF hold for the paper's current PDF | |
 | `zotwise ingest --refused` | Try refused papers again: on the model `-m` names, else the first of `extract_refusal_models` when that list is set, else the configured model | **model** |
-| `zotwise ingest rerun` | Extract papers again, for example `--extracted-with MODEL` | **model** |
+| `zotwise ingest rerun` | Extract papers again, for example `--extracted-with MODEL`; `rerun KEY -n` lists what would be rerun and writes nothing; `--older-only` names and refuses a listed key that was never extracted (use `ingest --items` for those) | **model** |
 | `zotwise all` | Index, embeddings (downloads the model once), corpus database, notes, concept pages and the concept map from the newest record per paper | |
 | `zotwise index`, `render`, `hubs` | One rendering pass alone, under the library lock; `hubs -n` shows what would change and takes no lock | |
 | `zotwise all VERSION --vault DIR --index-dir DIR` | A comparison render of one extraction version; with a version, `all`, `render` and `hubs` are refused unless both folders are given and differ from the configured vault and index; `index VERSION` needs `--index-dir` other than the configured index | |
@@ -67,11 +72,11 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise merges accept ID ...`, `reject ID ...` | Decide pending merges | |
 | `zotwise merges revert RUN_ID` | Take one run's merges back out | |
 | `zotwise summaries` | Concept summaries and explainers that are due | **model** |
-| `zotwise summaries status` | Coverage and what is due | |
+| `zotwise summaries status` | Coverage and what is due: the same concepts a run would send, with those marked refused and those in an open Batch API batch on lines of their own | |
 | `zotwise equations fill` | Transcribe empty equations from page images | **model** |
-| `zotwise equations status` | Empty equations and stored answers | |
+| `zotwise equations status` | Empty equations and stored answers; what is due leaves out equations in an open Batch API batch, which have a line of their own | |
 | `zotwise map build` | Group the hubs into the [concept map](how-it-works/concept-map.md), name the groups, write the notes (`--no-name`; `--dry-run` writes nothing and takes no lock) | **model** |
-| `zotwise map name` | Name the unnamed groups (`--machine`: every machine group; `--try N`: a check file only) | **model** |
+| `zotwise map name` | Name the unnamed groups (`--machine`: every machine group; `--try N`: a check file only; `-n` lists the groups it would send and starts no model) | **model** |
 | `zotwise map place` | Place new hubs and write the map notes (`--dry-run` writes nothing and takes no lock) | |
 | `zotwise map regroup` | Propose a regroup; `--accept` or `--reject` it | |
 | `zotwise map status` | The map's counts | |
@@ -90,10 +95,10 @@ One meaning everywhere, in `zotwise` and the scripts:
 
 | Command | What it does | |
 |---|---|---|
-| `zotwise discovery status` | Library vectors, candidates, the score in use; the weekly queue ("Due for weekly triage"), the last run's outcome in parts, and on lines of their own the papers held out of weekly triage (with the explore run they now belong to), explore-only papers and backlog or backfill papers | |
+| `zotwise discovery status` | Library vectors, candidates, the score in use (its heading names the bar in use, cold or learned); the weekly queue ("Due for weekly triage"), the last run's outcome in parts, and on lines of their own the papers held out of weekly triage (with the explore run they now belong to), explore-only papers and backlog or backfill papers | |
 | `zotwise discovery run` | The discovery run: first adds the ticked papers to Zotero (into `discovery_add_collection`; one Crossref request each), then feeds, score, triage, note. Its last line gives the outcome in parts, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. By hand it stops at a usage cap with exit 3 and no note (the fetched papers are stored); only the scheduled run (`--scheduled`, which the launchd agent's `scripts/discovery_run.sh --scheduled` passes) waits | **model** |
 | `zotwise discovery run --plan` | The requests a run would make; sends none | |
-| `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service; writes nothing | |
+| `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service, to arXiv and PubMed too when the keyword or s2_similar feed is on (a failed arXiv or PubMed request is a warning, not a failed check); writes nothing | |
 | `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note (what the nightly collect runs) | |
 | `zotwise discovery triage` | Triage the due candidates; `--route`, `--usd-total` (Batch API: at most this this run, held to `api_usd_cap_per_run`) | **model** |
 | `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; its footer describes the papers it lists, and it is recorded as the last discovery run's note; no network, no model; `-n` lists what it would write | |
@@ -138,7 +143,7 @@ See [Control from chat and the terminal](control.md).
 | `zotwise doctor` | Is this install ready: one line per check | |
 | `zotwise doctor --no-zotero` | The same without the Zotero checks, which show as `skipped`; the claude sign-in is still checked (`--offline` still works) | |
 | `zotwise logs status` | Log sizes, and what slimming transcripts would save | |
-| `zotwise logs slim` | What slimming would do; `--apply` rewrites transcripts in place | |
+| `zotwise logs slim` | What slimming would do; `--apply` rewrites transcripts in place, takes the library and discovery locks and stops with exit 5 while either is held | |
 | `zotwise experiment ...` | Repeated runs apart from the library, to compare skills, models, inputs and routes | **model** |
 
 ## Scripts
@@ -146,7 +151,7 @@ See [Control from chat and the terminal](control.md).
 | Script | What it does |
 |---|---|
 | `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now (typed in a terminal it first checks ingest's usage caps and stops with exit 3 at one, starting nothing, as the app does; the scheduled run lets each step check its own), `--install` and `--uninstall` the schedule |
-| `scripts/discovery_run.sh` | The discovery run; `-n` a check that probes Zotero (opens nothing), sends one small request to each service and writes nothing, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect; typed or started from the app it stops at once at a usage cap, and only `--scheduled` (the agent's start) waits |
+| `scripts/discovery_run.sh` | The discovery run; `-n` a check that probes Zotero (opens nothing), sends one small request to each service (arXiv and PubMed too when their feeds are on; a failure there is a warning) and writes nothing, reports a failed Claude login check and goes on with the dry run, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect; typed or started from the app it stops at once at a usage cap, and only `--scheduled` (the agent's start) waits |
 | `scripts/auto_run.sh` | Any model step in batches within the usage caps; `--check` shows the reading and the plan |
 
 ## Exit codes

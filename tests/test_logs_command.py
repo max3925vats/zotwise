@@ -111,14 +111,15 @@ def test_apply_slims_all_but_the_ask_eval_and_the_recent(env):
     assert run_slim(cfg, True, out) == 0 and "Slimmed 0 transcripts" in out.getvalue()
 
 
-def test_apply_leaves_triage_alone_while_discovery_is_locked(env):
+def test_apply_refuses_while_the_discovery_lock_is_held(env):
     cfg, paths = env
-    before = paths["triage"].read_bytes()
-    # Held by another live process (a lock this process holds counts as its own).
+    before = _bytes(paths)
+    out = io.StringIO()
+    # Held by another live process (a lock this process holds counts as its own): a triage run may be writing its
+    # transcripts, and one checked free at the start could be taken while slimming, so --apply takes both locks.
     lock_path(cfg.data_dir, DISCOVERY).write_text(f"pid {os.getppid()} discovery triage run1\n")
-    assert run_slim(cfg, True, io.StringIO()) == 0
-    assert paths["triage"].read_bytes() == before
-    assert len(paths["equations"].read_bytes()) < len(before) / 5
+    assert run_slim(cfg, True, out) == 5
+    assert _bytes(paths) == before
 
 
 def test_apply_refuses_while_the_library_lock_is_held(env):

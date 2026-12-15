@@ -80,6 +80,16 @@ def test_ingest_window(when, blocked, wait):
     assert got["window"] == "18:00 Tuesday to 06:30 Wednesday"
 
 
+def test_a_weekly_run_table_the_config_loader_refuses_gives_the_default_start(tmp_path):
+    # One reading of the table: where load_config would refuse it (an unknown key), the window falls back whole
+    # to Tuesday 18:30 instead of taking the keys a second parser happens to accept.
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[weekly_run]\nweekday = "Sunday"\ntime = "23:50"\nbogus = 1\n')
+    assert au.weekly_start(cfg) == (1, 18, 30)
+    cfg.write_text('[weekly_run]\nweekday = " friday "\ntime = "7:05"\n')
+    assert au.weekly_start(cfg) == (4, 7, 5)
+
+
 def test_the_window_follows_the_weekly_run_and_wraps_round_the_week(tmp_path):
     cfg = tmp_path / "config.toml"
     cfg.write_text('[weekly_run]\nweekday = "Sunday"\ntime = "23:50"\n')

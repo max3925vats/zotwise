@@ -310,7 +310,7 @@ def test_the_sunday_wait_sleeps_through_the_given_pause(cfg, monkeypatch):
     assert len(paused) == 1 and res.code == 0 and len(step.calls) == 1
 
 
-def test_an_error_in_the_tick_step_stops_nothing(cfg, monkeypatch):
+def test_an_error_in_the_tick_step_stops_nothing(cfg, monkeypatch, capsys):
     # A note that cannot be rewritten (a file error) leaves its ticks for the next run; the run itself goes on.
     from zotwise.discovery import command, sunday
     cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
@@ -326,4 +326,4 @@ def test_an_error_in_the_tick_step_stops_nothing(cfg, monkeypatch):
     out = io.StringIO()
     code = command.discovery_main(["run", "--scheduled"], out)
     assert code == 0 and ran == [True]
-    assert "could not be rewritten" in out.getvalue()
+    assert "could not be rewritten" in capsys.readouterr().err

@@ -68,12 +68,31 @@ def label(surnames: Sequence[str], year: Any) -> str:
     return f"{surnames[0]} et al. {when}"
 
 
-def _labels(paths: Sequence[Path], snapshot: Dict[str, Any]) -> Dict[str, tuple]:
+def _records(paths: Sequence[Path]) -> Dict[Path, Dict[str, Any]]:
+    """Each corpus JSON, read once.
+
+    Raises:
+        InputError: A JSON moved away or no longer parsing since the corpus was listed (a run in another window,
+            a hand edit): the inputs would leave its paper out without saying so.
+    """
+    out: Dict[Path, Dict[str, Any]] = {}
+    for path in paths:
+        try:
+            record = json.loads(path.read_bytes())
+        except FileNotFoundError:
+            raise InputError(f"{path.name} is gone since the corpus was read: run again") from None
+        except ValueError as exc:
+            raise InputError(f"{path.name} does not parse ({exc}): run `zotwise all`, which names it") from None
+        out[path] = record if isinstance(record, dict) else {}
+    return out
+
+
+def _labels(records: Dict[Path, Dict[str, Any]], snapshot: Dict[str, Any]) -> Dict[str, tuple]:
     """Item key -> (label, title). Two papers with one label get their item key added, so evidence
     labels stay unambiguous."""
     found: Dict[str, tuple] = {}
-    for path in paths:
-        view = paper_view(path.stem, json.loads(path.read_bytes()), snapshot)
+    for path, record in records.items():
+        view = paper_view(path.stem, record, snapshot)
         found[path.stem] = (label(view.surnames, view.bib.get("year")), view.bib.get("title") or "")
     counts: Dict[str, int] = {}
     for name, _ in found.values():
@@ -81,8 +100,18 @@ def _labels(paths: Sequence[Path], snapshot: Dict[str, Any]) -> Dict[str, tuple]
     return {k: ((f"{n} [{k}]" if counts[n] > 1 else n), t) for k, (n, t) in found.items()}
 
 
-def _appeared(path: Path) -> datetime:
-    """When the paper's newest JSON was written: the moment its concepts entered the vocabulary."""
+def _appeared(path: Path, record: Dict[str, Any]) -> datetime:
+    """When the paper's newest JSON was extracted: the moment its concepts entered the vocabulary. The record's
+    own stamp, so a JSON copied back from a backup keeps its old time; the file time only for a record without
+    one."""
+    source = record.get("source")
+    stamp = source.get("extracted_at") if isinstance(source, dict) else None
+    if isinstance(stamp, str):
+        try:
+            at = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
     return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
 
 
@@ -174,11 +203,12 @@ def build_inputs(cfg: Config, folder: Path, since: Optional[datetime]) -> List[I
     except RenderError as exc:
         raise InputError(f"{exc}; run `zotwise all` first") from None
     decided = {normalize(n) for e in read_entries(cfg.merges_path) for n in names_in(e)}
-    written = {p.stem: _appeared(p) for p in paths}
+    records = _records(paths)
+    written = {p.stem: _appeared(p, r) for p, r in records.items()}
     folder.mkdir(parents=True, exist_ok=True)
     (folder / VOCABULARY).write_text(_vocabulary(entries, new_entries(entries, rows, written, decided, since)),
                                      encoding="utf-8")
-    (folder / DOSSIER).write_text(_dossier(entries, rows, _labels(paths, snapshot)), encoding="utf-8")
+    (folder / DOSSIER).write_text(_dossier(entries, rows, _labels(records, snapshot)), encoding="utf-8")
     for source, name in ((cfg.merges_path, DECISIONS), (rejected_path(cfg), REJECTED)):
         if source.exists():
             shutil.copyfile(source, folder / name)

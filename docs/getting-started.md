@@ -47,7 +47,7 @@ uv run zotwise doctor
 
 One line per check: Python and the packages, `config.toml` and its placeholders, Claude Code and whether it is
 signed in (`claude login`), each pinned skill's hash, the vault and data folders, Zotero's local API, the Reference
-collections (`reference`), the collection ticked discovery papers go to (`add ticked`) and whether Zotero takes
+collections (`reference`), the collection ticked discovery papers go to (`add ticked`, which says the collection will be created when it is not found in Zotero) and whether Zotero takes
 those writes with a key in the Keychain (`zotero writes`, at the host and port of `zotero_api`), locks (a stale one, or who holds a live one), the logs'
 size and unslimmed transcripts (`logs`), and on macOS the optional Keychain entries and the scheduled runs, the
 nightly collect included. The `claude login` and `zotero writes` lines both end `(not tried)`: doctor checks that

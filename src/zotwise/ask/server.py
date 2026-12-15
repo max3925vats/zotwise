@@ -98,18 +98,38 @@ def call(cfg: Config, tool: str, fn: Callable[..., Any], **args: Any) -> Any:
     return result
 
 
+def _more_papers(concept_key: Any, left: int) -> str:
+    # The sql tool adds the cite column to any result with item_key, so this one call gives the rest, cites too.
+    key = str(concept_key).replace("'", "''")
+    return (f"- {left} more papers: sql(\"SELECT DISTINCT item_key FROM paper_concepts "
+            f"WHERE concept_key = '{key}'\") lists all of them with their cites")
+
+
 def _header(result: Dict[str, Any]) -> str:
     """A note's or hub's location lines; for a concept, its papers, one line each, so every cite string stands
-    alone to be copied. Part 1 carries all of it, so a cite string is never split between parts."""
+    alone to be copied. Part 1 carries all of it, so a cite string is never split between parts. A concept with
+    so many papers that its list would crowd part 1 past the client's size limit lists as many as fit and names
+    the sql call that gives the rest."""
     lines = []
     for k, v in result.items():
-        if k == "markdown":
+        if k == "markdown" or isinstance(v, list):
             continue
-        if isinstance(v, list):
-            lines.append(f"{k}:")
-            lines += [f"- {p['item_key']}: {p['cite']}" for p in v]
-        else:
-            lines.append(f"{k}: {v}")
+        lines.append(f"{k}: {v}")
+    used = sum(len(line) + 1 for line in lines) + 2
+    for k, v in result.items():
+        if not isinstance(v, list):
+            continue
+        lines.append(f"{k}:")
+        used += len(k) + 2
+        # Room kept for the pointer line however many papers are left.
+        budget = parts.header_budget() - len(_more_papers(result.get("concept_key"), len(v))) - 1
+        for i, p in enumerate(v):
+            line = f"- {p['item_key']}: {p['cite']}"
+            if used + len(line) + 1 > budget:
+                lines.append(_more_papers(result.get("concept_key"), len(v) - i))
+                break
+            lines.append(line)
+            used += len(line) + 1
     return "\n".join(lines) + "\n\n"
 
 
@@ -142,7 +162,8 @@ def build_server(cfg: Config) -> MCPServer:
     def search(text: str, scope: str = "all") -> Dict[str, Any]:
         """Full-text search over paper text (scope 'papers'), concept summaries and explainers ('concepts'), or
         both ('all'). FTS5 syntax works ("exact phrase", OR, NEAR). Up to 30 hits with item or concept keys,
-        field and snippet."""
+        field and snippet; with 'all', up to 20 papers then up to 10 concepts, each in its own score order (the
+        two kinds' scores are not comparable)."""
         return call(cfg, "search", library.search, text=text, scope=scope)
 
     @server.tool(annotations=_READ)
@@ -190,11 +211,12 @@ def build_server(cfg: Config) -> MCPServer:
         return call(cfg, "unextracted", lambda c, text: find_unextracted(c, text), text=text)
 
     @server.tool(annotations=_READ)
-    def pdf_pages(item_key: str, pages: str) -> Dict[str, Any]:
+    def pdf_pages(item_key: str, pages: str, part: int = 1) -> str:
         """Text of up to 5 pages of an extracted paper's Zotero PDF ('7', '3-5', '1, 4'), PDF page numbers.
-        Only when the note lacks what the question needs; cite the page. Refuses unextracted papers."""
-        return call(cfg, "pdf_pages", lambda c, item_key, pages: pdf.pdf_pages(c, item_key, pages),
-                    item_key=item_key, pages=pages)
+        Only when the note lacks what the question needs; cite the page. Refuses unextracted papers. Long page
+        text comes in parts: the last line names the call for the next part."""
+        return call(cfg, "pdf_pages", lambda c, item_key, pages, part: pdf.pdf_text(c, item_key, pages, part),
+                    item_key=item_key, pages=pages, part=part)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
                                              open_world_hint=False))

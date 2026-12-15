@@ -36,6 +36,16 @@ def test_semicolon_inside_a_string_is_one_statement(cfg):
     assert run_sql(cfg, "SELECT 'a;b'")["rows"] == [["a;b"]]
 
 
+@pytest.mark.parametrize("literal", ["a--b", "a/*b", "x -- y; z", "/* kept */"])
+def test_comment_marks_inside_a_string_are_text_not_comments(cfg, literal):
+    # Comments are stripped outside literals only, and the literal reaches SQLite unchanged.
+    assert run_sql(cfg, f"SELECT '{literal}' -- trailing comment\n;")["rows"] == [[literal]]
+
+
+def test_a_comment_holding_quotes_or_a_semicolon_is_still_a_comment(cfg):
+    assert run_sql(cfg, "SELECT 1 /* it's; here */ -- don't;\n")["rows"] == [[1]]
+
+
 @pytest.mark.parametrize("statement, reason", [
     ("DELETE FROM papers", "only a single SELECT or WITH"),
     ("UPDATE papers SET year = 1", "only a single SELECT or WITH"),

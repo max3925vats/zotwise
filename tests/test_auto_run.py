@@ -273,11 +273,16 @@ python3 "$FAKE_DIR/event.py" "$session_dir/call$n.log" "$five" "$week" "${status
 # As zotwise does: the full output in a run log, its path last; and whether stdout is a terminal.
 mkdir -p "$FAKE_DATA/logs/runs"
 run_log="$FAKE_DATA/logs/runs/call$n-ingest.log"
-echo "fake zotwise output line for call $n" | tee "$run_log"
-# A colored outcome word, as the console writes it on a terminal: auto_run.log must not copy the codes.
-printf '\033[32mok\033[0m K%s\n' "$n" >> "$run_log"
-# A test can put more into this call's run log, e.g. zotwise's not-logged-in line.
-[[ -f "$FAKE_DIR/run_log_extra" ]] && cat "$FAKE_DIR/run_log_extra" >> "$run_log"
+if [[ -f "$FAKE_DIR/no_run_log" ]]; then
+  # A run that failed before it opened a log (a lock held by another process, say).
+  echo "fake zotwise output line for call $n"
+else
+  echo "fake zotwise output line for call $n" | tee "$run_log"
+  # A colored outcome word, as the console writes it on a terminal: auto_run.log must not copy the codes.
+  printf '\033[32mok\033[0m K%s\n' "$n" >> "$run_log"
+  # A test can put more into this call's run log, e.g. zotwise's not-logged-in line.
+  [[ -f "$FAKE_DIR/run_log_extra" ]] && cat "$FAKE_DIR/run_log_extra" >> "$run_log"
+fi
 [[ -n "${render_failed:-}" ]] && echo "Render failures: K2: unassigned field(s): key_citations.evidence_location"
 if [[ -t 1 ]]; then echo terminal >> "$FAKE_DIR/stdout"; else echo "not a terminal" >> "$FAKE_DIR/stdout"; fi
 echo "Log: $run_log"
@@ -513,6 +518,35 @@ def test_extracted_with_runs_in_batches_after_its_parse_step(fake):
     r = _script(fake, ["0 2 0.1 0.3", "0 0 0.1 0.3"], *args)
     assert r["code"] == 0 and r["parsed"] == [" ".join(args) + " --limit 1 --parse-only"]
     assert r["calls"] == [" ".join(args) + " --limit 10"] * 2
+
+
+@pytest.mark.parametrize("flags", [["--model", "claude-opus-5-5", "--older-only"],
+                                   ["--model=claude-opus-5-5", "--extracted-with", "claude-opus-5"]])
+def test_rerun_accepts_its_flag_after_other_flags(fake, flags):
+    _start(fake, five=0.1, week=0.3)
+    r = _script(fake, ["0 1 0.1 0.3", "0 0 0.1 0.3"], "ingest", "rerun", *flags)
+    assert r["code"] == 0 and r["calls"] == [" ".join(["ingest", "rerun", *flags, "--limit 10"])] * 2
+
+
+def test_rerun_with_only_other_flags_is_still_refused(fake):
+    _start(fake, five=0.1, week=0.3)
+    r = _script(fake, ["0 1 0.1 0.3"], "ingest", "rerun", "--model", "claude-opus-5-5")
+    assert r["code"] == 2 and r["calls"] == [] and "only as 'ingest rerun --older-only'" in r["out"]
+
+
+def test_the_full_output_never_names_a_log_older_than_the_batch(fake):
+    # Another process's log, written before this batch started, is not this batch's output.
+    _start(fake, five=0.1, week=0.3)
+    runs = fake["data"] / "logs" / "runs"
+    runs.mkdir(parents=True)
+    stale = runs / "other-process.log"
+    stale.write_text("not ours\n")
+    old = time.time() - 3600
+    os.utime(stale, (old, old))
+    (fake["dir"] / "no_run_log").touch()
+    r = _script(fake, ["1 0 0.1 0.3"], "ingest")
+    assert r["code"] == 1 and "other-process.log" not in r["log"]
+    assert "its full output: no run log found" in r["log"]
 
 
 def test_check_accepts_extracted_with(fake):
@@ -1043,3 +1077,27 @@ def test_a_lock_still_held_after_two_hours_ends_the_run(fake):
     r = _script(fake, ["5 0 0.1 0.3"] * 30, "--", "ingest")
     assert r["code"] == 1 and len(r["calls"]) == 25 and r["sleeps"][1:] == ["300"] * 24
     assert "still held after 2 hours" in r["log"]
+
+
+GNU_STAT = """#!/usr/bin/env python3
+# GNU coreutils' stat, as on Linux: -f is filesystem status (no file time, exit 0), -c %Y the file's mtime.
+import os, sys
+args = sys.argv[1:]
+if args[:1] == ["-c"] and args[1] == "%Y":
+    print(int(os.stat(args[2]).st_mtime))
+elif args[:1] == ["-f"]:
+    print("  File: \\"%s\\"\\n    ID: 0 Namelen: 255 Type: ext2/ext3" % args[-1])
+else:
+    sys.exit(1)
+"""
+
+
+def test_the_run_log_is_named_where_stat_is_gnu_stat(fake):
+    # Linux runs GNU stat, where `stat -f` prints filesystem status and still exits 0.
+    stat = Path(fake["env"]["PATH"].split(":")[0]) / "stat"
+    stat.write_text(GNU_STAT)
+    stat.chmod(0o755)
+    _start(fake, five=0.1, week=0.3)
+    r = _script(fake, ["1 0 0.1 0.3"], "--", "ingest")
+    run_log = fake["data"] / "logs" / "runs" / "call1-ingest.log"
+    assert r["code"] == 1 and f"stop: zotwise exited 1; its full output: {run_log}" in r["log"]

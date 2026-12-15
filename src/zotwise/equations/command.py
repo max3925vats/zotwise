@@ -19,6 +19,7 @@ from ..cli_args import Parser, no_options, subcommand
 from ..config import Config, ConfigError, load_config
 from ..run_options import with_poll, add_fallback_option, add_model_options, add_route_options, add_session_options, route_options, \
     session_options
+from .api_route import open_ids
 from .due import DueError, no_snapshot_line, plan
 from .report import stored_line
 from .run import DEFAULT_LIMIT, FillOptions, run_fill
@@ -36,6 +37,9 @@ def run_status(cfg: Config, out: TextIO) -> int:
     except DueError as exc:
         out.write(f"{exc}\n")
         return 1
+    # Equations in an open batch wait for it, so a run would not send them: not counted as due.
+    waiting = open_ids(cfg.data_dir)
+    in_batch = [d for d in p.due if d.eq.id in waiting]
     answered = [current.matching(e.item_key, e.position, e.extracted_at) for e in p.stored]
     by_status = Counter(f.status for f in answered if f is not None)
     by_conf = Counter(f.confidence for f in answered if f is not None and f.confidence)
@@ -45,7 +49,8 @@ def run_status(cfg: Config, out: TextIO) -> int:
     lines = [
         f"Equation fills store: {cfg.equations_path}" + ("" if cfg.equations_path.exists() else " (none yet)"),
         f"Null equations in the corpus: {len(p.nulls)} in {len({e.item_key for e in p.nulls})} papers",
-        f"Due on {cfg.equations_model}: {len(p.due)}",
+        f"Due on {cfg.equations_model}: {len(p.due) - len(in_batch)}",
+        *([f"In an open Batch API batch: {len(in_batch)}"] if in_batch else []),
         f"Stored for the current extraction: {sum(by_status.values())} ({stored_line(by_status, by_conf)})",
         f"No page: {len(p.no_page)}",
         f"No PDF: {len(p.no_pdf)}",

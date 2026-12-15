@@ -64,10 +64,11 @@ def test_all_names_the_embedding_download_and_the_concept_map(capsys):
     assert "embeddings (downloads the model once)" in line and "concept map" in line
 
 
-def test_experiment_report_says_it_downloads_models_the_first_time(capsys):
-    assert "downloads the embedding models the first time" in _help(capsys, "experiment", "report")
+def test_experiment_report_says_it_downloads_no_model(capsys):
+    # The report embeds only with models already in the Hugging Face cache.
+    assert "downloads none" in _help(capsys, "experiment", "report")
     listing = _help(capsys, "experiment").split(" report ", 1)[1].split(" consolidate ", 1)[0]
-    assert "downloads the embedding models the first time" in listing
+    assert "downloads none" in listing
 
 
 def test_refs_limit_counts_the_rechecks_too(capsys):

@@ -1,7 +1,8 @@
 """What the rematch found, for review before `--apply`: a summary report and a review sheet.
 
 - `data/discovery/rematch_report.md`: counts by match kind and note, listings that change DOI, candidates that
-  would lose all their sightings (and how many of those were triaged, shown or labelled), the ranks at which
+  would lose all their sightings (and how many of those were triaged, shown, labelled or in a Batch API request
+  still out), the ranks at which
   title matches were found, requests per service over every pass, and the page hosts that answered or blocked.
 - `data/discovery/alert_resolve_review.xlsx` (`alerts review-sheet`): one row per distinct listing title, the rows
   the suspect matches first, then the low ones, then those whose DOI changed; the raw alert first (date, query or author, title, author and venue line, snippet,
@@ -19,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .match import IGNORED, candidate_from_json
 from .confidence import LOW, SUSPECT, TIERS
 from .matching import KINDS, row_title_id
-from .rematch import counts
+from .rematch import counts, pending_batch_ids
 from .xlsx import Cell, write_xlsx
 
 REPORT_FILE = "rematch_report.md"
@@ -88,6 +89,8 @@ def _losers(conn: sqlite3.Connection) -> Tuple[int, Counter]:
         (moving.setdefault(int(r["cand_id"]), set()).add(r["msg_uid"]) if changes
          else staying.add((int(r["cand_id"]), r["msg_uid"])))
     out, judged = 0, Counter[str]()
+    # Apply keeps a candidate in a Batch API request still out too, since its verdict would come back to nothing.
+    pending = pending_batch_ids(conn)
     for cid, msgs in moving.items():
         sightings = conn.execute("SELECT feed, detail FROM sightings WHERE cand_id = ?", (cid,)).fetchall()
         kept = [s for s in sightings if s["feed"] != "scholar_alert" or s["detail"] not in msgs
@@ -98,6 +101,8 @@ def _losers(conn: sqlite3.Connection) -> Tuple[int, Counter]:
         for table, name in (("triage", "triaged"), ("shown", "shown"), ("labels", "labelled")):
             if conn.execute(f"SELECT 1 FROM {table} WHERE cand_id = ? LIMIT 1", (cid,)).fetchone():
                 judged[name] += 1
+        if cid in pending:
+            judged["pending"] += 1
     return out, judged
 
 
@@ -135,7 +140,8 @@ def report_text(conn: sqlite3.Connection) -> str:
              f"no DOI now: {int(change[2] or 0):,}).",
              f"- Preprints replaced by their published version: {swapped:,}.",
              f"- Candidates that would lose all their sightings: {lose:,}; of those triaged {judged['triaged']:,}, "
-             f"shown {judged['shown']:,}, labelled {judged['labelled']:,} (these are kept).", "",
+             f"shown {judged['shown']:,}, labelled {judged['labelled']:,}, in a Batch API request still out "
+             f"{judged['pending']:,} (these are kept).", "",
              "## Title matches by rank", "", *_table(("rank", "listings"), sorted(ranks.items())),
              "## Requests per service", "", *_table(("service", "requests"), sorted(services.items())),
              "## Article page hosts", "",

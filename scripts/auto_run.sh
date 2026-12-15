@@ -135,10 +135,12 @@ if [[ $SUMMARIES -eq 1 ]]; then
 else
 case "${LV[1]:-}" in
   rerun)
-    case "${LV[2]:-}" in
-      --older-only|--extracted-with|--extracted-with=*) ;;
-      *) refuse "'ingest rerun' runs unattended only as 'ingest rerun --older-only' or 'ingest rerun --extracted-with MODEL'" ;;
-    esac ;;
+    # The selecting flag may come after others (`rerun --model M --older-only`), so every argument is scanned.
+    RERUN_OK=0
+    for arg in "${LV[@]:2}"; do
+      case "$arg" in --older-only|--extracted-with|--extracted-with=*) RERUN_OK=1 ;; esac
+    done
+    [[ $RERUN_OK -eq 1 ]] || refuse "'ingest rerun' runs unattended only as 'ingest rerun --older-only' or 'ingest rerun --extracted-with MODEL'" ;;
   status|clear-hold|adopt|reclassify-limits|reclassify-refusals|reclassify-auth) refuse "'ingest ${LV[1]}' is not a batch command" ;;
 esac
 fi
@@ -221,7 +223,19 @@ say() {
 }
 
 # The newest command run log (empty when none), and its last lines said under a stop line.
-newest_run_log() { ls -t "$RUN_LOGS"/*.log 2>/dev/null | head -n 1 || true; }
+# Only a log written at or after this batch started counts (as `backlog-result` picks one): the newest log
+# may belong to another process, and then there is no output of this batch to name. BATCH_T0 is set per batch.
+BATCH_T0=0
+newest_run_log() {
+  local f mtime
+  f="$(ls -t "$RUN_LOGS"/*.log 2>/dev/null | head -n 1 || true)"
+  [[ -n "$f" ]] || return 0
+  # GNU stat first: on Linux `stat -f` is filesystem status and prints no file time; BSD stat refuses `-c`.
+  mtime="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)"
+  [[ "$mtime" =~ ^[0-9]+$ ]] || mtime=0
+  [[ "$mtime" -ge "$BATCH_T0" ]] && echo "$f"
+  return 0
+}
 last_lines() {
   [[ -n "$1" ]] || return 0
   say "its last lines:"
@@ -356,6 +370,8 @@ while true; do
     [[ $LEFT -lt $LIMIT ]] && LIMIT=$LEFT && CUT=1
   fi
   SINCE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  # One second back, as the backlog helper does, so a log written within the batch's first second still counts.
+  BATCH_T0=$(( $(date +%s) - 1 ))
   if [[ -n "$GROUP_FILE" ]]; then
     say "group ${G} of ${GROUP_COUNT}: ${READ_message}; running ${LV[*]} --concepts (${#NAMES[@]} names: ${NAMES[*]+${NAMES[*]}}) --limit ${LIMIT}"
   else
@@ -390,7 +406,7 @@ while true; do
         if [[ -n "$GROUP_FILE" ]]; then
           # Groups file: stored or refused, next group; all failed for another reason, stop.
           if [[ "$RUN_batches" -gt 0 && "$RUN_batches_ok" -eq 0 && "$RUN_refused" -eq 0 && "$RUN_fallback" -eq 0 ]]; then
-            RUN_LOG="$(ls -t "$RUN_LOGS"/*.log 2>/dev/null | head -n 1 || true)"
+            RUN_LOG="$(newest_run_log)"
             say "stop: group ${G}: exit 0 but all ${RUN_batches} batches failed (none stored, none refused); its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
             exit 1
           fi
@@ -402,7 +418,7 @@ while true; do
           say "done: exit 0 and no batch run (nothing due, or only ${NOUN} skipped after refusals left); ${DONE} in all"
           exit 0
         else
-          RUN_LOG="$(ls -t "$RUN_LOGS"/*.log 2>/dev/null | head -n 1 || true)"
+          RUN_LOG="$(newest_run_log)"
           say "stop: exit 0 but all ${RUN_batches} batches failed (none stored, none refused); its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}"
           exit 1
         fi

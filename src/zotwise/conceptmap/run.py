@@ -188,6 +188,36 @@ def try_names(cfg: Config, inputs: MapInputs, n: int, out: TextIO, opts: NameOpt
     return code
 
 
+def name_plan(cfg: Config, inputs: MapInputs, out: TextIO, opts: NameOptions, try_n: Optional[int] = None,
+              rename_machine: bool = False) -> int:
+    """What `map name` would send, read the same way the real run reads it, and nothing written: no session, no
+    check file, no map file, no notes."""
+    cmap = load(cfg.map_path)
+    if try_n is not None:
+        if cmap is None:
+            cmap, _ = fold_in(None, group_hubs(inputs), inputs)
+            say(f"No map file: the check would name a fresh grouping of {len(cmap.groups)} groups.", out)
+        groups, unplaced = first_groups(cmap, try_n), []
+    else:
+        if cmap is None:
+            alert("No map yet: run `zotwise map build` first.", out)
+            return 1
+        cmap, _ = current(cmap, inputs, cfg.index_dir, cfg.map_place_min_share)
+        groups, unplaced = due(cmap, rename_machine), list(cmap.unplaced)
+    members = cmap.members()
+    say(f"Would name {len(groups)} groups" + (f", with {len(unplaced)} unplaced hubs to place" if unplaced else "")
+        + (" into a check file (the map is not changed)" if try_n is not None else "") + ":", out)
+    for g in groups:
+        top = sorted(members.get(g.id, ()), key=lambda k: (-inputs.hubs[k].papers if k in inputs.hubs else 0, k))
+        tops = ", ".join(inputs.hubs[k].canonical for k in top[:3] if k in inputs.hubs)
+        say(f"  {g.id} ({len(members.get(g.id, ()))} hubs; {tops})", out)
+    if groups:
+        say(f"Naming would use {label((opts.model, opts.effort))} in one session.", out)
+    say("DRY RUN: nothing written, no model started.", out)
+    result(f"done: dry run, {len(groups)} groups would be named", out)
+    return 0
+
+
 def name_and_save(cfg: Config, inputs: MapInputs, out: TextIO, opts: NameOptions, extractor: Extractor,
                   skill_dir: Path, rename_machine: bool = False) -> int:
     """Name the groups due (unnamed machine groups, or every machine group) and save the map once checked."""

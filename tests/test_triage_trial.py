@@ -227,7 +227,7 @@ def test_real_run_records_kind_run_then_triages(tmp_path, monkeypatch):
     assert json.loads(conn.execute("SELECT counts FROM runs").fetchone()[0])["model_version"]
 
 
-def test_a_run_by_hand_at_a_cap_stops_with_exit_3_and_no_note(tmp_path, monkeypatch):
+def test_a_run_by_hand_at_a_cap_stops_with_exit_3_and_no_note(tmp_path, monkeypatch, capsys):
     # Only the scheduled run waits at a cap; by hand the fetched papers are stored, the window moves, and the run
     # says to triage and write the note later.
     import test_discovery_score_command as sc
@@ -255,7 +255,8 @@ def test_a_run_by_hand_at_a_cap_stops_with_exit_3_and_no_note(tmp_path, monkeypa
     assert code == 3 and fake.calls == [], text
     assert not list(cfg.vault_root.rglob("*Discovery*.md"))
     lines = [line for line in text.splitlines() if not line.startswith("Log: ")]     # the log path comes after
-    stop, last = lines[-2], lines[-1]
+    # The stop is an error, so it is the last line on stderr; the outcome is stdout's last line.
+    stop, last = capsys.readouterr().err.splitlines()[-1], lines[-1]
     assert "zotwise discovery triage" in stop and "zotwise discovery note" in stop and "no note written" in stop
     # The last line gives the run's outcome in parts: feeds ok never reads as the whole run done.
     assert last.startswith("Outcome: feeds ok · triage stopped at 0 of ") and last.endswith(" · no note"), last

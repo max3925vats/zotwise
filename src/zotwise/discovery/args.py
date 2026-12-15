@@ -93,8 +93,9 @@ ACTIONS: Dict[str, tuple] = {
 LIMIT_TRIAGE = "at most N papers, highest score first"
 OWN_HELP: Dict[Tuple[str, str], str] = {
     ("run", "dry_run"): "a check that writes nothing; it sends one small request to each service the feeds use "
-                        "(Crossref, OpenAlex, Europe PMC, Semantic Scholar, the alerts IMAP login) and asks "
-                        "Zotero's local API",
+                        "(Crossref, OpenAlex, Europe PMC, Semantic Scholar, arXiv and PubMed for the findpapers "
+                        "feeds, the alerts IMAP login) and asks Zotero's local API; a failed arXiv or PubMed "
+                        "request is a warning, not a failed check",
     ("triage", "route"): "the route (default triage_mode)",
     ("triage", "limit"): "at most N due candidates",
     ("triage-trial", "route"): "the route (default subscription)",

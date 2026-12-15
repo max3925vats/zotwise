@@ -238,7 +238,7 @@ def test_older_only_dry_run_lists_and_writes_nothing(env):
     assert "Queue: 1 " in text and "  1. KB " in text and "already at" not in text
 
 
-def test_plain_rerun_is_unchanged_and_the_cli_keeps_limit_and_dry_run_to_older_only(env, monkeypatch, capsys):
+def test_plain_rerun_is_unchanged_and_the_cli_keeps_limit_to_older_only(env, monkeypatch, capsys):
     tmp, z, cfg = env
     z.item("KA")
     _put(cfg, OLD, "KA")
@@ -247,7 +247,7 @@ def test_plain_rerun_is_unchanged_and_the_cli_keeps_limit_and_dry_run_to_older_o
     _run(env, fake, limit=1, rerun=["KA"])                              # plain rerun: current paper again
     assert _keys(fake) == ["KA"]
     monkeypatch.setattr(command, "load_config", lambda: cfg)
-    for argv in (["rerun"], ["rerun", "KA", "--dry-run"], ["rerun", "KA", "--limit", "1"]):
+    for argv in (["rerun"], ["rerun", "KA", "--limit", "1"]):
         # Arguments refused are exit 2 in every command, argparse's own errors included.
         assert command.ingest_main(argv, io.StringIO()) == 2
 
@@ -267,3 +267,61 @@ def test_older_only_with_keys_refuses_a_never_extracted_key_and_names_every_key_
     assert "KGONE (not in Zotero)" in text
     code, text = _older(env, FakeExtractor(), ["KNEW"], dry_run=True)
     assert "Queue: 0 " in text and "KNEW (never extracted; use `ingest --items`)" in text
+
+
+def test_older_only_names_every_listed_key_it_leaves_out_with_its_reason(env):
+    tmp, z, cfg = env
+    z.item("KOLD")
+    z.item("KTWO", n_pdfs=2)                         # two PDFs: ineligible
+    z.item("KTYPE", item_type="webpage")             # not an eligible type
+    z.item("KMISS")
+    for key in ("KOLD", "KTWO", "KTYPE", "KMISS"):
+        _put(cfg, OLD, key)
+    (z.storage / "A0KMISS" / "paper.pdf").unlink()   # the attachment's file is gone
+    z.item("KHELD")
+    _put(cfg, OLD, "KHELD")
+    listed = ["KOLD", "KTWO", "KTYPE", "KMISS", "KHELD"]
+    _run(env, FakeExtractor(), limit=0)              # the state database, then KHELD held after failures
+    import sqlite3
+    conn = sqlite3.connect(cfg.data_dir / "state.sqlite")
+    conn.execute("INSERT INTO failures VALUES ('KHELD', ?, 3, 'x', 1)", (CURRENT,))
+    conn.commit()
+    conn.close()
+    for dry in (True, False):
+        fake = FakeExtractor()
+        code, text = _older(env, fake, listed, dry_run=dry)
+        assert code == 0
+        left = text.split("Listed but not queued")[1]
+        for key in listed[1:]:
+            assert f"{key} (" in left, (key, dry)
+
+
+def test_plain_rerun_dry_run_lists_what_would_rerun_and_writes_nothing(env, monkeypatch):
+    tmp, z, cfg = env
+    for key in ("KA", "KB"):
+        z.item(key)
+    _run(env, FakeExtractor(), limit=2)                                 # both extracted at the current version
+    conn = __import__("sqlite3").connect(cfg.data_dir / "state.sqlite")
+    conn.execute("INSERT INTO failures VALUES ('KB', ?, 3, 'x', 1)", (CURRENT,))
+    conn.commit()
+    conn.close()
+    z.item("KNEW")
+    before_data, before_vault = _tree(cfg.data_dir), _tree(cfg.vault_root)
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(command, "run_ingest", lambda c, o, **kw: run_ingest(
+        c, o, fetch=z, extractor=FakeExtractor(), refs_clients=Clients(FakeCrossref(), FakeOpenAlex()), **kw))
+    out = io.StringIO()
+    assert command.ingest_main(["rerun", "KA", "KB", "KNEW", "-n"], out) == 0
+    text = out.getvalue()
+    # As the real plain rerun does: KA again, KNEW as a first extraction, KB named for its hold.
+    assert "DRY RUN" in text and "Queue: 2 " in text and "  1. KA " in text and "  2. KNEW " in text
+    assert "Start: model" in text                                       # the model, route and cost line
+    assert "KB (held after failures)" in text
+    assert _tree(cfg.data_dir) == before_data and _tree(cfg.vault_root) == before_vault
+
+
+def test_older_only_help_says_a_never_extracted_key_is_refused(capsys):
+    with pytest.raises(SystemExit):
+        command.ingest_main(["rerun", "--help"], io.StringIO())
+    text = " ".join(capsys.readouterr().out.split())
+    assert "never extracted is refused" in text and "ingest --items" in text

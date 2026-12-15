@@ -4,6 +4,7 @@ Each test builds a real store through a real pull (recorded OpenAlex, faked simi
 of every file under the test folder, runs the dry run, and compares: the store, the vault, the locks and their
 history must be the same; only the run's own log may be new. Nothing may be sent and no session started."""
 
+import contextlib
 import io
 from pathlib import Path
 from typing import Dict
@@ -56,8 +57,9 @@ def _no_client():
 
 def _dry(argv, monkeypatch):
     out = io.StringIO()
-    code = command.discovery_main(argv, out, factory=FakeFactory(), extractor=_no_session, client_factory=_no_client)
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(argv, out, factory=FakeFactory(), extractor=_no_session, client_factory=_no_client)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 @pytest.mark.parametrize("argv", [

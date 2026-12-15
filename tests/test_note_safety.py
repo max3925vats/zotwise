@@ -254,3 +254,9 @@ def test_atomic_write_fsyncs_before_the_rename(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "replace", lambda a, b: (calls.append("replace"), real_replace(a, b))[1])
     assert write_if_changed(tmp_path / "n.md", "text\n")
     assert calls == ["fsync", "replace"]
+
+
+@pytest.mark.parametrize("bad", ["5", "{a: 1}", "true"])
+def test_hand_written_tags_that_are_not_a_list_or_text_fail_naming_the_note(tmp_path, bad):
+    with pytest.raises(RenderError, match=r"n\.md.*tags"):
+        merge(f"tags: {bad}\n", {"type": "paper", "tags": ["paper/experimental"]}, tmp_path / "n.md")

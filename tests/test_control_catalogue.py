@@ -276,3 +276,9 @@ def test_both_triage_actions_take_a_run_total_for_the_batch_api() -> None:
         total = _param(name, "usd_total")
         assert total is not None and total.flag == "--usd-total", name
         assert total.describe()["prefill"] == "api_usd_cap_per_run", name
+
+
+def test_naming_the_concept_map_has_a_dry_run_a_chat_may_start() -> None:
+    twin = find("map.name.dry_run")
+    assert twin.dry and twin.chat
+    assert {q.name for q in twin.all_params()} >= {"machine", "try_n"}

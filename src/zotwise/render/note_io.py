@@ -185,8 +185,14 @@ def splice(parsed: ParsedNote, frontmatter: str, blocks: Dict[str, str], note: P
             body, note, (), tuple(parsed.spans))).strip():
         # Create the persist zone once, directly after the first machine block, only when nothing
         # sits outside the machine blocks. Text there with its markers deleted is still your zone.
-        anchor = end(persist_after) + "\n"
-        at = body.index(anchor) + len(anchor)
+        # Found by its line, not by text plus "\n", so a CRLF note's marker line is found as well.
+        at = 0
+        for line in lines(body):
+            at += len(line)
+            if line.strip() == end(persist_after):
+                break
+        else:
+            raise RenderError(f"{note.name}: {end(persist_after)} not found; persist zone not created")
         body = body[:at] + "\n" + persist_block + "\n" + body[at:]
         logger.info("%s: persist zone was absent, created", note.name)
     return f"---\n{frontmatter}---\n{body}"

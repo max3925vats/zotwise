@@ -83,3 +83,22 @@ def test_a_usage_limit_stops_and_the_same_command_resumes(tmp_path: Path):
     assert code == 3 and "The same command resumes" in text
     fake = FakeSummarize(data_dir=cfg.data_dir)
     assert _run(cfg, skill, fake)[0] == 0 and len(fake.calls) == 1
+
+
+def test_a_failed_repeat_exits_1_and_a_rerun_tries_it_again(tmp_path: Path):
+    cfg, z, skill = library(tmp_path)
+    # The first repeat fails, the second is kept: the run is not a success, and the failed repeat comes due again.
+    code, text = _run(cfg, skill, FakeSummarize(modes=["failed_reply", "ok"], data_dir=cfg.data_dir))
+    assert code == 1, text
+    assert "1 of 2 repeats failed" in text
+    fake = FakeSummarize(data_dir=cfg.data_dir)
+    assert _run(cfg, skill, fake)[0] == 0 and len(fake.calls) == 1
+
+
+def test_two_repeats_citing_nothing_are_not_counted_as_agreeing():
+    from zotwise.experiment.summaries_report import cited_agreement
+    # Nothing cited by either repeat says nothing about agreement: that pair is left out of the mean.
+    assert cited_agreement([set(), set()]) == ""
+    assert cited_agreement([{"A"}, {"A", "B"}, set()]) == "0.17"     # pairs 0.5, 0, 0
+    assert cited_agreement([{"A"}, set(), set()]) == "0.00"          # pairs 0, 0; the empty pair is out
+    assert cited_agreement([{"A"}]) == ""

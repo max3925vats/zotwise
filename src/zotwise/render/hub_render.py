@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .concepts import BUCKETS
-from .identity import first_author_surname
+from .identity import _safe, first_author_surname
 from .md import cell, esc
 from .note_io import begin, end
 from .paths import DEFAULT_LAYOUT, VaultLayout
@@ -45,7 +45,9 @@ def paper_row(stem: str, record: Dict[str, Any], buckets: List[str], note: str, 
     return PaperRow(
         stem=stem,
         note=note,
-        surname=view.surnames[0] if view.surnames else first_author_surname(record),
+        # The same characters the note's filename drops, so a pipe or bracket in a surname cannot break the
+        # table cell or the link; an emptied surname reads as the filename does.
+        surname=_safe(view.surnames[0] if view.surnames else first_author_surname(record)).strip() or "Unknown",
         year=view.bib.get("year"),
         study_type=record.get("study_type"),
         study_type_secondary=record.get("study_type_secondary"),

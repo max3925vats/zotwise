@@ -229,7 +229,7 @@ def test_the_report_has_a_table_flags_totals_and_partial_premise_apart(cfg, tmp_
     assert "| 2 | value | ok | yes | 1 | 0 |" in rest
     assert "- Q1: invented link" in text and "1 em dash" in text and "- Q3: refused" in text
     assert "- Must-cite groups met: 3 of 3" in text and "- Outcomes: ok 2, refused 1" in text
-    assert "0 relabelled" in text and "- Trace lines: 2 of 2 answers not stopped" in text
+    assert "0 relabelled" in text and "- Trace lines: 2 of 2 asked and not stopped" in text
     assert (run_dir(run_cfg, "r") / "report.md").read_text() == text
     out = io.StringIO()
     monkeypatch.setattr("zotwise.ask.eval_command.load_config", lambda: run_cfg)
@@ -267,3 +267,31 @@ def test_a_doi_with_brackets_is_read_whole_by_both_patterns(cfg):
     # An unbalanced bracket is no Markdown link, as CommonMark has it; only the bare URL before it is read.
     assert [(x.url, x.markdown) for x in links_in("[x](https://doi.org/10.1/ab(c)")] == [
         ("https://doi.org/10.1/ab", False)]
+
+
+def test_totals_count_every_asked_question_and_name_those_with_no_answer_file(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr("zotwise.ask.eval_run.skill_commit", lambda folder: None)
+    qfile = questions_yaml(tmp_path / "q.yaml", """\
+  - id: 1
+    type: value
+    question: "Q-one"
+    must_cite: [[AAAA1111]]
+  - id: 2
+    type: value
+    question: "Q-two"
+    must_cite: [[AAAA1111], [BBBB2222]]
+""")
+    run_cfg = replace(cfg, ask_eval_file=qfile, ask_skill_dir=skill_folder(tmp_path / "s"), model=MODEL)
+    a = cite_of(cfg, A)
+    fake = FakeClaude({
+        "Q-one": Script("s1").skill().tool("paper", {"item_key": A}, {"cite": a}).answer(f"{a}\n\nTrace: x"),
+        "Q-two": Script("s2").skill().tool("paper", {"item_key": A}, {"cite": a}).answer(f"{a}\n\nTrace: y")})
+    assert run_eval(run_cfg, Options(name="r"), io.StringIO(), extractor=fake, verbose=False,
+                    now=lambda: datetime(2026, 11, 30, 10, 0)) == 0
+    # An answer file lost after the run: the question was still asked, so it stays in every denominator.
+    (run_dir(run_cfg, "r") / "2.md").unlink()
+    text = report_text(run_cfg, run_dir(run_cfg, "r"))
+    assert "- Skill used: 1 of 2 asked" in text
+    assert "- Must-cite groups met: 1 of 3" in text
+    assert "- Trace lines: 1 of 2 asked and not stopped" in text
+    assert "- No answer file: 1 of 2 asked (Q2)" in text

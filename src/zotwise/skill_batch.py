@@ -12,9 +12,9 @@ over the submit and its record, and each round first reconciles intents a cut-of
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from .batch_api import ApiRun, BatchStore, Reply, Request, collect, fit, minutes, wait
+from .batch_api import ApiRun, BatchStore, Reply, Request, collect, fit, minutes, wait_all
 from .consolidate.session import SessionResult
 from .discovery.triage.apikey import KeyFailure
 from .discovery.triage.batch import ApiUnavailable
@@ -70,26 +70,30 @@ def send_and_collect(kind: str, data_dir: Path, requests: List[Request], held: O
         say(rnd.lines[-1])
     if not fits and not store.blocking():
         return rnd
+    # A rejected key or a missing package ends the round with its reason, before or after the lock is released.
     try:
         client = api.open_client()
+        for line in store.reconcile(client):     # intents a cut-off submit left
+            rnd.lines.append(line)
+            say(line)
+        if fits:
+            rnd.submitted = store.submit(client, fits)
+            rnd.submitted_usd = sum(r.ceiling_usd for r in fits)
+            say(f"Batch API: submitted {len(fits)} requests, batch {rnd.submitted}; polling every "
+                f"{minutes(api.poll_minutes)} for up to "
+                f"{api.max_wait_hours:g} hours, the library lock released meanwhile")
     except (KeyFailure, ApiUnavailable) as exc:
         rnd.stopped = str(exc)
         return rnd
-    for line in store.reconcile(client):     # intents a cut-off submit left
-        rnd.lines.append(line)
-        say(line)
-    if fits:
-        rnd.submitted = store.submit(client, fits)
-        rnd.submitted_usd = sum(r.ceiling_usd for r in fits)
-        say(f"Batch API: submitted {len(fits)} requests, batch {rnd.submitted}; polling every "
-            f"{minutes(api.poll_minutes)} for up to "
-            f"{api.max_wait_hours:g} hours, the library lock released meanwhile")
     pending = store.pending()
     if held is not None:
         held.release()
     # No `finally`: a Ctrl-C or a signal while polling ends the run at once, without waiting for the lock again.
-    ended = [b for b in pending if wait(client, b["batch_id"], api.sleep, api.clock, api.max_wait_hours,
-                                        api.poll_minutes)]
+    ended: List[Dict[str, Any]] = []
+    try:
+        ended = wait_all(client, pending, api)
+    except (KeyFailure, ApiUnavailable) as exc:
+        rnd.stopped = str(exc)
     if held is not None:
         say("Batch API: taking the library lock again to write")
         held.take(wait=LOCK_WAIT_SECONDS)
@@ -97,12 +101,18 @@ def send_and_collect(kind: str, data_dir: Path, requests: List[Request], held: O
     still = {b["batch_id"] for b in store.pending()}
     pending = [b for b in pending if b["batch_id"] in still]
     ended = [b for b in ended if b["batch_id"] in still]
-    for b in ended:
-        for reply in collect(client, b):
-            res = classify(reply.message, reply.error, str(reply.meta.get("model") or ""))
-            _keep(log_dir, reply, res)
-            rnd.replies.append((reply, res))
-        rnd._to_close.append(b["batch_id"])
+    try:
+        for b in [] if rnd.stopped else ended:
+            for reply in collect(client, b):
+                res = classify(reply.message, reply.error, str(reply.meta.get("model") or ""))
+                _keep(log_dir, reply, res)
+                rnd.replies.append((reply, res))
+            rnd._to_close.append(b["batch_id"])
+    except (KeyFailure, ApiUnavailable) as exc:
+        # Nothing is stored on a stopped round, so every batch stays open for the next run to collect whole.
+        rnd.stopped = str(exc)
+    if rnd.stopped:
+        rnd.replies, rnd._to_close = [], []
     rnd.still_open = [b["batch_id"] for b in pending if b["batch_id"] not in rnd._to_close]
     if rnd.still_open:
         say(f"Batch API: still open, collected by the next run: {', '.join(rnd.still_open)}")

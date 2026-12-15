@@ -34,7 +34,8 @@ consolidate_effort = "high"
 
 # Concept summaries and explainers on hubs. A concept with at least summary_min_papers
 # papers (after merges) gets a library summary and a short background explainer; with at least
-# explainer_long_min_papers, a long explainer.
+# explainer_long_min_papers, a long explainer. The same number sets which hubs are main hubs on the
+# concept map (`zotwise map`) and which sit in hub_sparse_dir: there is no separate map key.
 summary_min_papers = 3
 explainer_long_min_papers = 5
 # A stored summary is rewritten once this many papers have joined the concept since it was written;

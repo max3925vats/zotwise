@@ -2,6 +2,7 @@
 the same invocation by one run on the first listed model, then the next; the parts applied before the refusal are
 inputs; the weekly gate advances once; usage is read before a fallback session starts. No test runs claude."""
 
+import contextlib
 import dataclasses
 import io
 import json
@@ -62,8 +63,9 @@ def _with(cfg, *models):
 
 def _run(cfg, skill, fake, usage=lambda: None, **kw):
     out = io.StringIO()
-    code = run_consolidate(cfg, extractor=fake, out=out, skill_dir=skill, verbose=True, usage=usage, **kw)
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = run_consolidate(cfg, extractor=fake, out=out, skill_dir=skill, verbose=True, usage=usage, **kw)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _lines(cfg):

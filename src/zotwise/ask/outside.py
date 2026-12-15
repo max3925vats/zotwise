@@ -121,21 +121,25 @@ def outside_citations(cfg: Config, keys: Sequence[str],
             if candidates else {}
     finally:
         conn.close()
-    works = []
+    works: List[Dict[str, Any]] = []
+    in_library = 0
+    # Every candidate is looked at, not only the first OUTSIDE_MAX kept, so the total below drops all DOI matches
+    # the cached titles can show. Works past the candidates have no DOI here and stay counted.
     for wid in candidates:
         m = meta.get(wid)
         if m is not None and m["doi"] and m["doi"] in library_dois:
-            continue   # in the library after all: an item whose OpenAlex id refs resolve does not know
-        works.append({"openalex_id": wid, "title": m["title"] if m else None, "year": m["year"] if m else None,
-                      "doi": m["doi"] if m else None, "cited_by_count": counts[wid], "cited_by": citing[wid],
-                      "found_in_openalex": bool(m["found"]) if m else None})
-        if len(works) == OUTSIDE_MAX:
-            break
+            in_library += 1   # in the library after all: an item whose OpenAlex id refs resolve does not know
+            continue
+        if len(works) < OUTSIDE_MAX:
+            works.append({"openalex_id": wid, "title": m["title"] if m else None, "year": m["year"] if m else None,
+                          "doi": m["doi"] if m else None, "cited_by_count": counts[wid], "cited_by": citing[wid],
+                          "found_in_openalex": bool(m["found"]) if m else None})
+    total = len(ranked) - in_library
     notes = []
     if without:
         notes.append(f"no OpenAlex reference list for: {', '.join(without)}")
     if failure:
         notes.append(f"OpenAlex could not be reached for some titles ({failure}); they are retried on the next call")
-    return {"item_keys": wanted, "works": works, "outside_works_total": len(ranked),
-            "truncated": len(ranked) > len(works), "notes": notes,
+    return {"item_keys": wanted, "works": works, "outside_works_total": total,
+            "truncated": total > len(works), "notes": notes,
             "label": "works cited by these library papers, not in the library"}

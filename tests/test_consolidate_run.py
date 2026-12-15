@@ -2,6 +2,7 @@
 the session faults (nothing applied), the apply step, and the pending list round trip (accept, reject,
 revert). No test runs claude."""
 
+import contextlib
 import io
 import json
 import os
@@ -59,9 +60,10 @@ def env(tmp_path: Path):
 def _run(cfg, skill, fake=None, dry_run=False, verbose=True):
     # --verbose by default here: these tests read the applied, pending and dropped lists.
     out = io.StringIO()
-    code = run_consolidate(cfg, dry_run=dry_run, extractor=fake or FakeConsolidate(PROPOSALS), out=out,
-                           skill_dir=skill, verbose=verbose)
-    return code, out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = run_consolidate(cfg, dry_run=dry_run, extractor=fake or FakeConsolidate(PROPOSALS), out=out,
+                               skill_dir=skill, verbose=verbose)
+    return code, out.getvalue() + err.getvalue()   # as a terminal shows them, 2>&1
 
 
 def _tree(root: Path) -> Dict[str, Any]:
@@ -206,6 +208,34 @@ def test_new_flag_needs_no_decision_and_a_paper_after_the_last_run(env):
     assert "decisions.yaml" in fake.seen[0] and "salt expulsion" in fake.seen[0]["decisions.yaml"]
 
 
+def test_a_restored_json_does_not_make_its_concepts_new(env):
+    # A JSON copied back from a backup gets a new file time, but its paper arrived when it was extracted.
+    cfg, z, skill = env
+    _run(cfg, skill)
+    later = datetime.now(timezone.utc).timestamp() + 3600
+    for path in cfg.out_dir.rglob("*.json"):
+        os.utime(path, (later, later))
+    assert list(cfg.out_dir.rglob("*.json"))
+    fake = FakeConsolidate("[]\n")
+    _run(cfg, skill, fake)
+    vocab = fake.seen[0]["vocabulary.tsv"]
+    assert all(not line.endswith("\tnew") for line in vocab.splitlines()[1:])
+
+
+def test_a_json_gone_while_the_inputs_are_built_stops_with_its_name(env, monkeypatch):
+    from zotwise.consolidate import inputs as inputs_mod
+    cfg, z, skill = env
+    real = inputs_mod.collect_rows
+
+    def rows_then_gone(paths, *args, **kwargs):
+        rows = real(paths, *args, **kwargs)
+        paths[0].rename(paths[0].with_suffix(".moved"))        # moved away after the rows were read
+        return rows
+    monkeypatch.setattr(inputs_mod, "collect_rows", rows_then_gone)
+    code, text = _run(cfg, skill, FakeConsolidate("[]\n"), dry_run=True)
+    assert code == 1 and ".json" in text and "Traceback" not in text
+
+
 def test_new_entries_rule():
     class Row:
         def __init__(self, stem):
@@ -282,6 +312,25 @@ def test_accept_rechecks_against_decisions_as_they_stand(env):
     out = io.StringIO()
     assert accept(cfg, [f"{run_id}-2"], out) == 1 and "Kept pending" in out.getvalue()
     assert [p["id"] for p in read_entries(review_path(cfg))] == [f"{run_id}-1", f"{run_id}-2"]
+
+
+def test_accept_after_an_interrupted_accept_finishes_it(env):
+    cfg, z, skill = env
+    _run(cfg, skill)
+    run_id = read_entries(cfg.merges_path)[0]["decided_by"].removeprefix("pass2-")
+    # An accept stopped between writing the merges file and the pending list: the entry is in both.
+    assert accept(cfg, [f"{run_id}-1"], io.StringIO()) == 0
+    merges = read_entries(cfg.merges_path)
+    pending = read_entries(review_path(cfg))
+    pending_entry = {"id": f"{run_id}-1", "proposed_by": f"pass2-{run_id}",
+                     **{k: v for k, v in merges[-1].items() if k != "decided_by"}}
+    append_entries(review_path(cfg), [pending_entry])
+    assert len(read_entries(review_path(cfg))) == len(pending) + 1
+    out = io.StringIO()
+    assert accept(cfg, [f"{run_id}-1"], out) == 0, out.getvalue()
+    assert "Kept pending" not in out.getvalue()
+    assert read_entries(review_path(cfg)) == pending
+    assert read_entries(cfg.merges_path) == merges          # not written twice
 
 
 def test_last_run_is_recorded_in_state(env):

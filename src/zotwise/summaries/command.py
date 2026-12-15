@@ -28,8 +28,11 @@ from ..run_options import with_poll, add_fallback_option, add_model_options, add
 from .due import due_concepts, name_problems
 from .keys import carried_explainer, carried_summary, outside_corpus
 from .library import Library, LibraryError, library_merged, library_moves, load_library
-from .refused import marks_in_library, status_lines
-from .run import DEFAULT_LIMIT, SummaryOptions, run_summaries
+from ..refusal_fallback import models_for
+from . import fallback as summaries_fallback
+from .api_route import open_keys
+from .refused import held_back, marks_in_library, status_lines
+from .run import DEFAULT_LIMIT, SummaryOptions, held_line, run_summaries
 from .store import Current, oldest_summary, read_current
 
 logger = logging.getLogger(__name__)
@@ -53,7 +56,14 @@ def run_status(cfg: Config, out: TextIO) -> int:
     summarized = sum(1 for c in qualifying if carried_summary(current, c.key, merged.get(c.key, ()), c.papers))
     kinds = Counter(x.explainer_kind for c in qualifying
                     if (x := carried_explainer(current, c.key, merged.get(c.key, ()))) is not None)
-    due = due_concepts(lib, current, cfg)
+    # Due as a run would send it: refused concepts held back (or going straight to a fallback model), and those in
+    # an open batch left to it.
+    marks = marks_in_library(cfg.summaries_path, lib, moves)
+    due, held = held_back(due_concepts(lib, current, cfg), marks, cfg.summary_model, False)
+    direct, held = summaries_fallback.direct(held, marks, models_for(cfg.summary_refusal_models, False))
+    waiting = open_keys(cfg.data_dir)
+    in_batch = sum(1 for d in [*due, *direct] if d.concept.key in waiting)
+    due = [d for d in [*due, *direct] if d.concept.key not in waiting]
     reasons: Counter = Counter()
     for d in due:
         if d.summary:
@@ -70,8 +80,10 @@ def run_status(cfg: Config, out: TextIO) -> int:
         + f" ({sum(kinds.values())})",
         f"Due: {len(due)} concepts" + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(reasons.items())) + ")"
                                        if reasons else ""),
+        *([f"In an open Batch API batch: {in_batch}"] if in_batch else []),
+        *([held_line(held, cfg.summary_model)] if held else []),
         "Oldest summary: " + (f"{oldest.canonical or oldest.concept_key}, {oldest.written_at[:10]}" if oldest else "none"),
-        *status_lines(marks_in_library(cfg.summaries_path, lib, moves)),
+        *status_lines(marks),
         *_hidden_lines(current, {c.key for c in qualifying}, lib),
     ]
     out.write("\n".join(lines) + "\n")

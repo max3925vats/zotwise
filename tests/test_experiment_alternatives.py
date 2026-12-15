@@ -83,6 +83,19 @@ def test_a_row_without_a_page_is_searched_over_the_whole_pdf():
     assert got["results"] == {"found": 1, "whole PDF": 1} and got["parameters"] == {"found": 1}
 
 
+def test_a_row_citing_a_page_past_the_end_has_its_own_column():
+    from zotwise.experiment.alternatives import _check_cells
+    pdf = _pdf("an introduction with enough words here", "the measured capacity was 42 mg/mL at pH 7 overall")
+    record: Dict[str, Any] = {"quantitative_results": [
+        {"value": "42", "evidence_location": "PDF p. 9", "evidence_quote": "the measured capacity was 42 mg/mL"},
+        {"value": "42", "evidence_location": "PDF p. 2", "evidence_quote": "the measured capacity was 42 mg/mL"}]}
+    got = check_record(record, pdf, T)
+    assert got["results"] == {"page_out_of_range": 1, "found": 1}
+    # Shown, not lost, and not judged: the share found is over found, number_mismatch and not_found only.
+    cells = _check_cells(got["results"], True)
+    assert cells == ["1", "0", "0", "0", "1", "1.00", "0"]
+
+
 def test_usage_ratio_against_production():
     rows = {(PRODUCTION, "K1"): {"outcome": "ok", "input_tokens": 100, "cache_creation_input_tokens": 900,
                                  "cache_read_input_tokens": 1000, "output_tokens": 50, "cost_usd": 2.0},

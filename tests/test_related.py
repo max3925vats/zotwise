@@ -102,6 +102,16 @@ def test_step_6c_skipped_while_no_model_is_configured(tmp_path):
     assert not cfg.embeddings_path.exists()
 
 
+def test_a_failed_step_logs_the_error_message_not_only_its_type(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr("zotwise.related.step.corpus_profiles", lambda paths, snapshot: {"K": "alpha"})
+    class Broken(FakeFactory):
+        def __call__(self, model, revision, token):
+            raise OSError("download failed: connection reset")
+    cfg = _with_model(config(tmp_path))
+    assert run_step(cfg, [], {}, Broken()) == ["FAILED: OSError"]
+    assert any("OSError" in r.getMessage() and "connection reset" in r.getMessage() for r in caplog.records)
+
+
 # Rendering through a whole ingest run
 
 @pytest.fixture()

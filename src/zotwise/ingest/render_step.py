@@ -157,6 +157,20 @@ def summary_context(cfg: Config) -> Optional[SummaryContext]:
     return load_context(cfg.summaries_path, cfg.summary_min_papers, corpus)
 
 
+def unreadable_records(paths: Sequence[Path]) -> Dict[str, str]:
+    """File name -> why, for each corpus JSON that cannot be read as a JSON object."""
+    out: Dict[str, str] = {}
+    for path in paths:
+        try:
+            record = json.loads(path.read_bytes())
+        except (OSError, ValueError) as exc:
+            out[path.name] = f"cannot be read as JSON: {exc}"
+            continue
+        if not isinstance(record, dict):
+            out[path.name] = "not a JSON object"
+    return out
+
+
 def render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Optional[RefsView] = None,
                   fingerprint: str = "") -> Dict[str, Any]:
     """The corpus render (below); a render without failures is recorded as the last successful one."""
@@ -176,19 +190,26 @@ def _render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Optio
     # Items gone from Zotero or held out on their PDF render
     # their notes, and nothing else reads them.
     corpus, held = split(paths, snapshot, cfg.state_path)
+    # One file that will not parse fails alone: left out of the index, the notes and the hubs and named, instead
+    # of stopping the whole render. The database build still gets it, so it skips it and carries the paper's rows
+    # from the previous database: the paper has not left the corpus, and no summary citing it comes due.
+    unreadable = unreadable_records(paths)
+    for name, why in sorted(unreadable.items()):
+        logger.error("render: skipped %s: %s", name, why)
+    readable = [p for p in paths if p.name not in unreadable]
     before = _entries(cfg.index_dir)
     try:
         check_paths(cfg.vault_root, cfg.layout)
-        pass_a(paths, cfg.index_dir, cfg.merges_path, snapshot, held)
+        pass_a(readable, cfg.index_dir, cfg.merges_path, snapshot, held)
         after = _entries(cfg.index_dir)
         db = build_database(cfg, snapshot, corpus, cfg.index_dir, refs, fingerprint, held)
         related = related_context(cfg, snapshot)
-        notes = render_notes(paths, cfg.vault_root, cfg.index_dir, snapshot, refs, related, cfg.layout,
+        notes = render_notes(readable, cfg.vault_root, cfg.index_dir, snapshot, refs, related, cfg.layout,
                              read_fills(cfg.equations_path), held, current_outcomes(cfg.checks_path))
         # The concept map: new hubs placed (from the database just built) before pass C shows their Map: line.
         concept_map = map_prepare(cfg)
         entries = _load_yaml(cfg.index_dir / INDEX_NAME) or []
-        hubs = pass_c(corpus, cfg.vault_root, entries, load_notenames(cfg.index_dir), snapshot, layout=cfg.layout,
+        hubs = pass_c([p for p in corpus if p.name not in unreadable], cfg.vault_root, entries, load_notenames(cfg.index_dir), snapshot, layout=cfg.layout,
                       summaries=summary_context(cfg), map_lines=concept_map.hub_lines())
         map_write(cfg, concept_map)
     except (RenderError, MapError) as exc:
@@ -202,6 +223,7 @@ def _render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Optio
     return {
         "papers": len(paths),
         "held_out": sorted(held),
+        "unreadable": {name: unreadable[name] for name in sorted(unreadable)},
         "notes_changed": len(notes.changed), "notes_renamed": notes.renamed,
         "hubs_written": len(hubs.written), "hubs_renamed": hubs.renamed, "hubs_moved": hubs.moved,
         "hubs_deleted": hubs.deleted, "hubs_parked": hubs.parked,
