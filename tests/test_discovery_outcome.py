@@ -68,3 +68,28 @@ def test_an_old_row_without_triage_numbers_still_reads() -> None:
     assert out["text"] == "feeds ok · triage stopped (usage cap: weekly) · no note"
     out = run_outcome("ok", {"triage": {"code": 0, "stopped": ""}, "note": {"file": "D/x.md"}})
     assert out["text"] == "feeds ok · triage done · note x"
+
+
+def test_a_run_still_fetching_its_feeds_is_the_last_run_on_the_status_screen(tmp_path) -> None:
+    # A real run writes its `runs` row only when its feeds end; until then it holds its locks, and the status line
+    # names it, not the previous run.
+    import json
+    import os
+    from zotwise.discovery.status import last_run_line
+    from zotwise.discovery.store import open_store, store_path
+    from zotwise.lock import lock_path
+    data = tmp_path / "data"
+    conn = open_store(store_path(data))
+    conn.execute('INSERT INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
+                 ("20261207T110000Z-discovery-run", "run", "2026-12-07T11:00:00+00:00", "2026-12-07T11:30:00+00:00",
+                  "ok", json.dumps({"triage": {"triaged": 5, "due_after": 0}})))
+    conn.commit()
+    assert "feeds ok · triage done (5 triaged)" in last_run_line(conn, data)
+    # A collect-only run holding the lock is not the weekly run.
+    lock_path(data, "discovery").write_text(f"pid {os.getppid()} discovery run 20261214T020000Z-discovery-collect\n")
+    assert "feeds ok · triage done (5 triaged)" in last_run_line(conn, data)
+    lock_path(data, "discovery").write_text(f"pid {os.getppid()} discovery run 20261214T110000Z-discovery-run\n")
+    line = last_run_line(conn, data)
+    assert line.endswith("feeds running · triage not started · no note"), line
+    assert "2026-12-14" in line
+    assert run_outcome(None, {})["text"] == "feeds running · triage not started · no note"

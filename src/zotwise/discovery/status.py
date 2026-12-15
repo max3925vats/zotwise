@@ -8,13 +8,15 @@ line of their own, counted by the same functions the control status reads.
 """
 
 import json
+import re
 import sqlite3
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Set
+from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..config import Config
+from ..lock import DISCOVERY, held_by, lock_path
 from ..waiting import discovery_run_live
 from .adds import add_counts
 from .alerts.command import status_line as alerts_status_line
@@ -80,8 +82,9 @@ def cut_lines(conn: Any, cfg: Config, digest: Optional[str] = None) -> List[str]
     lines = [on_line(cfg.discovery_cuts)]
     counted = [f"{n} {len(removal.removed[n])}" for n in cfg.discovery_cuts if n in removal.removed]
     if counted:
-        # Retired candidates are counted here, as is what each other cut removes.
-        lines.append("  removed (not scored or triaged): " + ", ".join(counted) + f"; {len(gone)} in all")
+        # Retired candidates are counted here, as is what each other cut removes. Scores and verdicts given before
+        # a cut was turned on stay in the store, so the line says what happens from now on.
+        lines.append("  removed (no longer scored or triaged): " + ", ".join(counted) + f"; {len(gone)} in all")
     if cfg.topic_exclude and "retired" in removal.removed:
         lines.append(f"  retired because their topics are in topic_exclude ({', '.join(cfg.topic_exclude)}): "
                      f"{len(removal.by_exclusion)}")
@@ -133,12 +136,37 @@ def score_lines(conn: Any, cfg: Config, gone: Set[int], digest: Optional[str] = 
             f"  candidates scored {len(above)}, above the bar {sum(above.values())}, unscored {len(unscored)}{parts}"]
 
 
+def labels_line(conn: sqlite3.Connection) -> str:
+    """The labels by kind, as the labels sync prints them after a run (`pos zotero_save`, `neg unsaved`, ...)."""
+    kinds = [f"{r[0]} {r[1]} {r[2]}" for r in conn.execute(
+        "SELECT label, source, COUNT(*) FROM labels GROUP BY label, source ORDER BY label, source")]
+    return "Labels: " + (", ".join(kinds) if kinds else "none yet")
+
+
+# The holder a real run writes into the discovery lock; a collect-only run's id ends in `-discovery-collect`.
+_REAL_RUN_HOLDER = re.compile(r"discovery run ((\d{8}T\d{6}Z)-discovery-run)$")
+
+
+def _fetching_run(conn: sqlite3.Connection, data_dir: Path) -> Optional[Tuple[str, str]]:
+    """(run id, local day) of a real run that holds the discovery lock and has no `runs` row yet: its row is
+    written only when its feeds end, so until then the newest row is the previous run's."""
+    holder = held_by(lock_path(data_dir, DISCOVERY))
+    m = _REAL_RUN_HOLDER.search(holder or "")
+    if m is None or conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (m.group(1),)).fetchone():
+        return None
+    started = datetime.strptime(m.group(2), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    return m.group(1), started.astimezone().date().isoformat()
+
+
 def last_run_line(conn: Optional[sqlite3.Connection], data_dir: Optional[Path] = None) -> str:
     """The newest real run's outcome in parts: the `runs` row's own outcome is written when the feeds end, so it
     says nothing about triage and the note. With `data_dir`, a run with no triage record reads "not finished"
     only while it holds its lock or waits for usage, and "stopped" after."""
     if conn is None:
         return "Last discovery run: none yet"
+    fetching = None if data_dir is None else _fetching_run(conn, data_dir)
+    if fetching is not None:
+        return f"Last discovery run, {fetching[1]}: {run_outcome(None, {})['text']}"
     row = conn.execute("SELECT run_id, start, outcome, counts FROM runs WHERE kind = 'run' ORDER BY start DESC "
                        "LIMIT 1").fetchone()
     if row is None:
@@ -255,6 +283,8 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
     try:
         lines.append(f"Candidates in the store: {candidate_count(conn)}")
         lines.extend(store_lines(conn))
+        if conn is not None:
+            lines.append(labels_line(conn))
         lines.append(due_line(cfg, conn))
         lines.append(last_run_line(conn, cfg.data_dir))
         if conn is not None:

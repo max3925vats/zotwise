@@ -1,5 +1,6 @@
-"""The route auto_run.sh reads for a zotwise run: a run started without Batch API permission stays on the
-subscription whatever config.toml says, as the zotwise run itself does."""
+"""The route auto_run.sh reads for a zotwise run: a run started without Batch API permission counts as a
+subscription run whatever config.toml says. zotwise itself reads the config the same way; a `--route batch_api`
+typed under the switch is not rewritten there, and that run stops at the Keychain refusal, so no money moves."""
 
 import importlib.util
 from pathlib import Path
@@ -39,6 +40,7 @@ def test_a_subscription_only_run_takes_the_subscription_whatever_config_says(bat
     au = _auto_usage()
     assert au.route_from(["ingest"], "run", batch_config) == "subscription"
     assert au.route_from(["summaries"], "summaries", batch_config) == "subscription"
+    # auto_run's own gates treat it as a subscription run; the zotwise run it starts stops at the key refusal.
     assert au.route_from(["ingest", "--route", "batch_api"], "run", batch_config) == "subscription"
 
 

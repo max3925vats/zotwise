@@ -94,7 +94,8 @@ SCRIPTS += [
     # each later step checks its own task's caps inside the script.
     Action(name="weekly_run.now", group="scheduled", kind="write", program=_WEEKLY, fixed=("--now",),
            locks="both", long=True, network=True, model_task="ingest", paid="config", line="The weekly run, now",
-           help="Runs the weekly run once now: preconditions, ingest, consolidate, summaries and equations when "
+           help="Runs the weekly run once now: preconditions, the papers ticked in the Discovery notes added to "
+                "Zotero (the one write to Zotero), ingest, consolidate, summaries and equations when "
                 "due (model sessions within your usage caps; refused at a cap), the checks, one render, then a "
                 "note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes "
                 "several hours."),
@@ -113,8 +114,9 @@ SCRIPTS += [
                 "itself. Install it again to bring the schedule back.", warning=_SCHEDULE_WARNING.format(what="the weekly run")),
     Action(name="discovery_run.now", group="scheduled", kind="write", program=_SUNDAY, locks="both", long=True,
            network=True, model_task="triage", cap_at_start=False, paid="config", line="The discovery run, now",
-           help="Runs the discovery run once now: preconditions, the discovery run (feeds, scoring, "
-                "triage in model sessions, the note), then a notification. A start at a usage cap is not refused: "
+           help="Runs the discovery run once now: preconditions, the discovery run (the papers ticked in the "
+                "Discovery notes added to Zotero, the one write to Zotero; feeds, scoring, triage in model "
+                "sessions, the note), then a notification. A start at a usage cap is not refused: "
                 "fetching and scoring still run, and triage stops at the cap and names it (only the scheduled run "
                 "waits); the fetched papers are stored, and Judge the due "
                 "candidates then Write note finish it later. When triage_fallback is on (off by "

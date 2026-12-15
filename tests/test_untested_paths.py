@@ -1,4 +1,4 @@
-"""Production paths a code audit found untested, where they touch a fix."""
+"""Production paths that had no test, where they touch a fix."""
 
 import dataclasses
 import io
@@ -62,7 +62,7 @@ def test_the_mailto_stays_out_of_errors_and_logs(monkeypatch, caplog, answer):
         client = make(MAILTO)
         client.sleep = lambda s: None
         with caplog.at_level(logging.DEBUG), pytest.raises(NetworkError) as err:
-            client.get("https://api.openalex.org/works", {"filter": "doi:10.1/x"})
+            client.get("https://api.crossref.org/works/10.1%2Fx", {})
         for form in (MAILTO, urllib.parse.quote(MAILTO)):
             assert form not in str(err.value) and form not in caplog.text
 

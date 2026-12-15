@@ -188,6 +188,11 @@ def run_summaries(cfg: Config, opts: SummaryOptions, extractor: Extractor = run_
                       summary_effort=opts.effort or cfg.summary_effort)
     overrides = override_lines(run_cfg.summary_model, run_cfg.summary_effort, cfg.summary_model, cfg.summary_effort)
     sessions.configure(sessions.settings_for(cfg, "summaries", opts.workers, opts.five_hour_max, opts.weekly_max))
+    # The Batch API plan reads the skill to price its requests, so its dry run refuses a skill folder without
+    # SKILL.md as the run does, with the same line. A session dry run never reads it.
+    if opts.dry_run and (opts.route or cfg.summary_route) == ROUTE and skill_missing(skill_dir):
+        alert(skill_missing(skill_dir), out)
+        return EXIT_STOP
     if opts.dry_run:
         with run_console(cfg.data_dir, run_id_for("summaries-dry-run"), out, verbose=verbose):
             return _dry_run(run_cfg, opts, out, overrides, skill_dir)

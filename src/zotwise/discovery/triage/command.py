@@ -58,7 +58,7 @@ DEFAULT_BATCH = 25          # weekly triage and the trial: candidates per sessio
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--batch", type=int, help="triage, triage-trial: candidates per session [25]; backlog "
-                                                  "triage: candidates per ranked batch [200]")
+                                                  "or backfill triage: candidates per ranked batch [200]")
     parser.add_argument("--limit", type=int, help="triage: at most N due candidates; triage-trial: the first N "
                                                   "of the sample; preprints published: at most N preprints")
     parser.add_argument("--route", choices=("subscription", "batch_api"), help="triage, triage-trial: the route "
@@ -66,8 +66,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                                                                                "subscription)")
     add_poll_option(parser)
     parser.add_argument("--usd-total", type=usd_amount, metavar="X",
-                        help="triage, explore triage: batch_api: spend at most X US dollars this run (when lower "
-                             "than api_usd_cap_per_run, or explore's --usd-cap)")
+                        help="triage, explore triage: Batch API spend at most X US dollars this run, on its route or "
+                             "a fallback (when lower than api_usd_cap_per_run, or explore's --usd-cap)")
     parser.add_argument("--configs", help=f"triage-trial: MODEL:EFFORT,... [{','.join(DEFAULT_CONFIGS)}; --variant: "
                                           "triage_model at triage_effort]")
     parser.add_argument("--sample", default=DEFAULT_SAMPLE, help="triage-trial: the sample's name [main]")
@@ -380,17 +380,18 @@ def trial_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.N
         alert("--batch and --limit must be at least 1", out)
         return 2
     skill_dir = getattr(args, "skill_dir", None) or skill_dir
+    if getattr(args, "variant", None):
+        # A variant arm is its own command: --score and --ticked belong to the configuration trial, and
+        # --from-ticks and --score-ticks to the sample's own steps; taking one of them silently would run
+        # something other than what was asked.
+        for flag in ("score", "ticked", "from_ticks", "score_ticks"):
+            if getattr(args, flag, False):
+                alert(f"--variant and --{flag.replace('_', '-')} do not go together", out)
+                return 2
     if getattr(args, "from_ticks", False):
         return _from_ticks(cfg, args, out)
     if getattr(args, "score_ticks", False):
         return _score_ticks(cfg, args, out, today)
-    if getattr(args, "variant", None):
-        # A variant arm is its own command: --score and --ticked belong to the configuration trial, and taking
-        # one of them silently would run something other than what was asked.
-        for flag in ("score", "ticked"):
-            if getattr(args, flag, False):
-                alert(f"--variant and --{flag} do not go together", out)
-                return 2
     if getattr(args, "variant", None) and getattr(args, "left", False):
         return _left(cfg, args, out, skill_dir)
     if getattr(args, "variant", None):

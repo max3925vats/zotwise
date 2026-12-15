@@ -22,7 +22,8 @@ DESCRIBE: Dict[str, str] = {
     "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its "
                         "outcome and its note. Null when the log has no run yet. A null outcome (no end line) means "
                         "it is still running (see waiting: a run waiting for usage holds no lock) or was killed; a "
-                        "run that stopped at a step still writes its note, so a stopped run may still have a note.",
+                        "run that stopped at a step still writes its note, so a stopped run may still have a note. note is null "
+                        "when the file the log names is no longer there; note_gone is then true.",
     "last_runs.sunday": "The newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone "
                         "(written when they finish, which moves the weekly window); parts gives the feeds, the "
                         "triage and the note apart, with parts.text the line to show (for example: feeds ok, "
@@ -133,8 +134,10 @@ DESCRIBE: Dict[str, str] = {
                                     "with no verdict and not failed twice, sighted by a weekly run. Null when it "
                                     "cannot be told (no store, no bar, no triage tables).",
     "discovery.explore_runs": "Each explore run (`zotwise discovery explore`): its target, papers pulled, above "
-                              "the bar, triaged, read, still to triage (above the bar, not yet triaged) and its "
-                              "note.",
+                              "the bar, triaged, read, still to triage and its note. still to triage counts what "
+                              "explore triage would take now: above the bar and not yet triaged, less papers in the "
+                              "library, cut, in a batch still out or failed twice under the current prompt, so "
+                              "above the bar minus triaged can be larger.",
     "discovery.held_out_of_weekly": "Papers an old look-back pulled in, held out of weekly triage and the weekly "
                                     "note; since the migrate they belong to an explore run (held_explore_run), "
                                     "which triages them. A later weekly sighting releases one.",
@@ -176,7 +179,8 @@ DESCRIBE: Dict[str, str] = {
     "notes.weekly": "The note the last weekly run wrote, as its own block of data/weekly_run.log names it; null "
                     "when that run wrote none (still running, or killed before its report). A run stopped at a "
                     "step still writes one. Never just the newest file in the folder.",
-    "notes.weekly_state": "written, the last run wrote no note, or no weekly run yet.",
+    "notes.weekly_state": "written, the last run's note is no longer in the vault (the log names a file that "
+                          "is gone), the last run wrote no note, or no weekly run yet.",
     "notes.sunday": "The note the last discovery run wrote, from its own record (counts.note.file); null when that "
                     "run wrote none (stopped at a cap or in triage, or still running). Never just the newest file "
                     "in the folder, which can be a trial note or an older run's.",

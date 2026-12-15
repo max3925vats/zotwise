@@ -2,6 +2,7 @@
 collection ticked papers are added to, with Zotero's local writes and their key."""
 
 import json
+from datetime import datetime
 from typing import Any, Dict, List
 
 from ..config import Config
@@ -39,9 +40,18 @@ def reference(cfg: Config) -> List[Check]:
     except CollectionError as exc:
         return [Check(FAIL, "reference", f"discovery_reference_collections: {exc}")]
     out = [Check(OK, "reference", f"{', '.join(names)}: {len(keys):,} of {len(items):,} library papers are "
-                                  "Reference papers, ignored by discovery")]
+                                  f"Reference papers, ignored by discovery{_snapshot_day(cfg)}")]
     out += [Check(WARN, "reference", f"Reference collection {n!r} holds no item") for n in empty]
     return out
+
+
+def _snapshot_day(cfg: Config) -> str:
+    """The line's "(Zotero snapshot of <day>)": the count is only as fresh as the last inventory."""
+    try:
+        at = (cfg.zotero_out_dir / "inventory.json").stat().st_mtime
+    except OSError:
+        return ""
+    return f" (Zotero snapshot of {datetime.fromtimestamp(at).date().isoformat()})"
 
 
 def _covered(names: Any, collections: List[Dict[str, Any]], key: str) -> bool:

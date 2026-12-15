@@ -73,7 +73,7 @@ def _excluded(p: str, key: str, cited: Set[FrozenSet[str]]) -> bool:
 
 
 def postings(refs: Dict[str, FrozenSet[str]]) -> Dict[str, List[str]]:
-    """Reference -> the library items whose lists carry it, for counting shared references (RD-5)."""
+    """Reference -> the library items whose lists carry it, for counting shared references."""
     out: Dict[str, List[str]] = {}
     for key, theirs in refs.items():
         for ref in theirs:

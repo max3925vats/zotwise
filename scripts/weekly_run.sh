@@ -12,7 +12,8 @@ Usage: scripts/weekly_run.sh (--now | -n | --install | --uninstall) [-q | -v]
 
 The weekly run: preconditions, then the papers ticked in Discovery notes added to Zotero (a failure
 there stops nothing; the ticks wait), ingest, consolidate, summaries and equations when due (starts model
-sessions), the check, one render, then a note in runs_dir and a notification.
+sessions), the check, one render, then a note in runs_dir and a notification. Adding the ticked papers asks
+Crossref once per added paper (for its metadata) as well as writing to Zotero.
 
   --now            run once now, in the foreground (what the launchd agent runs)
   -n, --dry-run    print what each step would do; run nothing, write nothing
@@ -218,7 +219,7 @@ consolidate_usage() {
 }
 
 S_extract_route="${S_extract_route:-subscription}" S_summary_route="${S_summary_route:-subscription}"
-S_equations_route="${S_equations_route:-subscription}"
+S_equations_route="${S_equations_route:-subscription}" S_add_collection="${S_add_collection:-}"
 
 # zotero_up, claude_check and zotero_ensure (Zotero opened once, up to ZOTERO_WAIT seconds), shared with discovery_run.sh.
 # shellcheck source=scripts/preconditions.sh
@@ -245,7 +246,11 @@ if [[ $MODE == dry ]]; then
   echo "library lock:  $L_state${L_holder:+ ($L_holder)}$([[ $L_state == held ]] && echo "; would wait up to 2 h")"
   if WHY="$(claude_check)"; then echo "claude:        logged in"; else echo "claude:        $WHY; would stop"; fi
   if zotero_up; then echo "Zotero:        up"; else echo "Zotero:        not answering; would open Zotero and wait up to $ZOTERO_WAIT seconds"; fi
-  echo "add ticked:    would run zotwise discovery add-ticked (papers ticked in the Discovery notes go to Zotero)"
+  if [[ -n "$S_add_collection" ]]; then
+    echo "add ticked:    would run zotwise discovery add-ticked (papers ticked in the Discovery notes go to Zotero, into the collection '$S_add_collection'; one Crossref request per added paper)"
+  else
+    echo "add ticked:    skipped (discovery_add_collection is empty)"
+  fi
   caps_for "$S_extract_route" ingest
   echo "ingest:        would run auto_run.sh ${CAPS[*]} --total $S_max_papers ingest (route $S_extract_route)"
   consolidate_usage dry
@@ -261,7 +266,6 @@ if [[ $MODE == dry ]]; then
   exit 0
 fi
 
-mkdir -p "$DATA_DIR"
 # Typed in a terminal, --now checks the usage caps of its first model step before anything, as the app's start
 # does, and stops there with nothing written. launchd's run has no terminal: it starts, and each step checks its own.
 if [[ $MODE == now ]] && [[ -t 0 || -n "${WEEKLY_RUN_TERMINAL:-}" ]]; then
@@ -272,12 +276,16 @@ if [[ $MODE == now ]] && [[ -t 0 || -n "${WEEKLY_RUN_TERMINAL:-}" ]]; then
     exit 3
   fi
 fi
+# After the cap check, so a run that stops there has created nothing.
+mkdir -p "$DATA_DIR"
 
 STATE="$(mktemp "${TMPDIR:-/tmp}/weekly_run_state.XXXXXX")"
 CHECK_SAID=""
 trap 'rm -f "$STATE" ${CHECK_SAID:+"$CHECK_SAID"}' EXIT
 STARTED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "started=$STARTED" >> "$STATE"
+# Says this run records its steps' auto_run.log lines (autospan_*), so none recorded means none ran.
+echo "autospans=1" >> "$STATE"
 # Preset: a usage reading that prints nothing is unknown, not the end of the run under set -u.
 U_five="?" U_weekly="?" U_at=""
 read_into U_ "${HELPER[@]}" usage
@@ -317,17 +325,29 @@ fi
 # Papers ticked in the Discovery notes go to Zotero first, so this week's ingest sees them. Zotero answers once the
 # preconditions pass; a failure here stops nothing (the ticks wait for the next run).
 if [[ -z "$PRE_WHY" ]]; then
+  ADD_SAID="$(mktemp "${TMPDIR:-/tmp}/weekly_run_add.XXXXXX")"
   set +e
-  "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
-  CODE=$?
+  # Not on a terminal (the scheduled run), stdout goes through tee so the note can use the command's own result
+  # line (it counts what the store cannot). On a terminal it is left alone, to keep the live line and colour;
+  # the note then uses the store's counts. Stderr is never touched.
+  if [[ -t 1 ]]; then
+    "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+    CODE=$?
+  else
+    "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} | tee "$ADD_SAID"
+    CODE=${PIPESTATUS[0]}
+  fi
   set -e
-  step_result "${HELPER[@]}" add-step --code "$CODE" --since "$STARTED"
+  step_result "${HELPER[@]}" add-step --code "$CODE" --since "$STARTED" --said "$ADD_SAID"
+  rm -f "$ADD_SAID"
   record add_ticked "$R_status" "$R_why"
 else
   record add_ticked skipped "a precondition failed"
 fi
 
 auto_lines() { if [[ -f "$AUTO_LOG" ]]; then wc -l < "$AUTO_LOG" | tr -d ' '; else echo 0; fi; }
+# The auto_run.log lines a step wrote, kept for the note: a batch started by hand outside them is not this run's.
+record_span() { printf 'autospan_%s=%s,%s\n' "$1" "$2" "$(auto_lines)" >> "$STATE"; }
 skip_reason() { if [[ -n "$PRE_WHY" ]]; then echo "a precondition failed"; else echo "an earlier step stopped"; fi; }
 
 # Step 2: ingest, within the caps of auto_run.sh.
@@ -341,6 +361,7 @@ else
   CODE=$?
   set -e
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
+  record_span ingest "$FROM"
   record ingest "$R_status" "$R_why"
   [[ $R_status == stopped ]] && stopped_here ingest
 fi
@@ -399,6 +420,7 @@ else
   CODE=$?
   set -e
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
+  record_span summaries "$FROM"
   record summaries "$R_status" "$(after_stop "$R_why")"
   [[ $R_status == stopped ]] && stopped_here summaries
 fi
@@ -415,6 +437,7 @@ else
   CODE=$?
   set -e
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
+  record_span equations "$FROM"
   record equations "$R_status" "$(after_stop "$R_why")"
 fi
 

@@ -207,6 +207,38 @@ def test_runs_n_repeats_on_inputs_built_once_and_applies_nothing(tmp_path: Path)
     assert again.calls == []
 
 
+def test_inputs_cut_short_before_parts_tsv_are_built_again(tmp_path: Path):
+    """A build stopped before its last file (parts.tsv) is not used: the run builds the inputs again."""
+    cfg, z, skill = library(tmp_path)
+    inputs = cfg.data_dir / "experiments" / "cons5" / INPUTS
+    inputs.mkdir(parents=True)
+    (inputs / "vocabulary.tsv").write_text("half written\n")
+    fake = FakeConsolidate(R3)
+    out = io.StringIO()
+    code = run_consolidate_experiment(cfg, ConsolidateOptions("cons5", 1, skill_dir=skill), extractor=fake, out=out)
+    assert code == 0, out.getvalue()
+    assert "Inputs built once" in out.getvalue() and (inputs / "parts.tsv").is_file()
+    assert (inputs / "vocabulary.tsv").read_text() != "half written\n"
+
+
+def test_complete_inputs_from_before_parts_tsv_are_kept_untouched(tmp_path: Path):
+    """A build from before parts.tsv existed wrote five files, review.tsv last: those inputs are whole and frozen,
+    so a later repeat reads them as they are rather than rebuilding from today's vocabulary."""
+    cfg, z, skill = library(tmp_path)
+    inputs = cfg.data_dir / "experiments" / "cons6" / INPUTS
+    inputs.mkdir(parents=True)
+    old = {"vocabulary.tsv": "canonical\taliases\tkinds\tpapers\tnew\nold name\t\t\t1\t\n",
+           "dossier.md": "# Dossier\n", "decisions.yaml": "[]\n", "rejected.yaml": "[]\n", "review.tsv": ""}
+    for name, text in old.items():
+        (inputs / name).write_text(text)
+    fake = FakeConsolidate(R3)
+    out = io.StringIO()
+    code = run_consolidate_experiment(cfg, ConsolidateOptions("cons6", 1, skill_dir=skill), extractor=fake, out=out)
+    assert code == 0, out.getvalue()
+    assert "Inputs built once" not in out.getvalue()
+    assert {p.name: p.read_text() for p in inputs.iterdir()} == old
+
+
 def test_a_usage_limit_stops_and_the_same_command_resumes(tmp_path: Path):
     cfg, z, skill = library(tmp_path)
     out = io.StringIO()

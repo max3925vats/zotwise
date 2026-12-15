@@ -24,7 +24,7 @@ from ...ingest.extract import utc_iso
 from ..eval_run import _NAME, run_dir
 from ..eval_set import EvalSetError, Question, load_questions, parse_only, run_order, select
 from ..eval_store import QUESTIONS_COPY
-from .attempt import LOST, OK, REFUSED, STOPPED, Attempt, ask, suffix_for
+from .attempt import LOST, OK, REFUSED, STOPPED, Attempt, KeyRejected, ask, suffix_for
 from .common import (ANSWER_SETTINGS, EFFORT, EFFORTS, FALLBACK, INDEX_SETTINGS, MODEL, BenchError, ModelChoice,
                      Runner, check_model, embedding_snapshot, parse_choice, runner_env, settings_hash)
 from .index import read_index_record
@@ -158,9 +158,13 @@ def run_bench(cfg: Config, opts: Options, out: TextIO, run: Optional[Runner] = N
             raise BenchError("the bge-base embedding model is not in the Hugging Face cache")
         apikey.check_not_expired(cfg.anthropic_key_expires, today())
         env = runner_env(key())
-    except (BenchError, apikey.KeyFailure) as exc:
+    except BenchError as exc:
         alert(str(exc), out)
         return 1
+    except apikey.KeyFailure as exc:
+        # A key missing or expired before the run is the same stop as one the API rejects during it.
+        alert(str(exc), out)
+        return EXIT_UNREACHABLE
     if (warn := apikey.expiry_warning(cfg.anthropic_key_expires, today())) is not None:
         alert(warn, out)
     target.mkdir(parents=True)
@@ -207,7 +211,12 @@ def _ask_all(cfg: Config, opts: Options, p: Plan, rec: Dict[str, Any], embedding
         if q.follows is not None:
             parent = book.graded(q.follows)
             text = follow_up_text(q, by_id[q.follows], parent.answer if parent else "")
-        a = ask(cfg, target, q.id, text, choice, suffix, spend.left(), str(rec["index_name"]), embedding, env, run)
+        try:
+            a = ask(cfg, target, q.id, text, choice, suffix, spend.left(), str(rec["index_name"]), embedding, env,
+                    run)
+        except KeyRejected as exc:
+            spend.add(exc.usd)
+            raise
         book.attempts.setdefault(q.id, []).append(a)
         if (over := spend.add(a.usd)) is not None:
             say(over, out)

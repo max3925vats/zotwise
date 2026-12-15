@@ -70,7 +70,8 @@ An unreadable corpus JSON never stops the render: its note is left as it is, the
 summary ("Unreadable records skipped"), and until the file is fixed the corpus database keeps that paper's previous
 rows and the index and hubs keep its concepts and hub rows from them, so no hub it carried is deleted or parked.
 A paper the corpus database never had (a first extraction that will not parse) is left out of the database, the
-index and the hubs; the database build then stores no corpus fingerprint, so the next build tries it again, and
+index and the hubs; the database build then stores no corpus fingerprint, so the next build tries it again (every ingest builds the
+database again while its last build skipped a record, even with nothing else changed), and
 the weekly run note says `corpus database incomplete`. A Batch API run waits at most `api_batch_max_wait_hours` in all for its open batches, not per batch; if the key
 is rejected while polling, the run stops with the reason and the next run collects the open batches. In the summary,
 the changed-PDF papers said to be queued again are only those in this run's queue.

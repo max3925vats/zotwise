@@ -1,6 +1,7 @@
 """`zotwise check [--items KEY ...] [--dry-run] [--suspects]`.
 
-Refuses with one line while any threshold is unset. Otherwise takes the library lock, checks every extracted paper
+A real check (and `--dry-run --suspects`) refuses with one line while any threshold is unset; a plain dry run
+reports anyway and says a real check would refuse. Otherwise takes the library lock, checks every extracted paper
 whose newest extraction or PDF changed since it was last checked (all of them once the thresholds change; with
 --items it then refuses, exit 1, and changes nothing, since the reset would drop every other paper's results),
 recomputes duplicates over the library, prints counts per outcome and the suspect list, and appends one `check`
@@ -31,7 +32,7 @@ from .rows import FIELDS, PARAMETERS, Thresholds, check_paper, dict_items, thres
 
 REFUSED = ("zotwise check: the check thresholds are not set yet; run `zotwise check calibrate` and set them "
            "in config.toml")
-# Exit code for the refusal, so the weekly run can say "skipped" rather than "stopped".
+# How many of a suspect's not_found rows the report lists under it.
 FLAG_ROWS_SHOWN = 2
 # --items after the thresholds or match rules changed: a reset would delete every paper's results and recheck only
 # the listed ones, so the stored results stay until a full check redoes them all.
@@ -292,6 +293,11 @@ def _stored_suspects(cfg: Config, t: Thresholds, out: TextIO) -> int:
     if conn is None:
         return 0
     try:
+        if _stale(conn, t):
+            # Today's suspect rule on outcomes decided under other thresholds: the keys may not be what a full
+            # check would now list. Said on stderr, so stdout stays keys only.
+            alert("check --suspects: these results were stored under other thresholds or match rules; "
+                  "run a full `zotwise check` to redo them", out)
         for key in suspects(conn, t, _released(cfg), load_library(cfg).eligible):
             out.write(key + "\n")
     finally:

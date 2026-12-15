@@ -217,6 +217,30 @@ def test_without_a_snapshot_status_and_the_dry_run_say_why_nothing_is_due(env):
     assert code == EXIT_OK and "No Zotero snapshot, so every equation counts as having no PDF" in text
 
 
+def test_without_a_snapshot_status_still_counts_the_stored_answers(env):
+    """Stored answers are read before the PDF: with no snapshot they show as stored, not as having no PDF."""
+    cfg, skill = env
+    _run(cfg, skill)
+    (cfg.zotero_out_dir / "inventory.json").unlink()
+    out = io.StringIO()
+    assert run_status(cfg, out) == 0
+    text = out.getvalue()
+    assert "Stored for the current extraction: 3" in text and "No PDF: 0" in text
+
+
+def test_status_counts_equations_going_straight_to_a_refusal_model_as_due(env):
+    """As a run sends them: an equation refused on equations_model goes straight to the first refusal model."""
+    import dataclasses
+    cfg, skill = env
+    _run(cfg, skill, FakeTranscribe(mode="refused"))
+    out = io.StringIO()
+    assert run_status(cfg, out) == 0 and "Due on claude-opus-5-5: 0" in out.getvalue()
+    with_fallback = dataclasses.replace(cfg, equations_refusal_models=(("claude-sonnet-5-5", "medium"),))
+    out = io.StringIO()
+    assert run_status(with_fallback, out) == 0
+    assert "Due: 3 (0 on claude-opus-5-5, 3 straight to the refusal fallback)" in out.getvalue(), out.getvalue()
+
+
 def test_weekly_gate_counts_what_a_plain_run_would_take(env, monkeypatch):
     import importlib.util
     import sys

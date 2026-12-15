@@ -39,7 +39,7 @@ ACTIONS: Dict[str, tuple] = {
     "library-abstracts": ("OpenAlex abstracts for library papers without one (network)", None, (),
                           ["discovery library-abstracts"]),
     "vectors": ("embed the library vectors that are missing", None, (), ["discovery vectors"]),
-    "score": ("enrich, embed and score every unscored candidate (network)", None, ("no_enrich", "report"),
+    "score": ("enrich, embed and score every unscored weekly candidate (network)", None, ("no_enrich", "report"),
               ["discovery score --no-enrich --report"]),
     "topics": ("the topic list with its counts (network with --recompute)", None, ("recompute",),
                ["discovery topics"]),
@@ -64,7 +64,8 @@ ACTIONS: Dict[str, tuple] = {
     "note": ("write or refresh the weekly note from the verdicts in the store (no network, no model)", None,
              ("dry_run",), ["discovery note -n", "discovery note"]),
     "labels": ("refresh the inventory and write the labels", ("sync",), (), ["discovery labels sync"]),
-    "alerts": ("Scholar Alerts: fetch, parse and match the listings", ALERTS_WHATS,
+    "alerts": ("Scholar Alerts: fetch, parse and match the listings (network for fetch, match, rematch, "
+                          "mailboxes)", ALERTS_WHATS,
                ("since", "limit", "account", "until", "reparse", "msg_uid", "n", "apply", "partial", "redo", "override",
                 "rematch_status", "sample", "exclude", "out", "seed", "files", "refresh", "fill", "dry_run"),
                ["discovery alerts status", "discovery alerts confidence --dry-run"]),

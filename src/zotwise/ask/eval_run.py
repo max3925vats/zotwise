@@ -13,6 +13,7 @@ import logging
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -129,11 +130,14 @@ def corpus_build(cfg: Config) -> Dict[str, Optional[str]]:
     """The corpus database's build time and schema version.
 
     Raises:
-        Refusal: When the database is missing (every tool would refuse).
+        Refusal: When the database is missing (every tool would refuse) or has no meta table (a build that
+            never finished, or an older layout).
     """
     conn = connect_ro(cfg.corpus_db_path)
     try:
         meta = dict(conn.execute("SELECT key, value FROM meta WHERE key IN ('built_at', 'schema_version')"))
+    except sqlite3.OperationalError as exc:
+        raise Refusal(f"{cfg.corpus_db_path} cannot be read ({exc}): run `zotwise db build`") from None
     finally:
         conn.close()
     return {"built_at": meta.get("built_at"), "schema_version": meta.get("schema_version")}

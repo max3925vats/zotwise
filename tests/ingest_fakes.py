@@ -74,7 +74,9 @@ class FakeZotero:
             folder = self.storage / att
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "paper.pdf").write_bytes(pdf if n == 0 else pdf + bytes([n]))
-            self.atts.append({"key": att, "links": {"enclosure": {"href": f"file://{folder}/paper.pdf"}}, "data": {
+            # Every local API record carries its version; a test bumps it to stand for a changed attachment.
+            self.atts.append({"key": att, "version": 1,
+                              "links": {"enclosure": {"href": f"file://{folder}/paper.pdf"}}, "data": {
                 "key": att, "itemType": "attachment", "parentItem": key, "linkMode": "imported_file",
                 "contentType": "application/pdf", "filename": "paper.pdf"}})
 

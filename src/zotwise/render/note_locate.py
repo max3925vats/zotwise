@@ -39,7 +39,7 @@ def _frontmatter(note: Path) -> Optional[Tuple[str, Any]]:
     """The note's frontmatter text and its round-trip parse (a mapping); None when the file has none
     (a note of your own with no `---` first line). A first line of `---` commits the file to
     frontmatter. Parsed in round-trip mode, the form pass B's merge edits, so a note is parsed once
-    per run (audit S-3).
+    per run.
 
     Raises:
         _Unparseable: An unclosed fence, a YAML error, a non-mapping, or bytes that are not UTF-8.

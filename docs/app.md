@@ -38,7 +38,9 @@ is still in the logs and the terminal output.
   every row (greyed out when the run has none; the task, length and who started it are on hover). A discovery run's
   outcome is given in parts, for example "feeds ok · triage stopped at 72 of 310 · no note", and Open note opens
   that run's own note, never an older one. A weekly run with no end line shows "running or stopped" and counts as
-  running only while it holds the library lock or its job is alive; the merges
+  running only while one of its steps holds the library lock (the lock's holder is add ticked, ingest,
+  consolidate, summaries, equations, the checks or the render; any other holder shows as the held lock) or its job
+  is alive, and as "Waiting for usage (weekly run)" while it waits for the 5-hour window; the merges
   waiting for review, medium confidence first, then low, with a filter by confidence when both are there (accept or
   reject each); and, on their own card, the consolidate runs by date and merges applied (the run id on hover), each
   of which can be reverted.
@@ -63,7 +65,9 @@ is still in the logs and the terminal output.
   backlog or backfill triage's usd cap is that run's own cap, prefilled the same way, and may go above
   `api_usd_cap_per_run`, as on the command line; the review then says so in red. The triage trial takes no dollar
   number: on the Batch API it is held to `api_usd_cap_per_run`, and its review says so. A route left at "your
-  subscription" is sent as `--route subscription`. A start whose fallback is the Batch API counts as a paid start
+  subscription" is sent as `--route subscription`, and a start that cannot reach the Batch API sends no dollar
+  number (a prefilled one means nothing on the subscription). A missing dollar number is asked for by the field's
+  own name. A start whose fallback is the Batch API counts as a paid start
   like the Batch API route itself, with the red dialog: a backlog or backfill triage with Fallback set to the Batch
   API, and a discovery or explore triage on your subscription while `triage_fallback = "batch_api"` is set in
   `config.toml` (so that setting takes effect; a start without Batch API permission runs with it off). The red
@@ -83,7 +87,7 @@ is still in the logs and the terminal output.
   each saying it is still the template's example; a key's comment is on hover). A key you have not set shows
   the value the code uses in its place, such as "off (default)"; a moved key says where it moved and a retired
   one says it is ignored, and both are edited by hand. Every change shows the exact
-  edit before anything is written; Save writes it and keeps a copy of the old file. Then it runs `zotwise doctor`
+  edit before anything is written; Save writes it and keeps a copy of the old file in `<data_dir>/config-backups/` (it holds your keys, so do not share it). Then it runs `zotwise doctor`
   and says how many things there are to fix, listing only those in groups (sign-ins and keys; Zotero, vault and
   files; schedules; software; "Show all checks" lists the rest), one line each with the rest on hover; a check about
   a setting leads to

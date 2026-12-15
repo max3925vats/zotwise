@@ -74,7 +74,11 @@ def test_status_json_on_an_empty_data_folder(cfg: Config) -> None:
 
 def test_status_lines_end_with_a_result(cfg: Config) -> None:
     code, text = _run(["status"])
-    assert code == 0 and text.splitlines()[0] == "locks: free"
+    lines = text.splitlines()
+    assert code == 0 and lines[0] == "locks: free"
+    # A render zotwise has no record of reads "not recorded yet", never "None"; the text ends with its key.
+    assert "last render not recorded yet" in text and "last render None" not in text
+    assert lines[-1] == "(what each number means: -v, or the describe block of --json)"
 
 
 def test_jobs_log_and_holds_when_there_is_nothing(cfg: Config) -> None:

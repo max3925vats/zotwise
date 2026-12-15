@@ -263,6 +263,20 @@ def test_status_reads_months_and_candidates(tmp_path, monkeypatch):
     assert "candidates backfill-only 3, scored 0, triaged 0" in text
 
 
+def test_status_counts_a_month_cleared_for_a_redo_apart_from_a_failed_one(tmp_path, monkeypatch):
+    # A month `--redo-month` cleared, or one not fetched yet, has no done time and no error: it is not a failure.
+    cfg = _cfg(tmp_path)
+    conn = open_store(store_path(cfg.data_dir))
+    conn.executemany("INSERT INTO backfill_months (month, feed, error, done_at) VALUES (?, 'journal', ?, ?)",
+                     [("2024-01", None, "t"), ("2024-02", "crossref 503", None), ("2024-03", None, None)])
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    out = io.StringIO()
+    assert command.discovery_main(["backfill", "status"], out) == 0
+    assert "journal: months done 1 (2024-01 to 2024-03), failed 1, to fetch again 1" in out.getvalue()
+
+
 def test_discovery_status_gains_a_backfill_line(tmp_path):
     conn = _store(tmp_path)
     bh.harvest(conn, _clients(), LISTS, ITEMS, ["2024-03"], FEEDS, NOW)

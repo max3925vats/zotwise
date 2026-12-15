@@ -1,9 +1,9 @@
 """Code, comments, docstrings, tests and config comments explain themselves.
 
-The design documents are private, so a pointer to one of them (a spec name or section, a handoff number, or who
-made a decision) explains nothing to a reader of the code. This guard scans every text file under the code
-folders, and the two top-level config files, and fails naming each file and line that still carries such a
-pointer. Prompt text sent to a model lives under src/ and is scanned too. The guard skips itself, since it has to
+The design documents and reviews are private, so a pointer to one of them (a spec name or section, a handoff
+number, a review finding's ID, or who made a decision) explains nothing to a reader of the code. This guard scans
+every text file under the code folders, and the two top-level config files, and fails naming each file and line
+that still carries such a pointer. Prompt text sent to a model lives under src/ and is scanned too. The guard skips itself, since it has to
 spell the patterns out.
 """
 
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 THIS_FILE = Path(__file__).resolve()
 
 # Folders scanned recursively, and single files scanned as they are.
-SCANNED_DIRS = ("src", "scripts", "tests", "obsidian", "bench")
+SCANNED_DIRS = ("src", "scripts", "tests", "obsidian", "bench", "app")
 SCANNED_FILES = ("config.example.toml", "pyproject.toml")
 
 # Text files only: caches and binaries are skipped by suffix rather than by reading them.
@@ -45,6 +45,11 @@ PATTERNS = [
     re.compile(r"specs/"),
     re.compile(r"[Hh]andoffs? \d+"),               # a handoff by number
     re.compile(r"Design's|Design chose|Design grades|by Design"),  # the design chat as a decider
+    # A review's finding by its ID, which only the private review files explain. An ID leading a comment and
+    # an ID alone in brackets; a bare ID elsewhere (a page label such as A1, a range such as N-2) is not one.
+    re.compile(r"(?:#|\"\"\"|//|<!--)\s*(?:[A-Z][0-9A-Za-z]{0,3}-[0-9]+(?:, )?)+:"),
+    re.compile(r"\((?:audit |round \d+ )?[A-Z][0-9A-Za-z]{0,3}-[0-9]+(?:, [A-Z][0-9A-Za-z]{0,3}-[0-9]+)*\)"),
+    re.compile(r"\b(?:code audit|audit [A-Z]+-?[0-9]+|[Rr]ound [4-9]\b)"),  # a review or its round
 ] + [re.compile(rf"\b{re.escape(name)}\b") for name in _names()]   # a decider by name
 
 
@@ -100,7 +105,8 @@ def test_without_the_names_list_only_the_name_check_is_skipped(tmp_path: Path, m
 def test_guard_catches_each_kind(tmp_path: Path) -> None:
     """Each pattern still fires, so a passing scan means the files are clean, not that the guard is blind."""
     samples = ["see INGEST" + "_SPEC section 3", "ARCHITECTURE" + ".md", "specs" + "/X.md", "hand" + "off 59",
-               "Design" + "'s list"] + [f"{name} wants" for name in _names()]
+               "Design" + "'s list", "R" + "D-9: one line", "keeps what was done (R" + "D-4)",
+               "fixes from a code " + "audit", "still open from round " + "5"] + [f"{name} wants" for name in _names()]
     path = tmp_path / "sample.py"
     path.write_text("\n".join(f"# {s}" for s in samples), encoding="utf-8")
     lines = path.read_text(encoding="utf-8").splitlines()

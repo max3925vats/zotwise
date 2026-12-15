@@ -608,3 +608,30 @@ def test_no_caller_hands_the_crossref_address_to_arxiv() -> None:
     bad = _re.compile(r"more_clients\([^)]*\)?[^)]*crossref_mailto|contact=cfg\.crossref_mailto")
     hits = [str(p) for p in src.rglob("*.py") if bad.search(p.read_text(encoding="utf-8"))]
     assert hits == []
+
+
+def test_every_arxiv_client_the_discovery_steps_build_gets_the_arxiv_address(tmp_path, monkeypatch) -> None:
+    # Two distinct addresses, so a caller that hands arXiv the Crossref one shows, whatever shape its call takes.
+    from pathlib import Path as _Path
+
+    from zotwise.config import Config
+    from zotwise.discovery import command as disc_command
+    from zotwise.discovery import preprints
+    from zotwise.discovery.alerts import matching
+    from zotwise.net import services
+    cfg = Config(vault_root=_Path(tmp_path / "vault"), data_dir=_Path(tmp_path / "data"),
+                 crossref_mailto="crossref@example.org", arxiv_mailto="arxiv@example.org",
+                 scholar_imap_user="alerts@example.org")
+    seen: List[object] = []
+
+    def recording(contact=None):
+        seen.append(contact)
+        return services.arxiv_client(contact)
+    monkeypatch.setattr(matching, "arxiv_client", recording)
+    monkeypatch.setattr(disc_command, "arxiv_client", recording)
+    disc_command._alert_source(cfg)          # the alert resolver
+    disc_command.check_probes(cfg)           # the dry run's reachability probe
+    preprints.finder_for(cfg)                # the preprint catch-up
+    engine = disc_command._seed_feeds(cfg).engine     # the findpapers feeds
+    assert len(seen) == 3 and set(seen) == {"arxiv@example.org"}
+    assert engine.contact == "arxiv@example.org"

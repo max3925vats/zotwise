@@ -31,16 +31,6 @@ from ingest_fakes import system_temp_for
 os.environ.setdefault("LOKY_MAX_CPU_COUNT", "1")
 
 
-def pytest_collection_modifyitems(config, items):
-    """A test marked macos_only is skipped off macOS (the CI runs on Linux)."""
-    if sys.platform == "darwin":
-        return
-    skip = pytest.mark.skip(reason="needs macOS")
-    for item in items:
-        if item.get_closest_marker("macos_only"):
-            item.add_marker(skip)
-
-
 # The sparse-hub rule off: every hub in HUB_DIR whatever its paper count. For tests about other hub
 # rules, whose small corpora would otherwise put every hub in the sparse folder.
 FLAT = dataclasses.replace(DEFAULT_LAYOUT, sparse_below=0)

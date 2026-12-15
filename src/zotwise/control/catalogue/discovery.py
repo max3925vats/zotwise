@@ -25,7 +25,8 @@ _RUN = Action(
     model_task="triage", cap_at_start=False, long=True, network=True, paid="config",
     params=(FEEDS, SINCE, WORKERS, FIVE_HOUR, WEEKLY),
     line="The discovery run now: fetch, score, triage and write the note",
-    help="Fetches the week's candidates from every feed, scores them against your library, triages the best in "
+    help="Adds the papers ticked in the Discovery notes to Zotero (the one write to Zotero), fetches the week's "
+         "candidates from every feed, scores them against your library, triages the best in "
          "model sessions and writes the Discovery note. This is what the discovery schedule runs; it takes about an "
          "hour. Candidates are only added, never removed.")
 _TRIAGE = Action(
@@ -98,8 +99,8 @@ DISCOVERY: List[Action] = [
     Action(name="discovery.score", group="discovery", kind="write", words=("discovery", "score"), locks="both",
            long=True, network=True,
            params=(NO_ENRICH, p("report", "bool", "Write the score report too.", "--report")),
-           line="Enrich, embed and score every unscored candidate",
-           help="Looks the unscored candidates up in OpenAlex, embeds them and scores them against your library. "
+           line="Enrich, embed and score every unscored weekly candidate",
+           help="Looks the unscored weekly candidates up in OpenAlex, embeds them and scores them against your library. "
                 "Takes a few minutes; candidates already scored are left alone."),
     Action(name="discovery.enrich", group="discovery", kind="write", words=("discovery", "enrich"),
            locks="discovery", long=True, network=True,

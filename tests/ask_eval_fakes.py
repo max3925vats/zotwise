@@ -5,11 +5,13 @@ the question text) into the transcript, records every argv and folder, and retur
 """
 
 import json
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from zotwise.ask.common import cite
+from zotwise.ask.common import cite, cites
 from zotwise.config import Config
 
 MODEL = "claude-opus-5-5"
@@ -17,8 +19,15 @@ EM = "—"
 
 
 def cite_of(cfg: Config, key: str, label: Optional[str] = None) -> str:
-    """The cite string the tools return for an ask_fakes paper."""
-    return cite(cfg.vault_root, label or f"Author{key[0]} 2019", f"Literature/Extractions/Paper {key}.md")
+    """The cite string the tools return for an ask_fakes paper, built by the tools' own rule from the corpus
+    (first author's surname and year, the paper's note path). `label` stands in for a cite the answer got wrong
+    or invented, at the same paper's link."""
+    with closing(sqlite3.connect(cfg.corpus_db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        if label is None:
+            return cites(conn, cfg.vault_root, [key])[key]
+        (note_path,) = conn.execute("SELECT note_path FROM papers WHERE item_key = ?", (key,)).fetchone()
+    return cite(cfg.vault_root, label, note_path)
 
 
 @dataclass

@@ -1,6 +1,5 @@
-"""Zotero inventory fixes from a code audit: Z1 stable sort and version check with one retry, Z2 paging by
-Total-Results, Z5 a reply
-that is not JSON, Z9 only PDFs hashed with unchanged hashes reused, and the low ones Z3, Z6, Z8, Z12."""
+"""Zotero inventory: a stable sort and a version check with one retry, paging by Total-Results, a reply
+that is not JSON, only PDFs hashed with unchanged hashes reused, and smaller details."""
 
 import io
 import json
@@ -30,7 +29,7 @@ def _run(env, fetch=None):
     return code, out.getvalue(), (json.loads(path.read_text()) if path.exists() else None)
 
 
-# Z1: a stable sort, and a library that changes during the read is read again once, else refused.
+# A stable sort, and a library that changes during the read is read again once, else refused.
 
 def test_every_page_is_requested_in_a_stable_order(env):
     _run(env)
@@ -79,7 +78,7 @@ def test_a_count_that_disagrees_with_total_results_is_refused(env):
     assert code == 1 and inv is None and "Total-Results" in text
 
 
-# Z2: Total-Results drives paging; a short page does not end it.
+# Total-Results drives paging; a short page does not end it.
 
 def test_a_short_page_does_not_end_paging_while_total_results_says_more():
     pages = {0: [1], 1: [2, 3], 3: [4]}
@@ -92,7 +91,7 @@ def test_a_short_page_does_not_end_paging_while_total_results_says_more():
     assert records == [1, 2, 3, 4]
 
 
-# Z5: a 200 that is not JSON takes the unreachable path (exit 2), not a traceback.
+# A 200 that is not JSON takes the unreachable path (exit 2), not a traceback.
 
 def test_a_reply_that_is_not_json_is_unreachable(monkeypatch):
     class Resp(io.BytesIO):
@@ -109,7 +108,7 @@ def test_a_reply_that_is_not_json_is_unreachable(monkeypatch):
         api.http_fetch("http://127.0.0.1:23119/api/users/0/items/top")
 
 
-# Z9: only PDFs are hashed; an unchanged PDF's hash is reused.
+# Only PDFs are hashed; an unchanged PDF's hash is reused.
 
 def _snapshot_attachment(env) -> None:
     folder = env["storage"] / "HTML0001"
@@ -145,7 +144,7 @@ def test_unchanged_pdf_hashes_are_reused_and_a_touched_file_is_hashed_again(env,
     assert hashed == ["a one.pdf"]
 
 
-# Z12, Z3, Z6, Z8.
+# Smaller inventory details.
 
 def test_library_version_is_the_newest_seen():
     from zotwise.zotero.inventory import library_version

@@ -71,6 +71,12 @@ def test_experiment_report_says_it_downloads_no_model(capsys):
     assert "downloads none" in listing
 
 
+def test_experiment_api_listing_names_the_batch_api(capsys):
+    # Requests go to the Batch API unless --direct sends one paper as a Messages request.
+    listing = _help(capsys, "experiment").split(" api ", 1)[1].split(" report ", 1)[0]
+    assert "Batch API" in listing and "one Messages request per paper" not in listing
+
+
 def test_refs_limit_counts_the_rechecks_too(capsys):
     assert "N OpenAlex items, N re-checks and N Crossref strings" in _help(capsys, "refs")
 

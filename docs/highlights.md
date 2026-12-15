@@ -79,10 +79,10 @@ flowchart LR
 
 **The problem.** A chat model answers from what it already knows and invents citations that look right.
 
-**What zotwise does.** `zotwise mcp` is a read-only tool server for the Claude desktop app: SQL over the corpus
+**What zotwise does.** `zotwise mcp` is a tool server for the Claude desktop app: SQL over the corpus
 database, full-text search, paper notes, concept pages, the citation graph and, when a note is not enough, the PDF
-pages themselves. Every tool hands back a ready-made citation link, and the `ask-library` skill copies those links
-and never writes its own. General knowledge, when used at all, is labelled as background. A 20-question
+pages themselves. It reads the library and writes only a new note when asked to save an answer. Every tool hands
+back a ready-made citation link, and the `ask-library` skill copies those links and never writes its own. General knowledge, when used at all, is labelled as background. A 20-question
 evaluation checks every link in every answer against what the tools returned.
 
 [Ask](how-it-works/ask.md) · [Findings](findings.md#ask-evaluation)

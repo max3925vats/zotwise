@@ -147,7 +147,6 @@ def test_a_held_out_item_is_no_related_neighbour(lib, monkeypatch):
 
 
 def test_a_model_mismatch_row_whose_json_was_moved_aside_is_not_the_newest(tmp_path):
-    import sqlite3 as sq
     from zotwise.ingest import state as st
     path = tmp_path / "state.sqlite"
     conn = st.connect(path)
@@ -157,7 +156,6 @@ def test_a_model_mismatch_row_whose_json_was_moved_aside_is_not_the_newest(tmp_p
                                     "models_served": []})
     conn.close()
     assert el.latest_from_state(path)["K"].sha256_read == "old"
-    assert isinstance(sq.connect(path), sq.Connection)
 
 
 def test_a_changed_pdf_left_out_of_this_run_is_not_said_to_be_queued_again(lib):

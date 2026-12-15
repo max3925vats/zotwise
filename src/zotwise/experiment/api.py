@@ -165,12 +165,13 @@ def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[C
     if left:
         lines.append("Left out: " + examples([f"{k} ({why})" for k, why in left.items()]))
     say("\n".join(lines), out)
-    if opts.dry_run:
-        say("DRY RUN: nothing sent, nothing written.", out)
-        return 0
+    # Before the dry-run return, so a dry run refuses what the run would refuse.
     if opts.direct and len(todo) > 1:
         alert("--direct is for a one-paper trial: name one paper; nothing sent", out)
         return 1
+    if opts.dry_run:
+        say("DRY RUN: nothing sent, nothing written.", out)
+        return 0
     fits = _fit(todo, arm.model, batch, cap)
     if len(fits) < len(todo):
         alert(f"{len(fits)} of {len(todo)} requests fit within the ${cap:.2f} cap by the ceiling; the other "

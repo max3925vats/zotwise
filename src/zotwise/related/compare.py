@@ -196,7 +196,7 @@ def related_main(argv: List[str], out: Optional[TextIO] = None) -> int:
         except RenderError as exc:
             alert(str(exc), out)
             return 1
-        except Exception as exc:  # RD-9: a download, model or file failure ends in one line, not a traceback
+        except Exception as exc:  # a download, model or file failure ends in one line, not a traceback
             alert(f"related compare failed: {type(exc).__name__}: {exc}", out)
             return 1
 

@@ -270,6 +270,7 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
             api.max_wait_hours = cfg.api_batch_max_wait_hours
         return api
 
+    fallback_stopped = False
     if pending_batches(ctx.conn, "triage") or intents(ctx.conn, "triage"):
         try:
             for rec, res in resume(api_route(), ctx.conn, "triage", ctx.options_for, out):
@@ -279,10 +280,12 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
                 # run's route, so a subscription run spends nothing new on the API.
                 if route_name == SUBSCRIPTION:
                     refused = refused_in(res)
-                    if refused:
+                    if refused and not fallback_stopped:
                         t.refusals.requests += len(refused)
                         subscription_fallback(ctx, cfg, run_id, rows_for(ctx.conn, refused), opts.batch, extractor,
                                               t, out, after=(rec.model, rec.effort))
+                        # A usage limit, cap or login failure there would meet every later session too.
+                        fallback_stopped = bool(t.code)
                 else:
                     _api_refusals(ctx, cfg, rec.run_id, res, prov, api_route(), spend, t, out)
         except KeyFailure as exc:
@@ -290,6 +293,9 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
             _key_failed(t, exc, [], out)
             if route_name == BATCH_API:
                 return t
+    if fallback_stopped:
+        # The refused papers, and those due now, stay due for the next run.
+        return t
     if rows is None:
         rows = due_rows(ctx.conn, ctx.bar.model_version, ctx.phash, ctx.skip)
         t.alert_below_bar = sum(1 for r in rows if not r["above_bar"])

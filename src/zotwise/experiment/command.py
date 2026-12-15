@@ -56,7 +56,8 @@ def experiment_main(argv: List[str], out: Optional[TextIO] = None) -> int:
                      help="what the session reads: the PDF (default), the docling Markdown, or both")
     run.add_argument("--dry-run", action="store_true", help="print the plan; write nothing")
     add_session_options(run)
-    api = sub.add_parser("api", help="one Messages request per paper, no tools")
+    api = sub.add_parser("api", help="one Batch API request per paper, no tools (--direct: one paper as a "
+                                         "Messages request); costs money")
     api.add_argument("--name", required=True, help="the experiment's folder name")
     api_pick = api.add_mutually_exclusive_group(required=True)
     api_pick.add_argument("--items", nargs="+", metavar="KEY", help="these item keys, in this order")

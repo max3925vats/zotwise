@@ -293,7 +293,7 @@ def test_set_without_apply_builds_its_diff_in_memory_and_writes_no_copy(files: t
     code, text = _run(["set", "ingest_limit", "7"], files)
     assert code == 0 and "ingest_limit = 7" in text
     code, text = _run(["set", "ingest_limit", "0"], files)
-    assert code != 0
+    assert code == 1
     assert config.read_text() == text_before and config.parent.stat().st_mtime_ns == folder_before
 
 

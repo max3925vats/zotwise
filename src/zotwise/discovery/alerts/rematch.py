@@ -176,9 +176,9 @@ def override(conn: sqlite3.Connection, rows: Sequence[Dict[str, str]], resolver:
     for n, row in enumerate(rows, start=2):
         link, title = row.get("link") or "", row.get("raw alert title") or ""
         action, reason = (row.get("action") or "").strip(), (row.get("reason") or "").strip()
-        # A listing with no link has NULL there, and the sheet shows it as an empty cell: IS matches both.
-        keys = conn.execute("SELECT msg_uid, idx, raw_title, raw_authors_venue FROM alert_listings WHERE resolved_url IS ? "
-                            "AND raw_title = ?", (link or None, title)).fetchall()
+        # A listing with no link has NULL or an empty string there, and the sheet shows either as an empty cell.
+        keys = conn.execute("SELECT msg_uid, idx, raw_title, raw_authors_venue FROM alert_listings "
+                            "WHERE COALESCE(resolved_url, '') = ? AND raw_title = ?", (link, title)).fetchall()
         if not keys:
             report.problems.append(f"row {n}: no listing has this link and title")
             continue

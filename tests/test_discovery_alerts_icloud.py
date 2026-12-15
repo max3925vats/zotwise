@@ -137,6 +137,34 @@ def test_a_throttled_answer_stops_cleanly():
     assert "run again tomorrow" in str(err.value)
 
 
+class ThrottledLater(FakeICloud):
+    """Answers the first `ok` message-body fetches, then limits the account as iCloud does."""
+
+    def __init__(self, boxes, ok=1):
+        super().__init__(boxes)
+        self.ok = ok
+
+    def uid(self, command, *args):
+        if command == "FETCH" and "BODY.PEEK[]" in args[1]:
+            self.ok -= 1
+            self.throttle = self.ok < 0
+        return super().uid(command, *args)
+
+
+def test_a_throttle_mid_fetch_keeps_what_was_cached_and_stops_with_one_line(tmp_path):
+    # 30 messages come in two chunks; the server limits the account at the second, so the first chunk's 25 stay
+    # cached and recorded, and the next fetch asks only for the other 5.
+    fake = ThrottledLater({"Scholar": {u: _eml(u) for u in range(1, 31)}})
+    conn = open_store(store_path(tmp_path))
+    with pytest.raises(Throttled) as err:
+        _run(tmp_path, fake, conn=conn)
+    assert str(err.value).startswith("imap.mail.me.com is limiting this account") and ICLOUD not in str(err.value)
+    assert conn.execute("SELECT COUNT(*) FROM alert_messages").fetchone()[0] == 25
+    again = FakeICloud({"Scholar": {u: _eml(u) for u in range(1, 31)}})
+    _, result = _run(tmp_path, again, conn=conn)
+    assert result.cached == 25 and result.fetched == 5
+
+
 def test_errors_name_the_hosts_setup_and_no_address(tmp_path):
     def refuse(u):
         return SECRET

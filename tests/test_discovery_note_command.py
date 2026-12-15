@@ -50,7 +50,9 @@ def test_writes_a_note_of_the_read_papers_not_yet_listed(tmp_path, monkeypatch):
     text = path.read_text()
     assert f"<!-- cand_id: {fresh} -->" in text and "Listed before" not in text and "Not for us" not in text.split(
         "## Highest-scored")[0]
-    assert text.startswith("---\ntype: discovery\n") and "## Read" in text and "## This run" in text
+    assert text.startswith("---\ntype: discovery\n") and "## Read" in text
+    # Written by hand, the footer describes the papers it lists, not a run.
+    assert "## These papers" in text and "## This run" not in text
     row = conn.execute("SELECT note_file FROM shown WHERE cand_id = ?", (fresh,)).fetchone()
     assert row[0] == f"Literature/Discovery/{_today()} Discovery.md"
     assert "read 1" in out.getvalue()
@@ -69,7 +71,7 @@ def test_the_footer_describes_the_papers_listed_not_the_newest_run(tmp_path, mon
     conn.commit()
     assert _note([]) == 0
     text = (_folder(cfg) / f"{_today()} Discovery.md").read_text()
-    footer = text.split("## This run", 1)[1]
+    footer = text.split("## These papers", 1)[1]
     assert "2026-11-08" not in text and "journal 30" not in footer and "Scored 40" not in footer
     assert "from: 2026-12-02\nto: 2026-12-09\n" in text
     assert "Dates covered: 2026-12-02 to 2026-12-09 (when these papers were first found)." in footer
@@ -206,3 +208,20 @@ def test_a_run_that_skipped_triage_on_a_store_without_triage_tables_still_writes
     assert tri["triaged"] == 0 and "due_after" in tri
     last = out.getvalue().splitlines()[-1]
     assert last.startswith("Outcome: feeds ok · triage skipped (weekly usage 95% (cap 60%)) · note "), last
+
+
+def test_a_refresh_recreates_a_missing_section_before_a_hand_notes_footer():
+    from zotwise.discovery.note_refresh import merged
+    old = "## Read\n\n- [x] **Gone** <!-- cand_id: 9 -->\n\n## These papers\n\nold footer\n"
+    new = "## Preprints (not peer reviewed)\n\nNone this week\n\n## These papers\n\nnew footer\n"
+    text = merged(old, new)
+    assert text.index("## Read") < text.index("**Gone**") < text.index("## These papers")
+
+
+def test_no_store_yet_writes_nothing_and_creates_no_store(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    out = io.StringIO()
+    assert _note([], out) == 0
+    assert "no discovery store yet" in out.getvalue()
+    assert not store_path(cfg.data_dir).exists()

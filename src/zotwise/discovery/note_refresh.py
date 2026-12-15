@@ -14,10 +14,10 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from .adds.ticks import ADDED_MARK, ALREADY_MARK, NO_IDENTIFIER_MARK
+from .note import FOOTERS
 
 _CAND = re.compile(r"<!-- cand_id: (\d+) -->")
 _TICKED = re.compile(r"^(?:> )?- \[[xX]\] ")
-FOOTER = "## This run"
 
 
 def _cand(line: str) -> Optional[int]:
@@ -80,7 +80,7 @@ def merged(old: str, new: str) -> str:
     for heading, block in leftover.items():
         end = _section_end(lines, heading)
         if end is None:
-            at = lines.index(FOOTER) if FOOTER in lines else len(lines)
+            at = next((i for i, line in enumerate(lines) if line in FOOTERS), len(lines))
             lines[at:at] = [heading, "", *block, ""]
             continue
         start = lines.index(heading)

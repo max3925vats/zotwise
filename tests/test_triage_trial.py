@@ -339,13 +339,15 @@ def test_the_short_score_table_sorts_on_the_percentage_not_the_text():
     assert [r.split("|")[1].strip() for r in best_first(rows)] == ["D", "A", "B", "C"]
 
 
-@pytest.mark.parametrize("other", ["score", "ticked"])
+@pytest.mark.parametrize("other", ["score", "ticked", "from_ticks", "score_ticks"])
 def test_variant_with_score_or_ticked_is_refused(env, other):
     cfg, skill_dir, ids = env
     p = argparse.Namespace(configs=None, route=None, limit=None, sample="main", score=other == "score",
-                           ticked=other == "ticked", batch=25, variant="b", run_id="trial1")
+                           ticked=other == "ticked", from_ticks=other == "from_ticks",
+                           score_ticks=other == "score_ticks", batch=25, variant="b", run_id="trial1")
     out = io.StringIO()
     import contextlib
     with contextlib.redirect_stderr(io.StringIO()) as err:
         code = trial_command(cfg, [], p, out, PerModel(), None, skill_dir, today=DAY)
-    assert code == 2 and f"--variant and --{other} do not go together" in out.getvalue() + err.getvalue()
+    flag = other.replace("_", "-")
+    assert code == 2 and f"--variant and --{flag} do not go together" in out.getvalue() + err.getvalue()

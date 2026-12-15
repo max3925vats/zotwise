@@ -219,7 +219,9 @@ def _build(cfg: Config, plan: IndexPlan, out: TextIO, run: Optional[Runner]) -> 
     if code != 0 or not result:
         alert(f"the PaperQA2 runner ended with exit {code} and no result: index not recorded", out)
         return 1
-    failed = [str(f) for f in result.get("failed") or []]
+    # By file name, whatever form the runner gives (a bare name or a path), so the left-out list and the indexed
+    # keys below read it the same way.
+    failed = [Path(str(f)).name for f in result.get("failed") or []]
     left_out += [(Path(f).stem, "PaperQA2 could not parse it") for f in failed]
     record = {"index_name": plan.index_name, "settings_hash": plan.hash, "settings": INDEX_SETTINGS,
               "embedding": {"model": EMBEDDING_MODEL, "revision": EMBEDDING_REVISION},

@@ -48,9 +48,10 @@ packages = ["src/zotwise"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A skip prints its reason, so a skip that hides a broken setup is seen, not just counted.
+addopts = "-rs"
 markers = [
     "reads_alert_fixtures: may read data/discovery/alert_fixtures/ (the opt-in real Scholar Alert fixtures); the data/ guard still fails every other data/ touch",
-    "macos_only: needs macOS itself (the Keychain, launchd, osascript, open -a), not a fake of it; skipped elsewhere",
 ]
 
 [tool.ruff]
@@ -63,6 +64,8 @@ select = ["E4", "E7", "E9", "F"]
 
 [tool.mypy]
 python_version = "3.11"
+# `uv run mypy` with no path checks these; the weekly note is the one script with enough logic to be worth it.
+files = ["src", "scripts/weekly_note.py"]
 
 # adapters (SPECTER2 heads) ships no type hints or py.typed marker; every other import resolves under uv run.
 [[tool.mypy.overrides]]

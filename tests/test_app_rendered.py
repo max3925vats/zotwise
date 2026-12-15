@@ -87,9 +87,14 @@ def test_a_weekly_block_without_an_end_is_not_running_once_its_lock_and_job_are_
     # No lock, no job and no wait in its log: the run was stopped.
     assert "Idle." in text_of(dom, "now")
     assert "running or stopped" in text_of(dom, "h-runs")
-    # While the library lock is held, the same block is the running weekly run.
-    s["locks"]["value"]["library"] = {"holder": "pid 4242 weekly run", "since": "2026-12-08T18:30-05:00"}
+    # While one of its own steps holds the library lock, the same block is the running weekly run.
+    since = "2026-12-08T18:30-05:00"
+    s["locks"]["value"]["library"] = {"holder": "pid 4242 ingest run 20261208T183005Z", "since": since}
     assert "Weekly run" in text_of(render(s), "now")
+    # Any other holder of the library lock is that holder, not the weekly run.
+    s["locks"]["value"]["library"] = {"holder": "pid 4242 ask eval v1", "since": since}
+    now = text_of(render(s), "now")
+    assert now == "Library lock held"
 
 
 def test_a_scheduled_run_waiting_for_usage_is_waiting_not_idle(snap: Dict[str, Any]) -> None:
@@ -211,6 +216,10 @@ def test_a_subscription_triage_counts_as_paid_when_config_falls_back_to_the_batc
     plain = _review("discovery.triage", "judge the due", {"limit": "10"})
     assert len(plain["starts"]) == 1 and "--allow-batch" not in plain["starts"][0]
     assert "route=subscription" in plain["starts"][0] and "I understand" not in plain["dialog"]
+    # A dollar number means nothing on the subscription, so the prefilled one is not sent.
+    assert not any(w.startswith("usd_total=") for w in plain["starts"][0]), plain["starts"][0]
+    # With the config fallback on, the Batch API may be used, so the dollar limit goes with the start.
+    assert any(w.startswith("usd_total=") for w in words), words
 
 
 def test_a_config_paid_start_names_the_config_cap_not_a_limit_it_never_asked_for():
@@ -328,3 +337,10 @@ def test_an_explore_run_writes_its_note_from_the_app(snap: Dict[str, Any]):
     assert "stepError" not in got, got.get("stepError")
     starts = [" ".join(c) for c in got["spawned"] if "control" in c and "start" in c]
     assert any("start explore.note" in s and "name=MM 2026-12-13" in s for s in starts), starts
+
+
+def test_a_missing_dollar_limit_names_the_field_the_task_has():
+    # The one-off backlog triage takes a cap of its own (usd cap), not a total: the fault names that field.
+    got = _review("backlog.triage", "backlog", {"limit": "10", "route": "batch_api", "usd_cap": ""})
+    assert got["starts"] == [] and "A dollar limit is needed" in got["dialog"]
+    assert "needs usd cap" in got["dialog"] and "usd total" not in got["dialog"]

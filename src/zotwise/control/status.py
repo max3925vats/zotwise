@@ -90,9 +90,14 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
     auto = _tail(cfg.data_dir / "auto_run.log")
     auto_block = _block(auto, " start: ")
     sunday = _sunday_run(cfg)
+    named = _weekly_note(cfg, weekly)
+    # A note the log names but that is no longer on disk (moved or deleted by hand) is not given as the run's
+    # note: the app's open button and a chat would point at a file that is gone.
+    note = named if named and Path(named).is_file() else None
     return {
         "weekly": {"started": weekly.get("start_at"), "ended": weekly.get("end_at"), "outcome": weekly.get("end"),
-                   "note": _weekly_note(cfg, weekly), "log": str(cfg.data_dir / "weekly_run.log")}
+                   "note": note, "note_gone": bool(named) and note is None,
+                   "log": str(cfg.data_dir / "weekly_run.log")}
         if weekly else None,
         "sunday": sunday,
         "auto_run": {"started": auto_block[0][:19] if auto_block else None, "first": auto_block[0][20:] if auto_block
@@ -230,7 +235,7 @@ def _state(cfg: Config) -> Optional[Dict[str, Any]]:
         version = skill_version()
         done = extracted_keys(cfg.out_dir, version, st.verified_keys(conn, version))
         s = st.status(conn, version, done)
-        latest = st.latest_extractions(conn)
+        latest = _latest_kept(conn)
     finally:
         conn.close()
     s["extracted_keys"] = done
@@ -238,6 +243,18 @@ def _state(cfg: Config) -> Optional[Dict[str, Any]]:
                               and r["model_requested"] != cfg.model)
     s["latest_extraction_model"] = {k: r["model_requested"] for k, r in latest.items()}
     return s
+
+
+def _latest_kept(conn: sqlite3.Connection) -> Dict[str, sqlite3.Row]:
+    """The newest extraction row per paper whose JSON is still the paper's: a rerun that ended in a model mismatch
+    moved its JSON to _invalid/ and kept the earlier one, so that rerun's model is not the paper's model."""
+    try:
+        rows = conn.execute("""SELECT * FROM extractions WHERE id IN (
+                                   SELECT MAX(id) FROM extractions WHERE outcome IN ('ok', 'model_mismatch')
+                                   AND COALESCE(json_path, '') NOT LIKE '%/_invalid/%' GROUP BY item_key)""")
+        return {r["item_key"]: r for r in rows}
+    except sqlite3.OperationalError:    # a state database from before the extractions table
+        return {}
 
 
 def _age_hours(path: Path) -> Optional[float]:
@@ -503,7 +520,8 @@ def schedules(cfg: Config) -> Dict[str, Any]:
         start_day, _, start_time = (at or when).partition(" ")
         out[name] = {"installed": installed, "when": when, "source": source, "installed_when": at,
                      "next": _next_or_none(start_day, start_time, now) if installed else None,
-                     "fix": None if installed and (at is None or at == when) else install}
+                     # An installed agent whose time cannot be read may start at any time: reinstalling fixes it.
+                     "fix": None if installed and at == when else install}
     out[NIGHTLY[0]] = nightly_schedule(cfg, now)
     return out
 
@@ -517,23 +535,29 @@ def nightly_schedule(cfg: Config, now: datetime) -> Dict[str, Any]:
     at = installed_daily(plist) if installed else None
     start = None
     if installed:
-        hour, minute = (int(x) for x in (at or when).split(":"))
-        nxt = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        start = (nxt if nxt > now else nxt + timedelta(days=1)).isoformat(timespec="minutes")
-    fix = None if installed and (at is None or at == when) else NIGHTLY[3]
+        try:
+            hour, minute = (int(x) for x in (at or when).split(":"))
+            nxt = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            start = (nxt if nxt > now else nxt + timedelta(days=1)).isoformat(timespec="minutes")
+        except ValueError:
+            # A hand-edited time that cannot be read: no next run, and the other schedules still show.
+            start = None
+    fix = None if installed and at == when else NIGHTLY[3]
     if not cfg.discovery_collect_nightly:
         fix = "scripts/discovery_run.sh --uninstall-nightly" if installed else None
     return {"installed": installed, "when": when, "source": "config", "installed_when": at, "next": start,
             "fix": fix, "on": cfg.discovery_collect_nightly, "last": nightly_state(cfg.data_dir)}
 
 
-def notes(cfg: Config) -> Dict[str, Optional[str]]:
+def notes(cfg: Config, runs: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
     """Each last run's own note, from its own record (the weekly log block, the discovery run's row), never the
-    newest file in the folder, which can be a trial note or an older run's; with why there is none."""
-    runs = last_runs(cfg)
+    newest file in the folder, which can be a trial note or an older run's; with why there is none. `runs` is the
+    snapshot's own last_runs when it has one, so the discovery store and the run logs are read once."""
+    runs = last_runs(cfg) if runs is None else runs
     weekly, sunday = runs.get("weekly"), runs.get("sunday")
     return {"weekly": weekly["note"] if weekly else None,
             "weekly_state": "written" if weekly and weekly["note"] else
+            "the last run's note is no longer in the vault" if weekly and weekly.get("note_gone") else
             "the last run wrote no note" if weekly else "no weekly run yet",
             "sunday": sunday["note"] if sunday else None,
             "sunday_state": "written" if sunday and sunday["note"] else
@@ -553,6 +577,10 @@ def snapshot(cfg: Config, only: Optional[List[str]] = None) -> Dict[str, Any]:
         if only and name not in only:
             continue
         try:
+            runs = out.get("last_runs") or {}
+            if name == "notes" and fn is notes and runs.get("ok"):
+                out[name] = {"ok": True, "value": notes(cfg, runs["value"])}
+                continue
             out[name] = {"ok": True, "value": fn(cfg)}
         except Exception as exc:   # noqa: BLE001  (one failing section never empties the others)
             out[name] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}

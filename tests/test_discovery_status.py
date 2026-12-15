@@ -59,6 +59,7 @@ def test_status_counts_vectors_and_candidates(tmp_path, monkeypatch):
     lines = _run(cfg, monkeypatch).splitlines()
     assert "Vectors cached (fake/letters): title and abstract 1 of 1, title only 3 of 3" in lines
     assert "Candidates in the store: 1" in lines
+    assert "Labels: none yet" in lines
     assert lines[-1] == "OpenAlex budget left today: unknown (no call since the reset at midnight UTC)"
     assert "KEY" not in "\n".join(lines)
 
@@ -307,3 +308,17 @@ def test_the_run_budget_line_reads_like_the_status_one(tmp_path, monkeypatch):
     assert command.budget_line(cfg).startswith("OpenAlex budget left today: 9,881 of 10,000 (as of ")
     live.limit, live.remaining = 100000.0, 99000.0
     assert command.budget_line(cfg) == "OpenAlex budget left today: 99,000 of 100,000"
+
+
+def test_status_gives_the_labels_by_kind(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    conn = open_store(store_path(cfg.data_dir))
+    ids = [upsert(conn, Candidate(f"Paper {i}", doi=f"10.1/{i}", authors=({"family": "Lee"},)), "journal", "1", "r",
+                  T0) for i in range(4)]
+    conn.executemany("INSERT INTO labels (cand_id, label, weight, source, time) VALUES (?,?,1,?,'t')",
+                     [(ids[0], "pos", "zotero_save"), (ids[1], "pos", "zotero_save"), (ids[2], "pos", "tick"),
+                      (ids[3], "neg", "unsaved")])
+    conn.commit()
+    conn.close()
+    lines = _run(cfg, monkeypatch).splitlines()
+    assert "Labels: neg unsaved 1, pos tick 1, pos zotero_save 2" in lines

@@ -267,9 +267,8 @@ def test_one_worker_and_four_write_the_same_rows(lib):
     assert got[1] == got[4] and len(got[1]) == 4
 
 
-def test_a_paper_whose_worker_fails_fails_alone(lib, monkeypatch):
+def test_the_pool_reports_a_failing_task_alone_and_in_order():
     from zotwise.checks import pool
-    tmp, z, cfg = lib
     results = {}
 
     def done(i, result):
@@ -318,3 +317,41 @@ def test_items_on_an_empty_store_is_not_refused(lib):
     tmp, z, cfg = lib
     code, text = _check(cfg, items=["GOODPAP1"])
     assert code == 0 and "Check: 1 papers checked" in text
+
+
+def test_stored_suspects_under_other_thresholds_say_so_on_stderr(lib, capsys):
+    tmp, z, cfg = lib
+    _check(cfg)
+    capsys.readouterr()
+    # The keys still print alone on stdout, for scripts; the warning goes to stderr.
+    code = run_check(replace(cfg, check_quote_threshold=80.0), None, True, True, sys.stdout)
+    captured = capsys.readouterr()
+    assert code == 0 and captured.out == "BADPAPR2\n"
+    assert "stored under other thresholds" in captured.err
+    # Under the same thresholds nothing is said.
+    run_check(cfg, None, True, True, sys.stdout)
+    assert "stored under other thresholds" not in capsys.readouterr().err
+
+
+def test_with_workers_a_paper_whose_pdf_cannot_be_read_is_not_checked_alone(lib):
+    tmp, z, cfg = lib
+    pdf = next(p for p in z.storage.glob("*/*.pdf") if "Viral clearance" in p.read_bytes().decode("latin-1"))
+    pdf.unlink()
+    code, text = _check(replace(cfg, check_workers=4))
+    assert code == 0 and "Check: 1 papers checked" in text, text
+    assert "not checked BADPAPR2: " in text and "not checked GOODPAP1" not in text
+    assert {k for k, *_ in _rows(cfg)} == {"GOODPAP1"}
+
+
+def test_a_worker_that_failed_is_written_as_check_failed(lib):
+    from zotwise.checks import pool
+    from zotwise.checks.run import Report, _write_one
+    from zotwise.eligibility import load_library
+    tmp, z, cfg = lib
+    report = Report(run_id="R", started="now")
+    conn = store.connect(cfg.checks_path)
+    try:
+        _write_one(conn, load_library(cfg), "BADPAPR2", (pool.CRASHED, "ValueError: bad PDF"), report)
+    finally:
+        conn.close()
+    assert report.not_checked == {"BADPAPR2": "check failed: ValueError: bad PDF"}

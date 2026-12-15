@@ -55,7 +55,7 @@ HELP: Dict[str, Tuple[str, List[str]]] = {
                           + "; --no-name and -n start none", ["zotwise map build -n", "zotwise map build"]),
     "zotwise map name": ("name groups with the pinned map-concepts skill" + MODEL,
                          ["zotwise map name --try 3", "zotwise map name"]),
-    "zotwise doctor": ("check that this install is ready, one line per check, read only",
+    "zotwise doctor": ("check that this install is ready, one line per check; reads only, apart from a writability probe",
                         ["zotwise doctor", "zotwise doctor --no-zotero --json"]),
 }
 
@@ -78,7 +78,7 @@ COMMANDS_HELP = [
     ("related", "embedding comparison"), ("logs", "the logs' sizes, slimming transcripts"),
     ("doctor", "is this install ready"), ("control", "status, actions and jobs for the Claude app and chat"),
     ("config", "show config.toml, change one value, start one"),
-    ("zotero inventory", "read Zotero and refresh the library snapshot"),
+    ("zotero inventory", "read Zotero and refresh the library snapshot (takes the library lock)"),
     ("zotero authorize", "ask Zotero for a local API key, so discovery can add ticked papers"),
     ("migrate-keys", "one-time: rename extraction files from stems to Zotero item keys"),
 ]

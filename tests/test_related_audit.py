@@ -1,6 +1,6 @@
-"""Related works and label fixes from a code audit: RD-1 incomplete downloads, RD-2 profile order and cut counting, RD-4
-batched commits, RD-6 the adapter revision in the cache key, RD-7 no stored login, S-2 `zotwise all`
-embeds, H6 labels from the JSON, H7 and RD-9 robustness."""
+"""Related works and labels: incomplete downloads, profile order and cut counting, batched commits, the
+adapter revision in the cache key, no stored login, `zotwise all` embeds, labels from the JSON, and
+robustness to a missing table or a failed model."""
 
 import dataclasses
 import io
@@ -28,7 +28,7 @@ from ingest_fakes import config
 from related_fakes import FAKE_MODEL, FAKE_REVISION, FakeEmbedder, FakeFactory
 
 
-# RD-2: profile order, concepts without used_as; cut profiles counted.
+# Profile order, concepts without used_as; cut profiles counted.
 
 def test_profile_order_puts_background_last_and_drops_used_as():
     record = {"bib": {"title": "T"}, "core_finding": "Core.", "background_motivation": "Why.",
@@ -56,7 +56,7 @@ def test_profiles_over_the_limit_are_counted(tmp_path):
     assert stats.cut == 1 and stats.cut_tokens == 2 and "1 cut at the model's input limit" in stats.line()
 
 
-# RD-4: vectors are committed in batches.
+# Vectors are committed in batches.
 
 class Failing(FakeEmbedder):
     def __init__(self, fail_at: int):
@@ -79,7 +79,7 @@ def test_a_late_failure_keeps_the_vectors_already_committed(tmp_path):
     assert len(cache.cached_shas(conn, FAKE_MODEL, FAKE_REVISION)) == step.COMMIT_EVERY
 
 
-# RD-6: the adapter revision is part of the cache key.
+# The adapter revision is part of the cache key.
 
 def test_cache_revision_carries_the_adapter_revision():
     assert cache_revision(SPECTER2.model, SPECTER2.revision) == f"{SPECTER2.revision}+{SPECTER2.adapter_revision}"
@@ -87,7 +87,7 @@ def test_cache_revision_carries_the_adapter_revision():
     assert cache_revision("unknown/model", "abc") == "abc"
 
 
-# RD-1, RD-7: an incomplete snapshot is fetched again; no stored login is ever used.
+# An incomplete snapshot is fetched again; no stored login is ever used.
 
 def test_incomplete_cached_snapshot_is_downloaded_again_without_a_stored_login(tmp_path, monkeypatch):
     import huggingface_hub
@@ -113,7 +113,7 @@ def test_incomplete_cached_snapshot_is_downloaded_again_without_a_stored_login(t
     assert calls == [{"local": True, "token": "hf_x"}]
 
 
-# S-2: `zotwise all` embeds missing profiles and counts papers left without a vector.
+# `zotwise all` embeds missing profiles and counts papers left without a vector.
 
 def _rec(key: str, year: int) -> dict:
     return {"source": {"path": "x.pdf", "skill_version": "0.5.2", "pages": 3},
@@ -163,7 +163,7 @@ def test_papers_left_without_a_vector_are_counted(tmp_path):
     assert meta["papers_without_vector"] == "3"
 
 
-# H6: a Cited by or Related label falls back to the citing paper's JSON.
+# A Cited by or Related label falls back to the citing paper's JSON.
 
 def test_label_of_an_extracted_paper_not_in_zotero_comes_from_its_json():
     ctx = CitationContext(None, {"KAAA": "Aaa - 2000"}, {}, {"KAAA": {"authors": ["Ann Aaa"], "year": 2000}})
@@ -172,7 +172,7 @@ def test_label_of_an_extracted_paper_not_in_zotero_comes_from_its_json():
     assert paper_label(CitationContext(None, {}, snap, {"KZOT": {"authors": ["X Json"], "year": 1}}), "KZOT") == "Zot 2011"
 
 
-# H7: a database without the related table, or with NULL lists, is read as no neighbours.
+# A database without the related table, or with NULL lists, is read as no neighbours.
 
 def test_load_related_tolerates_a_missing_table_and_null_columns(tmp_path):
     db = tmp_path / "corpus.sqlite"
@@ -188,18 +188,26 @@ def test_load_related_tolerates_a_missing_table_and_null_columns(tmp_path):
     assert row.shared_concepts == () and row.signals == ()
 
 
-# RD-9: one line, not a traceback.
+# One line, not a traceback.
 
 def test_related_compare_reports_a_failure_in_one_line(tmp_path, monkeypatch, capsys):
     cfg = config(tmp_path)
     monkeypatch.setattr("zotwise.related.compare.load_config", lambda: cfg)
+    # A library to read, so the run gets as far as the model, and a model that cannot be had.
+    monkeypatch.setattr("zotwise.related.compare.load_snapshot", lambda path: {})
+    cfg.out_dir.mkdir(parents=True)
+
+    def no_model(*args, **kwargs):
+        raise OSError("the model could not be downloaded")
+    monkeypatch.setattr("zotwise.related.compare._run_model", no_model)
     out = io.StringIO()
     assert related_main(["compare"], out) == 1
-    # One line for the failure on stderr, no traceback; the run's log path on stdout.
+    # One line for the failure on stderr, no traceback; the run's log path last on stdout.
     lines = out.getvalue().strip().splitlines()
-    assert len(lines) == 1 and lines[0].startswith("Log: ")
+    assert lines[-1].startswith("Log: ") and not any("Wrote" in x for x in lines)
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "Traceback" not in err
+    assert "related compare failed: OSError: the model could not be downloaded" in err
 
 
 def test_db_status_reports_a_corrupt_database(tmp_path):
@@ -213,6 +221,13 @@ def test_db_status_reports_a_corrupt_database(tmp_path):
 def test_build_failure_to_open_keeps_the_previous_database(tmp_path):
     cfg = config(tmp_path)
     cfg.data_dir.mkdir()
+    # The previous database: its bytes must survive the failed build untouched.
+    conn = sqlite3.connect(cfg.corpus_db_path)
+    conn.execute("CREATE TABLE papers (item_key TEXT)")
+    conn.commit()
+    conn.close()
+    before = cfg.corpus_db_path.read_bytes()
     (cfg.data_dir / "corpus.sqlite.tmp").mkdir()          # the temp path cannot be opened as a database
     result = build_database(cfg, {}, [], cfg.index_dir, None, "fp")
     assert not result.ok
+    assert cfg.corpus_db_path.read_bytes() == before

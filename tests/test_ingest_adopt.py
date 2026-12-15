@@ -250,9 +250,9 @@ def test_a_failure_never_removes_a_json_it_did_not_make(env, monkeypatch):
     from zotwise.ingest import adopt as adopt_mod
     dest = cfg.out_dir / CURRENT / "KA.json"
 
-    def appeared(conn, cfg_, pick, version, run_id, origin):
+    def appeared(conn, cfg_, pick, version, run_id, origin, *rest):
         dest.write_text("written by someone else\n")     # appeared between the check and the copy
-        return real(conn, cfg_, pick, version, run_id, origin)
+        return real(conn, cfg_, pick, version, run_id, origin, *rest)
 
     real = adopt_mod._adopt_one
     monkeypatch.setattr(adopt_mod, "_adopt_one", appeared)
@@ -267,3 +267,50 @@ def test_a_refused_pair_and_nothing_adopted_go_to_stderr(env, capsys):
     got = capsys.readouterr()
     assert "refused KX=1" in got.err and "othing adopted" in got.err
     assert "refused" not in got.out and "othing adopted" not in got.out
+
+
+class _CommitFails:
+    """A state connection whose commit fails once KB's row is in: the disk filled between the row and the commit."""
+
+    def __init__(self, conn):
+        self._conn, self.kb = conn, False
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def execute(self, sql, *args):
+        if args and "KB" in (args[0] if isinstance(args[0], (list, tuple)) else ()):
+            self.kb = True
+        return self._conn.execute(sql, *args)
+
+    def commit(self):
+        if self.kb:
+            raise sqlite3.OperationalError("database or disk is full")
+        return self._conn.commit()
+
+
+def test_a_failed_commit_leaves_no_adopted_log_line(env, monkeypatch):
+    z, cfg = env
+    from zotwise.ingest import adopt as adopt_mod
+    real = adopt_mod.st.connect
+    monkeypatch.setattr(adopt_mod.st, "connect", lambda path: _CommitFails(real(path)))
+    with pytest.raises(sqlite3.OperationalError):
+        run_adopt(cfg, EXP, ARM, ["KA=1", "KB=2"], io.StringIO())
+    assert not (cfg.out_dir / CURRENT / "KB.json").exists()
+    lines = [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()]
+    assert [x["item_key"] for x in lines if x.get("outcome") == "adopted"] == ["KA"]
+
+
+def test_a_log_line_that_cannot_be_written_keeps_the_committed_pair(env, monkeypatch):
+    z, cfg = env
+    from zotwise.ingest import adopt as adopt_mod
+
+    def no_log(path, line):
+        raise OSError("read-only file system")
+    monkeypatch.setattr(adopt_mod, "append_log", no_log)
+    out = io.StringIO()
+    code = run_adopt(cfg, EXP, ARM, ["KA=1"], out)
+    # The row is committed and the JSON stays, as an ingest run keeps a recorded paper whose log line failed.
+    assert code == 0 and (cfg.out_dir / CURRENT / "KA.json").exists()
+    assert [r["item_key"] for r in _rows(cfg) if r["reason"] and r["reason"].startswith("adopted")] == ["KA"]
+    assert "run log line" in out.getvalue()

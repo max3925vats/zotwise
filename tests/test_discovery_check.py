@@ -59,6 +59,8 @@ def test_a_passing_check_writes_nothing_and_says_what_a_run_would_do(tmp_path, m
     assert "ok    crossref: answers (feeds journal)" in text
     assert "ok    store: schema" in text and "A real run would:" in text
     assert "seeds: 6 journal articles with a DOI" in text and "held out of weekly triage: 0" in text
+    # The store holds one candidate and no bar yet, so the queue cannot be told.
+    assert "  due for weekly triage now: unknown; held out" in text
     assert text.rstrip().endswith("Check passed")
 
 

@@ -179,7 +179,6 @@ def test_label_collision_keeps_raw_labels_and_warns(caplog):
 
 def test_dotted_labels_keep_their_number_and_block_id():
     # TEST0049's "(2.2)" and "(2.4)" both cut to 2 before.
-    from zotwise.render.format_version import RENDER_FORMAT_VERSION
     from zotwise.render.labels import resolve_derived_from
     labels = assign_labels([{"label": "(2.2)"}, {"label": "(2.4)"}, {"label": "Eq. (3)"}], "X")
     assert [(lab.id, lab.display, lab.block_id) for lab in labels] == [
@@ -188,7 +187,6 @@ def test_dotted_labels_keep_their_number_and_block_id():
     assert resolve_derived_from("(2.4)", labels, "X", in_table=True) == "[[#^eq-2-4\\|Eq. 2.4]]"
     assert resolve_derived_from("(2.5)", labels, "X") == "Eq. 2.5 (not in record)"
     assert [lab.raw for lab in assign_labels([{"label": "(2.4)"}, {"label": "Eq. 2.4"}], "X")] == [True, True]
-    assert RENDER_FORMAT_VERSION >= 4
 
 
 def test_dotted_label_renders_its_anchor_and_derived_from_link(setup):
@@ -232,13 +230,11 @@ def test_appendix_label_renders_its_anchor_and_derived_from_link(setup):
 
 def test_spaced_appendix_label_is_a1_beside_a_plain_one():
     # TEST0049 prints "(A 1)" and "(A 4)"; they parsed as 1 and 4 before.
-    from zotwise.render.format_version import RENDER_FORMAT_VERSION
     from zotwise.render.labels import resolve_derived_from
     labels = assign_labels([{"label": "(1)"}, {"label": "(A 1)"}, {"label": "(A 4)"}], "X")
     assert [(lab.id, lab.block_id) for lab in labels] == [("1", "eq-1"), ("A1", "eq-a1"), ("A4", "eq-a4")]
     assert resolve_derived_from("(A 1)", labels, "X") == "[[#^eq-a1|Eq. A1]]"
     assert parse_label("foo, 3") == "3"          # a space with no letter before it never enters the id
-    assert RENDER_FORMAT_VERSION >= 5
 
 
 # Equation label normalization: every row of the table, and the Roman-numeral collision from TEST0004.
@@ -252,23 +248,19 @@ def test_label_table_row(raw, expected):
 
 
 def test_roman_numeral_labels_do_not_collide():
-    from zotwise.render.format_version import RENDER_FORMAT_VERSION
     from zotwise.render.labels import resolve_derived_from
     labels = assign_labels([{"label": "(II.1)"}, {"label": "(III.1)"}, {"label": "(1)"}], "X")
     assert [(lab.id, lab.block_id) for lab in labels] == [("II.1", "eq-ii-1"), ("III.1", "eq-iii-1"), ("1", "eq-1")]
     assert resolve_derived_from("Eq. (III.1)", labels, "X") == "[[#^eq-iii-1|Eq. III.1]]"
-    assert RENDER_FORMAT_VERSION >= 6
 
 
 # Equation labels: hyphenated labels, and collisions that do not fail the note.
 def test_hyphenated_labels_from_test0026():
-    from zotwise.render.format_version import RENDER_FORMAT_VERSION
     from zotwise.render.labels import resolve_derived_from
     labels = assign_labels([{"label": "eq 2-1"}, {"label": "eq 2-2"}, {"label": "eq 2-10"}], "TEST0026")
     assert [(lab.id, lab.display, lab.block_id) for lab in labels] == [
         ("2-1", "Eq. 2-1", "eq-2-1"), ("2-2", "Eq. 2-2", "eq-2-2"), ("2-10", "Eq. 2-10", "eq-2-10")]
     assert resolve_derived_from("eq 2-1", labels, "TEST0026") == "[[#^eq-2-1|Eq. 2-1]]"
-    assert RENDER_FORMAT_VERSION >= 9
 
 
 def test_forced_collision_and_derived_from_to_it(caplog):

@@ -51,10 +51,11 @@
   }
  ],
  "summary": {
-  "ok": 5,
+  "ok": 4,
   "warn": 2,
   "fail": 2,
-  "text": "doctor: 5 ok, 2 warn, 2 fail",
+  "skipped": 0,
+  "text": "doctor: 4 ok, 2 warn, 2 fail",
   "ready": false
  }
 }

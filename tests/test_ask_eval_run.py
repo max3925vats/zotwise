@@ -147,7 +147,8 @@ def test_a_usage_limit_ends_the_run_and_marks_the_rest_not_run(cfg):
     _, qs = _record(cfg)
     assert code == 3
     assert qs[1]["outcome"] == "ok" and qs[2]["outcome"] == "usage_limit"
-    assert qs[4]["outcome"] == "not_run" and qs[3]["outcome"] in ("skipped", "not_run")
+    # Q3 follows Q2, which ended at the limit: skipped for that reason, not merely not run.
+    assert qs[4]["outcome"] == "not_run" and qs[3]["outcome"] == "skipped" and "follows 2" in qs[3]["reason"]
     assert len(fake.calls) == 2 and "stopped" in text
 
 

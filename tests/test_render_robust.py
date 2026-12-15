@@ -1,5 +1,5 @@
 """A render either finishes or fails naming the paper, and its fingerprint covers what it reads.
-Audit findings IN-9, TF-6 and RC-13."""
+The fingerprint's inputs, a year that is not an integer, and an unexpected error in one note."""
 
 import json
 from pathlib import Path
@@ -34,7 +34,7 @@ def _corpus(tmp_path: Path, records: dict) -> Path:
     return corpus
 
 
-# IN-9: the fingerprint covers concepts_merges.yaml and the render format version.
+# The fingerprint covers concepts_merges.yaml and the render format version.
 
 def test_fingerprint_changes_with_the_merges_file_and_the_format_version(tmp_path, monkeypatch):
     cfg = config(tmp_path)
@@ -48,7 +48,7 @@ def test_fingerprint_changes_with_the_merges_file_and_the_format_version(tmp_pat
     assert fingerprint_for(cfg, inventory, None) != with_merges
 
 
-# TF-6: a JSON year that is not an integer neither crashes nor matches.
+# A JSON year that is not an integer neither crashes nor matches.
 
 def test_non_integer_json_year_is_a_year_mismatch_not_a_crash():
     item = zotero_item("K1", "A title", [("Ann", "Smith")], 1999)
@@ -65,7 +65,7 @@ def test_non_integer_year_renders_every_pass(tmp_path):
     assert report.failed == [] and (vault / PAPER_DIR / "Aaa - 1999a.md").exists()
 
 
-# RC-13: any per-note exception fails that note only, as a RenderError would.
+# Any per-note exception fails that note only, as a RenderError would.
 
 def test_unexpected_exception_in_one_note_fails_that_note_only(tmp_path, monkeypatch):
     corpus = _corpus(tmp_path, {"KAAA": _rec("aaa", 2000), "KBBB": _rec("bbb", 2001)})

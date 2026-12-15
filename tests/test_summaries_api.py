@@ -148,7 +148,8 @@ def test_a_usage_fallback_adds_its_requests_to_the_batches_counts(env, monkeypat
     line = _line(cfg)
     # The batch stored before the limit and every request after it count; the ones planned but never started
     # before the limit do not, so every one that ran came back ok.
-    assert line["batches_ok"] == 1 + len(client.sent()) == line["batches"]
+    # The fallback sent something: with nothing sent the equality would hold as 1 == 1.
+    assert client.sent() and line["batches_ok"] == 1 + len(client.sent()) == line["batches"]
 
 
 def test_without_the_fallback_a_usage_limit_stops_with_exit_3(env):
@@ -230,3 +231,14 @@ def test_the_dry_run_leaves_out_concepts_in_an_open_batch(env):
     assert code == EXIT_OK and fake.calls == []
     assert "; due: 0 (" in text and "--limit" not in text and "Batches:" not in text
     assert f"In an open Batch API batch, collected when it ends: {sent} concepts" in text
+
+
+def test_a_batch_dry_run_with_no_skill_says_what_the_run_would(env, tmp_path):
+    """The run refuses a skill folder without SKILL.md: its dry run gives the same line and exit 1, no traceback."""
+    cfg, z, skill = env
+    empty = tmp_path / "no-skill"
+    empty.mkdir()
+    code, text = _run(cfg, empty, None, dry_run=True, route="batch_api")
+    real, said = _run(cfg, empty, None, route="batch_api")
+    assert code == real == 1 and "no SKILL.md" in text and "Traceback" not in text
+    assert said.strip().splitlines()[0] in text

@@ -26,7 +26,6 @@ EOF
 
 SAMPLE=redesign-2026-12
 ARMS=(B C D)
-TICKS=data/tmp_design/discovery_rethink
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILL_DIR="data/skills/paper-triage-v0.3.0"
 CHECK=0
@@ -57,6 +56,8 @@ DATA_DIR="$(config_value data_dir)"
 [[ "$DATA_DIR" == /* ]] || DATA_DIR="$REPO/$DATA_DIR"
 LOG="$DATA_DIR/discovery/redesign_test.log"
 REPORT="$DATA_DIR/discovery/redesign_test_report.md"
+# The tick files sit under the configured data folder, so the test reads the same ticks wherever data_dir points.
+TICKS="$DATA_DIR/tmp_design/discovery_rethink"
 SKILL=(--skill-dir "$SKILL_DIR")
 AUTO_RUN="$REPO/scripts/auto_run.sh"
 IMPORTS=(

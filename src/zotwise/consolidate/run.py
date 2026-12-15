@@ -12,7 +12,8 @@ The refusal fallback, off unless `consolidate_refusal_models` is set: a refused 
 invocation, by one run on the first listed model, then (refused again) one on the next. The parts applied before the
 refusal are inputs, as for any later run, so a fallback run covers the rest. Each is a full session over the whole
 vocabulary, with its own run id (`<run id>-fallback1`, ...) and run log line. Usage is read before each fallback
-session starts (the weekly run's caps); when the caps say wait, none starts and the invocation ends as before.
+session starts (the weekly run's caps); when the caps say wait, none starts and the invocation ends as a usage
+limit does (exit 3), the parts already applied kept. The main session checks the caps the same way before it starts.
 The weekly gate advances once for the whole invocation, from its first run's start.
 """
 

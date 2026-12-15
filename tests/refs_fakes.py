@@ -1,5 +1,6 @@
 """Fake Crossref and OpenAlex clients: the same `get` as refs.client.HttpClient, no network."""
 
+import urllib.parse
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from zotwise.net.hosts import HostState, Lane, HostProfile
@@ -67,6 +68,7 @@ class FakeCrossref:
             self.calls.append(text)
             hit = self.by_query.get(text)
             return {"message": {"items": [hit] if hit else []}}
-        doi = url[len(f"{CROSSREF_API}/works/"):].replace("%2F", "/")
+        # Decoded as Crossref does: the client quotes every reserved character, not only "/".
+        doi = urllib.parse.unquote(url[len(f"{CROSSREF_API}/works/"):])
         self.calls.append(f"doi:{doi}")
         return {"message": self.by_doi[doi]} if doi in self.by_doi else None

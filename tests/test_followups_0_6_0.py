@@ -160,7 +160,7 @@ def test_0_6_0_frontmatter_pdf_sha256_and_absent_quality_fields(tmp_path):
 
 
 def test_0_6_0_exhibits_render_end_to_end(tmp_path):
-    """TF-9: the fixture carries exhibits as 0.6.0 records do; figures in number order, then tables."""
+    """The fixture carries exhibits as 0.6.0 records do; figures in number order, then tables."""
     text = _render_fixture(tmp_path)
     figures = text.index("> [!abstract]- Figures (2)")
     tables = text.index("> [!abstract]- Tables (1)")

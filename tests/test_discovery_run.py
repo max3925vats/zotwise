@@ -151,7 +151,7 @@ def test_plan_for_topics_lists_the_library_lookups_first(tmp_path, monkeypatch, 
 
 
 def test_run_without_dry_run_waits_two_hours_for_a_held_lock_then_stops(tmp_path, monkeypatch):
-    """Section 14: a held lock makes the run wait up to 2 hours, checking every 10 minutes, then stop with one
+    """A held lock makes the run wait up to 2 hours, checking every 10 minutes, then stop with one
     line; it never takes the lock, and sends nothing."""
     import os
     import time
@@ -230,6 +230,31 @@ def test_window_rule(tmp_path):
     assert window_for(conn, today, 7).start == date(2026, 11, 8)
     assert window_for(conn, today, 3).start == date(2026, 11, 12)
     assert window_for(None, today, 7).end == today
+    conn.close()
+
+
+def test_a_real_run_whose_triage_stops_still_moves_the_window(tmp_path, monkeypatch):
+    # The window moves once the feeds finish without error, whatever happens to triage and the note: a run whose
+    # triage stops at a cap is the start of the next window.
+    import argparse
+    from zotwise.discovery.sunday_usage import SundayTriage
+    web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex}, headers={"api.openalex.org": BUDGET})
+    cfg = _setup(tmp_path, monkeypatch, web)
+    monkeypatch.setattr(command, "sunday_triage",
+                        lambda *a, **k: SundayTriage(3, "usage cap: 5-hour 91% over 90%", hand_stop=True))
+    args = argparse.Namespace(plan=False, collect_only=False, feeds="journal", since=None, scheduled=False,
+                              run_id="20261215T060000Z-discovery-run")
+    items = json.loads((cfg.zotero_out_dir / "inventory.json").read_text())["items"]
+    with contextlib.redirect_stderr(io.StringIO()):
+        code = command._run(cfg, items, args, io.StringIO())
+    assert code == 3
+    conn = open_store(store_path(cfg.data_dir))
+    row = conn.execute("SELECT outcome, counts FROM runs WHERE run_id = ?", (args.run_id,)).fetchone()
+    assert row[0] == "ok" and json.loads(row[1])["triage"]["code"] == 3
+    started = datetime.fromisoformat(conn.execute("SELECT start FROM runs WHERE run_id = ?",
+                                                  (args.run_id,)).fetchone()[0])
+    later = started.date() + timedelta(days=7)
+    assert window_for(conn, later, 2).start == started.date() - timedelta(days=2)
     conn.close()
 
 

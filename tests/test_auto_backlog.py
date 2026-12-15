@@ -330,6 +330,12 @@ def test_trial_result_reads_its_own_prefix(tmp_path):
     assert au.backlog_result(runs, 0, "trial")["triaged"] == 4
 
 
+@pytest.mark.parametrize("cap_args", [["--usd-cap"], ["--usd-cap="]])
+def test_a_usd_cap_with_no_value_is_refused(fake, cap_args):
+    r = _script(fake, [], "--usd-total", "100", "discovery", "backlog", "triage", "--route", "batch_api", *cap_args)
+    assert r["code"] == 2 and "--usd-cap needs a number of dollars" in r["out"] and r["calls"] == []
+
+
 @pytest.mark.parametrize("cap_args", [["--usd-cap", "40"], ["--usd-cap=40"]])
 def test_a_usd_cap_beside_the_total_is_each_batchs_cap(fake, cap_args):
     # The app sends both: the total for the whole run and its per-batch cap, which may be above

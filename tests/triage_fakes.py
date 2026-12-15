@@ -231,8 +231,10 @@ class FakeBatches:
             text = _realiased(o.text, {cid: alias}).rstrip("\n") if o.text is not None else json.dumps(
                 {"cand_id": alias, "verdict": verdict, "reason": "near method", "hubs": [HUBS[1][0]]})
             write, read = self.client.cache_for(len(out))
-            # Requests ask for the 1-hour cache, so the API reports every write under ephemeral_1h.
-            split = SimpleNamespace(ephemeral_5m_input_tokens=0, ephemeral_1h_input_tokens=write)
+            # Requests ask for the 1-hour cache, so the API reports every write under ephemeral_1h; with
+            # split=False the usage carries no cache_creation breakdown, as an answer that does not split it.
+            split = SimpleNamespace(ephemeral_5m_input_tokens=0, ephemeral_1h_input_tokens=write) \
+                if self.client.split else None
             msg = SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], stop_reason=o.stop_reason,
                                   usage=SimpleNamespace(input_tokens=200, cache_creation_input_tokens=write,
                                                         cache_creation=split,
@@ -268,12 +270,13 @@ class FakeStatusError(Exception):
 class FakeClient:
     """`cache` sets each result's usage: "hit" (the default: 4000 read from cache), "none" (no cache at all) or
     "first_writes" (the first result writes 4000, the rest read it). `fail` = (call, status): that call raises a
-    status error, counted in `failures`."""
+    status error, counted in `failures`. `split` False leaves out the usage's cache_creation breakdown."""
 
     def __init__(self, outcomes: Optional[Dict[int, Outcome]] = None, polls_before_end: int = 1,
                  system_tokens: int = 4000, cache: str = "hit", fail: Optional[tuple] = None,
-                 write_tokens: int = 4000) -> None:
+                 write_tokens: int = 4000, split: bool = True) -> None:
         self.cache, self.fail, self.failures = cache, fail, 0
+        self.split = split
         self.write_tokens = write_tokens
         self.outcomes = outcomes or {}
         self.polls_before_end = polls_before_end

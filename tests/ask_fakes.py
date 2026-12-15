@@ -13,10 +13,11 @@ from typing import Any, Dict, List, Mapping, Optional
 from zotwise.config import Config
 from zotwise.db.schema import DDL
 from zotwise.ingest import state as st
+from zotwise.preflight import is_mime_wrapped, read_bytes
 from zotwise.refs.cache import OPENALEX_NAME, OPENALEX_SCHEMA
 from zotwise.refs.client import OPENALEX_API, NetworkError
 
-VAULT_NAME = "Test Vault"
+VAULT_NAME = "Test's Vault"
 A, B, C, U = "AAAA1111", "BBBB2222", "CCCC3333", "UUUU9999"   # three extracted papers, one unextracted item
 # Unextracted items for `unextracted`: two eligible (E with an abstract, F without), two ineligible (G a book
 # without the extract tag, H with no PDF). All four mention arginine, as does extracted A's abstract.
@@ -103,11 +104,21 @@ def _own_file(att: Dict[str, Any], pdf_path: Path) -> Dict[str, Any]:
     files differ), and the hash of that file, as the inventory records for every PDF it reads."""
     key = att["attachment_key"]
     path = pdf_path if key == pdf_path.parent.name else pdf_path.parent.parent / key / pdf_path.name
+    wrapped = is_mime_wrapped(pdf_path.read_bytes())
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(pdf_path.read_bytes() + f"\n% {key}\n".encode("ascii"))
-    sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    return {**att, "path": str(path), "sha256": sha, "sha256_read": sha}
+        # The key's comment goes inside the PDF, just before %%EOF (the xref offsets stay right), so a wrapped
+        # copy still reads as a PDF of its own; outside the wrapper the repair would refuse or cut it away.
+        pdf = read_bytes(pdf_path.read_bytes())
+        end = pdf.rindex(b"%%EOF")
+        inner = pdf[:end] + f"% {key}\n".encode("ascii") + pdf[end:]
+        path.write_bytes(mime_wrap(inner) if wrapped else inner)
+    stored = path.read_bytes()
+    sha = hashlib.sha256(stored).hexdigest()
+    # As the inventory records it: sha256_read is the hash of the bytes a session reads (the repaired PDF when
+    # wrapped), which is what the shared-PDF rule compares.
+    return {**att, "path": str(path), "sha256": sha, "mime_wrapped": wrapped,
+            "sha256_read": hashlib.sha256(read_bytes(stored)).hexdigest()}
 
 
 def _snapshot(path: Path, pdf_path: Path) -> None:

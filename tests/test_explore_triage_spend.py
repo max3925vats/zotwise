@@ -54,11 +54,14 @@ def test_one_spend_covers_every_chunk_and_the_start_line_names_the_cap(pulled, m
 
 def test_a_chunk_stopped_with_code_0_ends_the_run_and_the_report_says_why(pulled, monkeypatch,  # noqa: F811
                                                                           one_paper_chunks):
-    fake = FakeTriage([Totals(), Totals(stopped="the $20.00 cap is reached")])
+    # The one stop triage gives with code 0: a Batch API batch that has not ended in the wait (a dollar cap that
+    # leaves papers out is exit 3, below).
+    why = "a Batch API batch has not ended; the next run resumes it"
+    fake = FakeTriage([Totals(), Totals(stopped=why)])
     code, text = _run(monkeypatch, fake)
     assert len(fake.spends) == 2
     assert code == 1, text
-    assert "Stopped: the $20.00 cap is reached" in text
+    assert f"Stopped: {why}" in text
     assert "Triaged: 2 of 3 due" in text
 
 

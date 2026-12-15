@@ -32,14 +32,34 @@ def start_line(model: str, effort: Optional[str], route: str = "subscription", u
                           if usd_cap is not None else "")
 
 
+def _age(seconds: float) -> str:
+    """"just now", "5 min ago", "2 h ago", "3 days ago"."""
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 48 * 3600:
+        return f"{int(round(seconds / 3600))} h ago"
+    return f"{int(seconds // 86400)} days ago"
+
+
 def usage_line(data_dir: Optional[Path], now: Optional[float] = None) -> Optional[str]:
-    """`Usage now: 5-hour X%, weekly Y%`, read as the scripts read it; None with no data folder."""
+    """`Usage now: 5-hour X%, weekly Y% (read 5 min ago)`, read as the scripts read it; None with no data folder.
+
+    The reading is the newest session log's last usage event, which may be hours old when this run started no
+    session; its age, from the log's last write, says how far to trust the figures."""
     if data_dir is None:
         return None
-    r = reading(Path(data_dir), time.time() if now is None else now)
+    at = time.time() if now is None else now
+    r = reading(Path(data_dir), at)
     if not r["found"]:
         return "Usage now: no reading found"
-    return f"Usage now: 5-hour {r['five_hour']['pct']:g}%, weekly {r['seven_day']['pct']:g}%"
+    line = f"Usage now: 5-hour {r['five_hour']['pct']:g}%, weekly {r['seven_day']['pct']:g}%"
+    try:
+        line += f" (read {_age(max(at - Path(r['log']).stat().st_mtime, 0.0))})"
+    except OSError:
+        pass        # the log went away since it was read: the figures stand without an age
+    return line
 
 
 def result_line(what: str, data_dir: Optional[Path] = None, route: str = "subscription") -> str:

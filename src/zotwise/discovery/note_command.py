@@ -127,7 +127,12 @@ def dry_run(cfg: Config, out: Optional[TextIO]) -> int:
 
 
 def _write(cfg: Config, run_id: str, out: Optional[TextIO]) -> int:
-    conn = open_store(store_path(cfg.data_dir))
+    path = store_path(cfg.data_dir)
+    if not path.exists():
+        # Nothing to list, and opening would create an empty store.
+        say("discovery note: no discovery store yet; nothing written", out)
+        return 0
+    conn = open_store(path)
     try:
         day = datetime.now().astimezone().date()
         target = today_note(cfg.vault_root / cfg.discovery_dir, day)

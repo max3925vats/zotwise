@@ -77,3 +77,23 @@ def test_the_status_line_with_no_render_recorded_says_so_never_none(cfg: Config)
     text = "\n".join(status_lines(status.snapshot(cfg, ["corpus"])))
     assert "last render not recorded yet" in text and "database built not built yet" not in text
     assert "None" not in text
+
+
+def test_a_single_file_render_is_not_the_last_render(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    # One note rendered says nothing about the hubs or the other notes, so the status must not call it a render.
+    one = cfg.data_dir / "out" / "0.6.0" / "KONE.json"
+    one.write_text("{}\n")
+    _passes(monkeypatch, 0)
+    assert cli.main(["render", str(one)]) == 0
+    assert last_render.read(cfg.data_dir) is None
+
+
+def test_the_corpus_render_goes_on_when_its_record_cannot_be_written(cfg: Config, monkeypatch: pytest.MonkeyPatch,
+                                                                    caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setattr(render_step, "_render_corpus", lambda *a, **k: {"papers": 3})
+
+    def full(data_dir: Path, by: str) -> None:
+        raise OSError("No space left on device")
+    monkeypatch.setattr(render_step.last_render, "record", full)
+    assert render_step.render_corpus(cfg, {}) == {"papers": 3}
+    assert "last render record could not be written" in caplog.text

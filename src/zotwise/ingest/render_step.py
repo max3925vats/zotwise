@@ -177,7 +177,11 @@ def render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Option
     """The corpus render (below); a render without failures is recorded as the last successful one."""
     result = _render_corpus(cfg, snapshot, refs, fingerprint)
     if not result.get("failed"):
-        last_render.record(cfg.data_dir, "corpus render")
+        # The render itself worked, so a record that cannot be written (a full disk) warns and fails nothing.
+        try:
+            last_render.record(cfg.data_dir, "corpus render")
+        except OSError as exc:
+            logger.warning("the last render record could not be written: %s", exc)
     return result
 
 

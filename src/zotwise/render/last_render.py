@@ -3,8 +3,8 @@
 Every step that renders the configured vault (the plain `all`, `render` and `hubs`, and the corpus render that
 ingest, summaries and the weekly run go through) records its success here, so `last render` on the status is
 the last render that worked. The newest `all` log cannot say that: a failed run writes its log too, and the other
-render steps write none of that name. A failed render, a dry run and a comparison render (another vault) leave
-the record as it was.
+render steps write none of that name. A failed render, a dry run, a single-file render (`render X.json`) and a
+comparison render (another vault) leave the record as it was.
 """
 
 import json

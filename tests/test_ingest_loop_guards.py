@@ -3,6 +3,7 @@ run. A JSON whose `source.pdf_sha256` is not the hash given fails (and is held a
 changed is judged on state's `sha256_read`. A re-extraction queued because the PDF changed keeps a model-mismatch
 JSON, while an explicit rerun on an unchanged PDF still restores the old one. No test runs claude."""
 
+import hashlib
 import io
 import json
 import sqlite3
@@ -89,13 +90,14 @@ def test_the_state_hash_decides_and_a_stale_json_field_does_not_requeue(lib):
 def test_a_changed_pdf_reextraction_ending_in_a_model_mismatch_is_kept(lib):
     z, cfg = lib
     _run(cfg, z)
-    (z.storage / "A0GOOD00" / "paper.pdf").write_bytes(b"%PDF-1.4\nnew bytes\n%%EOF\n")
+    new_pdf = b"%PDF-1.4\nnew bytes\n%%EOF\n"
+    (z.storage / "A0GOOD00" / "paper.pdf").write_bytes(new_pdf)
     fake = FakeExtractor({"GOOD0001": "mismatch"})
     _run(cfg, z, fake)
     assert _sessions(fake) == ["GOOD0001"]
     assert list((cfg.data_dir / "out" / CURRENT / "_superseded").glob("GOOD0001.*.json"))
     assert not list((cfg.data_dir / "out" / CURRENT / "_invalid").glob("GOOD0001.*.json"))
-    assert json.loads(_out(cfg, "GOOD0001").read_text())["source"]["pdf_sha256"] != "0" * 64
+    assert json.loads(_out(cfg, "GOOD0001").read_text())["source"]["pdf_sha256"] == hashlib.sha256(new_pdf).hexdigest()
     # Not queued on the next run, and back in the corpus.
     fake2 = FakeExtractor()
     _run(cfg, z, fake2)

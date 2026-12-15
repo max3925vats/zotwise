@@ -10,6 +10,7 @@ import pytest
 from zotwise.discovery import command
 from zotwise.discovery.store import open_store, store_path
 from zotwise.discovery.triage import inputs
+from zotwise.discovery.triage.store import ensure_tables
 
 from test_discovery_backlog_triage import _seed as alert_seed
 from test_discovery_backlog_triage import _writer, env  # noqa: F401  (fixture)
@@ -142,11 +143,27 @@ def test_batch_api_cap_stop_and_continue(env):  # noqa: F811
     assert "all backfill runs $" in text
 
 
+def _weekly_due(conn, cid=None):
+    """The weekly queue; with `cid`, as it would be were that paper also sighted by a weekly run (rolled back)."""
+    if cid is not None:
+        conn.execute("INSERT INTO sightings (cand_id, feed, detail, first_seen, run_id) VALUES (?, 'journal', 'x', "
+                     "'t', 'weekly-run')", (cid,))
+    try:
+        return [int(r["cand_id"]) for r in inputs.due_rows(conn, VERSION, inputs.prompt_hash("x"), set())]
+    finally:
+        conn.rollback()
+
+
 def test_weekly_due_rows_unaffected_and_the_lock(env):  # noqa: F811
-    _seed(env, 3)
+    ids = _seed(env, 3)
+    conn = _store(env)
+    ensure_tables(conn)                       # as triage leaves them
+    # Before any triage a backfill sighting alone makes none due; a weekly sighting would.
+    assert _weekly_due(conn) == [] and _weekly_due(conn, ids[0]) == [ids[0]]
+    conn.close()
     _run(["--route", "subscription"])
     conn = _store(env)
-    assert inputs.due_rows(conn, VERSION, inputs.prompt_hash("x"), set()) == []
+    assert _weekly_due(conn) == []
     from zotwise.lock import DISCOVERY_LOCK as LOCK_NAME, lock
     with lock(env.data_dir / LOCK_NAME, "someone else", lambda m: None):
         code, _, res = _run(["--route", "subscription"])

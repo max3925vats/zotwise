@@ -19,7 +19,7 @@ from .profile import corpus_profiles
 
 logger = logging.getLogger(__name__)
 SKIPPED = "skipped (no embedding_model configured)"
-COMMIT_EVERY = 50   # a failure late in a long embed keeps what was done (RD-4)
+COMMIT_EVERY = 50   # a failure late in a long embed keeps what was done
 
 
 @dataclass

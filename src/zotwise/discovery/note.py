@@ -288,6 +288,11 @@ def section_lines(section: str, items: Sequence[Item], link: Callable[[str], str
     return lines
 
 
+# A run's note ends in "This run"; a note written by hand, which has no run of its own, in "These papers".
+RUN_FOOTER = "## This run"
+HAND_FOOTER = "## These papers"
+FOOTERS = (RUN_FOOTER, HAND_FOOTER)
+
 # A note written by hand (`discovery note`) has no run of its own: its counts hold this key, with the score version
 # its papers are shown under, and its footer's numbers are those of the papers it lists.
 LISTED_KEY = "listed"
@@ -303,14 +308,14 @@ def footer_lines(counts: Mapping[str, Any], triaged: int, shown: int) -> List[st
     above = total.get("above_bar")
     listed = counts.get(LISTED_KEY)
     if isinstance(listed, dict):
-        return ["## This run", "",
+        return [HAND_FOOTER, "",
                 "Written by hand from the verdicts in the store: these numbers are the papers listed.",
                 f"Listed per feed: {per_feed}.",
                 f"Scored {counts.get('scored', 0)}, above the bar {'-' if above is None else above}, "
                 f"triaged {triaged}, shown {shown}.",
                 f"Dates covered: {window[0]} to {window[1]} (when these papers were first found).",
                 f"Score version: {listed.get('version') or 'none'}.", ""]
-    return ["## This run", "",
+    return [RUN_FOOTER, "",
             f"Found per feed: {per_feed}.",
             f"Scored {counts.get('scored', 0)}, above the bar {'-' if above is None else above}, triaged {triaged}, "
             f"shown {shown}.",

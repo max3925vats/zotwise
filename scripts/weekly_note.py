@@ -136,9 +136,9 @@ def week_of(lines: Sequence[Dict[str, Any]], since: str) -> Week:
         if e.get("type") != "paper" or e.get("run_id") not in runs:
             continue
         key, outcome = str(e.get("item_key")), e.get("outcome")
-        target = {"ok": w.ok, "failed": w.failed, "refused": w.refused}.get(str(outcome))
-        if target is not None and key not in target:
-            target.append(key)
+        bucket = {"ok": w.ok, "failed": w.failed, "refused": w.refused}.get(str(outcome))
+        if bucket is not None and key not in bucket:
+            bucket.append(key)
         if outcome == "ok" and key in w.refused:
             w.after_refusal[key] = str(e.get("model_requested") or "another model")
     # A paper refused and then extracted (by a refusal fallback model) is listed as ingested only.
@@ -410,7 +410,8 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
               f"{_pct(usage_after.get('five'))} after{_when(usage_after)}",
               f"Weekly window: {_pct(usage_before.get('weekly'))} before{_when(usage_before)}, "
               f"{_pct(usage_after.get('weekly'))} after{_when(usage_after)}",
-              f"Spent on the Batch API: ${w.usd_spent:.2f}",
+              f"Spent on the Batch API: ${w.usd_spent:.2f}"
+              + (" (hand runs overlapping the weekly run are counted in it)" if w.hand_runs else ""),
               "", "## Logs", "", *([logs_line, ""] if logs_line else []), *[f"- `{p}`" for p in logs], ""]
     return "\n".join(lines)
 

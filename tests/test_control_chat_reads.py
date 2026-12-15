@@ -13,7 +13,6 @@ import hashlib
 import io
 import json
 import socket
-import sqlite3
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -135,11 +134,11 @@ STOPS: Dict[str, Tuple[int, str]] = {
     # Doctor finds faults on a fixture (no claude, no Zotero, no skills); a fault is exit 1.
     "doctor": (1, "fail"),
     "doctor.no_zotero": (1, "fail"),
+    # The fixture's corpus database has no meta table: the index plan names it instead of crashing.
+    "ask.bench.index.dry_run": (1, "no such table: meta"),
 }
 # Stops that end in an exception, not an exit code: listed so each one is seen, and fails the day it changes.
-RAISES: Dict[str, Tuple[type, str]] = {
-    "ask.bench.index.dry_run": (sqlite3.OperationalError, "no such table: meta"),
-}
+RAISES: Dict[str, Tuple[type, str]] = {}
 
 
 def _refuse(*_a: Any, **_k: Any) -> Any:

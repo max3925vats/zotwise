@@ -1,6 +1,5 @@
-"""Reference resolution fixes from a code audit: R1 surname joining, R3 record types, the one-time re-check of
-matches, R2 outage counting,
-R4 batch splitting, R5 the Retry-After cap, R6 non-object bodies, R7 list 404s, R8 paging."""
+"""Reference resolution: surname joining, record types, the one-time re-check of matches, outage counting,
+batch splitting, the Retry-After cap, non-object bodies, list 404s and paging."""
 
 import sqlite3
 from datetime import timedelta
@@ -24,7 +23,7 @@ def env(tmp_path: Path):
     return make_env(tmp_path)
 
 
-# R1: leading tokens join only across name particles, never with an initial.
+# Leading tokens join only across name particles, never with an initial.
 
 @pytest.mark.parametrize("text, family, ok", [
     ("Li, N. Title. 2010.", "Lin", False),
@@ -40,7 +39,7 @@ def test_surname_joins_only_across_particles(text, family, ok):
     assert string_surname_ok(text, family) is ok
 
 
-# R3: a preprint or an update notice is never accepted.
+# A preprint or an update notice is never accepted.
 
 def _hit(kind: str, update: bool = False) -> Dict[str, Any]:
     msg = message("10.1/x", "Varnley", 2019, "Formation of ligand patches on invented chromatographic surfaces",
@@ -131,7 +130,7 @@ def test_recheck_failure_keeps_the_match_for_the_next_run(env):
     assert _rows(cfg)[GOOD]["status"] == "matched" and _rows(cfg)[GOOD]["rule_version"] == 2
 
 
-# R2: only transport errors, 429 and 5xx count toward an outage; other failures go last next run.
+# Only transport errors, 429 and 5xx count toward an outage; other failures go last next run.
 
 class Refusing(FakeCrossref):
     def __init__(self, bad):
@@ -159,7 +158,7 @@ def test_non_outage_failures_never_stop_the_run_and_go_last_next_time(env):
     assert cr.calls[0].startswith("Fresh") and cr.calls[1:] == bad
 
 
-# R4, R7, R8: OpenAlex batches.
+# OpenAlex batches.
 
 class Strict(FakeOpenAlex):
     """Behaves as OpenAlex does with filter syntax: `,` or `|` inside a DOI breaks the filter (400);
@@ -236,7 +235,7 @@ def test_results_are_paged_until_the_count(env, monkeypatch):
     assert status(cfg, items, [])["coverage"]["with_list"] == 5
 
 
-# R5: Retry-After capped at 5 minutes. R6: a body that is not an object is a failure.
+# Retry-After capped at 5 minutes; a body that is not an object is a failure.
 
 def test_long_retry_after_fails_instead_of_waiting(monkeypatch):
     import urllib.error

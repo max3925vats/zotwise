@@ -39,7 +39,11 @@ def run_outcome(outcome: Optional[str], counts: Mapping[str, Any],
     note = counts.get("note") or {}
     out: Dict[str, Any] = {"feeds": outcome or "running", "triaged": None, "of": None, "why": "",
                            "note": note.get("file") or None}
-    if not isinstance(tri, dict):
+    if not outcome and not isinstance(tri, dict):
+        # Still fetching: triage comes after the feeds.
+        out["triage"] = "not started"
+        triage = "triage not started"
+    elif not isinstance(tri, dict):
         out["triage"] = "not finished" if live else "stopped"
         out["triaged"] = triaged_now
         triage = f"triage {out['triage']}" + (f" ({triaged_now} triaged)" if triaged_now else "")

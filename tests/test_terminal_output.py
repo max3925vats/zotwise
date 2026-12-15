@@ -215,3 +215,11 @@ def test_library_warnings_go_to_the_log_only_and_leave_the_bar_alone(tmp_path, v
         lib.removeHandler(own)
         for h in list(logging.getLogger("fakelib.late").handlers):
             logging.getLogger("fakelib.late").removeHandler(h)
+
+
+def test_an_error_line_is_colored_by_its_own_stream_not_by_stdout(tmp_path):
+    # stdout is a terminal, stderr goes to a file: the file must get no escape codes.
+    out, err = io.StringIO(), io.StringIO()
+    con = Console(out, err, tmp_path / "x.log", verbose=False, live=True)
+    con.error("something failed")
+    assert err.getvalue() == "something failed\n"

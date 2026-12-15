@@ -71,7 +71,7 @@ def run_status(cfg: Config, out: TextIO) -> int:
         finally:
             conn.close()
     except sqlite3.DatabaseError as exc:
-        # RD-9: a corrupt or foreign file is reported, not a traceback; `db build` replaces it.
+        # A corrupt or foreign file is reported in one line, not a traceback; `db build` replaces it.
         alert(f"Corpus database {path} unreadable ({exc}): run `zotwise db build` or `zotwise all`.", out)
         return 1
     try:

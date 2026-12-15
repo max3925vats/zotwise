@@ -1,4 +1,4 @@
-"""The checks `zotwise doctor` runs, each returning one line: ok, warn or fail.
+"""The checks `zotwise doctor` runs, each returning one line: ok, warn, fail or skipped.
 
 Every check only reads, except the writable-folder checks, which create one temporary file and remove it at
 once. Nothing here reaches the network beyond Zotero's local API on localhost, and nothing starts a model

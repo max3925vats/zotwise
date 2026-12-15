@@ -251,16 +251,23 @@ def _no_claude(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
 
 
+def _tree(root: Path) -> dict:
+    """Every file and folder under the data folder with its bytes: a lock taken leaves a lock history line."""
+    return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else "dir") for p in sorted(root.rglob("*"))}
+
+
 def test_a_summaries_dry_run_plans_the_sessions_and_writes_nothing(tmp_path: Path, monkeypatch):
     cfg, z, skill = library(tmp_path)
     _no_claude(monkeypatch)
     fake = FakeSummarize(data_dir=cfg.data_dir)
     out = io.StringIO()
+    before = _tree(cfg.data_dir)
     code = run_summaries_experiment(cfg, SummariesOptions("s3", NAMES, 2, skill_dir=skill, dry_run=True), fake, out)
     text = out.getvalue()
     assert code == 0 and fake.calls == [] and "DRY RUN" in text, text
     assert "2 sessions" in text
-    assert not (cfg.data_dir / "experiments" / "s3").exists()
+    # No lock, no session, nothing written: the whole data folder as it was.
+    assert _tree(cfg.data_dir) == before
 
 
 def test_a_summaries_dry_run_skips_kept_repeats(tmp_path: Path):
@@ -283,11 +290,12 @@ def test_an_equations_dry_run_plans_the_sessions_and_writes_nothing(tmp_path: Pa
     _no_claude(monkeypatch)
     fake = FakeTranscribe()
     out = io.StringIO()
+    before = _tree(cfg.data_dir)
     code = run_equations_experiment(cfg, EquationsOptions("e2", ("AAAA0001",), 2, skill_dir=skill, dry_run=True),
                                     fake, out, FakeRenderer())
     text = out.getvalue()
     assert code == 0 and fake.calls == [] and "DRY RUN" in text and "2 sessions" in text, text
-    assert not (cfg.data_dir / "experiments" / "e2").exists()
+    assert _tree(cfg.data_dir) == before
 
 
 @pytest.mark.parametrize("action,names", [("summaries", ["--concepts", "salt expulsion"]),

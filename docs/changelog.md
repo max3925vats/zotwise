@@ -43,7 +43,8 @@ The first public release.
   warns in red when it is over the configured cap; Settings switch the Batch API fallbacks and edit the refusal
   model lists. Backlog spend is priced at the model that answered, and Batch API runs say their real wait
   (`api_batch_max_wait_hours`).
-- `ingest --refused` without `-m` sends every refused paper to the first of `extract_refusal_models`, held or not.
+- `ingest --refused` without `-m` sends every refused paper to the first of `extract_refusal_models`, held or not
+  (with `--no-fallback` it runs on the configured model).
   Triage's no-identifier flag uses the no-identifier cut's own test, so a paper with an arXiv, PubMed or other ID
   but no DOI is no longer flagged (store schema 14). `zotwise discovery explore note` writes a run's note
   from the store (Write note in the app).

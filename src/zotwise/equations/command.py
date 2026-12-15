@@ -18,12 +18,13 @@ from typing import List, Optional, TextIO
 from ..cli_args import Parser, no_options, subcommand
 from ..config import Config, ConfigError, load_config
 from ..console import alert
+from ..refusal_fallback import models_for
 from ..run_options import with_poll, add_fallback_option, add_model_options, add_route_options, add_session_options, route_options, \
     session_options
 from .api_route import open_ids
 from .due import DueError, no_snapshot_line, plan
 from .report import stored_line
-from .run import DEFAULT_LIMIT, FillOptions, run_fill
+from .run import DEFAULT_LIMIT, FillOptions, run_fill, split_direct
 from .store import read_current, read_refused
 
 logger = logging.getLogger(__name__)
@@ -38,9 +39,13 @@ def run_status(cfg: Config, out: TextIO) -> int:
     except DueError as exc:
         alert(str(exc), out)
         return 1
-    # Equations in an open batch wait for it, so a run would not send them: not counted as due.
+    # Due as a run would send it: equations refused on this model before go straight to the first refusal model
+    # when one is set, so they count too. Equations in an open batch wait for it, so a run would not send them.
+    direct, _ = split_direct(cfg, p, models_for(cfg.equations_refusal_models))
     waiting = open_ids(cfg.data_dir)
-    in_batch = [d for d in p.due if d.eq.id in waiting]
+    in_batch = [d for d in [*p.due, *direct] if d.eq.id in waiting]
+    main = sum(1 for d in p.due if d.eq.id not in waiting)
+    straight = sum(1 for d in direct if d.eq.id not in waiting)
     answered = [current.matching(e.item_key, e.position, e.extracted_at) for e in p.stored]
     by_status = Counter(f.status for f in answered if f is not None)
     by_conf = Counter(f.confidence for f in answered if f is not None and f.confidence)
@@ -50,7 +55,8 @@ def run_status(cfg: Config, out: TextIO) -> int:
     lines = [
         f"Equation fills store: {cfg.equations_path}" + ("" if cfg.equations_path.exists() else " (none yet)"),
         f"Null equations in the corpus: {len(p.nulls)} in {len({e.item_key for e in p.nulls})} papers",
-        f"Due on {cfg.equations_model}: {len(p.due) - len(in_batch)}",
+        (f"Due: {main + straight} ({main} on {cfg.equations_model}, {straight} straight to the refusal fallback)"
+         if straight else f"Due on {cfg.equations_model}: {main}"),
         *([f"In an open Batch API batch: {len(in_batch)}"] if in_batch else []),
         f"Stored for the current extraction: {sum(by_status.values())} ({stored_line(by_status, by_conf)})",
         f"No page: {len(p.no_page)}",

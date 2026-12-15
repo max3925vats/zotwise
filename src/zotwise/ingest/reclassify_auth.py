@@ -2,9 +2,10 @@
 
 Before an authentication error was recognized, a session that never reached the model because `claude` was not
 logged in was counted as a failed paper (run 20261111T021503Z: three of them, and the run stopped on three
-consecutive failures). For every failed paper line in the run log whose session transcript shows the
-authentication error (`transcript.Transcript.auth`), that failure is removed from the paper's count in state, that
-run's `extractions` row becomes `auth_failed`, and one run log line is appended (outcome `reclassified_auth`). Earlier run log lines are never changed.
+consecutive failures). For every failed paper line in the run log whose session transcript shows the authentication
+error (`transcript.Transcript.auth`), that failure is removed from the paper's count in state, that run's
+`extractions` row is deleted (a run records none for such a session), and one run log line is appended (outcome
+`reclassified_auth`). Earlier run log lines are never changed.
 
 Transcripts are matched to failed lines by time as in `reclassify.py` (the usage-limit correction), and the state
 change follows the same rule: the count drops by one, a hold that rested on this failure goes with it. Safe to run
@@ -23,7 +24,7 @@ from ..console import alert, say
 from ..lock import LIBRARY, LockHeld, locks
 from ..exit_codes import EXIT_LOCK
 from . import state as st
-from .extract import AUTH, FAILED, utc_iso
+from .extract import FAILED, utc_iso
 from .reclassify import SLACK, _ended, _log_lines, _when
 from .report import append_log
 from .transcript import read_transcript
@@ -99,10 +100,11 @@ def _apply(conn, f: Found) -> Optional[int]:
         held = int(bool(row["held"]) and count >= st.HOLD_AFTER)
         conn.execute("UPDATE failures SET count = ?, held = ? WHERE item_key = ? AND skill_version = ?",
                      (count, held, f.item_key, f.skill_version))
-    # The failed run's own extractions row says the same as the count, in the same transaction, so state never
-    # holds one without the other.
-    conn.execute("UPDATE extractions SET outcome = ? WHERE item_key = ? AND skill_version = ? AND run_id = ? "
-                 "AND outcome = ?", (AUTH, f.item_key, f.skill_version, f.run_id, FAILED))
+    # The failed run's own extractions row goes with the count, in the same transaction, so state never holds one
+    # without the other. Deleted, not relabelled: a run records no row for such a session, so this leaves state as
+    # a run would have.
+    conn.execute("DELETE FROM extractions WHERE item_key = ? AND skill_version = ? AND run_id = ? AND outcome = ?",
+                 (f.item_key, f.skill_version, f.run_id, FAILED))
     conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (f.marker, utc_iso()))
     conn.commit()
     return count

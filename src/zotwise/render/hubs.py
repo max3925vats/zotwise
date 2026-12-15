@@ -323,7 +323,7 @@ def _write_hubs(vault: Path, entries: List[Dict[str, Any]], rows: Dict[str, List
             report.failed.append(stem)
             logger.error("FAILED hub %s: %s", stem, exc)
             continue
-        except Exception as exc:  # RC-13: any other per-hub error fails this hub only
+        except Exception as exc:  # any other per-hub error fails this hub only, not the pass
             report.failed.append(stem)
             logger.error("FAILED hub %s: %s: %s", stem, type(exc).__name__, exc)
             continue

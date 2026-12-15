@@ -70,7 +70,7 @@ parameters rows, where the ask tools can filter on them. A note shows only one l
 Checks: 42 rows checked, 2 flagged, 3 not verifiable by code.
 ```
 
-`zotwise check --suspects` runs the checks, then prints the papers worth a look (`-n --suspects` prints the stored ones without checking): wrong PDF, duplicate content, or many quotes not found. Papers that have left the library drop out of the suspects and the counts, but their stored rows are kept, so a paper that returns is up to date. A plain `zotwise check -n` works before calibration and adds a line saying a real check would refuse until thresholds are set; `-n --suspects` still needs them.
+`zotwise check --suspects` runs the checks, then prints the papers worth a look (`-n --suspects` prints the stored ones without checking, with a line on stderr when they were stored under other thresholds or match rules): wrong PDF, duplicate content, or many quotes not found. Papers that have left the library drop out of the suspects and the counts, but their stored rows are kept, so a paper that returns is up to date. A plain `zotwise check -n` works before calibration and adds a line saying a real check would refuse until thresholds are set; `-n --suspects` still needs them.
 
 ```bash
 zotwise check -n                  # what would be checked; writes nothing

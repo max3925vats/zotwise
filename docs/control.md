@@ -32,7 +32,7 @@ A chat then has these tools:
 | `jobs`, `job_log` | The control jobs, newest first, and the end of one job's log |
 | `holds` | Why each held or refused paper is held, and the action that clears it |
 | `report` | The last weekly or discovery run's own note, or why there is none (a run stopped before it wrote one) |
-| `doctor` | The install checks |
+| `doctor` | The install checks, one result per check: ok, warn, fail or skipped (the Zotero checks when Zotero is left out) |
 
 What the status lines mean, where people misread them most:
 
@@ -57,8 +57,8 @@ What the status lines mean, where people misread them most:
   update.
 - **Notes** are each run's own, from its own record; a run that wrote no note says so. A weekly run stopped at a
   step still writes its note.
-- The JSON status carries `"schema": 2` since its keys were renamed; an app built for schema 1 asks for a newer
-  zotwise.
+- The JSON status carries `"schema": 2` since its keys were renamed; the app asks you to update zotwise when an
+  older one answers schema 1.
 
 Ask it things like "what is zotwise doing right now?", "why are these papers on hold?" or "what would the next
 ingest pick up?". A chat only looks and dry-runs. It never starts a run that writes, costs money or starts model
@@ -69,7 +69,7 @@ start from the app or a terminal.
 
 | Command | What it does |
 |---|---|
-| `zotwise control status` | The same snapshot as the chat's `status` |
+| `zotwise control status` | The same sections as the chat's `status`, read with config.toml as it is now (the chat's tool server reads config.toml once, when it starts: after a settings change, start a new chat to see it there) |
 | `zotwise control actions` | Every action, by group, with markers; `--chat` lists only what a chat may run, `--group G` one group |
 | `zotwise control help [ACTION]` | What an action does, its warning, its choices and its command's `--help`; no name lists the groups |
 | `zotwise control holds` | Every hold and refusal, with the action that clears each |
@@ -118,7 +118,8 @@ A start is refused, with one plain line saying why, when:
 
 A long action started from the app or a terminal starts as a job that runs on its own, so it keeps going when the
 app closes. A chat's dry run is never a job: it runs to its end and returns its output. Its output goes to `data/logs/control/<job id>.log`, and every start, refusal and stop is one line of
-`data/logs/control/actions.jsonl`. A short action runs straight away (two minutes at most) and returns its output. One that is cut off by that limit
+`data/logs/control/actions.jsonl`, except a chat's dry runs and the checks before a start (a start without `--yes`,
+or the app's review), which leave no line. A short action runs straight away (two minutes at most) and returns its output. One that is cut off by that limit
 ends as `timed_out` ("ran partly and may have changed things"), and the terminal start exits 1.
 
 ## Changing settings from the terminal

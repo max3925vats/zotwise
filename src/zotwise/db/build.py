@@ -326,7 +326,7 @@ def build_database(cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index
         _check(conn, [p.stem for p in paths if p.stem not in set(filled.left_out)])
         counts = {t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in COLUMNS}
         skipped_keys = sorted(Path(name).stem for name in filled.skipped)
-        was_incomplete = bool(_skipped_before(final))
+        was_incomplete = bool(skipped_records(final))
         # A build that skipped a record stores no fingerprint: it never reads as current for this corpus, so
         # the next build tries the record again instead of leaving a paper with no earlier rows missing.
         meta = {"schema_version": SCHEMA_VERSION,
@@ -369,8 +369,8 @@ def build_database(cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index
     return BuildResult(True, None, counts, without, found.due, found.answers, len(found.hidden), filled.skipped)
 
 
-def _skipped_before(db: Path) -> List[str]:
-    """The keys the database being replaced was built without; none when it is missing, unreadable or older."""
+def skipped_records(db: Path) -> List[str]:
+    """The keys the database was built without; none when it is missing, unreadable or older."""
     if not db.is_file():
         return []
     try:

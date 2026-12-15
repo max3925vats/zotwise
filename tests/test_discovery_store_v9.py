@@ -3,9 +3,9 @@
 from zotwise.discovery.store import SCHEMA_VERSION, open_store, store_path
 
 
-def test_a_new_store_is_created_at_9_with_findpapers_seeds(tmp_path):
+def test_a_new_store_is_created_with_findpapers_seeds(tmp_path):
     conn = open_store(store_path(tmp_path))
-    assert SCHEMA_VERSION >= 9
+    # A new store opens at the current version, which carries the table.
     assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(findpapers_seeds)")]
     assert cols == ["doi", "feed", "last_ok", "found"]
@@ -14,7 +14,7 @@ def test_a_new_store_is_created_at_9_with_findpapers_seeds(tmp_path):
     assert pk == ["doi", "feed"]
 
 
-def test_a_version_8_store_opens_at_9_with_its_rows_kept(tmp_path):
+def test_a_version_8_store_opens_at_the_current_version_with_its_rows_kept(tmp_path):
     path = store_path(tmp_path)
     conn = open_store(path)
     conn.execute("DROP TABLE findpapers_seeds")

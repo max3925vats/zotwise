@@ -161,7 +161,7 @@ def test_a_wait_lets_go_of_the_locks_and_takes_them_again(tmp_path):
 
 
 def test_a_lock_taken_during_the_wait_is_waited_for_then_given_up(tmp_path):
-    from zotwise.lock import Held, lock
+    from zotwise.lock import Held, lock, lock_path
     held = Held(tmp_path, BOTH, "discovery run r1", lambda m: None)
     held.take()
     other = []
@@ -175,6 +175,8 @@ def test_a_lock_taken_during_the_wait_is_waited_for_then_given_up(tmp_path):
     with pytest.raises(LockHeld):
         held.wait_unlocked(60, sleep=meanwhile, wait=0, poll=1, lock_sleep=lambda s: None)
     assert not held.held
+    # The library lock, taken first in the same retake, is let go again when the discovery lock is not free.
+    assert not lock_path(tmp_path, LIBRARY).exists()
     other[0].__exit__(None, None, None)
 
 

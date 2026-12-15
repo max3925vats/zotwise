@@ -76,7 +76,7 @@ def is_untouched(parsed: ParsedNote) -> bool:
 
 
 class HubTexts:
-    """Each hub file's text, read once per pass C (audit S-3): matching, the foreign check, the orphan
+    """Each hub file's text, read once per pass C: matching, the foreign check, the orphan
     check and the render all read the same file."""
 
     def __init__(self) -> None:

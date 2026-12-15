@@ -176,8 +176,8 @@ _PARSED: Dict[str, Tuple[str, Any]] = {}   # resolved path -> (sha256 of the byt
 
 def _load_yaml(path: Path) -> Any:
     """An index file, parsed once per content: a run reads concepts.yaml and notenames.yaml in pass A's
-    callers, the database build, pass B and pass C, and parsing them again each time was a cost at scale
-    (audit S-3). Keyed by the file's bytes, so a rewritten file is parsed again (reading is cheap, parsing
+    callers, the database build, pass B and pass C, and parsing them again each time was a cost at scale.
+    Keyed by the file's bytes, so a rewritten file is parsed again (reading is cheap, parsing
     is not); each caller gets its own copy, so none can change what another reads."""
     if not path.exists():
         raise RenderError(f"{path.name} missing: run pass A (`index`) first")
@@ -345,7 +345,7 @@ def render_notes(corpus: Corpus, vault: Path, index_dir: Path, snapshot: Snapsho
         except RenderError as exc:
             report.failed.append(path.name)
             logger.error("FAILED %s: %s", path.name, exc)
-        except Exception as exc:  # RC-13: any other per-note error fails this note only, like a RenderError
+        except Exception as exc:  # any other per-note error fails this note only, like a RenderError
             report.failed.append(path.name)
             logger.error("FAILED %s: %s: %s", path.name, type(exc).__name__, exc)
     report.rendered = len(paths) - len(report.failed)

@@ -38,13 +38,18 @@ SCRIPTS = ["auto_run.sh", "auto_backlog.sh", "weekly_run.sh", "discovery_run.sh"
 def seen(tmp_path, monkeypatch) -> Dict[str, Dict[str, str]]:
     """{parser prog: {letter: long name}} for every parser the paths reach, with config.toml faked."""
     cfg = config(tmp_path)
+    # Every module is imported before any is patched. A module first imported after another was patched would
+    # copy the fake `load_config` in its own `from ... import`, and monkeypatch would then restore that fake
+    # as the "original": it would outlive the test and hand later tests this test's config.
+    loaded = []
     for mod in pkgutil.walk_packages(zotwise.__path__, "zotwise."):
         if mod.name.endswith("__main__"):
             continue                    # importing it runs the command line
         try:
-            m = importlib.import_module(mod.name)
+            loaded.append(importlib.import_module(mod.name))
         except Exception:  # noqa: BLE001  (a module that cannot load here has no parser to record)
             continue
+    for m in loaded:
         if hasattr(m, "load_config"):
             monkeypatch.setattr(m, "load_config", lambda *a, **k: cfg)
     found: Dict[str, Dict[str, str]] = {}

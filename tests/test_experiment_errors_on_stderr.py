@@ -91,7 +91,8 @@ def test_consolidate_experiment_stop_goes_to_stderr_and_its_report_stays_on_stdo
 
 def test_a_batch_api_arm_stop_goes_to_stderr(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(skill_arms, "send_and_collect",
-                        lambda *a, **k: SimpleNamespace(stopped="usage cap reached", replies=[], still_open=[]))
+                        lambda *a, **k: SimpleNamespace(stopped="usage cap reached", key_failed=False, replies=[],
+                                                        still_open=[]))
     code = skill_arms.run_arm("summaries", tmp_path, "api-arm", [], SimpleNamespace(cap=1.0), False, None,
                               lambda s: [], lambda e: "", "concept", sys.stdout, 1, 1)
     assert code == 1

@@ -235,7 +235,15 @@ def test_fallback_sends_the_rest_to_the_api(env):
     finally:
         btm.SESSION_BATCH = 200
     assert code == 0, text
-    assert len(client.created) == 1 and len(client.created[0][1]) == 100 and res["usd_spent"] > 0
+    assert len(client.created) == 1 and len(client.created[0][1]) == 100
+    conn = _store(env)
+    modes = dict(conn.execute("SELECT mode, COUNT(*) FROM triage GROUP BY mode").fetchall())
+    assert modes == {"subscription": 100, "batch_api": 100}
+    # Each fake answer: 200 input tokens, 4,000 read from cache, 150 out, all on the triage model.
+    from zotwise.discovery.triage.prices import CACHE_WRITE_MULTIPLIER_1H, cost
+    want = cost(env.triage_model, {"input_tokens": 200 * 100, "cache_read_input_tokens": 4000 * 100,
+                                   "output_tokens": 150 * 100}, write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
+    assert res["usd_spent"] == pytest.approx(want, abs=0.005) and want > 0
 
 
 def test_batch_api_cap_stops_mid_queue_and_the_next_run_continues(env):
@@ -259,11 +267,27 @@ def test_batch_api_cap_stops_mid_queue_and_the_next_run_continues(env):
     # it while 0 stopped at once.
 
 
+def _weekly_due(conn, cid=None):
+    """The weekly queue; with `cid`, as it would be were that paper also sighted by a weekly run (rolled back)."""
+    if cid is not None:
+        conn.execute("INSERT INTO sightings (cand_id, feed, detail, first_seen, run_id) VALUES (?, 'journal', 'x', "
+                     "'t', 'weekly-run')", (cid,))
+    try:
+        return [int(r["cand_id"]) for r in inputs.due_rows(conn, VERSION, inputs.prompt_hash("x"), set())]
+    finally:
+        conn.rollback()
+
+
 def test_weekly_due_rows_are_unaffected(env):
-    _seed(env, 3)
+    ids = _seed(env, 3)
+    conn = _store(env)
+    # Before any triage: above the bar and untriaged, yet a backlog sighting alone makes none due; a weekly
+    # sighting would.
+    assert _weekly_due(conn) == [] and _weekly_due(conn, ids[0]) == [ids[0]]
+    conn.close()
     _run(["--route", "subscription"])
     conn = _store(env)
-    assert inputs.due_rows(conn, VERSION, inputs.prompt_hash("x"), set()) == []
+    assert _weekly_due(conn) == []
 
 
 def test_a_held_lock_stops_at_once(env):

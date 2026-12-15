@@ -12,7 +12,7 @@ from zotwise.refs.run import Clients
 from zotwise.render.errors import RenderError
 from zotwise.render.paths import VaultLayout, check_paths
 
-from ingest_fakes import FakeExtractor, FakeZotero, config
+from ingest_fakes import CURRENT, FakeExtractor, FakeZotero, config
 from refs_fakes import FakeCrossref, FakeOpenAlex
 
 
@@ -83,7 +83,7 @@ def test_renamed_paper_dir_stops_the_run_before_writing(env):
     assert code == 1 and "paper_dir" in text and "move the folder first, in Obsidian" in text
     assert not (vault / "Papers").exists() and _tree(vault) == before
     # Stopped before the queue: K2 was not extracted.
-    assert not (cfg.data_dir / "out" / "0.6.0" / "K2.json").exists()
+    assert not (cfg.data_dir / "out" / CURRENT / "K2.json").exists()
 
 
 def test_renamed_hub_dir_stops_the_render(tmp_path):

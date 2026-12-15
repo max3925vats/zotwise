@@ -112,7 +112,8 @@ def _extracted_at(pick: Pick) -> Optional[str]:
     return value if isinstance(value, str) else None
 
 
-def _adopt_one(conn, cfg: Config, pick: Pick, version: str, run_id: str, origin: str) -> Path:
+def _adopt_one(conn, cfg: Config, pick: Pick, version: str, run_id: str, origin: str,
+               out: Optional[TextIO] = None) -> Path:
     line = pick.line or {}
     dest = cfg.out_dir / version / f"{pick.key}.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -128,15 +129,8 @@ def _adopt_one(conn, cfg: Config, pick: Pick, version: str, run_id: str, origin:
             "models_served": line.get("models_served") or [], "model_mismatch": 0,
             "sha256_zotero": line.get("sha256_zotero"), "sha256_read": line.get("sha256_read"),
             "extracted_at": extracted_at, "outcome": OK, "reason": reason}, commit=False)
-        # State first, then the log line, as ingest records a paper; the row is committed only once the line is
-        # written, so a failure leaves neither the row nor the copy.
-        append_log(cfg.data_dir / "run_log.jsonl", {
-            "type": "paper", "ts": utc_iso(), "run_id": run_id, "skill_version": version,
-            "model_requested": line.get("model_requested"), "effort": line.get("effort"), "item_key": pick.key,
-            "outcome": ADOPTED, "reason": reason, "served": line.get("models_served") or [],
-            "sha256_zotero": line.get("sha256_zotero"), "sha256_read": line.get("sha256_read"),
-            "extracted_at": extracted_at, "json_path": str(dest), "pages": line.get("pages"),
-            "experiment_run_id": line.get("run_id")})
+        # Committed before the log line, as ingest records a paper: a failed commit then leaves no `adopted` line
+        # for a paper with no row and no JSON.
         conn.commit()
     except BaseException:
         # The copy above made this file (it never overwrites), so removing it cannot lose anyone else's JSON; left
@@ -144,6 +138,17 @@ def _adopt_one(conn, cfg: Config, pick: Pick, version: str, run_id: str, origin:
         conn.rollback()
         dest.unlink(missing_ok=True)
         raise
+    try:
+        append_log(cfg.data_dir / "run_log.jsonl", {
+            "type": "paper", "ts": utc_iso(), "run_id": run_id, "skill_version": version,
+            "model_requested": line.get("model_requested"), "effort": line.get("effort"), "item_key": pick.key,
+            "outcome": ADOPTED, "reason": reason, "served": line.get("models_served") or [],
+            "sha256_zotero": line.get("sha256_zotero"), "sha256_read": line.get("sha256_read"),
+            "extracted_at": extracted_at, "json_path": str(dest), "pages": line.get("pages"),
+            "experiment_run_id": line.get("run_id")})
+    except OSError as exc:
+        # The row and the JSON are the record and are kept; only the weekly note's line for this paper is missing.
+        alert(f"adopted {pick.key}={pick.repeat}, but its run log line was not written: {exc}", out)
     return dest
 
 
@@ -183,7 +188,7 @@ def run_adopt(cfg: Config, experiment: str, arm: str, pairs: Sequence[str], out:
             try:
                 for p in picks:
                     try:
-                        dest = _adopt_one(conn, cfg, p, version, run_id, f"{experiment}/{arm}")
+                        dest = _adopt_one(conn, cfg, p, version, run_id, f"{experiment}/{arm}", out)
                     except BaseException:
                         # The pairs before this one stay adopted (each is whole: JSON, row and log line).
                         alert(f"Stopped at {p.key}={p.repeat}: {done} of {len(picks)} pairs adopted; nothing of "

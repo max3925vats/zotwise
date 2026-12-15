@@ -1,6 +1,6 @@
 """Hand-written text in concept hubs survives identity changes and orphaning.
 
-Each test reproduces one finding of a code audit (H1 to H10, TF-10).
+Each test pins one way an identity change or an orphan could lose hand-written text.
 """
 
 import json
@@ -51,7 +51,7 @@ def _persist(text: str) -> str:
     return text[text.index("<!-- PERSIST:BEGIN -->"):]
 
 
-# H1: a plural-only entry gaining its singular, or the reverse, renames the hub in place.
+# A plural-only entry gaining its singular, or the reverse, renames the hub in place.
 
 def test_plural_entry_gaining_its_singular_renames_the_hub(tmp_path):
     hubs = Hubs(tmp_path)
@@ -68,7 +68,7 @@ def test_plural_entry_gaining_its_singular_renames_the_hub(tmp_path):
     assert [p.name for p in hubs.dir.glob("*.md")] == ["electrostatic interactions.md"]
 
 
-# H2: a hand-made file at a live hub filename fails the run.
+# A hand-made file at a live hub filename fails the run.
 
 def test_hand_made_file_at_a_live_hub_name_fails_the_run(tmp_path):
     hubs = Hubs(tmp_path)
@@ -79,7 +79,7 @@ def test_hand_made_file_at_a_live_hub_name_fails_the_run(tmp_path):
     assert hubs.hub("water").read_text() == "---\nmine: 1\n---\nno hub block\n"
 
 
-# H3, TF-10: an orphan is untouched only when its frontmatter text is a fresh hub's.
+# An orphan is untouched only when its frontmatter text is a fresh hub's.
 
 def _orphan(tmp_path: Path, edit) -> tuple:
     hubs = Hubs(tmp_path)
@@ -111,7 +111,7 @@ def test_untouched_orphan_is_still_deleted(tmp_path):
     assert report.deleted == ["ice.md"] and not hubs.hub("ice").exists()
 
 
-# H4: marker lines as paper notes define them, in hubs too.
+# Marker lines as paper notes define them, in hubs too.
 
 def test_machine_text_in_hub_notes_is_ordinary_and_markers_ignore_whitespace(tmp_path):
     hubs = Hubs(tmp_path)
@@ -124,7 +124,7 @@ def test_machine_text_in_hub_notes_is_ordinary_and_markers_ignore_whitespace(tmp
     assert "MACHINE: and <!-- MACHINE: x -->" in hubs.hub("water").read_text()
 
 
-# H8: --dry-run reports the same failures as the real run.
+# --dry-run reports the same failures as the real run.
 
 def _name_held_by_orphan(tmp_path: Path, blocked: bool) -> Hubs:
     hubs = Hubs(tmp_path)
@@ -150,7 +150,7 @@ def test_dry_run_counts_a_name_freed_by_parking(tmp_path):
     assert dry.failed == [] and dry.parked == ["water.md"] and dry.written == ["water"]
 
 
-# H9: the parked hub's log never names its own canonical as "now an alias of".
+# The parked hub's log never names its own canonical as "now an alias of".
 
 def test_orphan_log_does_not_name_its_own_canonical(tmp_path, caplog):
     hubs = _name_held_by_orphan(tmp_path, blocked=False)
@@ -160,7 +160,7 @@ def test_orphan_log_does_not_name_its_own_canonical(tmp_path, caplog):
     assert "now an alias of" not in caplog.text
 
 
-# H10: a case-only rename never lands on a different file (a case-sensitive volume holds both).
+# A case-only rename never lands on a different file (a case-sensitive volume holds both).
 
 def test_case_only_rename_checks_every_name_not_casefold_alone():
     assert name_taken(["Foo.md", "foo.md"], "foo.md", "Foo.md")

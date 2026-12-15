@@ -11,7 +11,9 @@ add-ticked [--dry-run]`. Off while `discovery_add_collection` is empty. Each tic
   `no identifier, not added` and counted: Zotero could neither fill in nor find a PDF for such an item;
 - otherwise created in the add collection (made when missing) through the local API (zotero/localwrite.py),
   recorded in `zotero_adds` and marked `added to Zotero, YYYY-MM-DD`.
-When Zotero does not answer or cannot take writes, every tick waits for the next run and no line changes.
+When Zotero does not answer or cannot take writes, no paper is added and no line is marked added: every tick
+that needs a write waits for the next run. Lines that need no write are still marked, `already in Zotero` (from
+the last library snapshot) and `no identifier, not added`.
 A dry run reports what it would do and changes nothing. The added paper is a library paper from the next
 inventory on, so the labels sync counts it as a save, by its DOI.
 """
@@ -44,12 +46,17 @@ class AddResult:
     no_identifier: List[str] = field(default_factory=list)  # titles skipped: nothing to find them by
     why_waiting: str = ""
     notes_changed: int = 0
+    # A dry run, the count before `--list` asks included: `waiting` then holds the papers a real run would add.
+    dry_run: bool = False
 
     def line(self) -> str:
-        bits = [f"{len(self.added)} added to Zotero", f"{self.already} already in Zotero"]
+        if self.dry_run:
+            bits = [f"{self.waiting} to add", f"{self.already} already in Zotero"]
+        else:
+            bits = [f"{len(self.added)} added to Zotero", f"{self.already} already in Zotero"]
         if self.no_identifier:
             bits.append(f"{len(self.no_identifier)} with no identifier, not added")
-        if self.waiting:
+        if self.waiting and not self.dry_run:
             bits.append(f"{self.waiting} waiting ({self.why_waiting})")
         if self.unknown:
             bits.append(f"{len(self.unknown)} with an unknown paper tag")
@@ -119,8 +126,7 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
             continue
         to_add.append((tick, row))
     if dry_run:
-        result.waiting = len(to_add)
-        result.why_waiting = "dry run: would add them"
+        result.waiting, result.dry_run = len(to_add), True
         # A paper's later ticks are marked already in Zotero once its first tick's add is made, so the dry run
         # counts them as the real run would when its adds succeed.
         result.already += len(repeats)

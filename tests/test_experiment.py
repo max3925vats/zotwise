@@ -3,6 +3,7 @@ the fake embedder. No test runs claude or loads a model."""
 
 import io
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any, Dict
@@ -170,10 +171,11 @@ def test_a_real_stray_file_still_stops_an_experiment(env):
 
 def test_a_held_lock_refuses_the_run(env):
     tmp, z, cfg = env
-    (cfg.data_dir / LOCK_NAME).write_text(json.dumps({"pid": 1, "host": "elsewhere", "what": "ingest"}))
+    # A live holder in the lock's own format, so the refusal comes from a held lock, not an unreadable one.
+    (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest run elsewhere\n")
     fake = FakeExtractor()
     code, text = _exp(cfg, fake, items=["K1"])
-    assert code == 5 and fake.calls == []
+    assert code == 5 and fake.calls == [] and "ingest run elsewhere" in text, text
 
 
 def test_model_arm_effort_and_mismatch(env):

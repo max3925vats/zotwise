@@ -80,7 +80,7 @@ def write_sheet(conn: sqlite3.Connection, data_dir: Path, sample: Optional[int] 
 
 def _losers(conn: sqlite3.Connection) -> Tuple[int, Counter]:
     """Candidates whose every sighting is an alert sighting whose listings all change paper: (how many, of those
-    how many were triaged, shown or labelled)."""
+    how many were triaged, shown, labelled or out in a Batch API request)."""
     moving: Dict[int, set] = {}
     staying: set = set()
     for r in conn.execute("SELECT l.cand_id, l.msg_uid, l.doi AS old, r.doi AS new, l.match AS om, r.match AS nm "

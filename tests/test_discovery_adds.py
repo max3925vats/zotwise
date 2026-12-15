@@ -196,6 +196,24 @@ def test_zotero_not_answering_leaves_the_ticks_waiting(tmp_path):
     assert _run(cfg, conn, FakeZotero()).added == ["Paper"]
 
 
+def test_zotero_not_answering_still_marks_the_lines_that_need_no_write(tmp_path):
+    # Only a tick that needs a write waits: one already in the library and one with no identifier are marked from
+    # the last library snapshot, with Zotero closed.
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    fresh, known = add(conn, "Fresh", doi="10.9/f"), add(conn, "Known", doi="10.9/k")
+    bare = add(conn, "No identifier at all", doi=None)
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(fresh, "Fresh", doi="10.9/f"),
+                                                  _line(known, "Known", doi="10.9/k"),
+                                                  _line(bare, "No identifier at all", doi="none")])
+    result = _run(cfg, conn, FakeZotero(answering=False), items=[item("K", doi="10.9/k")])
+    text = note.read_text()
+    assert result.waiting == 1 and result.already == 1 and result.added == []
+    assert f"<!-- cand_id: {known} --> already in Zotero" in text
+    assert f"<!-- cand_id: {bare} --> no identifier, not added" in text
+    assert f"<!-- cand_id: {fresh} -->\n" in text
+
+
 def test_unknown_tags_and_other_notes_are_left_alone(tmp_path):
     cfg = config(tmp_path)
     conn = store(cfg)
@@ -321,7 +339,8 @@ def test_add_ticked_command_dry_run_reads_the_snapshot_and_writes_nothing(tmp_pa
     zot = FakeZotero(answering=False)          # never asked
     code, text = _main(cfg, monkeypatch, ["add-ticked", "--dry-run"], Deps(send=zot, runner=_keychain,
                                                                            crossref=FakeCrossref()))
-    assert code == 0 and "would add: Paper" in text and "Ticked papers: 0 added" in text
+    assert code == 0 and "would add: Paper" in text and "Ticked papers: 1 to add, 0 already in Zotero" in text
+    assert "added to Zotero" not in text and "waiting" not in text
     assert "added to Zotero," not in note.read_text()
 
 
@@ -531,7 +550,9 @@ def test_add_ticked_list_counts_asks_and_skips_papers_in_zotero(tmp_path, monkey
                 ask=lambda q: asked.append(q) or False)
     code, text = _main(cfg, monkeypatch, ["add-ticked", "--list", "close-2026-12"], deps)
     assert code == 0 and asked and "Nothing added" in text and zot.created == []
-    assert "Reading list close-2026-12: 2 papers ticked" in text and "1 already in Zotero" in text
+    assert "Reading list close-2026-12: 2 papers ticked" in text
+    # The count before the question says what would be added, not that anything waits.
+    assert "Ticked papers: 1 to add, 1 already in Zotero" in text and "waiting" not in text
     monkeypatch.setattr(sunday, "refresh_inventory", lambda c, fetch=None: have)
     import io
     from zotwise.discovery import command

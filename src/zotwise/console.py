@@ -215,9 +215,12 @@ class Console:
         return f"\x1b[{code}m{word}\x1b[0m" if code and self.live else word
 
     def write(self, text: str, stream: TextIO, mark: Optional[str] = None) -> None:
+        # Colour follows the stream the line goes to: an error on stderr redirected to a file gets no escape
+        # codes even while stdout is a terminal.
+        colored = mark and (self.live if stream is self.out else _isatty(stream))
         with self._lock:
             self._clear()
-            stream.write((self.paint(text, mark) if mark else text) + "\n")
+            stream.write((self.paint(text, mark) if colored else text) + "\n")
             stream.flush()
             self._draw()
 

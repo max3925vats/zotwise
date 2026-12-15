@@ -58,7 +58,7 @@ class ConfigError(Exception):
     """config.toml is missing, unreadable, incomplete, or carries a key zotwise does not know."""
 
 
-# Every key config.toml may carry. Anything else is an error naming it (audit Z7): a typo such as
+# Every key config.toml may carry. Anything else is an error naming it: a typo such as
 # `embeding_model` would otherwise leave a feature silently off.
 KNOWN_KEYS = frozenset({
     "vault_root", "data_dir", "zotero_api", "zotero_data_dir", "model", "priority_collections",

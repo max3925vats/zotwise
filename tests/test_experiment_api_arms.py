@@ -129,15 +129,32 @@ def test_a_partly_ok_repeat_sends_only_its_missing_units_next_time(tmp_path):
     client = FakeSkillClient(_summaries_make, cfg.summary_model, behaviour)
     opts = SummariesOptions("sum3", (), 1, skill_dir=skill, route="batch_api")
     out = io.StringIO()
-    run_summaries_experiment(cfg, opts, out=out, api=_api(client))
+    # A refused unit leaves the repeat unfinished, so the arm exits 1 as a session arm with a failed repeat does.
+    assert run_summaries_experiment(cfg, opts, out=out, api=_api(client)) == 1, out.getvalue()
     root = cfg.data_dir / "experiments" / "sum3"
     api_arm = next(p for p in root.iterdir() if p.is_dir() and p.name.startswith("api-"))
     assert not (api_arm / "summaries.1.yaml").exists() and len(client.sent()) == 2, out.getvalue()
     refuse["on"] = False
     out = io.StringIO()
-    run_summaries_experiment(cfg, opts, out=out, api=_api(client))
+    assert run_summaries_experiment(cfg, opts, out=out, api=_api(client)) == 0, out.getvalue()
     assert len(client.sent()) == 3, out.getvalue()
     (resent,) = client.messages.batches.created[-1]
     assert "pore salt depletion" in json.dumps(resent["params"]["messages"])
     kept = (api_arm / "summaries.1.yaml").read_text()
     assert "salt expulsion" in kept and "pore salt depletion" in kept
+
+
+def test_an_api_arm_stopped_by_the_key_exits_2(tmp_path):
+    """An expired key stops the arm before anything is sent: exit 2, the code a missing or rejected key gives."""
+    from datetime import date
+    cfg, z, skill = library(tmp_path)
+    assert run_summaries_experiment(cfg, SummariesOptions("sum4", NAMES, 1, skill_dir=skill),
+                                    FakeSummarize(data_dir=cfg.data_dir), io.StringIO()) == 0
+    client = FakeSkillClient(_summaries_make, cfg.summary_model)
+    api = ApiRun(cap=50.0, max_wait_hours=6, client=client, sleep=lambda s: None, today=date(2026, 12, 15),
+                 expires=date(2026, 1, 1))
+    out = io.StringIO()
+    code = run_summaries_experiment(cfg, SummariesOptions("sum4", (), 1, skill_dir=skill, route="batch_api"),
+                                    out=out, api=api)
+    assert code == 2, out.getvalue()
+    assert client.sent() == []

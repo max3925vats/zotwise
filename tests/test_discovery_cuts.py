@@ -254,6 +254,7 @@ def test_cuts_report_off_and_on(tmp_path, monkeypatch, verbose):
         _put(conn, f"Dataset number {i} of protein chromatography" + " resin" * i, [("journal", "0021-9673")],
              work_type="Dataset")
     pf.score_candidates(cfg, conn, LIBRARY, None, NOW, FakeFactory())
+    scores_before = conn.execute("SELECT COUNT(*), MAX(rowid) FROM scores").fetchone()
     conn.close()
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("no network"))
     code, text = _cuts_main(replace(cfg, discovery_cuts=("types",)), monkeypatch)
@@ -276,6 +277,7 @@ def test_cuts_report_off_and_on(tmp_path, monkeypatch, verbose):
     # Nothing was written: no bar for the centered version, no new scores.
     check = open_store(store_path(cfg.data_dir))
     assert not any("-c" in r[0][-10:] for r in check.execute("SELECT model_version FROM bars"))
+    assert tuple(check.execute("SELECT COUNT(*), MAX(rowid) FROM scores").fetchone()) == tuple(scores_before)
 
 
 def test_status_lists_the_cuts_that_are_on_and_counts_retired(tmp_path, monkeypatch):
@@ -287,7 +289,7 @@ def test_status_lists_the_cuts_that_are_on_and_counts_retired(tmp_path, monkeypa
     assert command.discovery_main(["status"], out) == 0
     lines = out.getvalue().splitlines()
     assert "Cuts on: types, retired" in lines
-    assert "  removed (not scored or triaged): retired 5, types 1; 6 in all" in lines
+    assert "  removed (no longer scored or triaged): retired 5, types 1; 6 in all" in lines
 
 
 # topic_exclude
@@ -320,7 +322,7 @@ def test_status_counts_candidates_retired_by_topic_exclude(tmp_path):
     cfg, conn, ids = _retired_store(tmp_path)
     on = replace(cfg, discovery_cuts=("retired",), topic_exclude=("T1",))
     lines = status.cut_lines(conn, on)
-    assert "  removed (not scored or triaged): retired 9; 9 in all" in lines
+    assert "  removed (no longer scored or triaged): retired 9; 9 in all" in lines
     assert "  retired because their topics are in topic_exclude (T1): 4" in lines
 
 

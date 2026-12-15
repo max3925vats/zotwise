@@ -1,4 +1,4 @@
-"""Speed changes that must not change a result (audit S-3, RD-5, H11): each compares the faster path with
+"""Speed changes that must not change a result: each compares the faster path with
 the plain one it replaced."""
 
 import random
@@ -47,7 +47,7 @@ def test_absorbs_normalize_each_spelling_once_with_the_same_result(monkeypatch):
     assert apply_absorbs(want, merges) == extra and got == want and normalize("X") == "x"
 
 
-# S-3: a steady-state render parses each index file and each note's frontmatter once, and reads each hub once.
+# A steady-state render parses each index file and each note's frontmatter once, and reads each hub once.
 
 def _library(tmp_path):
     import json as _json

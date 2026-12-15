@@ -128,3 +128,14 @@ def test_preprint_feed_prefixes_are_in_the_shared_list():
     # be one the classifiers call a preprint, the shared one through Crossref's posted-content type, which the feed
     # asks for.
     assert {f"{p}/" for p, _server in preprint_feed.PREFIXES} <= set(PREPRINT_DOI_PREFIXES) | {SHARED_RXIV_PREFIX}
+
+
+def test_the_location_finder_refuses_a_biorxiv_shaped_doi_from_a_journal_location():
+    # OpenAlex may type bioRxiv's own source as a journal; a preprint DOI there is not the published version, while
+    # a Cold Spring Harbor journal's 10.1101 DOI is.
+    def located(*dois):
+        locs = tuple({"source": {"type": "journal"}, "landing_page_url": f"https://doi.org/{d}"} for d in dois)
+        return Record(Candidate("T", doi="10.48550/arxiv.2601.00001"), "openalex", "preprint", locations=locs)
+    assert published.PreprintFinder._from_locations(located(OLD_RXIV)) is None
+    assert published.PreprintFinder._from_locations(located(BARE_RXIV)) is None
+    assert published.PreprintFinder._from_locations(located(OLD_RXIV, CSH_JOURNAL)) == CSH_JOURNAL

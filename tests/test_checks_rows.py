@@ -64,8 +64,9 @@ def test_a_quote_with_no_pdf_page_is_no_page_and_one_beyond_the_pdf_is_page_out_
     # A page was cited, so "no page" would mislead: the PDF has no such page.
     out = check_result_row({"evidence_quote": "x was 1", "evidence_location": "PDF p. 40"}, PDF, T)
     assert out[0] == PAGE_OUT_OF_RANGE and out[2] == ""
-    # One cited page inside the PDF is enough to search.
-    assert check_result_row({"evidence_quote": "x was 1", "evidence_location": "PDF pp. 5, 40"}, PDF, T)[0] \
+    # One cited page inside the PDF is enough to search: page 5 is in, page 40 is past the end, and both are cited.
+    assert cited_pages("PDF p. 5; PDF p. 40") == [5, 40]
+    assert check_result_row({"evidence_quote": "x was 1", "evidence_location": "PDF p. 5; PDF p. 40"}, PDF, T)[0] \
         not in (NO_PAGE, PAGE_OUT_OF_RANGE)
 
 
@@ -80,8 +81,8 @@ def test_the_outcome_needs_no_threshold_to_score():
 
 
 def test_the_quote_threshold_boundary():
-    # Section 4 (confirmed 2026-11-27): the threshold itself passes; just below it is not_found whether or not the
-    # numbers are there, and number_mismatch needs the score at or above it.
+    # A score equal to the threshold passes, so a quote right at the bar is not lost; just below it is not_found
+    # whether or not the numbers are there, and number_mismatch needs the score at or above it.
     at = lambda score, numbers: quote_outcome(QuoteScore("scored", score, numbers, (5,)), 85.0)  # noqa: E731
     assert at(85.0, True) == FOUND and at(85.0, False) == NUMBER_MISMATCH
     assert at(84.99, True) == NOT_FOUND and at(84.99, False) == NOT_FOUND

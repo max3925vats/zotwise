@@ -1,4 +1,4 @@
-"""The review queue's candidate blocking (audit S-1): the same rows as comparing every pair, from far
+"""The review queue's candidate blocking: the same rows as comparing every pair, from far
 fewer comparisons. The reference below is the all-pairs loop as it stood before the change."""
 
 import json

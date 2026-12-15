@@ -55,7 +55,8 @@ def alerts(tmp_path, monkeypatch):
     cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
     (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}', encoding="utf-8")
     labelled = tmp_path / "labelled.tsv"
-    labelled.write_text("msg_uid\tidx\tlabel\n", encoding="utf-8")
+    labelled.write_text(f"msg_uid\tidx\tstratum\tdecision_now\tlabel\n{uid}\t0\tabove\taccept\tcorrect\n",
+                        encoding="utf-8")
     # Anything that would reach the network or an IMAP server fails the test.
     web = FakeWeb({})
     monkeypatch.setattr("urllib.request.urlopen", web)
@@ -81,7 +82,7 @@ CASES = [
     (["status", "-n"], 0, "Scholar Alerts"),
     (["fixture", "--refresh", "-n"], 0, "would rewrite 1 fixture"),
     (["mailboxes", "--account", "all", "-n"], 0, "would list its mailboxes"),
-    (["confidence", "-n"], 0, ""),
+    (["confidence", "-n"], 0, "(dry run): the tiers"),
 ]
 
 
@@ -107,7 +108,9 @@ def test_fixture_override_and_sample_score_dry_runs_write_nothing(alerts):
     assert code == 1 and "no cached message nope-1-1" in text
     code, text = _main(["alerts", "rematch", "--override", str(sheet), "-n"])
     assert code == 0 and "would set up to 1 listings" in text, text
-    _main(["alerts", "sample-score", str(labelled), "-n"])
+    code, text = _main(["alerts", "sample-score", str(labelled), "-n"])
+    # The file is read and scored (its one row has no stored record to re-score, so it is skipped and counted).
+    assert code == 0 and "labelled.tsv: 0 rows" in text and "skipped 1 rows" in text, text
     assert web.requests == [] and snapshot(root) == before
 
 

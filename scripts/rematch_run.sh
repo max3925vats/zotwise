@@ -114,6 +114,14 @@ while :; do
     say "stop: zotwise exited $CODE; see $LOG"
     exit 1
   fi
+  # A config error (the command prints the message, which names config.toml) will fail the same way every time, so waiting and
+  # trying again would only burn the days: stop and say which line it was. Budget stops and incomplete passes
+  # have their own lines and still retry.
+  CONFIG_LINE="$(tail -n "+$(( BEFORE + 1 ))" "$LOG" | grep -E '^(ERROR )?.*\.toml(:| not found| unreadable)' | head -n 1 || true)"
+  if [[ $CODE -eq 1 && -n "$CONFIG_LINE" ]]; then
+    say "stop: config error, not retrying: ${CONFIG_LINE#ERROR }; fix config.toml and run the script again"
+    exit 1
+  fi
   # A pass that its own lines say the OpenAlex daily budget stopped waits for the reset (the seconds its stop
   # line gives, else the next 00:00 UTC) and 5 minutes more: run sooner, it would stop again at once.
   WAIT=$(( WAIT_MINUTES * 60 ))

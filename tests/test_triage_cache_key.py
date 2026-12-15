@@ -87,6 +87,24 @@ def test_usage_fields_are_stored_per_row_and_priced_per_kind(env):
         assert kind in line
 
 
+def test_unsplit_batch_writes_are_priced_at_the_1_hour_rate(env):
+    # An answer whose usage does not split its cache writes still asked for the 1-hour cache: the report prices
+    # those writes at 2.0x the input price, never the 5-minute 1.25x.
+    cfg, skill_dir = env
+    add_candidates(cfg, 3)
+    code, text = _triage(cfg, skill_dir, client=FakeClient(polls_before_end=0, cache="first_writes",
+                                                           write_tokens=40000, split=False))
+    assert code == 0, text
+    usage = {"input_tokens": 600, "cache_creation_input_tokens": 40000, "cache_read_input_tokens": 8000,
+             "output_tokens": 450}
+    writes = 40000 * 2 * 2.0 / 2e6
+    assert cost_split(MODEL, usage, write_multiplier=CACHE_WRITE_MULTIPLIER_1H)["cache writes"] == \
+        pytest.approx(writes)
+    line = next(x for x in text.splitlines() if "Batch API claude-sonnet-5-5:medium:" in x)
+    assert f"cache writes ${writes:.2f}" in line
+    assert f"cache writes ${40000 * 2 * 1.25 / 2e6:.2f}" not in line
+
+
 def test_subscription_sessions_report_their_own_hit_rate_and_split_tokens_per_verdict(env):
     cfg, skill_dir = env
     add_candidates(cfg, 5)
@@ -283,7 +301,7 @@ def test_trial_on_the_batch_api_refuses_after_the_date(env):
     client = FakeClient(polls_before_end=0)
     code = trial_command(replace(cfg, anthropic_key_expires=date(2026, 11, 21)), [], p, out, FakeTriage(),
                          lambda: client, skill_dir, today=TODAY)
-    assert code != 0 and REJECTED in out.getvalue() and client.created == []
+    assert code == 2 and REJECTED in out.getvalue() and client.created == []
 
 
 def test_status_warns_within_7_days(env):

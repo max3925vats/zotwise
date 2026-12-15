@@ -26,7 +26,7 @@ from .alerts.checks import KEEP, check
 from .alerts.match import agreements, decision, TitleRule
 from .alerts.registry import Record, Registry, crossref_record
 from .store import Candidate, normalize_doi
-from .worktypes import PREPRINT_DOI_PREFIXES, RXIV_DOI_PREFIXES
+from .worktypes import PREPRINT_DOI_PREFIXES, RXIV_DOI_PREFIXES, preprint_doi
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +168,9 @@ class PreprintFinder:
             if str(source.get("type") or "") != "journal":
                 continue
             doi = normalize_doi(extract_doi(str(loc.get("landing_page_url") or "")) or "")
-            if doi and doi != own and not doi.startswith(PREPRINT_PREFIXES):
+            # A 10.1101 DOI of bioRxiv's own shape is a preprint even where OpenAlex types its source a journal;
+            # a Cold Spring Harbor journal's 10.1101 DOI is the published version.
+            if doi and doi != own and not doi.startswith(PREPRINT_PREFIXES) and not preprint_doi(doi):
                 return doi
         return None
 

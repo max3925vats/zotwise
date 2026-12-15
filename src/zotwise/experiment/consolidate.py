@@ -23,7 +23,7 @@ from ruamel.yaml import YAML
 from .. import sessions
 from ..console import alert, current, item, progress, say
 from ..config import Config
-from ..consolidate.inputs import InputError, build_inputs
+from ..consolidate.inputs import DECISIONS, DOSSIER, PARTS, REJECTED, REVIEW, VOCABULARY, InputError, build_inputs
 from ..consolidate.run import size_lines
 from ..consolidate.parts import TakenParts, take_parts
 from ..consolidate.session import AUTH, CONSOLIDATE_SKILL_DIR, OK, PROPOSALS, USAGE_LIMIT, SessionResult, run_session
@@ -101,7 +101,7 @@ def _measure(cfg: Config, root: Path, model: str, effort: str, skill: Path, out:
     import tempfile
     arm_cfg = _replace(cfg, consolidate_model=model, consolidate_effort=effort)
     say(f"Experiment {root.name}, arm {arm_name(model, effort, skill)}: one request's size, measured", out)
-    if (root / INPUTS).is_dir():
+    if _built(root / INPUTS):
         say("\n".join(measure(arm_cfg, root / INPUTS, skill)), out)
     else:
         try:
@@ -144,10 +144,25 @@ def report_only(cfg: Config, name: str, out: Optional[TextIO] = None) -> int:
     return 0
 
 
+# What a build wrote before parts.tsv existed, review.tsv last. Experiments built then keep their inputs frozen.
+_BEFORE_PARTS = (VOCABULARY, DOSSIER, DECISIONS, REJECTED, REVIEW)
+
+
+def _built(inputs: Path) -> bool:
+    """Whether the frozen inputs are whole. parts.tsv is written last, so a build cut short (Ctrl-C) has none
+    and is built again rather than read by every repeat. A folder from before parts.tsv, with all five of the
+    files a build wrote then, is whole too: rebuilding it from today's vocabulary would break the comparison with
+    the arms already run on it."""
+    if (inputs / PARTS).is_file():
+        return True
+    return all((inputs / name).is_file() for name in _BEFORE_PARTS)
+
+
 def _run(cfg: Config, root: Path, model: str, effort: str, skill: Path, repeats: int, extractor: Extractor,
          out: TextIO) -> int:
     inputs = root / INPUTS
-    if not inputs.is_dir():
+    if not _built(inputs):
+        shutil.rmtree(inputs, ignore_errors=True)
         try:
             # Built once, before any session, and never rebuilt: every repeat and arm reads the same files.
             sizes = build_inputs(cfg, inputs, None)

@@ -105,8 +105,10 @@ def status_lines(cfg: Config) -> List[str]:
     try:
         lines = ["discovery backfill status"]
         try:
-            rows = conn.execute("SELECT feed, COUNT(*), MIN(month), MAX(month), SUM(done_at IS NULL) "
-                                "FROM backfill_months GROUP BY feed").fetchall()
+            # Not done with an error is a failure; not done without one is a month `--redo-month` cleared.
+            rows = conn.execute("SELECT feed, COUNT(*), MIN(month), MAX(month), SUM(done_at IS NULL), "
+                                "SUM(done_at IS NULL AND error IS NOT NULL) FROM backfill_months "
+                                "GROUP BY feed").fetchall()
         except sqlite3.OperationalError:      # a read-only store from before schema 6
             return lines + ["  harvest: not started (store before schema 6)"]
         by_feed = {r[0]: r for r in rows}
@@ -115,8 +117,9 @@ def status_lines(cfg: Config) -> List[str]:
         for feed in FEEDS:
             r = by_feed.get(feed)
             if r is not None:
-                lines.append(f"  {feed}: months done {int(r[1]) - int(r[4] or 0)} ({r[2]} to {r[3]}), "
-                             f"failed {int(r[4] or 0)}")
+                undone, failed = int(r[4] or 0), int(r[5] or 0)
+                again = f", to fetch again {undone - failed}" if undone > failed else ""
+                lines.append(f"  {feed}: months done {int(r[1]) - undone} ({r[2]} to {r[3]}), failed {failed}{again}")
         lines += candidate_lines(conn)
         lines += window_lines(conn, BACKFILL)
         total = spend(conn, BACKFILL)

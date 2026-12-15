@@ -42,7 +42,7 @@ flowchart TB
 | `src/zotwise/summaries/` | Concept summaries and explainers |
 | `src/zotwise/equations/` | The equations fill pass |
 | `src/zotwise/conceptmap/` | The concept map: grouping hubs, naming groups, placing new hubs, regroup proposals |
-| `src/zotwise/ask/` | The read-only MCP tool server and the ask evaluation |
+| `src/zotwise/ask/` | The MCP tool server (reads the library; writes only a saved answer and the outside-citations cache) and the ask evaluation |
 | `src/zotwise/discovery/` | Feeds, candidates store, enrichment, scoring, cuts, triage, the discovery note and its ticked papers, explore runs, Scholar Alerts, backlog and backfill |
 | `src/zotwise/net/` | The shared HTTP layer for references and discovery |
 | `src/zotwise/experiment/` | Repeated runs for comparing skills, models, inputs and routes |

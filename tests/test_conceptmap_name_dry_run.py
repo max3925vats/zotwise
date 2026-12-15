@@ -1,5 +1,5 @@
-"""`map name -n` says which groups a naming run would send and writes nothing: no session, no check file, the
-map file as it was, and no lock needed."""
+"""`map name -n` says which groups a naming run would send and writes nothing but its run log: no session, no
+check file, the map file as it was, and no lock needed."""
 
 import io
 
@@ -30,7 +30,7 @@ def cfg(tmp_path, monkeypatch):
 
 
 def _files(root):
-    return sorted(p.relative_to(root) for p in root.rglob("*") if p.is_file() and "runs" not in p.parts)
+    return sorted(p.relative_to(root) for p in root.rglob("*") if p.is_file())
 
 
 def test_name_dry_run_lists_the_groups_and_writes_nothing(cfg):
@@ -41,7 +41,9 @@ def test_name_dry_run_lists_the_groups_and_writes_nothing(cfg):
     text = out.getvalue()
     assert "3 groups" in text and "DRY RUN" in text
     assert cfg.map_path.read_bytes() == before
-    assert _files(cfg.data_dir) == files
+    # The one new file is the dry run's own log, as every command keeps one.
+    new = [p for p in _files(cfg.data_dir) if p not in files]
+    assert len(new) == 1 and new[0].parts[:2] == ("logs", "runs"), new
     assert not (cfg.vault_root / cfg.map_dir).exists()
 
 

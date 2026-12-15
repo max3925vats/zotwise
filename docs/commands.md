@@ -17,11 +17,11 @@ nothing.
 | Flag | Meaning |
 |---|---|
 | `-v`, `--verbose` | Warnings and full lists |
-| `-q`, `--quiet` | Only the start line of model work, a live progress line and one result line |
+| `-q`, `--quiet` | Only the start line of model work, a live progress line and one result line; a status or report command keeps the last line of its listing |
 | `-h`, `--help` | The command's help, with examples |
 
 Every run writes its full log to `data/logs/runs/<run id>.log` whatever the verbosity, and the default output ends
-with that path.
+with that path. `check calibrate` is the exception: it writes only its two report files.
 
 Errors and alerts go to stderr, under `--quiet` too, so a caller that pipes or captures stdout still sees them
 (capture `2>&1` to keep both). The command's own lines and its result line stay on stdout.
@@ -48,12 +48,12 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise ingest -n` | The queue and the holds | |
 | `zotwise ingest status` | Skill versions, failures, refusals, holds, model and metadata mismatches, and papers whose last rerun ended in a model mismatch | |
 | `zotwise ingest release KEY` | Clear a false wrong-PDF hold for the paper's current PDF | |
-| `zotwise ingest --refused` | Try refused papers again: on the model `-m` names, else the first of `extract_refusal_models` when that list is set, else the configured model | **model** |
+| `zotwise ingest --refused` | Try refused papers again: on the model `-m` names, else the first of `extract_refusal_models` when that list is set (not with `--no-fallback`), else the configured model | **model** |
 | `zotwise ingest rerun` | Extract papers again, for example `--extracted-with MODEL`; `rerun KEY -n` lists what would be rerun and writes nothing; every form names and refuses a listed key that was never extracted (use `ingest --items` for those); `--older-only` and `--extracted-with` skip a paper whose last rerun ended in a model mismatch (its earlier JSON stays the newest, the mismatch goes to `_invalid/`), while `rerun KEY` still runs it | **model** |
 | `zotwise all` | Index, embeddings (downloads the model once), corpus database, notes, concept pages and the concept map from the newest record per paper | |
 | `zotwise index`, `render`, `hubs` | One rendering pass alone, under the library lock; `hubs -n` shows what would change and takes no lock | |
 | `zotwise all VERSION --vault DIR --index-dir DIR` | A comparison render of one extraction version; with a version, `all`, `render` and `hubs` are refused unless both folders are given and differ from the configured vault and index; `index VERSION` needs `--index-dir` other than the configured index | |
-| `zotwise zotero inventory` | Read the library and refresh its snapshot (the copy every command reads), then report it; Zotero itself is never written | |
+| `zotwise zotero inventory` | Read the library and refresh its snapshot (the copy every command reads), then report it; takes the library lock (exit 5 while another run holds it); Zotero itself is never written | |
 | `zotwise migrate-keys VERSION` | One-time: rename one version's extraction files from title stems to Zotero item keys (`-n` lists the changes) | |
 | `zotwise zotero authorize` | Ask Zotero for a local API key (choose Always Allow in its dialog) and keep it in the Keychain, so ticked papers can be added | |
 | `zotwise check` | Integrity checks of changed records against their PDFs; `--suspects` runs the checks, then prints only the suspect keys; with `-n` it prints those the last check stored | |
@@ -74,7 +74,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise summaries` | Concept summaries and explainers that are due | **model** |
 | `zotwise summaries status` | Coverage and what is due: the same concepts a run would send, with those marked refused and those in an open Batch API batch on lines of their own, with a retry command on the first `summary_refusal_models` model | |
 | `zotwise equations fill` | Transcribe empty equations from page images | **model** |
-| `zotwise equations status` | Empty equations and stored answers; what is due leaves out equations in an open Batch API batch, which have a line of their own | |
+| `zotwise equations status` | Empty equations and stored answers; what is due counts the equations a run would send straight to a refusal model, and leaves out equations in an open Batch API batch, which have a line of their own | |
 | `zotwise map build` | Group the hubs into the [concept map](how-it-works/concept-map.md), name the groups, write the notes (`--no-name`; `--dry-run` writes nothing and takes no lock) | **model** |
 | `zotwise map name` | Name the unnamed groups (`--machine`: every machine group; `--try N`: a check file only; `-n` lists the groups it would send and starts no model) | **model** |
 | `zotwise map place` | Place new hubs and write the map notes (`--dry-run` writes nothing and takes no lock) | |
@@ -100,11 +100,11 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery run --plan` | The requests a run would make; sends none | |
 | `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service, to arXiv and PubMed too when the keyword or s2_similar feed is on (a failed arXiv or PubMed request is a warning, not a failed check); writes nothing | |
 | `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note (what the nightly collect runs) | |
-| `zotwise discovery triage` | Triage the due candidates; `--route`, `--usd-total` (Batch API: at most this this run, held to `api_usd_cap_per_run`) | **model** |
-| `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; its footer describes the papers it lists, and it is recorded as the last discovery run's note; no network, no model; `-n` lists what it would write | |
+| `zotwise discovery triage` | Triage the due candidates; `--route`, `--usd-total` (Batch API: at most this much this run, on its route or a fallback, held to `api_usd_cap_per_run`) | **model** |
+| `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; its footer ("These papers") describes the papers it lists, and it is recorded as the last discovery run's note; no network, no model; with no discovery store yet it writes nothing and creates none; `-n` lists what it would write | |
 | `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
 | `zotwise discovery add-ticked` | Add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed); a paper the store knows by no DOI, arXiv ID, PMID, PMC ID or ISBN is skipped and its line marked `no identifier, not added`; `-n` lists them and writes nothing | |
-| `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many and asks first (`--yes` does not ask); says "Nothing to add" and asks nothing when every ticked paper is already in Zotero | |
+| `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many it would add and how many are in Zotero already ("Ticked papers: N to add, M already in Zotero"), then asks (`--yes` does not ask); says "Nothing to add" and asks nothing when every ticked paper is already in Zotero | |
 | `zotwise discovery explore (--collection NAME \| --recent DAYS)` | An [explore run](how-it-works/explore.md): the estimate, then the pull, score and note (network); `--estimate` stops after the estimate (it still asks OpenAlex and stores the seeds' OpenAlex IDs; `-n` writes nothing), `--yes` goes past `explore_max_papers`; `--name`, `--years`, `--all-citers`, `--no-citers` | |
 | `zotwise discovery explore list` / `show NAME` | The explore runs; one run seed by seed | |
 | `zotwise discovery explore triage NAME` | Triage an explore run's papers above the bar, highest first; `--limit`, `--route`, `--usd-cap` (this run's Batch API cap, over `api_usd_cap_per_run`), `--usd-total` (lowers it) | **model** |
@@ -114,7 +114,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery fit` | A manual learned fit and its report; with `--no-enrich` or below 100 and 100 labels, a preview that writes nothing | |
 | `zotwise discovery feeds` | Yield per feed and pruning proposals | |
 | `zotwise discovery topics` | The topic list and its counts | |
-| `zotwise discovery alerts ...` | Scholar Alerts: fetch, parse, match, rematch, confidence, status | |
+| `zotwise discovery alerts ...` | Scholar Alerts: fetch, parse, match, rematch, confidence, status (network for fetch, match, rematch and mailboxes) | |
 | `zotwise discovery preprints published` | One-time catch-up: stored preprints looked up for a published version (network) | |
 | `zotwise discovery backlog ...` | One-time catch-up on old Scholar Alerts (still in development) | |
 | `zotwise discovery backfill ...` | Past months of the feeds: harvest, rank, triage (**model**), notes, status | |
@@ -162,7 +162,7 @@ Every command uses the same numbers, so the scheduled scripts and the app can ac
 |---|---|
 | 0 | Finished, or nothing to do; also a run that gave way to a scheduled run (it says so, and the same command resumes) |
 | 1 | Any other stop, or an error (an unstable Zotero read included, in `zotero inventory`, ingest, `discovery add-ticked` and `discovery run`: Zotero answered) |
-| 2 | Zotero or Claude Code unreachable (the `claude` command not on the PATH included), or not signed in (in `experiment api`, the Anthropic API key missing or rejected); also arguments refused, Python's own argument errors included |
+| 2 | Zotero or Claude Code unreachable (the `claude` command not on the PATH included), or not signed in (in `experiment api`, the experiment arms on the Batch API and the PaperQA bench, the Anthropic API key missing, expired or rejected); also arguments refused, Python's own argument errors included |
 | 3 | A usage cap or a usage limit, in every command that starts model work (`ask eval` at the weekly run's window included); also a dollar cap that stops a run before its work is done (the PaperQA bench, an explore triage run at its whole-run cap). A per-run cap that leaves the rest queued for the next run (backlog and backfill triage, the Batch API routes) is a normal finish, 0, with the reason in the run's lines |
 | 4 | The integrity-check thresholds are not set |
 | 5 | Another zotwise run holds a lock this command needs |

@@ -1,6 +1,6 @@
 """Hand-written text in paper notes survives every rename and render.
 
-Each test reproduces one finding of a code audit (RC-1 to RC-12).
+Each test pins one way a rename or render could lose or misplace hand-written text.
 """
 
 import json
@@ -67,7 +67,7 @@ def lib(tmp_path: Path) -> Lib:
     return Lib(tmp_path)
 
 
-# RC-1, RC-2: blocked renames settle to a fixed point before any move.
+# Blocked renames settle to a fixed point before any move.
 
 def test_blocked_note_keeps_its_path_and_no_other_note_moves_onto_it(lib):
     lib.add("BBBB0001", "Ann Smith", 2020)
@@ -107,7 +107,7 @@ def test_render_one_refuses_a_note_with_another_zotero_key(lib):
     assert target.read_bytes() == before
 
 
-# RC-4, RC-5, RC-6: the rename safety rules fail the pass, naming the file.
+# The rename safety rules fail the pass, naming the file.
 
 def test_unparseable_frontmatter_fails_the_pass_and_writes_nothing(lib):
     lib.add("AAAA0001", "Ann Smith", 2020)
@@ -163,7 +163,7 @@ def test_leftover_renaming_file_with_a_taken_target_fails_the_pass(lib):
     assert lib.tree() == before
 
 
-# RC-7: NFC, then casefold, for every filename comparison.
+# NFC, then casefold, for every filename comparison.
 
 def test_nfc_and_nfd_surnames_collide_and_get_distinct_names():
     nfc, nfd = unicodedata.normalize("NFC", "Müller"), unicodedata.normalize("NFD", "Müller")
@@ -185,7 +185,7 @@ def test_nfd_note_on_disk_counts_as_its_nfc_name(lib):
     assert fold(only.name) == fold("Müller - 2020.md") and only.read_text() == text
 
 
-# RC-3, H4: marker lines only in their defined form; generated text checked before writing.
+# Marker lines only in their defined form; generated text checked before writing.
 
 def test_machine_text_in_notes_is_ordinary_text(lib):
     lib.add("AAAA0001", "Ann Smith", 2020)
@@ -209,7 +209,7 @@ def test_generated_text_that_reads_as_a_marker_is_refused(lib):
     assert not lib.note("Smith - 2020").exists()
 
 
-# Low: RC-8 to RC-12.
+# Smaller cases: line endings, and the rest of the rename and write rules.
 
 def test_crlf_in_hand_written_text_survives_a_changing_render(lib):
     lib.add("AAAA0001", "Ann Smith", 2020)

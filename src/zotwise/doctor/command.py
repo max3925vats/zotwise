@@ -1,4 +1,4 @@
-"""`zotwise doctor`: is this install ready? One line per check, ok, warn or fail; exit 1 on any fail.
+"""`zotwise doctor`: is this install ready? One line per check, ok, warn, fail or skipped; exit 1 on any fail.
 
     zotwise doctor              # every check, Zotero's local API included
     zotwise doctor --no-zotero  # the same without the Zotero checks (the claude sign-in is still checked)

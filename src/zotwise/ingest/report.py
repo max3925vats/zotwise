@@ -74,7 +74,8 @@ class RunReport:
     refs_retracted: List[Dict[str, Any]] = field(default_factory=list)   # retracted library papers
     embeddings: List[str] = field(default_factory=list)              # embeddings step summary lines
     embeddings_plan: Optional[str] = None                            # dry run: what the embeddings step would do
-    database: Optional[str] = None                                   # a database-only build (file was missing)
+    database: Optional[str] = None                                   # a database-only build
+    database_why: str = "file was missing"                           # why that build ran
     error: Optional[str] = None                              # an exception that ended the run
     interrupted: Optional[str] = None                        # the signal or Ctrl-C that ended the run
     # Sessions at once, and whether a usage threshold stopped new starts (exit 3).

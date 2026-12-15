@@ -56,15 +56,15 @@ def test_a_label_changed_is_relabelled_and_a_url_changed_is_invented(cfg):
 
 
 def test_a_pdf_page_added_to_the_cites_own_label_is_correct(cfg):
-    a = cite_of(cfg, A)                     # [AuthorA 2019](obsidian://...)
+    a = cite_of(cfg, A)                     # [Smith 2019](obsidian://...)
     url = a[a.index("(") + 1:-1]
     script = Script().tool("paper", {"item_key": A}, {"cite": a})
-    ok = [f"[AuthorA 2019, PDF p. 7]({url})", f"[AuthorA 2019, PDF pp. 4-5]({url})",
-          f"[AuthorA 2019, PDF pp. 4\u20135]({url})"]
+    ok = [f"[Smith 2019, PDF p. 7]({url})", f"[Smith 2019, PDF pp. 4-5]({url})",
+          f"[Smith 2019, PDF pp. 4\u20135]({url})"]
     c = _check(cfg, " ".join(ok), script)
     assert c.invented == [] and c.relabelled == [] and c.links == 3
-    c = _check(cfg, f"[AuthorA 2019, p. 7]({url})", script)
-    assert c.relabelled == [f"[AuthorA 2019, p. 7]({url})"] and c.invented == []
+    c = _check(cfg, f"[Smith 2019, p. 7]({url})", script)
+    assert c.relabelled == [f"[Smith 2019, p. 7]({url})"] and c.invented == []
 
 
 def test_a_link_no_tool_returned_and_a_bare_link_are_invented(cfg):
@@ -246,12 +246,12 @@ def test_v1_012b_q15_a_page_range_in_words_is_correct_not_relabelled(cfg):
     a = cite_of(cfg, A)
     url = a[a.index("(") + 1:-1]
     script = Script().tool("paper", {"item_key": A}, {"cite": a})
-    ok = [f"[AuthorA 2019, PDF pp. 4 to 5]({url})", f"[AuthorA 2019, PDF p. 4 to 5]({url})"]
+    ok = [f"[Smith 2019, PDF pp. 4 to 5]({url})", f"[Smith 2019, PDF p. 4 to 5]({url})"]
     c = _check(cfg, " ".join(ok), script)
     assert c.invented == [] and c.relabelled == [] and c.links == 2 and c.cited == [A]
     # A URL no tool returned is still invented, whatever its label says.
     off = url[:-1] + ("X" if url[-1] != "X" else "Y")
-    c = _check(cfg, f"[AuthorA 2019, PDF pp. 4 to 5]({off})", script)
+    c = _check(cfg, f"[Smith 2019, PDF pp. 4 to 5]({off})", script)
     assert [why for _, why in c.invented] == ["no tool result returned it"] and c.relabelled == []
 
 

@@ -61,6 +61,13 @@ def test_an_auto_run_on_its_own_waiting_is_named_as_such(cfg: Config) -> None:
     assert "Waiting for usage (auto run)" in _text(cfg)
 
 
+def test_a_weekly_run_killed_without_its_end_line_does_not_claim_later_auto_run_waits(cfg: Config) -> None:
+    # Killed three days ago before its end line: its block stays open in the log, but no weekly run lasts that long.
+    (cfg.data_dir / "weekly_run.log").write_text(f"{_at(3 * 24 * 60)} start: weekly run\n")
+    (cfg.data_dir / "auto_run.log").write_text(f"{_at(5)} wait 1800 s: 5-hour 92% >= 90%, sleeping until x\n")
+    assert [w["run"] for w in _waits(cfg)] == ["auto run"]
+
+
 def test_a_wait_that_ran_out_or_was_followed_by_more_work_is_not_waiting(cfg: Config) -> None:
     log = cfg.data_dir / "weekly_run.log"
     # The run was killed during its wait long ago: the wait's own time has run out.

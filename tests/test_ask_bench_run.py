@@ -177,6 +177,23 @@ def test_a_rejected_key_stops_the_run_with_one_line(cfg):
     runner = FakeRunner(lambda q, m: session(m, extra_calls=[call("agent", m, error="AuthenticationError: 401")]))
     code, text = go(cfg, runner)
     assert code == 2 and "Anthropic API key rejected" in text and len(runner.calls) == 1
+    # The calls before the rejected one were paid for: the ledger records them, not $0.
+    line = json.loads(ledger_path(cfg).read_text().splitlines()[-1])
+    assert line["name"] == "pqa-t" and line["usd"] > 0
+
+
+def test_a_key_missing_or_expired_before_the_run_exits_2_as_a_rejected_one_does(cfg):
+    import dataclasses
+    from zotwise.discovery.triage.apikey import KeyFailure
+
+    def missing():
+        raise KeyFailure("no Anthropic API key in the Keychain")
+    runner = FakeRunner(answering())
+    code, text = go(cfg, runner, key=missing)
+    assert code == 2 and "no Anthropic API key" in text and runner.calls == []
+    expired = dataclasses.replace(cfg, anthropic_key_expires=date(2026, 1, 1))
+    code, text = go(expired, runner, name="pqa-e")
+    assert code == 2 and runner.calls == []
 
 
 def test_refuses_an_existing_name_a_changed_index_and_reads_no_key_in_a_dry_run(cfg):

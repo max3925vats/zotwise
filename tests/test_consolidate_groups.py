@@ -60,4 +60,6 @@ def test_apply_and_review_keep_the_session_survivor(tmp_path: Path):
         ("salt expulsion", ["cluster size dependence of retention"])]
     pending = read_entries(review_path(cfg))
     assert [(e["absorb_into"], e["absorb"]) for e in pending] == [("mean field theory", ["gradient lattice salt model"])]
-    assert "Surviving name" not in text and "session:" not in text
+    # The run reports the survivor it applied and the one it left for review, never a line per session.
+    assert "Applied to concepts_merges.yaml: 1" in text and "Pending in merges_review.yaml: 1" in text
+    assert "session:" not in text

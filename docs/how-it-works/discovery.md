@@ -120,9 +120,9 @@ the bar, triaged and shown, which score was in use, and any bulk import. The nex
 an "Added to library" section.
 
 `zotwise discovery note` writes the same note by hand, from the verdicts already stored. Its papers may have been
-collected and triaged after the last discovery run, so its footer counts the papers it lists (per feed, scored,
-above the bar, triaged and shown), the days they were first found and the score version they are shown under. It
-is recorded as the last discovery run's note, so `discovery status`, the control status and the app name it.
+collected and triaged after the last discovery run, so its footer, headed "These papers" rather than "This run",
+counts the papers it lists (per feed, scored, above the bar, triaged and shown), the days they were first found and
+the score version they are shown under. It is recorded as the last discovery run's note, so `discovery status`, the control status and the app name it.
 
 ### Ticking papers into Zotero
 
@@ -159,6 +159,13 @@ and then cannot take its locks back (another run kept one past the 2-hour lock w
 the run itself wrote (or says "no note") and counts its sections: read, preprints, Scholar Alerts when there are
 any, could not triage, and the papers added to the library.
 
+While a run is still fetching its feeds it has no record yet, so `discovery status` names it from the lock it
+holds: `feeds running · triage not started · no note`, not the run before. The status also gives the labels by kind
+(for example `Labels: neg unsaved 210, pos tick 12, pos zotero_save 48`), and under the cuts that are on, the papers
+they remove as "no longer scored or triaged" (scores and verdicts given before a cut was turned on stay stored).
+`discovery backfill status` counts per feed the months done, those that failed and, apart, those `--redo-month`
+cleared that wait to be fetched again.
+
 `discovery status` counts the weekly queue on one line, "Due for weekly triage", with the same query triage uses, so
 every screen agrees. Papers outside that queue each have a line of their own and are never in it:
 
@@ -189,7 +196,7 @@ scores (backlog, backfill or explore only) and how many it will.
 like them, each run with an estimate first, its own note and its own triage. See [Explore](explore.md).
 
 **backfill** fills in history at your own pace: past months of the journal, author, topic, Europe PMC and
-preprint feeds, oldest first and resumable, triaged until the share of close and adjacent papers in recent batches
+preprint feeds, oldest first and resumable, triaged until the share of read papers in recent batches
 falls below 1%. Its results go to notes grouped by concept. It keeps the cold score: a window is triaged under the
 score version it was ranked under, so a refit of the cold score never stalls it, and `backfill rank` run again moves
 it to the newest version.

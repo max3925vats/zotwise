@@ -18,7 +18,7 @@ def cfg(tmp_path):
 
 def test_obsidian_link_encodes_vault_name_and_path(cfg):
     link = obsidian_link(cfg.vault_root, "Literature/Extractions/Smith et al. - 2019.md")
-    assert link == ("obsidian://open?vault=Test%20Vault"
+    assert link == ("obsidian://open?vault=Test%27s%20Vault"
                     "&file=Literature%2FExtractions%2FSmith%20et%20al.%20-%202019")
 
 

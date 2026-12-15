@@ -13,6 +13,7 @@ import re
 import os
 import pty
 import select
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -534,6 +535,17 @@ def test_rerun_with_only_other_flags_is_still_refused(fake):
     assert r["code"] == 2 and r["calls"] == [] and "only as 'ingest rerun --older-only'" in r["out"]
 
 
+def test_the_full_output_says_so_when_another_process_wrote_a_log_during_the_batch(fake):
+    _start(fake, five=0.1, week=0.3)
+    runs = fake["data"] / "logs" / "runs"
+    runs.mkdir(parents=True)
+    # The fake zotwise writes its own log in a failing batch; a second one appears from another process.
+    (runs / "20261201T000000Z-other.log").write_text("not ours\n")
+    r = _script(fake, ["1 0 0.1 0.3"], "ingest")
+    assert r["code"] == 1
+    assert "the newest of 2 logs written since this batch began" in r["log"]
+
+
 def test_the_full_output_never_names_a_log_older_than_the_batch(fake):
     # Another process's log, written before this batch started, is not this batch's output.
     _start(fake, five=0.1, week=0.3)
@@ -554,6 +566,24 @@ def test_check_accepts_extracted_with(fake):
     r = _script(fake, ["0 1 0.1 0.3"], "--check", "ingest", "rerun", "--extracted-with=claude-opus-5")
     assert r["code"] == 0 and r["calls"] == [] and "ingest rerun --extracted-with=claude-opus-5 --limit 10" in r["out"]
     assert r["parsed"] == ["ingest rerun --extracted-with=claude-opus-5 --limit 1 --parse-only"]
+
+
+def test_a_route_helper_failure_is_refused_with_the_helpers_own_line(fake, tmp_path):
+    # A `uv` that fails only the helper's `route` command, as an unreadable config at that moment would.
+    real_uv = shutil.which("uv")
+    wrapper = Path(fake["env"]["PATH"].split(":")[0]) / "uv"
+    wrapper.write_text(f'#!/usr/bin/env bash\n'
+                       f'for a in "$@"; do if [[ "$a" == route ]]; then '
+                       f'echo "warning: VIRTUAL_ENV=/x does not match the project environment" >&2; '
+                       f'echo "cannot read data_dir from config.toml: boom" >&2; exit 1; fi; done\n'
+                       f'exec "{real_uv}" "$@"\n')
+    wrapper.chmod(0o755)
+    _start(fake, five=0.1, week=0.3)
+    r = _script(fake, ["0 1 0.1 0.3"], "--", "ingest")
+    assert r["code"] == 2 and "cannot read data_dir from config.toml: boom" in r["out"]
+    # The reason is the helper's last line; uv's own warning before it is not the refusal.
+    assert "auto_run.sh: cannot read data_dir from config.toml: boom" in r["out"]
+    assert "--route must be subscription or batch_api" not in r["out"] and r["calls"] == []
 
 
 @pytest.mark.parametrize("args, says", [

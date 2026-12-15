@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 
 from ..batch_api import ApiRun, BatchStore, Request, fit
 from ..console import alert, examples, item, say
+from ..exit_codes import EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE
 from ..ingest.extract import utc_iso, utc_stamp
 from ..lock import Held
 from ..skill_api import MAX_TOKENS, content_blocks, params, prompt_hash, size, system_blocks
@@ -134,7 +135,9 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
     rnd = send_and_collect(f"{kind}-{arm}", root, reqs, held, api, noun, folder, lambda m: say(m, out))
     if rnd.stopped:
         alert(f"Stopped: {rnd.stopped}", out)
-        return 1
+        # A missing, expired or rejected key is the same stop as an unreachable `claude` for a session arm.
+        return EXIT_UNREACHABLE if rnd.key_failed else EXIT_STOP
+    failed = 0
     source = _source_batches(BatchStore(root, f"{kind}-{arm}"))
     for reply, res in rnd.replies:
         n, i = int(reply.meta["repeat"]), int(reply.meta["index"])
@@ -147,6 +150,8 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
             unit_file = _unit_file(folder, kind, n, i)
             unit_file.parent.mkdir(parents=True, exist_ok=True)
             unit_file.write_text(res.proposals or "", encoding="utf-8")
+        else:
+            failed += 1
         item(f"{res.outcome:<14} repeat {n} {reply.meta['unit']}" + (f"  ({res.reason})" if res.reason else ""), out,
              problem=res.outcome != "ok")
         row = {"ts": utc_iso(), "run_id": run_id, "arm": arm, "repeat": n, "unit": reply.meta["unit"],
@@ -160,7 +165,8 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
         _assemble(folder, kind, n, units, parse, dump)
     if rnd.still_open:
         say(f"Still open, collected by the next run: {examples(rnd.still_open)}", out)
-    return 0
+    # A failed or refused unit leaves its repeat unfinished, as a failed repeat does on the subscription arms.
+    return EXIT_STOP if failed else EXIT_OK
 
 
 def _source_batches(store: BatchStore) -> Dict[str, str]:

@@ -280,6 +280,8 @@ def _add_checks(tmp_path, extra, writes="yes", keychain=True):
 def test_add_collection_off_and_ok(tmp_path):
     found = _add_checks(tmp_path, 'discovery_add_collection = ""\n')
     assert [(x.status, x.name) for x in found] == [("ok", "add ticked")]
+    # No Zotero snapshot yet: there is nothing to look the default add collection up in, so no "not found" line
+    # (add-ticked creates it when missing either way); only the writes line.
     found = _add_checks(tmp_path, "")
     assert [(x.status, x.detail) for x in found] == [("ok", "Zotero takes local writes and a key is in the Keychain (not tried)")]
 
@@ -417,3 +419,22 @@ def test_an_old_empty_lock_is_named_as_cleared_by_the_next_run_not_held(tmp_path
     found = c.stale_locks(cfg.data_dir, probes(tmp_path))
     assert [x.status for x in found] == [c.WARN]
     assert "held" not in found[0].detail and "next" in found[0].detail and "empty" in found[0].detail
+
+
+def test_the_reference_line_says_which_snapshot_it_counted(tmp_path):
+    # The count is only as fresh as the last inventory: the line gives that snapshot's day.
+    import os
+    from datetime import datetime
+    from zotwise.config import load_config
+    from zotwise.doctor import discovery_checks as dc
+    data = tmp_path / "data" / "zotero"
+    data.mkdir(parents=True, exist_ok=True)
+    inventory = data / "inventory.json"
+    inventory.write_text(json.dumps({"items": [{"item_key": "A", "collections": ["REF"]}, {"item_key": "B"}],
+                                     "collections": [{"key": "REF", "name": "Reference", "parent_key": None}]}))
+    at = datetime(2026, 12, 10, 12, 0).timestamp()
+    os.utime(inventory, (at, at))
+    cfg = load_config(write_config(tmp_path, 'discovery_reference_collections = ["Reference"]\n'))
+    found = dc.reference(cfg)
+    assert [x.status for x in found] == ["ok"]
+    assert "1 of 2 library papers" in found[0].detail and "Zotero snapshot of 2026-12-10" in found[0].detail

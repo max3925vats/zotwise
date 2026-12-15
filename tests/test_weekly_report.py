@@ -198,6 +198,34 @@ def test_runs_outside_every_auto_run_batch_are_named_as_hand_runs_and_still_coun
     assert wn.week_of(lines, SINCE).ok == w.ok
 
 
+def test_spans_come_only_from_the_log_lines_of_the_weekly_runs_own_steps():
+    # A hand auto_run batch covering H1 sits in the log outside the lines the weekly run's ingest step wrote.
+    log = _auto_log(("2026-11-24T23:30:30Z", "2026-11-24T23:45:00Z"),        # weekly ingest: lines 0-1
+                    ("2026-11-25T00:15:00Z", "2026-11-25T00:30:00Z"))        # a hand batch: lines 2-3
+    state = {"autospan_ingest": "0,2"}
+    spans = wr.weekly_batch_spans(log, state)
+    assert len(spans) == 1
+    lines = LINES + [{"type": "run", "run_id": "H1", "started": "2026-11-25T00:20:00Z", "outcomes": {"ok": 2},
+                      "usd_spent": 0.0}]
+    w = wn.week_of(lines, SINCE)
+    wn.mark_hand_runs(w, lines, SINCE, spans)
+    assert "ingest, 2 papers, $0.00" in w.hand_runs
+    # A state with no step ranges (an older run) reads every batch, as before.
+    assert len(wr.weekly_batch_spans(log, {})) == 2
+    # A run that marks its state but ran no model step owns no batch: none of the log's batches is its.
+    assert wr.weekly_batch_spans(log, {"autospans": "1"}) == []
+
+
+def test_the_spend_line_says_hand_runs_are_counted_in_it():
+    w = wn.Week()
+    w.usd_spent = 1.5
+    w.hand_runs = ["ingest, 6 papers, $1.00"]
+    text = wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
+    assert "Spent on the Batch API: $1.50 (hand runs overlapping the weekly run are counted in it)" in text
+    w.hand_runs = []
+    assert "Spent on the Batch API: $1.50\n" in wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
+
+
 def test_no_hand_run_line_when_every_run_sits_in_a_batch_or_the_auto_log_is_unreadable():
     spans = wn.batch_spans(_auto_log(("2026-11-24T23:30:30Z", "2026-11-24T23:55:00Z"),
                                       ("2026-11-25T00:15:00Z", "2026-11-25T00:30:00Z"),
@@ -522,6 +550,16 @@ def test_add_ticked_counts_what_this_run_added(tmp_path):
     assert wr.add_step(cfg, 0, SINCE) == {"status": "ok", "why": "1 added to Zotero, 1 already in Zotero"}
 
 
+def test_add_ticked_counts_follow_the_commands_own_line_so_skips_and_repeats_show(tmp_path):
+    cfg = _cfg(tmp_path)
+    _adds_store(cfg, [(1, "K1", "added", "2026-11-24T23:30:00.500000+00:00", "n.md")])
+    said = "Ticked papers: 1 added to Zotero, 3 already in Zotero, 2 with no identifier, not added\n"
+    assert wr.add_step(cfg, 0, SINCE, said) == {
+        "status": "ok", "why": "1 added to Zotero, 3 already in Zotero, 2 with no identifier, not added"}
+    # Without the line (a quiet run, or nothing kept) the store's counts stand, as before.
+    assert wr.add_step(cfg, 0, SINCE, "")["why"] == "1 added to Zotero, 0 already in Zotero"
+
+
 def test_a_failed_add_ticked_is_failed_and_does_not_stop_the_run(tmp_path):
     cfg = _cfg(tmp_path)
     step = wr.add_step(cfg, 2, SINCE)
@@ -575,3 +613,24 @@ def test_the_usage_reading_carries_the_time_of_its_log(tmp_path):
     u = wr.usage(data, 60.0, 1_700_000_100)
     assert u["at"] == wr.auto_usage.local(1_700_000_000)
     assert wr.usage(tmp_path / "none", 60.0, 1_700_000_100)["at"] == ""
+
+
+def test_refused_reads_the_summaries_store_when_no_facts_are_given(tmp_path, monkeypatch):
+    """Without WEEKLY_RUN_FACTS the note's refused concepts come from the summaries store, this run's marks only."""
+    import contextlib
+    import io
+    from summaries_fakes import FakeSummarize, library
+    from zotwise.summaries import inputs as inputs_mod
+    from zotwise.summaries.run import SummaryOptions, run_summaries
+    from zotwise.summaries.store import read_refused
+    monkeypatch.delenv("WEEKLY_RUN_FACTS", raising=False)
+    cfg, z, skill = library(tmp_path)
+    monkeypatch.setattr(inputs_mod, "BATCH_MAX", 3)
+    fake = FakeSummarize(modes=["refused", "ok", "ok", "ok", "ok"], data_dir=cfg.data_dir)
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert run_summaries(cfg, SummaryOptions(), extractor=fake, out=io.StringIO(), skill_dir=skill,
+                             verbose=True) == 0
+    run_id = read_refused(cfg.summaries_path)[0].run_id
+    got = wr.refused(cfg, [run_id])
+    assert got["count"] == 3 and any("summaries" in line for line in got["lines"]), got
+    assert wr.refused(cfg, ["another-run"]) == {"count": 0, "lines": []}

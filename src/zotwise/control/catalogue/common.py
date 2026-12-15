@@ -24,7 +24,8 @@ WEEKLY = p("weekly_max", "float", "No new session at or over this weekly usage p
            "--weekly-max", minimum=0, maximum=100)
 ROUTE = p("route", "enum", "subscription (default) or batch_api; the Batch API costs money and is started from "
           "the app only.", "--route", choices=("subscription", "batch_api"))
-USD = p("usd_total", "float", "Batch API only: spend at most this many US dollars in this run.", "--usd-total",
+USD = p("usd_total", "float", "Batch API spend, on its route or a fallback: at most this many US dollars in "
+        "this run.", "--usd-total",
         minimum=0.01, maximum=500, prefill="api_usd_cap_per_run")
 NO_FALLBACK = p("no_fallback", "bool", "This run only: send refused items to no fallback model.", "--no-fallback")
 NAME = p("name", "name", "The run's name: letters, digits, dots, dashes, underscores.", "--name", required=True)

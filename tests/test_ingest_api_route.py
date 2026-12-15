@@ -104,12 +104,15 @@ def test_the_default_route_writes_no_route_field(env):
 def test_md_sends_the_markdown_and_falls_back_to_pdf_per_item(env):
     tmp, z, cfg = env
     md = _skill(tmp, "md-paper-extract")
+    # A line only the md skill has, so the system prompt shows which skill each request carries.
+    (md / "SKILL.md").write_text((md / "SKILL.md").read_text() + "\nOnly the md skill says this.\n")
     client = FakeClient()
     code, text = _ingest(_with(cfg, extract_input="md", extract_md_skill_dir=md), z, _api(client), route="batch_api")
     assert code == 0, text
     sent = _sent(client)
     assert sent["K1"]["messages"][0]["content"][0]["type"] == "text"           # the Markdown, no PDF
-    assert "md-paper-extract" in sent["K1"]["system"][0]["text"] or sent["K1"]["system"] != sent["K2"]["system"]
+    assert "Only the md skill says this." in sent["K1"]["system"][0]["text"]
+    assert "Only the md skill says this." not in sent["K2"]["system"][0]["text"]
     assert sent["K2"]["messages"][0]["content"][0]["type"] == "document"       # no Markdown: extracted as pdf
     k1, k2 = _record(cfg, "K1"), _record(cfg, "K2")
     assert k1["source"]["input"] == "md" and k1["source"]["schema_version"] == MD_SKILLS_SCHEMA
@@ -278,7 +281,8 @@ def test_a_key_rejected_while_polling_stops_the_route_without_a_traceback(env):
         raise KeyFailure(REJECTED)
     client.messages.batches.retrieve = retrieve
     code, text = _ingest(cfg, z, _api(client), route="batch_api")
-    assert code != 0 and REJECTED in text
+    # 1, a stop: never 3, which the auto run would wait out as a usage stop.
+    assert code == 1 and REJECTED in text
     assert _run_line(cfg).get("stopped") == REJECTED
     assert _rows(cfg) == {}
 
@@ -356,3 +360,15 @@ def test_a_pdf_that_cannot_be_counted_is_priced_from_its_file_size(env, monkeypa
     monkeypatch.setattr(api_route, "_count", lambda data: None)
     code, text = _ingest(cfg, z, _api(FakeClient()), route="batch_api", dry_run=True)
     assert code == 0 and "pages from the file size" in text, text
+
+
+def test_the_dry_run_leaves_out_a_pdf_too_large_for_one_request_as_the_run_does(env, monkeypatch):
+    tmp, z, cfg = env
+    # Below any PDF here, so every PDF-only request is over the limit; K1 also has no Markdown in pdf mode.
+    monkeypatch.setattr(api_route, "MAX_REQUEST_BYTES", 100)
+    code, dry = _ingest(cfg, z, _api(FakeClient()), route="batch_api", dry_run=True)
+    assert code == 0 and "not sent (too large for one request): K1 (" in dry and "K2 (" in dry, dry
+    assert "Route: batch_api; 0 requests" in dry, dry
+    client = FakeClient()
+    _ingest(cfg, z, _api(client), route="batch_api")
+    assert _sent(client) == {}

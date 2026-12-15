@@ -64,8 +64,10 @@ case "$cmd" in
     line=$(sed -n "${n}p" "$FAKE_DIR/summaries_plan" 2>/dev/null || true)
     read -r code five week written refused <<< "${line:-0 0.1 0.1 0 0}"
     batches=$(( (written > 0 ? 1 : 0) + refused ))
-    printf '{"type": "summaries", "run_id": "%s", "started": "%s", "batches": %s, "batches_ok": %s, "concepts_ok": %s, "summaries": %s, "explainers": 0, "refused": %s}\n' \
-      "$run_id" "$started" "$batches" "$(( written > 0 ? 1 : 0 ))" "$written" "$written" "$refused" >> "$FAKE_DATA/run_log.jsonl"
+    printf '{"type": "summaries", "run_id": "%s", "started": "%s", "batches": %s, "batches_ok": %s, "concepts_ok": %s, "summaries": %s, "explainers": 0, "refused": [%s]}\n' \
+      "$run_id" "$started" "$batches" "$(( written > 0 ? 1 : 0 ))" "$written" "$written" \
+      "$(for ((i = 1; i <= refused; i++)); do printf '%s"concept %s"' "$([[ $i -gt 1 ]] && echo ', ')" "$i"; done)" \
+      >> "$FAKE_DATA/run_log.jsonl"
     python3 "$FAKE_DIR/event.py" "$FAKE_DATA/logs/sessions/$run_id.log" "$five" "$week"
     exit "$code" ;;
   equations)
@@ -228,7 +230,7 @@ def test_full_run(fake):
     assert r["code"] == 0, r["out"]
     assert _commands(r) == ["discovery", "ingest", "ingest", "consolidate", "summaries", "summaries", "check", "all"]
     assert r["calls"][0] == "discovery add-ticked"                     # ticked papers go to Zotero first
-    assert "add_ticked: ok (0 added to Zotero, 0 already in Zotero)" in r["log"]
+    assert "add_ticked: ok (1 added to Zotero, 0 already in Zotero)" in r["log"]
     assert "--limit 10" in r["calls"][1] and r["calls"][4].startswith("summaries --no-render --limit 40")
     assert "Outcome: completed." in r["note"]
     assert "[[Note AAAA1111]], [[Note BBBB2222]]" in r["note"] and "Failed: 1 (CCCC3333)" in r["note"]
@@ -380,6 +382,15 @@ def test_claude_logged_out_stops_before_anything(fake):
     r = _run(fake, "--now")
     _ok(r)
     assert r["code"] == 1 and r["calls"] == [] and "Claude is not signed in" in r["osascript"][0]
+
+
+def test_the_dry_run_names_the_add_collection_or_says_it_is_off(fake):
+    r = _run(fake, "--dry-run")
+    assert "into the collection 'zotwise discovery'; one Crossref request per added paper" in r["out"]
+    path = fake["data"].parent / "config.toml"
+    path.write_text('discovery_add_collection = ""\n' + path.read_text())
+    r = _run(fake, "--dry-run")
+    assert "add ticked:    skipped (discovery_add_collection is empty)" in r["out"]
 
 
 def test_dry_run_runs_nothing(fake):
@@ -751,3 +762,16 @@ def test_a_check_refused_after_a_threshold_change_is_stopped_and_names_the_full_
     w = r["weekly"][0]
     assert w["steps"]["check"]["status"] == "stopped" and w["stopped_at"] == "check"
     assert "zotwise check" in r["osascript"][0]
+
+
+def test_a_failed_add_ticked_is_named_and_the_run_goes_on(fake):
+    # Ticked papers that could not go to Zotero are a failed step of their own; the model steps still run.
+    _facts(fake)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "add_ticked_code").write_text("2")
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["calls"][0] == "discovery add-ticked" and "ingest" in _commands(r), r["calls"]
+    assert "add_ticked: failed" in r["log"], r["log"]
+    assert r["code"] == 0 and "Outcome: completed." in r["note"], r["out"]
+    assert "- Add ticked papers: failed (Zotero did not answer; the ticks wait for the next run)" in r["note"]

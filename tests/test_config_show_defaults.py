@@ -161,3 +161,16 @@ def test_zero_reads_as_what_it_does():
     assert defaults.text_for("check_workers", 0, render)[0].startswith("0: the core count")
     assert defaults.text_for("ingest_limit", 5, render) == ("5", False)
     assert defaults.text_for("keep_full_transcripts", False, render) == ("false", False)
+
+
+def test_a_resolved_key_whose_source_is_unset_says_not_set():
+    from zotwise.config_file.show import render
+    text, off = defaults.text_for("ask_model", None, render)
+    assert text.startswith("not set") and "null" not in text and not off
+
+
+def test_a_coverage_guard_set_to_zero_reads_off():
+    # 0 turns the coverage guard off; unset, it is the title rule's own figure.
+    from zotwise.config_file.show import render
+    assert defaults.text_for("alert_title_min_coverage", 0, render) == ("off", True)
+    assert defaults.text_for("alert_title_min_coverage", 0.75, render)[0] == "0.75 (the title rule's own)"

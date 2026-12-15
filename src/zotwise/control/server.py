@@ -115,7 +115,7 @@ def build_control_server(cfg: Config) -> MCPServer:
 
     @server.tool(annotations=_READ)
     def doctor() -> Dict[str, Any]:
-        """Is this install ready: one result per check (ok, warn or fail) and the summary."""
+        """Is this install ready: one result per check (ok, warn, fail or skipped) and the summary."""
         return _call(_doctor, "doctor")
 
     @server.tool(annotations=_READ)

@@ -95,7 +95,7 @@ def database_line(r: RunReport) -> Optional[str]:
     if r.render and "database" in r.render:
         return f"Database: {r.render['database']}"
     if r.database is not None:
-        return f"Database (file was missing): {r.database}"
+        return f"Database ({r.database_why}): {r.database}"
     return None
 
 
@@ -128,7 +128,9 @@ def summary(r: RunReport, seconds: float, verbose: bool = False) -> List[str]:
         lines.append(f"Extracted by the refusal fallback: {capped(after, verbose)}")
     skipped = [f"{o.item_key} ({o.reason})" for o in r.outcomes if o.outcome == SKIPPED]
     if skipped:
-        lines.append(f"Skipped (input): {capped(skipped, verbose)}")
+        # Not only bad input: a JSON already there, a run that was stopping, a protected-path change elsewhere.
+        # None of these counts as a failure, which is what the label says.
+        lines.append(f"Skipped (not counted): {capped(skipped, verbose)}")
     if r.items_skipped:
         # --items or rerun keys this run did not take: the listed papers are the point of such a run.
         listed = [f"{k} ({v})" for k, v in r.items_skipped.items()]

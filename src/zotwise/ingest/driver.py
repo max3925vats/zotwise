@@ -28,7 +28,7 @@ from ..refs.graph import load_view
 from ..refs.run import Clients, make_clients, plan, resolve, retracted_for, signal_for
 from ..related.embeddings import EmbedderFactory, load_embedder
 from ..related import step as embed_step
-from ..db.build import build_database
+from ..db.build import build_database, skipped_records
 from ..eligibility import PDF_CHANGED, latest_from_state, split, why_out
 from ..zotero.api import PAGE_SIZE, Fetch, InventoryUnstable, ZoteroUnreachable, http_fetch
 from ..zotero.command import _write_json
@@ -617,8 +617,12 @@ def _finish(cfg: Config, conn, inventory: Dict[str, Any], report: RunReport, ref
         # cache, so the render stays owed until a run whose embeddings succeed.
         if not report.render.get("failed") and not embed_step.failed(report.embeddings):
             st.set_meta(conn, RENDERED, fingerprint)
-    elif not cfg.corpus_db_path.exists():
-        # The database is also built when the file is missing. Notes are current, so the build alone.
+    elif not cfg.corpus_db_path.exists() or skipped_records(cfg.corpus_db_path):
+        # The database is also built when the file is missing, or when the last build skipped a record: that build
+        # stored no fingerprint, so it is tried again on every run, not only once the JSON changes. Notes are
+        # current, so the build alone.
+        report.database_why = ("file was missing" if not cfg.corpus_db_path.exists()
+                               else "the last build skipped records")
         with progress(None, "corpus database"):
             report.database = build_database(cfg, snapshot, corpus, cfg.index_dir, view, fingerprint, held).line()
     _say(con, summary.render_line(report.render))

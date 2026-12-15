@@ -7,7 +7,7 @@ own number for one of these would be misread by every one of them.
 
 EXIT_OK = 0            # finished, or nothing to do
 EXIT_STOP = 1          # any other stop, or an error
-EXIT_UNREACHABLE = 2   # Zotero or the `claude` command unreachable, or not signed in
+EXIT_UNREACHABLE = 2   # Zotero or the `claude` command unreachable, or not signed in, or arguments refused
 EXIT_LIMIT = 3         # a usage cap or a usage limit
 EXIT_UNSET = 4         # the integrity-check thresholds are not set
 EXIT_LOCK = 5          # a lock another process holds

@@ -110,7 +110,7 @@ def test_the_migration_line_counts_held_papers_under_the_bar_in_use(tmp_path, ca
     conn.close()
     _store(tmp_path)
     err = capsys.readouterr().err
-    assert "held out of weekly triage: 3 papers" in err and "(3 above the bar in use)" in err
+    assert "held out of weekly triage: 3 papers" in err and f"(3 above the bar {VERSION}, as the store records it" in err
     assert "held for explore" not in err
 
 
@@ -127,7 +127,8 @@ def test_the_migration_line_takes_the_learned_bar_in_use(tmp_path, capsys):
     conn.commit()
     conn.close()
     _store(tmp_path)
-    assert "(1 above the bar in use)" in capsys.readouterr().err
+    # The store alone cannot see the configured learned model, so the line names the bar it counted under.
+    assert "(1 above the bar learned-1, as the store records it" in capsys.readouterr().err
 
 
 def test_a_held_paper_is_released_by_a_later_in_window_sighting(tmp_path):

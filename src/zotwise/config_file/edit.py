@@ -125,13 +125,30 @@ def _uncomment(lines: List[str], entry: Entry, new_value: str) -> List[str]:
     plain = [re.sub(r"^#\s?", "", line) if line.startswith("#") else line for line in lines]
     start = re.match(r"^\s*[A-Za-z0-9_]+\s*=", plain[entry.first])
     assert start is not None   # scan matched this line as a commented key
-    end, _, _ = value_span(plain, entry.first, start.end())
+    end, _, hash_col = value_span(plain, entry.first, start.end())
     # Only the lines that were commented belong to the example; a value left open stops at the first live line.
     last = entry.first
     while last < end and lines[last + 1].startswith("#"):
         last += 1
-    live = _replace(plain[:last + 1], entry.first, last, start.end(), new_value)[entry.first]
+    if _same_value(plain, entry.first, last, start.end(), hash_col, new_value):
+        live = _replace(plain[:last + 1], entry.first, last, start.end(), new_value)[entry.first]
+    else:
+        # The template's inline comment describes its example value ("# or \"off\""); beside another value it
+        # would mislead, so the live line goes without it.
+        live = plain[entry.first][:start.end()].rstrip() + " " + new_value
     return lines[:entry.first] + [live] + lines[last + 1:]
+
+
+def _same_value(plain: List[str], first: int, last: int, start_col: int, hash_col: int, new_value: str) -> bool:
+    """Whether the commented example's value equals the new one, as TOML reads them."""
+    rows = plain[first:last + 1]
+    rows[0] = rows[0][start_col:]
+    if hash_col >= 0:
+        rows[-1] = rows[-1][:hash_col - (start_col if len(rows) == 1 else 0)]
+    try:
+        return tomllib.loads("v = " + "\n".join(rows))["v"] == tomllib.loads(f"v = {new_value}")["v"]
+    except tomllib.TOMLDecodeError:
+        return False
 
 
 def plan(text: str, name: str, value: str, template: str) -> Planned:

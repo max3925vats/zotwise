@@ -720,6 +720,9 @@ function schedule() {
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.ready) { refresh(); schedule(); } });
 
+// The lock holders the weekly run's steps write ("pid <n> <command> ..."): add ticked, ingest, consolidate,
+// summaries, equations, the checks and the render.
+const WEEKLY_STEP = /^pid \d+ (discovery add-ticked|ingest run|consolidate|summaries|equations fill|check|all \(render\))(\s|$)/;
 function running() {
   const [jobs] = part("jobs"); const [locks] = part("locks"); const [runs] = part("last_runs");
   const out = [];
@@ -728,8 +731,10 @@ function running() {
   // or killed run writes no end line, and must not show as running until the next one.
   const w = runs?.weekly;
   const weeklyJob = (jobs || []).some((j) => String(j.action || "").startsWith("weekly_run"));
-  const libraryHeld = !!locks?.library?.holder;
-  if (w && w.started && !w.ended && libraryHeld && !weeklyJob) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
+  // The weekly run holds no lock itself; each of its steps takes the library lock under its own command. Any other
+  // holder (an ask eval, a map build) is that holder, shown as a held lock below, not the weekly run.
+  const stepHolds = WEEKLY_STEP.test(String(locks?.library?.holder || ""));
+  if (w && w.started && !w.ended && stepHolds && !weeklyJob) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
   // A scheduled run waiting for the 5-hour usage window lets go of its locks, so no lock shows it; the status
   // reads the wait from the run's own log. Waiting is not idle.
   for (const v of runs?.waiting || []) out.push({ label: `Waiting for usage (${v.run})`, started: v.since, by: "the schedule", wait: v });
@@ -1413,12 +1418,15 @@ function ticksFirstLine() {
 }
 async function review(a, card, given) {
   if (!S.config) S.config = await call.configShow().catch(() => null);
-  const params = given || readParams(a, card);
+  const params = { ...(given || readParams(a, card)) };
   // A fallback to the Batch API may spend as much as the route itself, so it counts as a paid start too: one the
   // start chooses, or one config.toml sets for this task (triage_fallback), which the start would otherwise turn off.
   const configFallback = !!a.fallback_key && configValue(a.fallback_key) === "batch_api";
   const fallback = (params.fallback === "batch_api" || configFallback) && params.route !== "batch_api";
   const batch = params.route === "batch_api" || fallback || a.paid === "always" || (a.paid === "config" && !!card && !!$("[data-allow-batch]", card)?.checked);
+  // A dollar number means nothing on the subscription: the prefilled one is left out unless the Batch API may be
+  // used (the route, or a fallback the start or config.toml chooses).
+  if (!batch && a.params.some((p) => p.name === "route")) { delete params.usd_total; delete params.usd_cap; }
   let overCap = "";
   // An action whose command takes no dollar number (the triage trial) is held to api_usd_cap_per_run by the command.
   const dollarField = a.params.some((p) => p.name === "usd_total" || p.name === "usd_cap");
@@ -1429,7 +1437,9 @@ async function review(a, card, given) {
     const wholeRun = /auto_run/.test(a.command || "");
     const cap = Number(configValue("api_usd_cap_per_run")); const usd = Number(params.usd_total ?? (wholeRun ? undefined : params.usd_cap));
     const ownCap = !wholeRun && params.usd_total === undefined;
-    const fault = !(usd > 0) ? `Batch API work needs usd total (under More options) set to a dollar amount above 0${wholeRun ? ", for the whole run" : ""}.`
+    // Name the field this task has: a one-off backlog or backfill triage takes a usd cap, not a usd total.
+    const field = a.params.some((p) => p.name === "usd_total") ? "usd total" : "usd cap";
+    const fault = !(usd > 0) ? `Batch API work needs ${field} (under More options) set to a dollar amount above 0${wholeRun ? ", for the whole run" : ""}.`
       : !wholeRun && !ownCap && cap && usd > cap ? `Batch API work needs usd total at or under the per-run cap of $${cap} in config.toml.`
       : wholeRun && params.usd_cap !== undefined && !(Number(params.usd_cap) > 0) ? "The usd cap per batch must be a dollar amount above 0." : "";
     if (fault) { openDialog(true, el("h2", {}, "A dollar limit is needed"), el("p", { text: fault }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Back"))); return; }
@@ -1556,7 +1566,7 @@ const GUIDE = {
     { t: "Another run holds the lock", k: "lock", sym: "A task says another run is going.", cause: "Two runs that write the library cannot run at once.", fix: "Wait for the running one (it shows at the top of the page), or Stop it." },
   ],
   faq: [
-    { t: "What costs money?", p: ["Only Batch API work, which is billed to your API key; those tasks carry a costs money badge and ask for a dollar limit. Everything else runs on your subscription or uses no model at all."] },
+    { t: "What costs money?", p: ["Only Batch API work, which is billed to your API key. A task that always uses the Batch API carries a costs money badge; others use it only when you choose the Batch API route or a fallback to it, or let a scheduled run use it where config.toml routes it there, and the review before the start says so in red. Where the task takes a dollar limit it asks for one; otherwise it spends at most api_usd_cap_per_run from config.toml. Everything else runs on your subscription or uses no model at all."] },
     { t: "How do usage caps work?", p: ["Each task stops starting new sessions once the five-hour or weekly usage passes its cap ([usage] in config.toml). Scheduled runs wait for the window to reset; a run you start stops instead."] },
     { t: "What can I undo?", p: ["Accepting or rejecting a merge, adopting, and installing a schedule are easy to redo. Extracting again, consolidate, reverting a consolidate run, slimming logs and the rematch writes are hard to take back: they open a red warning first."] },
     { t: "Where do notes and logs live?", p: ["Paper notes and concept hubs are in your vault (Literature/Extractions and Literature/Connections/Concepts by default). Records, logs and the databases are in the repository's data folder; each run's full log is under data/logs/runs."] },

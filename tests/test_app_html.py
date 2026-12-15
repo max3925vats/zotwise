@@ -255,7 +255,7 @@ def test_dollar_fields_are_prefilled_and_an_auto_runs_total_may_be_any_amount(sc
     assert "p.prefill" in script and "configValue(p.prefill)" in script
     # The whole run's total of an auto run is any amount above 0; a one-off run's cap stays at or under the config cap.
     assert "const wholeRun = /auto_run/.test(a.command || \"\");" in script
-    assert "Batch API work needs usd total" in script and "usd cap" in script
+    assert "Batch API work needs ${field}" in script and '"usd total" : "usd cap"' in script
 
 
 def test_the_review_before_a_real_discovery_or_weekly_run_says_it_adds_ticked_papers_first(script: str) -> None:
@@ -299,3 +299,65 @@ def test_the_actions_fixture_is_the_catalogue_as_control_actions_json_prints_it(
     expected = json.loads(json.dumps({"schema": 1, "groups": [g.__dict__ for g in groups()],
                                       "actions": [a.describe() for a in actions()]}, default=str))
     assert json.loads((FIXTURES / "actions.json").read_text(encoding="utf-8")) == expected
+
+
+# One shape test per app fixture against the code that writes it: the rendered-page tests read these files as
+# zotwise's answers, so a fixture that drifts tests the app against output production no longer writes.
+
+def test_the_status_fixture_has_each_sections_keys_and_todays_describe(tmp_path) -> None:
+    from zotwise.config import Config
+    from zotwise.control.describe import for_sections
+    from zotwise.control.status import SECTIONS, STATUS_SCHEMA, snapshot
+    snap = json.loads((FIXTURES / "status.json").read_text(encoding="utf-8"))
+    (tmp_path / "data").mkdir()
+    (tmp_path / "vault").mkdir()
+    live = snapshot(Config(vault_root=tmp_path / "vault", data_dir=tmp_path / "data"))
+    assert set(snap) == set(live) and snap["schema"] == STATUS_SCHEMA
+    # The app shows describe as hover text: the fixture carries today's, every key.
+    assert snap["describe"] == for_sections(SECTIONS)
+    # Keys an empty data folder cannot show: a map file's counts and a waiting proposal's text; and the note
+    # holds() gives only when there is no state database. concepts needs a built index, so it is not computed here.
+    only_with_data = {"map": {"areas", "groups", "named", "user", "hubs_placed", "unplaced", "proposal_text"}}
+    only_without = {"holds": {"note"}}
+    for name in SECTIONS:
+        if not live[name]["ok"] or not isinstance(live[name]["value"], dict):
+            continue
+        got, want = set(snap[name]["value"]), set(live[name]["value"])
+        assert got - want <= only_with_data.get(name, set()), name
+        assert want - got <= only_without.get(name, set()), name
+    d = snap["discovery"]["value"]
+    # Every one of these counts rows of the one candidates table.
+    for key in ("waiting_for_triage", "held_out_of_weekly", "held_above_bar", "explore_only", "backlog_only",
+                "no_identifier"):
+        assert d[key] <= d["candidates"], key
+
+
+def test_the_doctor_fixture_is_what_doctor_json_writes_for_its_checks() -> None:
+    from zotwise.doctor import checks as c
+    from zotwise.doctor.command import as_json
+    got = json.loads((FIXTURES / "doctor.json").read_text(encoding="utf-8"))
+    assert got == as_json([c.Check(**row) for row in got["checks"]])
+
+
+def test_the_config_fixture_has_the_templates_keys_in_order_with_their_comments() -> None:
+    # Its values are synthetic (an install's own); the template side, what the template file decides, is not.
+    from zotwise.config_file.show import rows
+    got = json.loads((FIXTURES / "config.json").read_text(encoding="utf-8"))
+    example = ROOT / "config.example.toml"
+    want = rows(example, example)
+    assert set(got) - {"schema"} == set(want)
+    assert [k["key"] for k in got["keys"]] == [k["key"] for k in want["keys"]]
+    for mine, theirs in zip(got["keys"], want["keys"]):
+        assert set(mine) == set(theirs), mine["key"]
+        for field in ("comment", "template_value", "kind", "settable", "moved_to", "models", "efforts"):
+            assert mine.get(field) == theirs.get(field), (mine["key"], field)
+
+
+def test_the_log_fixture_is_what_control_log_json_writes() -> None:
+    import io
+
+    from zotwise.control.command import _emit
+    got = json.loads((FIXTURES / "log.json").read_text(encoding="utf-8"))
+    out = io.StringIO()
+    _emit({"job": got["job"], "lines": got["lines"]}, out)
+    assert json.loads(out.getvalue()) == got

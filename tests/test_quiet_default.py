@@ -3,6 +3,7 @@ line for model work, stage lines when piped."""
 
 import io
 import json
+import os
 import time
 
 from zotwise import console, sessions
@@ -62,6 +63,12 @@ def test_the_usage_line_reads_the_newest_session_log(tmp_path):
     soon = time.time() + 3600
     event = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
         "five_hour": {"utilization": 0.42, "resetsAt": soon}, "seven_day": {"utilization": 0.61, "resetsAt": soon}}}}
-    (tmp_path / "s.log").write_text(json.dumps(event) + "\n")
-    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61%"
+    log = tmp_path / "s.log"
+    log.write_text(json.dumps(event) + "\n")
+    # The reading is the newest session log's, which may be hours old: the line says how old.
+    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61% (read just now)"
+    os.utime(log, (time.time() - 2 * 3600, time.time() - 2 * 3600))
+    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61% (read 2 h ago)"
+    os.utime(log, (time.time() - 5 * 60, time.time() - 5 * 60))
+    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61% (read 5 min ago)"
     assert usage_line(None) is None

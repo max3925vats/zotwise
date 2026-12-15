@@ -468,3 +468,11 @@ def test_the_zotero_wait_named_is_the_one_set(fake):
 def test_help_after_a_mode_prints_the_help(fake, args):
     r = _run(fake, *args)
     assert r["code"] == 0 and r["out"].startswith("Usage:") and r["calls"] == [] and r["launchctl"] == []
+
+
+def test_the_reports_reasons_are_keyed_by_the_shared_exit_codes():
+    # The report's reasons are typed by number; a renumbering of the shared codes must show here, not leave the
+    # map and its own tests agreeing with each other.
+    from zotwise.exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_UNREACHABLE
+    assert set(dr.WHY_BY_CODE) == {EXIT_UNREACHABLE, EXIT_LIMIT, EXIT_LOCK}
+    assert "usage" in dr.WHY_BY_CODE[EXIT_LIMIT] and "lock" in dr.WHY_BY_CODE[EXIT_LOCK]

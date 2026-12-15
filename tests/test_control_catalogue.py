@@ -79,9 +79,10 @@ def test_destructive_actions_carry_a_warning() -> None:
 
 
 def test_dry_runs_write_nothing_and_take_no_lock() -> None:
+    # The dry flag may sit in the tail (after the action's own words), as explore.note.dry_run carries it.
     for a in actions():
-        if any(f in a.fixed for f in DRY_FLAGS):
-            assert a.kind == "read" and a.model_task is None and a.paid == "", a.name
+        if any(f in (*a.fixed, *a.tail) for f in DRY_FLAGS):
+            assert a.kind == "read" and a.model_task is None and a.paid == "" and a.locks == "none", a.name
 
 
 def test_model_size_parameters_are_capped() -> None:

@@ -118,8 +118,8 @@ triage_fallback = "none"               # discovery triage: the remaining candida
 # Optional, off by default: to send what a usage limit leaves to the Batch API, change a line above, e.g.
 #   extract_fallback = "batch_api"
 # Parallelism and limits.
-session_workers = 1                    # subscription sessions at once (ingest, summaries, equations, triage,
-                                       # experiment run); with more than 1, usage is read before each start
+session_workers = 1                    # subscription sessions at once, 1 to 8 (ingest, summaries, equations,
+                                       # triage, experiment run); with more than 1, usage is read before each start
 # session_workers = 2                  # optional: replace the line above to run two sessions at once
 session_timeout_minutes = 45           # a session still running after this is stopped and its item fails
 api_batch_max_wait_hours = 6           # how long a Batch API run polls (every api_batch_poll_minutes), discovery

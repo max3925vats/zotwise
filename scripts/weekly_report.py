@@ -21,12 +21,13 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import sys
 import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_usage  # noqa: E402  (a sibling script, not a package)
@@ -58,6 +59,7 @@ def settings(cfg: Config) -> Dict[str, Any]:
     return {"weekday": w.weekday, "weekday_number": w.weekday_number, "hour": w.hour, "minute": w.minute,
             "time": w.time, **step_caps(cfg), "max_papers": w.max_papers, "data_dir": cfg.data_dir,
             "zotero_api": (cfg.zotero_api or ZOTERO_API).rstrip("/"),
+            "add_collection": cfg.discovery_add_collection,
             # Each step follows its route key; a batch_api step is capped by
             # api_usd_cap_per_run instead of the usage thresholds.
             "extract_route": cfg.extract_route, "summary_route": cfg.summary_route,
@@ -289,15 +291,25 @@ def adds_since(cfg: Config, since: str) -> Dict[str, int]:
     return counts
 
 
-def add_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
+_ADD_LINE = re.compile(r"^Ticked papers: (\d+) added to Zotero, (\d+) already in Zotero(?:, (\d+) with no identifier, not added)?",
+                       re.MULTILINE)
+
+
+def add_step(cfg: Config, code: int, since: str, said: str = "") -> Dict[str, str]:
     """The add-ticked step: what it added this run, or that it failed (then the ticks wait for the next run,
-    and nothing else stops)."""
+    and nothing else stops). The command's own result line, when the script kept it, gives the counts: the store
+    holds neither the papers skipped for want of an identifier nor a paper ticked twice in one run."""
     if not cfg.discovery_add_collection:
         return {"status": "skipped", "why": "off (discovery_add_collection is empty)"}
     if code in ADD_EXITS:
         return {"status": "failed", "why": f"{ADD_EXITS[code]}; the ticks wait for the next run"}
     n = adds_since(cfg, since)
     counts = f"{n['added']} added to Zotero, {n['already']} already in Zotero"
+    said_line = _ADD_LINE.search(said)
+    if said_line:
+        counts = f"{said_line.group(1)} added to Zotero, {said_line.group(2)} already in Zotero"
+        if said_line.group(3):
+            counts += f", {said_line.group(3)} with no identifier, not added"
     if code == 0:
         return {"status": "ok", "why": counts}
     if code == 1:
@@ -355,6 +367,21 @@ def run_logs(data_dir: Path, since_epoch: float) -> List[str]:
     return sorted(str(p) for p in runs.glob("*.log") if p.stat().st_mtime >= since_epoch)
 
 
+def weekly_batch_spans(auto: List[str], state: Dict[str, str]) -> List[Tuple[datetime, datetime]]:
+    """The batch spans of the weekly run's own steps. The run records the auto_run.log lines each step wrote
+    (`autospan_<step>=FROM,TO`); a batch started by hand outside them is not the weekly run's, so a hand run
+    inside it is still named. A state marked `autospans` with no range means no model step ran, so no batch is
+    this run's; a state without the mark (an older run) reads every line."""
+    ranges = []
+    for key, value in state.items():
+        first, sep, last = value.partition(",")
+        if key.startswith("autospan_") and sep and first.isdigit() and last.isdigit():
+            ranges.append((int(first), int(last)))
+    if not ranges:
+        return [] if state.get("autospans") else weekly_note.batch_spans(auto)
+    return [span for first, last in sorted(ranges) for span in weekly_note.batch_spans(auto[first:last])]
+
+
 def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
     """Writes the note and the `weekly` line; returns the note's path and the notification line."""
     started = state["started"]
@@ -368,7 +395,7 @@ def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
         auto = (cfg.data_dir / "auto_run.log").read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         auto = None
-    weekly_note.mark_hand_runs(week, run_lines, started, None if auto is None else weekly_note.batch_spans(auto))
+    weekly_note.mark_hand_runs(week, run_lines, started, None if auto is None else weekly_batch_spans(auto, state))
     ref = refused(cfg, week.summaries_run_ids)
     links = weekly_note.note_names(cfg.vault_root / cfg.layout.paper_dir, week.ok, cfg.corpus_db_path,
                                    cfg.vault_root)
@@ -463,6 +490,7 @@ def main(argv: List[str]) -> int:
     t = sub.add_parser("add-step")
     t.add_argument("--code", type=int, required=True)
     t.add_argument("--since", required=True, help="the weekly run's start, ISO UTC")
+    t.add_argument("--said", type=Path, help="a file holding what the command printed")
     p = sub.add_parser("plist")
     p.add_argument("--repo", type=Path, required=True)
     p.add_argument("--path", required=True, help="PATH for the agent")
@@ -493,7 +521,7 @@ def main(argv: List[str]) -> int:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
         _print(auto_step(lines[args.from_line:], args.code))
     elif args.cmd == "add-step":
-        _print(add_step(cfg, args.code, args.since))
+        _print(add_step(cfg, args.code, args.since, _said(args.said)))
     elif args.cmd == "check-gate":
         _print(check_gate(cfg, args.since))
     elif args.cmd == "code-step":

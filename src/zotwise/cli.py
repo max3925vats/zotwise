@@ -36,7 +36,8 @@ go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/
     zotwise discovery enrich --refresh primary-topic | language   # OpenAlex fields for stored candidates
     zotwise related compare                    # both embedding candidates side by side
     zotwise logs status | slim [--apply]       # the logs' sizes; slim session transcripts (--apply writes)
-    zotwise doctor [--no-zotero] [--json]      # is this install ready: one line per check, read only
+    zotwise doctor [--no-zotero] [--json]      # is this install ready: one line per check; reads only,
+                                               # apart from a writability probe
     zotwise control status | actions | help [ACTION] | jobs | log JOB | holds | report weekly|discovery
     zotwise control start ACTION [--param NAME=VALUE ...] [--allow-batch] [--yes] | stop JOB
                                                 # what the Claude app and chat use; --json on each
@@ -293,9 +294,10 @@ def _command(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Con
         try:
             with locks(cfg.data_dir, (LIBRARY,), f"{args.command} (render)"):
                 code = _passes(args, cfg, vault, target, index_dir)
-                if code == 0 and args.command != "index" and _same(vault, cfg.vault_root):
-                    # The status's `last render` is the last one that worked in the configured vault. The render
-                    # itself worked, so a record that cannot be written (a full disk) warns and fails nothing.
+                if code == 0 and args.command != "index" and _same(vault, cfg.vault_root) and target.is_dir():
+                    # The status's `last render` is the last one that worked in the configured vault: a whole
+                    # corpus, never one note (`render X.json`). The render itself worked, so a record that cannot
+                    # be written (a full disk) warns and fails nothing.
                     try:
                         last_render.record(cfg.data_dir, args.command)
                     except OSError as exc:

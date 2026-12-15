@@ -21,6 +21,7 @@ from typing import Any, List, Optional, Sequence, TextIO, Tuple
 from ... import sessions
 from ...config import Config
 from ...console import alert, say
+from ...exit_codes import EXIT_LIMIT, EXIT_UNREACHABLE
 from ...ingest.extract import Extractor
 from .apirun import Spend, api_round, now_iso
 from .batch import ApiResult, BatchRoute
@@ -30,8 +31,6 @@ from .subscription import AUTH, OK, REFUSED, USAGE_LIMIT, run_batch
 
 SUBSCRIPTION, BATCH_API = "subscription", "batch_api"
 REFUSAL = "refusal"
-# The exit codes of a stop, the same as the triage run's own (run.py imports this module, so they are not imported).
-STOP_LOGIN, STOP_LIMIT = 2, 3
 ALL_REFUSED = "refused by every model"
 
 
@@ -91,7 +90,7 @@ def subscription_fallback(ctx: Context, cfg: Config, run_id: str, rows: Sequence
             # A fallback session is a session like any other: it starts only under the triage caps.
             why = sessions.usage_stop()
             if why:
-                t.stopped, t.code = why, STOP_LIMIT
+                t.stopped, t.code = why, EXIT_LIMIT
                 alert(f"Stopped: {why}; the refused candidates not judged stay due", out)
                 return
             t.sessions += 1
@@ -118,7 +117,7 @@ def subscription_fallback(ctx: Context, cfg: Config, run_id: str, rows: Sequence
                 t.stopped = f"{what} in a refusal fallback session on {model}:{effort}: {res.limit_text}"
                 # The run's exit says why it stopped, as a stop in a main session does (3 usage, 2 login), so a
                 # caller never takes it for a finished run.
-                t.code = STOP_LIMIT if res.outcome == USAGE_LIMIT else STOP_LOGIN
+                t.code = EXIT_LIMIT if res.outcome == USAGE_LIMIT else EXIT_UNREACHABLE
                 alert(f"Stopped: {t.stopped}; the refused candidates not judged stay due", out)
                 return
             else:

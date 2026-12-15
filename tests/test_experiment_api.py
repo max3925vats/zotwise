@@ -181,7 +181,8 @@ def test_pdf_batch_request_shape_and_result(env):
 def test_refusal_max_tokens_and_wrong_hash(env):
     tmp, cfg, lab = env
     client = FakeClient({"K1": "refusal", "K2": "wrong_sha"})
-    _api(cfg, client, input="md", items=["K1", "K2"], skill_dir=lab)
+    code, _ = _api(cfg, client, input="md", items=["K1", "K2"], skill_dir=lab)
+    assert code == 1
     lines = {m["item_key"]: m for m in _manifest(cfg)}
     assert lines["K1"]["outcome"] == "refused" and lines["K1"]["reason"] == "refusal (cyber)"
     assert lines["K2"]["outcome"] == "failed" and "pdf_sha256" in lines["K2"]["reason"]
@@ -209,6 +210,8 @@ def test_the_cap_holds_by_the_ceiling(env):
     client = FakeClient()
     code, text = _api(cfg, client, input="pdf", items=["K1", "K2"], usd_total=0.01)
     assert "0 of 2 requests fit" in text and client.messages.batches.created == []
+    # Requests left over the cap wait for the next run: a normal finish.
+    assert code == 0
 
 
 def test_direct_is_one_paper_streamed(env):
@@ -216,6 +219,9 @@ def test_direct_is_one_paper_streamed(env):
     client = FakeClient()
     code, text = _api(cfg, client, input="pdf", items=["K1", "K2"], direct=True)
     assert code == 1 and "one-paper trial" in text and client.messages.streamed == []
+    # The dry run refuses the same command the run refuses.
+    code, text = _api(cfg, client, input="pdf", items=["K1", "K2"], direct=True, dry_run=True)
+    assert code == 1 and "one-paper trial" in text
     code, text = _api(cfg, client, input="pdf", items=["K1"], direct=True)
     assert code == 0 and len(client.messages.streamed) == 1 and _manifest(cfg)[0]["route"] == "direct"
 
@@ -295,8 +301,8 @@ def test_the_wait_follows_api_batch_max_wait_hours_and_says_it(env):
     code, text = _api(cfg, client, input="pdf", items=["K1"], clock=lambda: next(ticks))
     assert "for up to 2 hours" in text and "24 hours" not in text
     assert "has not ended" in text
-    # Three reads: at 0 h, 1 h, then 2 h, when the 2-hour wait is over.
-    assert client.messages.batches.retrieved <= 4
+    # The fake clock moves an hour a reading: two reads, at 0 h and 1 h, then the clock reads 2 h and the wait ends.
+    assert client.messages.batches.retrieved == 2
 
 
 def test_a_missing_inventory_is_one_clear_line_and_exit_1(env):

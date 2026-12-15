@@ -140,7 +140,8 @@ def test_a_usage_fallback_adds_its_requests_to_the_sessions_counts(env, monkeypa
     line = _line(cfg)
     # The session stored before the limit and every request after it count; the ones planned but never started
     # before the limit do not, so every one that ran came back ok.
-    assert line["batches_ok"] == 1 + len(client.sent()) == line["batches"]
+    # The fallback sent something: with nothing sent the equality would hold as 1 == 1.
+    assert client.sent() and line["batches_ok"] == 1 + len(client.sent()) == line["batches"]
 
 
 def test_a_usage_cap_never_falls_back_to_the_batch_api(env):
@@ -255,3 +256,14 @@ def test_the_run_and_the_dry_run_fit_the_same_requests_under_any_cap(env, tmp_pa
     edges = sorted({sum(x.ceiling_usd for x in side[:n]) for side in (real, dry) for n in range(1, len(real) + 1)})
     for cap in [e * f for e in edges for f in (0.9995, 1.0005)]:
         assert [x.custom_id for x in fit(dry, cap)[0]] == [x.custom_id for x in fit(real, cap)[0]], cap
+
+
+def test_a_batch_dry_run_with_no_skill_says_what_the_run_would(env, tmp_path):
+    """The run refuses a skill folder without SKILL.md: its dry run gives the same line and exit 1, no traceback."""
+    cfg, skill = env
+    empty = tmp_path / "no-skill"
+    empty.mkdir()
+    code, text = _run(cfg, empty, None, dry_run=True, route="batch_api")
+    real, said = _run(cfg, empty, None, route="batch_api")
+    assert code == real == 1 and "no SKILL.md" in text and "Traceback" not in text
+    assert said.strip().splitlines()[0] in text

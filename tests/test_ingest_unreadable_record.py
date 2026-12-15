@@ -49,6 +49,8 @@ def test_an_unparseable_record_is_skipped_and_named_and_the_rest_is_built(tmp_pa
     z.item("KNEXT")
     code, text = _run(cfg, z)
     logs = caplog.text
+    # A skipped record is not a failure: the run still ends 0.
+    assert code == 0, text
     assert "render failed" not in logs and "Render: FAILED" not in text
     # KBAD was in the corpus database, so the index and hubs keep its concepts from there.
     assert "Unreadable records (notes left as they are; the index and hubs keep their concepts" in text
@@ -61,3 +63,21 @@ def test_an_unparseable_record_is_skipped_and_named_and_the_rest_is_built(tmp_pa
     from zotwise.render.passes import INDEX_NAME
     assert (cfg.index_dir / INDEX_NAME).exists()
     assert json.loads(next(cfg.out_dir.glob("*/KNEXT.json")).read_text())["source"]["item_key"] == "KNEXT"
+
+
+def test_a_database_that_skipped_a_record_is_built_again_by_the_next_run(tmp_path: Path):
+    # The notes are current, so no render is owed; the database stored no fingerprint after skipping, and the next
+    # run builds it again rather than waiting for the JSON to change.
+    z = FakeZotero(tmp_path / "Zotero" / "storage")
+    (tmp_path / "vault").mkdir()
+    cfg = config(tmp_path)
+    z.item("KGOOD")
+    z.item("KBAD")
+    assert _run(cfg, z)[0] == 0
+    z.top = [i for i in z.top if i["key"] != "KBAD"]
+    next(cfg.out_dir.glob("*/KBAD.json")).write_text("{not json")
+    code, text = _run(cfg, z)
+    assert code == 0 and "1 record skipped" in text
+    code, text = _run(cfg, z)
+    assert code == 0
+    assert "Database (the last build skipped records): " in text and "1 record skipped" in text, text

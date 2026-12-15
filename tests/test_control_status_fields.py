@@ -25,8 +25,9 @@ def cfg(tmp_path: Path) -> Config:
 
 
 def _state(**over: Any) -> Dict[str, Any]:
+    # extracted_keys is always there when a state database is: corpus() counts extracted papers from it.
     base: Dict[str, Any] = {"held": [], "refusal_held": [], "wrong_pdf": [], "shared_pdf": [], "refused": [],
-                            "other_model": [], "latest_extraction_model": {}}
+                            "other_model": [], "latest_extraction_model": {}, "extracted_keys": set()}
     return {**base, **over}
 
 
@@ -43,14 +44,12 @@ def refused_corpus(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> Config:
          "extracted": False},
     ]
     fake = _state(refused=refused, refusal_held=[("AAAA0003", ["claude-model-now"])],
+                  extracted_keys={"AAAA0001", "AAAA0002", "BBBB0001"},
                   other_model=["AAAA0001", "BBBB0001"],
                   latest_extraction_model={"AAAA0001": "claude-model-old", "AAAA0002": "claude-model-now",
                                            "BBBB0001": "claude-model-old"})
     monkeypatch.setattr(status, "_state", lambda _cfg: fake)
     monkeypatch.setattr(status, "_waiting", lambda *_a: 0)
-    import zotwise.render.corpus as rc
-    monkeypatch.setattr(rc, "newest_per_key", lambda _out: [Path(f"{k}.json") for k in
-                                                            ("AAAA0001", "AAAA0002", "BBBB0001")])
     return cfg
 
 

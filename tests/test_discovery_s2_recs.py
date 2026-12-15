@@ -132,7 +132,7 @@ def test_preprint_rules(ext, preprint):
     assert from_semanticscholar({**s2_paper("R1"), "externalIds": ext}).is_preprint is preprint
 
 
-# Section 11.3 (settled 2026-11-26): with no DOI, a preprint has an arXiv ID, no PubMed or PMC ID, no journal name.
+# With no DOI, a preprint is a paper with an arXiv ID and no PubMed ID, PMC ID or journal name.
 @pytest.mark.parametrize("ext, journal, preprint", [
     ({"ArXiv": "2601.00001"}, None, True),
     ({"ArXiv": "2601.00001"}, {"name": ""}, True),

@@ -18,8 +18,10 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "redesign_test.sh"
 FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 echo "$*" >> "$FAKE_DIR/calls"
 if [[ "$1 $2" == "config show" ]]; then
-  printf '{"keys": [{"key": "data_dir", "value": "%s"}, {"key": "triage_interests_file", "value": "%s"}]}\n' \
-    "$FAKE_DATA" "${FAKE_INTERESTS:-}"
+  # An unset key reads as null in `config show --json`, as the real command writes it.
+  if [[ -n "${FAKE_INTERESTS:-}" ]]; then interests="\"$FAKE_INTERESTS\""; else interests=null; fi
+  printf '{"keys": [{"key": "data_dir", "value": "%s"}, {"key": "triage_interests_file", "value": %s}]}\n' \
+    "$FAKE_DATA" "$interests"
   exit 0
 fi
 for a in "$@"; do
@@ -77,12 +79,12 @@ def test_runs_every_step_in_order_and_notifies(fake):
     r = _run(fake)
     assert r["code"] == 0, r["out"]
     steps = [c for c in r["calls"] if not c.startswith("config show") and "--left" not in c]
+    # The tick files live under the configured data folder, wherever that is, not under the checkout's data/.
+    ticks = f"{fake['data']}/tmp_design/discovery_rethink"
     assert steps[:4] == [
-        "discovery ticks import data/tmp_design/discovery_rethink/close_papers.md --list close-2026-12",
-        "discovery ticks import data/tmp_design/discovery_rethink/adjacent_sample_300.md --list "
-        "adjacent-sample-2026-12 --all-seen",
-        "discovery ticks import data/tmp_design/discovery_rethink/not_sample_200.md --list not-sample-2026-12 "
-        "--all-seen",
+        f"discovery ticks import {ticks}/close_papers.md --list close-2026-12",
+        f"discovery ticks import {ticks}/adjacent_sample_300.md --list adjacent-sample-2026-12 --all-seen",
+        f"discovery ticks import {ticks}/not_sample_200.md --list not-sample-2026-12 --all-seen",
         "discovery triage-trial --sample redesign-2026-12 --from-ticks"]
     assert [s.split("--variant ")[1][0] for s in steps[4:7]] == ["B", "C", "D"]
     assert all("-r subscription --skill-dir data/skills/paper-triage-v0.3.0" in s for s in steps[4:7])

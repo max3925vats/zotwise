@@ -1,5 +1,5 @@
 """Ingest safety: killed runs, sessions that errored or wrote elsewhere, reruns, signals and the lock
-Each test reproduces one finding of a code audit. No test runs claude: every session is FakeExtractor."""
+Each test pins one way a run could lose or wrongly accept an extraction. No test runs claude: every session is FakeExtractor."""
 
 import contextlib
 import io
@@ -70,7 +70,7 @@ def _invalid(cfg, key):
     return sorted((_vdir(cfg) / "_invalid").glob(f"{key}.*.json")) if (_vdir(cfg) / "_invalid").exists() else []
 
 
-# IN-1: a current-version JSON with no ok row is unverified: set aside and requeued.
+# A current-version JSON with no ok row is unverified: set aside and requeued.
 
 def test_unverified_json_is_set_aside_and_requeued(env):
     tmp, z, cfg = env
@@ -87,7 +87,7 @@ def test_unverified_json_is_set_aside_and_requeued(env):
     assert again.calls == []                                            # verified now: not requeued
 
 
-# IN-2: ok needs a successful result event and exit 0.
+# `ok` needs a successful result event and exit 0.
 
 @pytest.mark.parametrize("mode", ["max_turns", "api_error", "killed", "exit_nonzero"])
 def test_session_that_ended_in_error_is_failed_and_its_json_set_aside(env, mode):
@@ -100,7 +100,7 @@ def test_session_that_ended_in_error_is_failed_and_its_json_set_aside(env, mode)
     assert _db(cfg).execute("SELECT count FROM failures").fetchone()[0] == 1
 
 
-# IN-11: a cut last line is not limit-matched against paper text.
+# A cut last line is not limit-matched against paper text.
 
 def test_truncated_last_line_is_not_a_usage_limit():
     text = '{"type":"assistant","message":{"content":[{"type":"text","text":"the rate limit of'
@@ -108,7 +108,7 @@ def test_truncated_last_line_is_not_a_usage_limit():
     assert read_transcript("API Error: 429 rate_limit_error").limit is not None
 
 
-# IN-10: the session writes only in the temp folder; out/ is checked across the session.
+# The session writes only in the temp folder; out/ is checked across the session.
 
 def test_session_runs_in_its_temp_folder_with_the_pinned_skill(env):
     tmp, z, cfg = env
@@ -178,7 +178,7 @@ def test_a_real_stray_file_still_stops_the_run_beside_a_ds_store(env):
     code, text = _run(env, FakeExtractor({"KESC": "escape"}), limit=2)
     assert code == 1 and "STRAY001.json" in text and ".DS_Store" not in text
 
-# IN-3: rerun supersedes one paper at a time and restores the JSON on a non-ok outcome.
+# Rerun supersedes one paper at a time and restores the JSON on a non-ok outcome.
 
 def test_rerun_supersedes_each_paper_just_before_its_session_and_restores_on_failure(env):
     tmp, z, cfg = env
@@ -191,11 +191,13 @@ def test_rerun_supersedes_each_paper_just_before_its_session_and_restores_on_fai
     assert f"{CURRENT}/KB.json" in fake.out_seen[0]                    # B untouched while A ran
     assert _out(cfg, "KA").read_bytes() == old_a                   # A failed: its JSON moved back
     assert not list((_vdir(cfg) / "_superseded").glob("KA.*"))
-    assert len(list((_vdir(cfg) / "_superseded").glob("KB.*.json"))) == 1
-    assert _out(cfg, "KB").exists() and _out(cfg, "KB").read_bytes() != b"" and old_b
+    superseded = list((_vdir(cfg) / "_superseded").glob("KB.*.json"))
+    # B ran: its old JSON is the superseded copy, byte for byte, and a new one is in its place.
+    assert len(superseded) == 1 and superseded[0].read_bytes() == old_b
+    assert _out(cfg, "KB").exists() and _out(cfg, "KB").read_bytes() != b""
 
 
-# IN-5, IN-12: signals, the lock's process id, stale locks, owner-only removal, the temp sweep.
+# Signals, the lock's process id, stale locks, owner-only removal, the temp sweep.
 
 def test_sigterm_mid_session_cleans_up_and_logs_interrupted(env):
     tmp, z, cfg = env
@@ -256,7 +258,7 @@ def test_old_temp_folders_are_swept_at_run_start(env):
     assert not old.exists()
 
 
-# IN-7: a missing claude is exit 2 before the queue. TF-4: a PDF missing at copy is a non-counting skip.
+# A missing claude is exit 2 before the queue; a PDF missing at copy is a non-counting skip.
 
 def test_missing_claude_exits_2_counting_nothing(env, monkeypatch, capsys):
     tmp, z, cfg = env
@@ -284,12 +286,12 @@ def test_pdf_missing_at_copy_skips_without_counting(env, monkeypatch):
     monkeypatch.setattr(driver, "build_inventory", build_then_lose_the_file)
     fake = FakeExtractor()
     code, text = _run(env, fake)
-    assert fake.calls == [] and code == 0 and "Skipped (input): KGONE" in text
+    assert fake.calls == [] and code == 0 and "Skipped (not counted): KGONE" in text
     assert _db(cfg).execute("SELECT COUNT(*) FROM failures").fetchone()[0] == 0
     assert _db(cfg).execute("SELECT COUNT(*) FROM extractions").fetchone()[0] == 0
 
 
-# IN-6: the state row is committed before the run log line.
+# The state row is committed before the run log line.
 
 def test_state_is_recorded_before_the_paper_log_line(env, monkeypatch):
     tmp, z, cfg = env
@@ -307,7 +309,7 @@ def test_state_is_recorded_before_the_paper_log_line(env, monkeypatch):
     assert rows_at_log == [1]
 
 
-# Z11: `zotwise zotero inventory` takes the lock.
+# `zotwise zotero inventory` takes the lock.
 
 def test_zotero_inventory_refuses_while_the_lock_is_held(env):
     tmp, z, cfg = env

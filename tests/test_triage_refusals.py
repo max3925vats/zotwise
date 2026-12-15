@@ -298,3 +298,43 @@ def test_a_refusal_fallback_session_checks_the_caps_before_it_starts(env):
     got, text = _triage(cfg, skill_dir, fake)
     assert fake.on(SONNET) == [], text
     assert got == 3 and "5-hour" in text and _models(cfg) == {}
+
+
+def _due(cfg, cid, above):
+    conn = sqlite3.connect(store_path(cfg.data_dir))
+    conn.execute("UPDATE scores SET above_bar = ? WHERE cand_id = ?", (int(above), cid))
+    conn.commit()
+    conn.close()
+
+
+class ResumeFallbackStops(Refuses):
+    """No main-model session should start; the fallback model's session ends in `stop` (limit or auth)."""
+
+    def __init__(self, stop):
+        super().__init__({})
+        self.stop = stop
+
+    def __call__(self, argv, cwd, log_path):
+        if argv[argv.index("--model") + 1] == SONNET:
+            self.model, self.modes, self.mode = SONNET, None, self.stop
+            self.sessions.append((SONNET, []))
+            return FakeTriage.__call__(self, argv, cwd, log_path)
+        return super().__call__(argv, cwd, log_path)
+
+
+@pytest.mark.parametrize("stop, code", [("limit", 3), ("auth", 2)])
+def test_a_resumed_batchs_fallback_that_stops_ends_the_run_before_the_due_papers(env, stop, code):
+    # A usage limit or a login failure in the fallback for a resumed batch's refusals is a stop: the papers due
+    # now are not sent to sessions that would meet the same limit or login failure.
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 3)
+    _due(cfg, ids[2], False)                  # the third is due only after the batch went out
+    bid, requests = _left_out(cfg, skill_dir)
+    _due(cfg, ids[2], True)
+    later = ModelClient({MAIN: {ids[0]}})
+    later.created.append((bid, requests))
+    fake = ResumeFallbackStops(stop)
+    got, text = _triage(cfg, skill_dir, fake, client=later, route="subscription", run_id="run2")
+    assert got == code, text
+    assert fake.on(MAIN) == [] and [m for m, _ in fake.sessions] == [SONNET], text
+    assert _models(cfg) == {ids[1]: MAIN}, text

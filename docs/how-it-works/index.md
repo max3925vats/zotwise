@@ -51,7 +51,7 @@ flowchart TB
 | `data/out/<skill version>/<item key>.json` | One extraction record per paper; the newest skill version wins | Extraction sessions (an existing record is never overwritten) |
 | `data/state.sqlite` | The ingest queue's memory: items, extractions (model, effort, the models actually served), holds, failures, refusals, and the citation graph | Ingest and `refs resolve` |
 | `data/corpus.sqlite` | Everything the notes and the ask tools read, in one database: papers, authors, concepts, results, parameters, equations, figures and tables, key citations, related papers, concept links and summaries, full-text indexes | `zotwise db build`, rebuilt from scratch each time and swapped in only when its own checks pass |
-| `data/checks.sqlite`, `summaries.sqlite`, `equation_fills.sqlite` | Integrity check outcomes, concept summaries and explainers, equation transcriptions | The matching steps |
+| `data/checks.sqlite`, `summaries.sqlite`, `equation_fills.sqlite` | Integrity check outcomes, concept summaries and explainers, equation transcriptions; the summaries and equations stores add a `route` column the first time a Batch API row is written (empty on subscription rows) | The matching steps |
 | `data/refs/`, `data/embeddings/` | OpenAlex and Crossref caches, embedding vectors | References and related papers |
 | `data/discovery/discovery.sqlite` | Candidate papers from the feeds, their scores, verdicts and labels | Discovery |
 | The vault | Paper notes, concept pages, saved answers, the weekly and discovery notes | The renderer and discovery; you write inside each note's Notes zone |

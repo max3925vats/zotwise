@@ -306,3 +306,15 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         APP_FIXTURE.write_text(app_fixture(Path(folder)), encoding="utf-8")
     print(f"wrote {APP_FIXTURE}")
+
+
+def test_an_uncommented_example_keeps_its_inline_comment_only_for_the_examples_own_value(
+        files: Tuple[Path, Path]) -> None:
+    # The template's inline comment describes the example value; beside another value it would mislead.
+    config, _ = files
+    _set(files, "discovery_learned", '"off"')
+    assert 'discovery_learned = "off"' in config.read_text(encoding="utf-8").splitlines()
+    _set(files, "discovery_learned_model", '"logistic"')
+    line = next(x for x in config.read_text(encoding="utf-8").splitlines()
+                if x.startswith("discovery_learned_model ="))
+    assert line.endswith('# or "boosted"'), line

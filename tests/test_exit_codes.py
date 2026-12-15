@@ -140,11 +140,7 @@ def _code_like(name: str) -> bool:
 
 
 # Module names bound to a code number of their own and given as exit codes, each with the reason it stays.
-OWN_NAMES_ALLOWED = {
-    # The refusal fallback says its module cannot import the codes because the triage run imports it; it
-    # belongs to the discovery code, outside these fixes, so it is named here until it imports them by name.
-    "discovery/triage/refusals.py": {"STOP_LOGIN", "STOP_LIMIT"},
-}
+OWN_NAMES_ALLOWED: dict = {}
 
 
 def test_no_module_gives_an_exit_code_through_a_number_of_its_own():

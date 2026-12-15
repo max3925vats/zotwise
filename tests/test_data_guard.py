@@ -24,7 +24,7 @@ def test_guard_records_an_open_under_data(tmp_path):
     lambda d: __import__("shutil").rmtree(d / "no_such_dir"),
 ], ids=["sqlite", "mkdir", "rename", "replace", "remove", "rmdir", "rmtree"])
 def test_guard_records_writes_that_do_not_go_through_open(touch):
-    """TF-11. Every call here fails on a missing path, after its audit event has fired."""
+    """Every call here fails on a missing path, after its audit event has fired."""
     with pytest.raises(Exception):
         touch(DATA_DIR)
     assert any(r.startswith(str(DATA_DIR)) for r in DATA_READS)

@@ -4,6 +4,8 @@ Recorded responses, no network."""
 import zipfile
 from datetime import datetime, timezone
 
+import pytest
+
 from zotwise.discovery.alerts.match import TitleRule, candidate_json
 from zotwise.discovery.alerts.rematch import DONE, LIMIT, apply, counts, progress_line, run_pass
 from zotwise.discovery.alerts.review import SHEET_FILE, report_text, sheet_rows, write_sheet
@@ -289,13 +291,15 @@ def test_apply_is_one_transaction_so_a_stop_halfway_keeps_nothing(tmp_path, monk
     assert [tuple(r) for r in conn.execute("SELECT cand_id, doi FROM candidates ORDER BY cand_id")] == cands
 
 
-def test_override_finds_a_listing_with_no_link(tmp_path):
+@pytest.mark.parametrize("stored", [None, ""])
+def test_override_finds_a_listing_with_no_link(tmp_path, stored):
+    # No link may be stored as NULL or as an empty string; the sheet shows both as an empty cell.
     from zotwise.discovery.alerts.matching import build_resolver
     from zotwise.discovery.alerts.rematch import override
     conn, _, _ = _store(tmp_path)
     cr, oa = _clients()
     run_pass(conn, cr, oa, TitleRule(), None, tmp_path)
-    conn.execute("UPDATE alert_listings SET resolved_url = NULL WHERE idx = 1")
+    conn.execute("UPDATE alert_listings SET resolved_url = ? WHERE idx = 1", (stored,))
     conn.commit()
     rows = [{"link": "", "raw alert title": "Membrane adsorbers for virus clearance", "action": "unmatched",
              "reason": "not a paper"}]

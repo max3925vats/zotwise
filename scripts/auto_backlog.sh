@@ -114,16 +114,19 @@ done
 # --usd-cap beside --usd-total is each batch's own cap (the app sends both); the script passes each batch
 # min(that cap, what is left of the total) and so takes the flag out of what it hands zotwise.
 USER_CAP=""
+CAP_GIVEN=0
 if [[ -n "$USD_TOTAL" ]]; then
   KEPT=()
   for ((i = 0; i < ${#LV[@]}; i++)); do
     case "${LV[$i]}" in
-      --usd-cap) USER_CAP="${LV[$((i + 1))]:-}"; i=$((i + 1)) ;;
-      --usd-cap=*) USER_CAP="${LV[$i]#--usd-cap=}" ;;
+      --usd-cap) USER_CAP="${LV[$((i + 1))]:-}"; CAP_GIVEN=1; i=$((i + 1)) ;;
+      --usd-cap=*) USER_CAP="${LV[$i]#--usd-cap=}"; CAP_GIVEN=1 ;;
       *) KEPT+=("${LV[$i]}") ;;
     esac
   done
   LV=(${KEPT[@]+"${KEPT[@]}"})
+  # The flag was taken out above, so zotwise never sees a typo: an empty value is refused here.
+  [[ $CAP_GIVEN -eq 0 || -n "$USER_CAP" ]] || refuse "--usd-cap needs a number of dollars"
   [[ -z "$USER_CAP" ]] || is_number "$USER_CAP" || refuse "--usd-cap must be a number of dollars, got '$USER_CAP'"
 fi
 [[ "$ROUTE" == subscription || "$ROUTE" == batch_api ]] || refuse "--route subscription or --route batch_api is required"

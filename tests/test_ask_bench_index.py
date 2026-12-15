@@ -130,3 +130,21 @@ def test_dry_run_builds_nothing_and_names_what_is_left_out(cfg):
     text = out.getvalue()
     assert "Papers: 1 of 3" in text and f"left out {C}: 2 PDFs" in text and "would be built" in text
     assert not run.calls and not common.home(cfg).exists()
+
+
+def test_a_corpus_database_without_a_meta_table_is_one_line_not_a_traceback(cfg):
+    conn = sqlite3.connect(cfg.corpus_db_path)
+    conn.execute("DROP TABLE meta")
+    conn.commit()
+    conn.close()
+    run, out = FakeRunner(), io.StringIO()
+    assert ix.run_index(cfg, out, dry=True, run=run, now=lambda: MONDAY) == 1
+    assert "meta" in out.getvalue() and "zotwise db build" in out.getvalue() and not run.calls
+
+
+def test_a_failed_file_reported_as_a_path_is_still_its_paper(cfg):
+    """PaperQA2 may name a failed document by its path: the paper is still left out and not counted as indexed."""
+    assert ix.run_index(cfg, io.StringIO(), run=FakeRunner(failed=[f"papers/{A}.pdf"]), now=lambda: MONDAY) == 0
+    rec = json.loads(common.index_record_path(cfg).read_text())
+    assert {"item_key": A, "reason": "PaperQA2 could not parse it"} in rec["left_out"]
+    assert A not in rec["item_keys"]

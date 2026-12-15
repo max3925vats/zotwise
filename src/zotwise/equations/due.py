@@ -184,16 +184,18 @@ def plan(cfg: Config, model: str, keys: Sequence[str] = (), redo: bool = False,
             if eq.page is None:
                 out.no_page.append(eq)
                 continue
+            # A stored answer is read before the PDF: it needs none, so it counts as stored even while the PDF
+            # (or the snapshot that finds it) is missing.
+            row = current.matching(key, eq.position, eq.extracted_at)
+            if row is not None and not (redo and keys and row.status != TRANSCRIBED):
+                out.stored.append(eq)
+                continue
             if key not in pdfs:
                 # No snapshot: no PDF for anyone this run; the equations come due again once it is back.
                 pdfs[key] = None if no_snapshot else pdf_for(storage, atts.get(key))
             pdf = pdfs[key]
             if pdf is None:
                 out.no_pdf.append(eq)
-                continue
-            row = current.matching(key, eq.position, eq.extracted_at)
-            if row is not None and not (redo and keys and row.status != TRANSCRIBED):
-                out.stored.append(eq)
             elif not keys and (key, eq.position, eq.extracted_at) in marked:
                 out.held.append(Due(eq, pdf))
             else:

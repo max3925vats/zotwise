@@ -30,7 +30,7 @@ def _fit(conn, fit_id, active_from=None, model_kind="logistic"):
     conn.commit()
 
 
-def test_a_version_6_store_opens_at_7_with_every_row_kept(tmp_path):
+def test_a_version_6_store_opens_at_the_current_version_with_every_row_kept(tmp_path):
     path = store_path(tmp_path)
     conn = open_store(path)
     _cold(conn)
@@ -90,7 +90,7 @@ def test_config_learned_keys(tmp_path):
         load_config(path)
 
 
-def test_a_version_7_store_opens_at_8_with_every_row_kept(tmp_path):
+def test_a_version_7_store_opens_at_the_current_version_with_every_row_kept(tmp_path):
     path = store_path(tmp_path)
     conn = open_store(path)
     _cold(conn)
@@ -108,7 +108,7 @@ def test_a_version_7_store_opens_at_8_with_every_row_kept(tmp_path):
     assert current_bar(conn, True).model_version == COLD_V
 
 
-def test_a_new_store_is_created_at_8_with_s2_ids(tmp_path):
+def test_a_new_store_is_created_with_s2_ids(tmp_path):
     conn = open_store(store_path(tmp_path))
     assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(s2_ids)")]

@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 from zotwise.render.connections import connections_section, cooccurrence, often_with
-from zotwise.render.format_version import RENDER_FORMAT_VERSION
 from zotwise.render.hubs import pass_c
 from zotwise.render.passes import INDEX_NAME, _load_yaml, load_notenames, pass_a
 from zotwise.render.paths import HUB_DIR
@@ -100,6 +99,3 @@ def test_connections_section_sorts_names_and_omits_empty_lines():
     assert out == "## Connections\n\n**Broader:** <Alpha>, <zeta>"
     assert connections_section({}, [], str) == ""
 
-
-def test_format_version_raised():
-    assert RENDER_FORMAT_VERSION >= 3     # raised by the Connections section; later changes raise it again

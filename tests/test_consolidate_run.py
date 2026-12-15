@@ -253,6 +253,26 @@ def test_new_entries_rule():
     assert new_entries(entries, rows, written, set(), t1) == {"decided"}
 
 
+def test_a_batch_paper_collected_after_a_consolidate_run_counts_from_its_collection(tmp_path: Path):
+    """A Batch API reply stamps the record when the request was built; the run that collected it, later, is
+    when its concepts entered the vocabulary, so that time counts when it is the later one."""
+    from zotwise.consolidate.inputs import _appeared, collected_at
+    built = "2026-10-01T09:00:00+00:00"
+    path = tmp_path / "out" / "0.6.1" / "K1.json"
+    record = {"source": {"extracted_at": built}}
+    db = tmp_path / "state.sqlite"
+    conn = st.connect(db)
+    st.record_extraction(conn, {"run_id": "20261005T120000Z", "item_key": "K1", "json_path": str(path),
+                                "models_served": [], "extracted_at": built, "outcome": "ok"})
+    conn.close()
+    got = collected_at(db)
+    assert _appeared(path, record, got.get("K1")) == datetime(2026, 10, 5, 12, 0, tzinfo=timezone.utc)
+    # A JSON whose stamp is not the recorded one (copied back from a backup) keeps its own stamp.
+    older = {"source": {"extracted_at": "2026-09-01T00:00:00+00:00"}}
+    assert _appeared(path, older, got.get("K1")) == datetime(2026, 9, 1, tzinfo=timezone.utc)
+    assert collected_at(tmp_path / "none.sqlite") == {}
+
+
 def test_pending_round_trip_accept_reject_revert(env):
     cfg, z, skill = env
     _run(cfg, skill)

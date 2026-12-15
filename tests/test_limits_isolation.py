@@ -283,14 +283,16 @@ def test_reclassification_waits_for_the_lock(env):
 
 def test_an_unstable_library_read_exits_1_writing_nothing(env, capsys):
     # Zotero answered, but the library moved under the read: an error (1), not "Zotero unreachable" (2).
-    from zotwise.zotero.api import InventoryUnstable
     tmp, z, cfg = env
     z.item("K0")
 
     def moving(url):
-        if "start=" in url:                                      # the paged read, not the one-record probe
-            raise InventoryUnstable("items/top: read 1 records, Total-Results says 2")
-        return z(url)
+        headers, page = z(url)
+        if "items/top" in url and "start=" in url:               # the paged read, not the one-record probe
+            # Another item lands mid-read: Total-Results counts it but no page carries it, so the pager's own
+            # check, not the fake, finds the read unstable.
+            headers = {**headers, "Total-Results": str(int(headers["Total-Results"]) + 1)}
+        return headers, page
     out = io.StringIO()
     code = run_ingest(cfg, Options(limit=1), fetch=moving, extractor=FakeExtractor(), out=out)
     assert code == 1 and "Total-Results" in capsys.readouterr().err
@@ -307,8 +309,9 @@ def _failed_row(cfg, key: str, run_id: str) -> None:
     conn.close()
 
 
-def test_reclassification_also_marks_the_matching_extractions_row(env):
-    # Left at `failed`, the paper's own record would still say it failed after its failure came off the count.
+def test_reclassification_also_removes_the_matching_extractions_row(env):
+    # Left at `failed`, the paper's own record would still say it failed after its failure came off the count; a
+    # session stopped by a usage limit leaves no row at all, so the corrected history has none either.
     cfg = _failed_history(env)
     _failed_row(cfg, "TEST0028", "R1")
     _failed_row(cfg, "TEST0028", "R0")          # an earlier run's failure, not the one reclassified
@@ -316,4 +319,4 @@ def test_reclassification_also_marks_the_matching_extractions_row(env):
     assert reclassify(cfg, io.StringIO()) == 0
     conn = sqlite3.connect(cfg.data_dir / "state.sqlite")
     rows = sorted(conn.execute("SELECT item_key, run_id, outcome FROM extractions"))
-    assert rows == [("OTHER001", "R1", "failed"), ("TEST0028", "R0", "failed"), ("TEST0028", "R1", USAGE_LIMIT)]
+    assert rows == [("OTHER001", "R1", "failed"), ("TEST0028", "R0", "failed")]

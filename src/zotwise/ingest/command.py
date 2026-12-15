@@ -14,7 +14,7 @@
     zotwise ingest reclassify-auth [--dry-run]
 
 `--parse-only` anywhere in a batch command (plain ingest, `rerun`) checks its arguments with the same parser and
-stops there: exit 0 when a real run would accept them, 1 with argparse's message when not. Nothing is read from
+stops there: exit 0 when a real run would accept them, 2 with argparse's message when not. Nothing is read from
 Zotero, no lock is taken. scripts/auto_run.sh asks this before it starts.
 """
 
@@ -251,8 +251,8 @@ def _ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     parser.add_argument("--refused", action="store_true",
                         help="run the refused papers not extracted (with --items, only those of them); papers "
                              "held for refusals on this run's model are skipped unless named with --items; "
-                             "without --model, the first of extract_refusal_models when set, else the configured "
-                             "model")
+                             "without --model, the first of extract_refusal_models when set (not with --no-fallback), "
+                             "else the configured model")
     _run_options(parser)
     parser.add_argument("--dry-run", action="store_true", help="print the queue; change nothing")
     args = parser.parse_args(argv)

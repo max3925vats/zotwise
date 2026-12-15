@@ -2,7 +2,7 @@
 
 Near-misses never merge. This only emits candidate pairs for pass 2.
 
-Comparing every pair of entries grows with the square of the vocabulary (audit S-1), so the pairs are
+Comparing every pair of entries grows with the square of the vocabulary, so the pairs are
 blocked first: `candidate_pairs` keeps only pairs that could pass one of the three tests, each by a
 condition every passing pair must meet, and `near_miss_reason` then decides exactly as before. The
 rows are therefore the same as comparing every pair.

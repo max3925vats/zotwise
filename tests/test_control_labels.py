@@ -41,10 +41,21 @@ def test_extracted_and_the_hold_filters_use_the_same_set(cfg: Config, monkeypatc
     monkeypatch.setattr(status, "_state", lambda _cfg: fake)
     monkeypatch.setattr(status, "_waiting", lambda *_a: 0)
     import zotwise.render.corpus as rc
+    # The disk holds both JSONs: a count taken from the files instead of the state's set would read 2.
     monkeypatch.setattr(rc, "newest_per_key", lambda _out: [Path("KEPT0001.json"), Path("LOOSE001.json")])
     p = status.corpus(cfg)["papers"]
     assert p["extracted"] == 1
     assert p["on_hold_by_kind"]["wrong_pdf"] == 1 and p["on_hold_by_kind"]["shared_pdf"] == 1
+
+
+def test_without_a_state_database_every_json_on_disk_counts(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    # No state database means no kept extraction to tell apart, so the files are all there is to count.
+    monkeypatch.setattr(status, "_state", lambda _cfg: None)
+    monkeypatch.setattr(status, "_waiting", lambda *_a: 0)
+    import zotwise.render.corpus as rc
+    monkeypatch.setattr(rc, "newest_per_key", lambda _out: [Path("KEPT0001.json"), Path("LOOSE001.json")])
+    p = status.corpus(cfg)["papers"]
+    assert p["extracted"] == 2 and p["on_hold"] == 0
 
 
 def test_waiting_and_on_hold_say_how_old_their_sources_are(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:

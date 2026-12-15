@@ -9,7 +9,8 @@
 - `run --collect-only [--feeds F,...] [--since DATE]`: fetch, store, mark `in_library`, enrich and score, print
   counts; no triage, no note, the window left where it is. `run --dry-run`: a check that writes nothing
   (check.py). `run --plan` lists the requests a run would make and sends none.
-- `score [--no-enrich] [--report]`: enrich, embed and score every unscored candidate.
+- `score [--no-enrich] [--report]`: enrich, embed and score every unscored weekly candidate (backlog, backfill and
+  explore candidates are scored by their own commands).
 - `topics [--recompute]`: the topic list with its counts, kept or dropped; plain, it reads the store read-only under
   no lock, and `--recompute` (OpenAlex) stores a new list under the discovery lock.
 - `cuts`: for every staged cut, on or off, what it removes or would remove from the stored

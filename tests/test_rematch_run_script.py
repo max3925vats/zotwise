@@ -3,6 +3,7 @@ it is given, one per call) and the weekly run's fake `sleep`. Config and data ar
 
 import os
 import subprocess
+from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
@@ -24,6 +25,12 @@ echo "discovery alerts rematch: a pass (exit $code)"
 if [[ "$code" == *b ]]; then
   echo "Stopped: OpenAlex daily budget below 10%; list and search calls wait for the reset (600): x; run again"
   code=${code%b}
+fi
+# A code with a "c" (1c) is a config error: the command prints the message, naming the file, and it exits 1.
+if [[ "$code" == *c ]]; then
+  # Exactly what the command prints: it sets up no logging format here, so the bare message, no level prefix.
+  echo "/x/config.toml: alert_page_hosts must be a list of host names"
+  code=${code%c}
 fi
 # A code with a "g" (0g) is a pass that gave way to a scheduled run waiting for the discovery lock.
 if [[ "$code" == *g ]]; then
@@ -82,6 +89,25 @@ def test_a_held_lock_waits_and_tries_again_as_a_stopped_pass_does(fake):
     r = _run(fake, "--wait-minutes", "5", codes=[5, 0])
     assert r["code"] == 0, r["out"]
     assert r["calls"] == ["discovery alerts rematch"] * 2 and len(r["sleeps"]) == 1
+
+
+def test_a_config_error_stops_with_a_line_naming_it_instead_of_retrying(fake):
+    r = _run(fake, codes=["1c", 0])
+    assert r["code"] == 1 and len(r["calls"]) == 1 and r["sleeps"] == []
+    assert "stop: config error" in r["out"] and "alert_page_hosts must be a list of host names" in r["out"]
+
+
+@pytest.mark.parametrize("line", ["/x y/config.toml not found: copy config.example.toml to config.toml and set its paths",
+                                  "/x/config.toml unreadable: Expected '=' after a key"])
+def test_the_other_config_messages_stop_too(fake, line):
+    (fake["dir"] / "codes").write_text("1\n0\n")
+    # A fake of its own: exit 1 with only that line.
+    (Path(fake["env"]["PATH"].split(":")[0]) / "zotwise").write_text(
+        f'#!/usr/bin/env bash\necho "$*" >> "$FAKE_DIR/calls"\n[[ "${{4:-}}" == --status ]] && exit 0\n'
+        f'echo "{line}"\nexit 1\n')
+    proc = REAL_POPEN(["bash", str(SCRIPT)], env=fake["env"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    out, _ = proc.communicate(timeout=60)
+    assert proc.returncode == 1 and "stop: config error" in out
 
 
 def test_a_failure_stops_and_bad_arguments_are_refused(fake):

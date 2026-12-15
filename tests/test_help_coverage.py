@@ -65,4 +65,5 @@ def test_the_other_words_say_what_they_do(capsys, argv):
 def test_ingest_refused_help_names_the_model_it_uses(capsys):
     # Without --model the refused papers go to the first refusal model when that list is set, else the run's own.
     text = " ".join(_help(capsys, "ingest").split())
-    assert "without --model, the first of extract_refusal_models when set, else the configured model" in text
+    assert ("without --model, the first of extract_refusal_models when set (not with --no-fallback), else the "
+            "configured model") in text

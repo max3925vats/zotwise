@@ -132,11 +132,15 @@ def text_for(name: str, value: Any, render: Callable[[Any], str]) -> Tuple[str, 
     """How a value in force reads, and whether it turns the feature off."""
     if value is UNKNOWN:
         return "unknown (config.toml does not load)", False
+    # Before the resolved keys: alert_title_min_coverage is both, and set to 0 it is off, not the rule's own.
+    if value == 0 and not isinstance(value, bool) and name in ZERO_OFF:
+        return "off", True
     if name in RESOLVED:
+        if _empty(value):
+            # Its source is unset too (ask_model with no model): say so rather than print an empty value.
+            return f"not set ({RESOLVED[name][1]}, which is not set either)", False
         return f"{render(value)} ({RESOLVED[name][1]})", False
     if value == 0 and not isinstance(value, bool):
-        if name in ZERO_OFF:
-            return "off", True
         if name in ZERO_MEANS:
             return ZERO_MEANS[name], False
     if _empty(value):

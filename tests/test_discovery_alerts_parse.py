@@ -131,24 +131,33 @@ def test_a_missing_cache_file_is_counted(tmp_path):
     assert parse_cached(conn, tmp_path, T0).missing == 1
 
 
+# Why the real-message test has nothing to run on, so a broken config.toml is not read as "no fixtures".
+NO_CONFIG = "config.toml unreadable"
+
+
 def _real_fixtures():
     try:
         cfg = load_config()
-    except ConfigError:
-        return []
+    except ConfigError as exc:
+        return [f"{NO_CONFIG}: {exc}"]
     return sorted((cfg.data_dir / "discovery" / "alert_fixtures").glob("*.eml"))
 
 
 @pytest.mark.reads_alert_fixtures
 @pytest.mark.parametrize("path", _real_fixtures() or [None])
 def test_scrubbed_real_messages_parse(path):
-    """Runs on the untracked scrubbed real messages when present; skipped otherwise."""
+    """Runs on the untracked scrubbed real messages when present; skipped otherwise. A message that is not an
+    alert (a Scholar notice) is kept as a fixture only under a name with "notice" in it; any other is an alert,
+    and the parser must read it."""
     if path is None:
         pytest.skip("no scrubbed real alert fixtures in <data_dir>/discovery/alert_fixtures")
+    if isinstance(path, str):
+        pytest.skip(path)
     m = parse_message(path.read_bytes())
-    if m.status == NOT_ALERT:
+    if "notice" in path.name:
+        assert m.status == NOT_ALERT, f"{path.name}: a notice read as an alert"
         return
-    assert m.status == PARSED, f"{path.name}: unparsed"
+    assert m.status == PARSED, f"{path.name}: {m.status}"
     assert any(x.title and x.authors_venue for x in m.listings)
 
 
@@ -178,8 +187,9 @@ def test_reparse_keeps_every_match_field_of_an_unchanged_listing(tmp_path):
         "followed a landing page", "10.1101/pre", "medium")
 
 
-def test_an_unknown_charset_is_unparsed_not_a_crash(tmp_path):
+def test_an_unknown_charset_is_read_as_utf8_not_a_crash(tmp_path):
     raw = (FIXTURES / "kw_query.eml").read_bytes().replace(b'charset="utf-8"', b'charset="x-no-such-charset"')
     assert b"x-no-such-charset" in raw
     m = parse_message(raw)
-    assert m.status in (PARSED, UNPARSED)
+    # An unknown charset is read as UTF-8, so this mostly ASCII message still gives its listings.
+    assert m.status == PARSED and m.listings

@@ -10,7 +10,7 @@ from zotwise.ask.common import cite, cites
 from zotwise.ask.query import run_sql
 from zotwise.ask.server import _header
 
-VAULT = "vault=Test%20Vault"
+VAULT = "vault=Test%27s%20Vault"
 
 
 @pytest.fixture

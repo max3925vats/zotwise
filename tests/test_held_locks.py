@@ -60,9 +60,11 @@ def test_a_held_lock_stops_the_command_with_exit_5(cfg_file, capsys, monkeypatch
     # neither) and nothing starts.
     bin_dir = cfg_file.parent / "bin"
     bin_dir.mkdir(exist_ok=True)
+    # Each stand-in leaves a marker when run, so "starts nothing" is checked, not only the exit code.
+    started = cfg_file.parent / "started"
     for tool in ("claude", "pdftoppm"):
         fake = bin_dir / tool
-        fake.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+        fake.write_text(f"#!/bin/sh\necho {tool} >> '{started}'\nexit 99\n", encoding="utf-8")
         fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     # The discovery commands that write the library too take both locks, library first, so holding the
@@ -71,3 +73,4 @@ def test_a_held_lock_stops_the_command_with_exit_5(cfg_file, capsys, monkeypatch
         code = cli.main(argv)
     seen = capsys.readouterr()
     assert code == 5, f"{argv}: exit {code}\n{seen.out}\n{seen.err}"
+    assert not started.exists(), f"{argv} ran {started.read_text()}"

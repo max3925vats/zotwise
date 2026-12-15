@@ -123,7 +123,10 @@ def store_bar_version(conn: sqlite3.Connection) -> Optional[str]:
 
 def migration_line(conn: sqlite3.Connection, held: int) -> str:
     version = store_bar_version(conn)
-    above = f"{held_above_bar(conn, version):,} above the bar in use" if version else "no bar yet"
+    # The store alone cannot see the configured learned model or cuts, so the line names the bar it counted under;
+    # `discovery status` gives the count under the bar in use.
+    above = (f"{held_above_bar(conn, version):,} above the bar {version}, as the store records it; "
+             "discovery status counts them under the bar in use") if version else "no bar yet"
     return (f"discovery store: held out of weekly triage: {held:,} papers the old two-year look-back pulled in "
             f"({above}); they wait for explore")
 

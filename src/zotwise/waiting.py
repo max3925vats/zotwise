@@ -36,6 +36,9 @@ NOT_USAGE = "the weekly run's usage window"
 SAME_MOMENT_S = 60      # lines this close after the waiting line belong to the wait's start
 MARGIN_S = 600          # after the wait's own time, the run needs a moment to write its next line
 TAIL = 200
+# A weekly run killed without its end line (a crash, a reboot) leaves its block open in the log. No weekly run lasts
+# two days, waits included, so an older open block is a dead run's and claims no later auto run wait.
+WEEKLY_OPEN_MAX_S = 48 * 3600
 
 
 def _tail(path: Path, n: int = TAIL) -> List[str]:
@@ -107,8 +110,9 @@ def discovery_run_live(data_dir: Path, run_id: str, now: float) -> bool:
     return holds_lock(data_dir, holder) or wants_lock(data_dir, holder) or log_wait(_tail(log), now) is not None
 
 
-def _weekly_block_start(lines: Sequence[str]) -> Optional[float]:
-    """The start of the weekly log's last block when it has no end line yet, else None."""
+def _weekly_block_start(lines: Sequence[str], now: float) -> Optional[float]:
+    """The start of the weekly log's last block when it has no end line yet and is young enough to be a live run,
+    else None."""
     starts = [i for i, line in enumerate(lines) if WEEKLY_START in line]
     if not starts:
         return None
@@ -116,7 +120,10 @@ def _weekly_block_start(lines: Sequence[str]) -> Optional[float]:
     if any(" end: " in line for line in block):
         return None
     stamp = _STAMP.match(block[0])
-    return _when(stamp.group(1)) if stamp else None
+    since = _when(stamp.group(1)) if stamp else None
+    if since is None or now - since > WEEKLY_OPEN_MAX_S:
+        return None
+    return since
 
 
 def waiting_runs(data_dir: Path, discovery_log: Optional[Path], now: float) -> List[Dict[str, Any]]:
@@ -126,7 +133,7 @@ def waiting_runs(data_dir: Path, discovery_log: Optional[Path], now: float) -> L
     out: List[Dict[str, Any]] = []
     weekly_log, auto_log = data_dir / "weekly_run.log", data_dir / "auto_run.log"
     weekly_lines = _tail(weekly_log)
-    open_since = _weekly_block_start(weekly_lines)
+    open_since = _weekly_block_start(weekly_lines, now)
     wait = log_wait(weekly_lines, now) if open_since is not None else None
     if wait is not None:
         out.append({"run": "weekly run", **wait, "log": str(weekly_log)})

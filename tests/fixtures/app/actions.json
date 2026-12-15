@@ -164,7 +164,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -398,7 +398,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -587,7 +587,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -767,7 +767,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -947,7 +947,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -2458,7 +2458,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -2714,7 +2714,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -2836,7 +2836,7 @@
    "name": "discovery.run",
    "group": "discovery",
    "line": "The discovery run now: fetch, score, triage and write the note",
-   "help": "Fetches the week's candidates from every feed, scores them against your library, triages the best in model sessions and writes the Discovery note. This is what the discovery schedule runs; it takes about an hour. Candidates are only added, never removed.",
+   "help": "Adds the papers ticked in the Discovery notes to Zotero (the one write to Zotero), fetches the week's candidates from every feed, scores them against your library, triages the best in model sessions and writes the Discovery note. This is what the discovery schedule runs; it takes about an hour. Candidates are only added, never removed.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -3186,8 +3186,8 @@
   {
    "name": "discovery.score",
    "group": "discovery",
-   "line": "Enrich, embed and score every unscored candidate",
-   "help": "Looks the unscored candidates up in OpenAlex, embeds them and scores them against your library. Takes a few minutes; candidates already scored are left alone.",
+   "line": "Enrich, embed and score every unscored weekly candidate",
+   "help": "Looks the unscored weekly candidates up in OpenAlex, embeds them and scores them against your library. Takes a few minutes; candidates already scored are left alone.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -3307,7 +3307,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -3438,7 +3438,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -4182,7 +4182,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -7095,7 +7095,7 @@
    "name": "weekly_run.now",
    "group": "scheduled",
    "line": "The weekly run, now",
-   "help": "Runs the weekly run once now: preconditions, ingest, consolidate, summaries and equations when due (model sessions within your usage caps; refused at a cap), the checks, one render, then a note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes several hours.",
+   "help": "Runs the weekly run once now: preconditions, the papers ticked in the Discovery notes added to Zotero (the one write to Zotero), ingest, consolidate, summaries and equations when due (model sessions within your usage caps; refused at a cap), the checks, one render, then a note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes several hours.",
    "kind": "write",
    "warning": "",
    "params": [],
@@ -7183,7 +7183,7 @@
    "name": "discovery_run.now",
    "group": "scheduled",
    "line": "The discovery run, now",
-   "help": "Runs the discovery run once now: preconditions, the discovery run (feeds, scoring, triage in model sessions, the note), then a notification. A start at a usage cap is not refused: fetching and scoring still run, and triage stops at the cap and names it (only the scheduled run waits); the fetched papers are stored, and Judge the due candidates then Write note finish it later. When triage_fallback is on (off by default), a real usage-limit rejection (not a usage cap) sends the rest to the Batch API, within api_usd_cap_per_run, when you let it use the Batch API. Takes about an hour.",
+   "help": "Runs the discovery run once now: preconditions, the discovery run (the papers ticked in the Discovery notes added to Zotero, the one write to Zotero; feeds, scoring, triage in model sessions, the note), then a notification. A start at a usage cap is not refused: fetching and scoring still run, and triage stops at the cap and names it (only the scheduled run waits); the fetched papers are stored, and Judge the due candidates then Write note finish it later. When triage_fallback is on (off by default), a real usage-limit rejection (not a usage cap) sends the rest to the Batch API, within api_usd_cap_per_run, when you let it use the Batch API. Takes about an hour.",
    "kind": "write",
    "warning": "",
    "params": [],
@@ -8179,7 +8179,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -8386,7 +8386,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -9129,7 +9129,7 @@
    "name": "doctor",
    "group": "upkeep",
    "line": "Is this install ready",
-   "help": "Checks Python, the packages, config.toml, the claude command, the skills, the folders, Zotero's local API, stale locks and the logs, one line each. Reads only; takes a few seconds.",
+   "help": "Checks Python, the packages, config.toml, the claude command, the skills, the folders, Zotero's local API, stale locks and the logs, one line each. Reads only, apart from a writability probe (one temporary file made and removed in each folder); takes a few seconds.",
    "kind": "read",
    "warning": "",
    "params": [],
@@ -9151,7 +9151,7 @@
    "name": "doctor.no_zotero",
    "group": "upkeep",
    "line": "Is this install ready, without Zotero",
-   "help": "The same checks as doctor without asking Zotero (its local API and local writes), for when Zotero is closed; those two show as skipped. The claude sign-in is still checked. Reads only.",
+   "help": "The same checks as doctor without asking Zotero (its local API and local writes), for when Zotero is closed; those two show as skipped. The claude sign-in is still checked. Reads only, apart from the same writability probe.",
    "kind": "read",
    "warning": "",
    "params": [],

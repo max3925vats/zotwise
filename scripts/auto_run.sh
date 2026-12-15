@@ -236,6 +236,22 @@ newest_run_log() {
   [[ "$mtime" -ge "$BATCH_T0" ]] && echo "$f"
   return 0
 }
+# How a stop line names the batch's log. The run log is found by time only, so when more than one log was written
+# since the batch began another zotwise process wrote one too, and the newest may not be this batch's: the line says
+# so and gives the count instead of presenting the newest as certain.
+log_ref() {
+  local n=0 f mtime
+  [[ -n "${RUN_LOG:-}" ]] || { echo "no run log found in $RUN_LOGS"; return 0; }
+  for f in "$RUN_LOGS"/*.log; do
+    mtime="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)"
+    [[ "$mtime" =~ ^[0-9]+$ && "$mtime" -ge "$BATCH_T0" ]] && n=$(( n + 1 ))
+  done
+  if [[ $n -gt 1 ]]; then
+    echo "$RUN_LOG (the newest of $n logs written since this batch began; another zotwise run may have written it, so look at the others in $RUN_LOGS)"
+  else
+    echo "$RUN_LOG"
+  fi
+}
 last_lines() {
   [[ -n "$1" ]] || return 0
   say "its last lines:"
@@ -258,8 +274,12 @@ THRESH=(--five-hour-max "$FIVE_MAX" --weekly-max "$WEEKLY_MAX")
 WORKERS="$("${HELPER[@]}" workers "${LV[@]}")"
 WORKERS="${WORKERS#workers=}"
 # The route: the zotwise arguments' --route, else the command's config key.
-ROUTE="$("${HELPER[@]}" route --kind "$([[ $SUMMARIES -eq 1 ]] && echo "$KIND" || echo run)" "${LV[@]}")" \
-  || refuse "--route must be subscription or batch_api"
+# The helper says why it refused (a bad --route, or a config it cannot read) in its last line, after any warning
+# uv printed first: that line is the refusal, not a guess about the cause.
+ROUTE_ERR="$(mktemp)"
+ROUTE="$("${HELPER[@]}" route --kind "$([[ $SUMMARIES -eq 1 ]] && echo "$KIND" || echo run)" "${LV[@]}" 2> "$ROUTE_ERR")" \
+  || { ROUTE_MSG="$(grep -v '^[[:space:]]*$' "$ROUTE_ERR" | tail -n 1)"; rm -f "$ROUTE_ERR"; refuse "${ROUTE_MSG:-the route could not be read}"; }
+rm -f "$ROUTE_ERR"
 ROUTE="${ROUTE#route=}"
 # The command's refusal fallback list (off by default), said by --check.
 FALLBACK="$("${HELPER[@]}" fallback "${LV[@]}")"
@@ -408,7 +428,7 @@ while true; do
           # Groups file: stored or refused, next group; all failed for another reason, stop.
           if [[ "$RUN_batches" -gt 0 && "$RUN_batches_ok" -eq 0 && "$RUN_refused" -eq 0 && "$RUN_fallback" -eq 0 ]]; then
             RUN_LOG="$(newest_run_log)"
-            say "stop: group ${G}: exit 0 but all ${RUN_batches} batches failed (none stored, none refused); its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
+            say "stop: group ${G}: exit 0 but all ${RUN_batches} batches failed (none stored, none refused); its full output: $(log_ref)$(resume "$G")"
             exit 1
           fi
           say "group ${G} result: exit 0, ${RUN_batches} batches: ${RUN_batches_ok} stored ok, ${RUN_refused} refused; ${RUN_ok} concepts stored ok, ${DONE} in all"
@@ -420,7 +440,7 @@ while true; do
           exit 0
         else
           RUN_LOG="$(newest_run_log)"
-          say "stop: exit 0 but all ${RUN_batches} batches failed (none stored, none refused); its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}"
+          say "stop: exit 0 but all ${RUN_batches} batches failed (none stored, none refused); its full output: $(log_ref)"
           exit 1
         fi
       else
@@ -438,7 +458,7 @@ while true; do
         # No usage reading changes on the Batch API route, so a rerun would stop the same way at once, over and
         # over, and could spend each time.
         RUN_LOG="$(newest_run_log)"
-        say "stop: zotwise exited 3 on the Batch API route (a usage or rate limit); no usage reading changes that, so not retrying; its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
+        say "stop: zotwise exited 3 on the Batch API route (a usage or rate limit); no usage reading changes that, so not retrying; its full output: $(log_ref)$(resume "$G")"
         last_lines "$RUN_LOG"
         exit 1
       fi
@@ -460,11 +480,11 @@ while true; do
       fi
       RUN_LOG="$(newest_run_log)"
       if [[ $USAGE_WAITED -eq 1 ]]; then
-        say "stop: the lock another zotwise run took while this run waited is still held after $(( LOCK_WAIT / 3600 )) hours; its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
+        say "stop: the lock another zotwise run took while this run waited is still held after $(( LOCK_WAIT / 3600 )) hours; its full output: $(log_ref)$(resume "$G")"
         last_lines "$RUN_LOG"
         exit 1
       fi
-      say "stop: zotwise exited 5, another zotwise run holds a lock (a command started by hand, or a scheduled run); start again once it has finished; its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
+      say "stop: zotwise exited 5, another zotwise run holds a lock (a command started by hand, or a scheduled run); start again once it has finished; its full output: $(log_ref)$(resume "$G")"
       last_lines "$RUN_LOG"
       exit 1 ;;
     *)
@@ -473,7 +493,7 @@ while true; do
       if [[ "$CODE" -eq 2 && -n "$RUN_LOG" ]] && grep -q "claude is not logged in" "$RUN_LOG"; then
         say "stop: zotwise exited 2, claude is not logged in; log in again (run claude, then /login) and start again"
       fi
-      say "stop: zotwise exited ${CODE}; its full output: ${RUN_LOG:-no run log found in $RUN_LOGS}$(resume "$G")"
+      say "stop: zotwise exited ${CODE}; its full output: $(log_ref)$(resume "$G")"
       last_lines "$RUN_LOG"
       exit 1 ;;
   esac

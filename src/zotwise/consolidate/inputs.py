@@ -9,6 +9,7 @@ files. Reads only; writes only into the folder it is given.
 import json
 import logging
 import shutil
+import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from ..config import Config
 from ..render.concepts import ConceptIndex, normalize
 from ..eligibility import corpus_paths
+from ..ingest import state as st
 from ..render.errors import RenderError
 from ..render.hubs import collect_rows
 from ..render.passes import INDEX_NAME, REVIEW_NAME, _load_yaml, load_notenames
@@ -100,18 +102,47 @@ def _labels(records: Dict[Path, Dict[str, Any]], snapshot: Dict[str, Any]) -> Di
     return {k: ((f"{n} [{k}]" if counts[n] > 1 else n), t) for k, (n, t) in found.items()}
 
 
-def _appeared(path: Path, record: Dict[str, Any]) -> datetime:
-    """When the paper's newest JSON was extracted: the moment its concepts entered the vocabulary. The record's
-    own stamp, so a JSON copied back from a backup keeps its old time; the file time only for a record without
-    one."""
+def collected_at(state_path: Path) -> Dict[str, Tuple[str, datetime]]:
+    """Item key -> (the record stamp, the start of the run that wrote it) for each paper's newest kept JSON, from
+    the state database; empty when there is none. A Batch API reply is stamped when its request was built and
+    written by a later run, possibly after a consolidate run in between."""
+    conn = st.open_readonly(state_path)
+    if conn is None:
+        return {}
+    try:
+        rows = st.latest_extractions(conn)
+    except sqlite3.Error:
+        return {}
+    finally:
+        conn.close()
+    out: Dict[str, Tuple[str, datetime]] = {}
+    for key, row in rows.items():
+        try:
+            ran = datetime.strptime(str(row["run_id"] or "")[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if row["extracted_at"]:
+            out[key] = (str(row["extracted_at"]), ran)
+    return out
+
+
+def _appeared(path: Path, record: Dict[str, Any], collected: Optional[Tuple[str, datetime]] = None) -> datetime:
+    """When the paper's newest JSON entered the vocabulary. The record's own stamp, so a JSON copied back from a
+    backup keeps its old time; the file time only for a record without one. When the state database recorded
+    this same stamp under a later run (a Batch API reply collected after its request was built), that run's
+    start counts instead."""
     source = record.get("source")
     stamp = source.get("extracted_at") if isinstance(source, dict) else None
     if isinstance(stamp, str):
         try:
             at = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-            return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
         except ValueError:
             pass
+        else:
+            at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+            if collected is not None and collected[0] == stamp:
+                return max(at, collected[1])
+            return at
     return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
 
 
@@ -204,7 +235,8 @@ def build_inputs(cfg: Config, folder: Path, since: Optional[datetime]) -> List[I
         raise InputError(f"{exc}; run `zotwise all` first") from None
     decided = {normalize(n) for e in read_entries(cfg.merges_path) for n in names_in(e)}
     records = _records(paths)
-    written = {p.stem: _appeared(p, r) for p, r in records.items()}
+    collected = collected_at(cfg.state_path)
+    written = {p.stem: _appeared(p, r, collected.get(p.stem)) for p, r in records.items()}
     folder.mkdir(parents=True, exist_ok=True)
     (folder / VOCABULARY).write_text(_vocabulary(entries, new_entries(entries, rows, written, decided, since)),
                                      encoding="utf-8")

@@ -315,13 +315,13 @@ def test_the_dry_run_takes_no_lock(env):
     tmp, z, cfg = env
     _past(cfg)
     # Another run holds the lock (a live process id: this one): the dry run reads and lists all the same.
-    (cfg.data_dir / LOCK_NAME).write_text(str(os.getpid()))
+    (cfg.data_dir / LOCK_NAME).write_text(f"pid {os.getpid()} ingest\n")
     out = io.StringIO()
     assert reclassify_auth(cfg, out, dry_run=True) == 0 and "3 to reclassify" in out.getvalue()
 
 
-def test_reclassify_auth_also_marks_the_matching_extractions_rows(env):
-    from zotwise.ingest.extract import AUTH
+def test_reclassify_auth_also_removes_the_matching_extractions_rows(env):
+    # A session that never reached the model leaves no row in a run, so the corrected history has none either.
     from zotwise.ingest.reclassify_auth import reclassify_auth
     tmp, z, cfg = env
     _past(cfg)
@@ -334,4 +334,4 @@ def test_reclassify_auth_also_marks_the_matching_extractions_rows(env):
     conn.close()
     assert reclassify_auth(cfg, io.StringIO()) == 0
     rows = {r["item_key"]: r["outcome"] for r in _db(cfg).execute("SELECT item_key, outcome FROM extractions")}
-    assert rows == {"TEST0056": AUTH, "KREAL": "failed"}
+    assert rows == {"KREAL": "failed"}

@@ -5,7 +5,7 @@
     "ok": true,
     "value": {
       "library": {
-        "holder": "pid 4242 ingest 20261208T185500Z",
+        "holder": "pid 4242 ingest run 20261208T185500Z",
         "since": "2026-12-08T13:55-05:00"
       },
       "discovery": null,
@@ -258,7 +258,7 @@
   "discovery": {
     "ok": true,
     "value": {
-      "candidates": 5120,
+      "candidates": 24310,
       "no_identifier": 212,
       "ticked_added": 3,
       "ticked_already": 1,
@@ -395,10 +395,11 @@
     "locks.library": "Who holds the library lock now (the stores, out/ and the vault's paper and hub folders), or null when it is free.",
     "locks.discovery": "Who holds the discovery lock now (discovery.sqlite and the Discovery folder), or null when it is free.",
     "locks.legacy": "A lock file left by a run started before the library and discovery locks existed, or null.",
-    "jobs": "Control jobs (actions started from the app, a chat dry run or `zotwise control start`) still running. Scheduled runs started by launchd are never listed here; one holding a lock shows under locks.",
-    "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its outcome and its note. Null when the log has no run yet. A null outcome (no end line) means it is still running or was stopped; a stopped run writes no note.",
-    "last_runs.sunday": "The newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone (written when they finish, which moves the weekly window); parts gives the feeds, the triage and the note apart, with parts.text the line to show (for example: feeds ok, triage stopped at 72 of 310, no note). A triage of 'not finished' is still running or was stopped before it wrote its record; triaged then counts the verdicts stored so far. note is this run's own note, null when it wrote none; log is its run log.",
+    "jobs": "Control jobs (actions started from the app or `zotwise control start`; a chat dry run runs to its end and is never a job) still running. Scheduled runs started by launchd are never listed here; one holding a lock shows under locks.",
+    "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its outcome and its note. Null when the log has no run yet. A null outcome (no end line) means it is still running (see waiting: a run waiting for usage holds no lock) or was killed; a run that stopped at a step still writes its note, so a stopped run may still have a note. note is null when the file the log names is no longer there; note_gone is then true.",
+    "last_runs.sunday": "The newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone (written when they finish, which moves the weekly window); parts gives the feeds, the triage and the note apart, with parts.text the line to show (for example: feeds ok, triage stopped at 72 of 310, no note). With no triage record yet, triage reads 'not finished' only while the run holds its lock or waits for usage, and 'stopped' after; triaged then counts the verdicts stored so far. note is this run's own note, null when it wrote none; log is its run log.",
     "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
+    "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run, discovery run, or auto run when one was started on its own), read from the run's own log: its waiting line, since, until and its message. A run that waits holds no lock, so it shows under no lock and no job; it is not idle, and goes on by itself at until.",
     "usage.state": "current: a subscription usage reading at least one of whose windows resets in the future. stale: every window of the newest reading has passed its reset time, so it says nothing about usage now. none: no session log holds a reading. Only a current reading gives percentages.",
     "usage.status": "The status field of that reading as the service sent it (allowed, allowed_warning, rejected), or none; it describes the moment of the reading, so it is stale with it.",
     "usage.rejected": "True only when the reading is a rejection whose window has not reset yet; rejected_until says when it lifts.",
@@ -446,12 +447,12 @@
     "map.proposal_text": "The waiting regroup proposal as written to data/concept_map_proposal.md: the groups that would appear, split, merge or retire and the hubs that would move.",
     "discovery.candidates": "Every candidate paper in discovery.sqlite, triaged or not.",
     "discovery.waiting_for_triage": "The weekly triage queue itself, the number discovery status prints: candidates above the bar in use (or weekly Scholar Alert items) outside the library, not cut, not held out of weekly triage, not in a pending batch, with no verdict and not failed twice, sighted by a weekly run. Null when it cannot be told (no store, no bar, no triage tables).",
-    "discovery.explore_runs": "Each explore run (`zotwise discovery explore`): its target, papers pulled, above the bar, triaged, read, still to triage (above the bar, not yet triaged) and its note.",
+    "discovery.explore_runs": "Each explore run (`zotwise discovery explore`): its target, papers pulled, above the bar, triaged, read, still to triage and its note. still to triage counts what explore triage would take now: above the bar and not yet triaged, less papers in the library, cut, in a batch still out or failed twice under the current prompt, so above the bar minus triaged can be larger.",
     "discovery.held_out_of_weekly": "Papers an old look-back pulled in, held out of weekly triage and the weekly note; since the migrate they belong to an explore run (held_explore_run), which triages them. A later weekly sighting releases one.",
     "discovery.held_above_bar": "Of held_out_of_weekly, those above the bar in use.",
     "discovery.held_explore_run": "The explore run the held papers belong to, or null before the migrate.",
-    "discovery.explore_only": "Candidates outside the library seen only by explore runs: each explore run triages its own, and they are never in the weekly queue.",
-    "discovery.backlog_only": "Candidates outside the library seen only by Scholar Alert backlog or backfill runs (an explore sighting beside it allowed): their own triage reaches them, never the weekly queue.",
+    "discovery.explore_only": "Candidates outside the library seen only by explore runs, less those a cut that is on removes: each explore run triages its own, and they are never in the weekly queue.",
+    "discovery.backlog_only": "Candidates outside the library seen only by Scholar Alert backlog or backfill runs (an explore sighting beside it allowed), less those a cut that is on removes: their own triage reaches them, never the weekly queue.",
     "discovery.no_identifier": "Candidates outside the library with no DOI, arXiv, PubMed or PMC ID, or ISBN: what the no_identifier cut removes (whether or not it is on).",
     "discovery.ticked_added": "Papers ticked in Discovery notes and added to Zotero so far.",
     "discovery.ticked_already": "Papers ticked in Discovery notes that were in Zotero already, so not added.",
@@ -464,8 +465,8 @@
     "schedules.weekly": "The weekly run's launchd agent: installed or not, the day and time config.toml gives (when, source config), the time it was installed with (installed_when, read from its plist), and the next run from that time (null when not installed). fix names the install command when it is not installed or its time differs from the config.",
     "schedules.sunday": "The discovery run's launchd agent, the same fields: when is [discovery_run]'s day and time, with source config, or weekly run when both keys are empty and follow the weekly run (two days before it, at 06:00).",
     "schedules.collect": "The nightly collect-only run's launchd agent: the same fields, when a daily HH:MM (discovery_collect_time); on is discovery_collect_nightly; last is the last night's result (last, an ISO time; code; failures, the failed nights in a row; result, the run's last line), null before the first night. It fetches, stores and scores, with no model.",
-    "notes.weekly": "The note the last weekly run wrote, as its own block of data/weekly_run.log names it; null when that run wrote none (stopped, or still running). Never just the newest file in the folder.",
-    "notes.weekly_state": "written, the last run wrote no note, or no weekly run yet.",
+    "notes.weekly": "The note the last weekly run wrote, as its own block of data/weekly_run.log names it; null when that run wrote none (still running, or killed before its report). A run stopped at a step still writes one. Never just the newest file in the folder.",
+    "notes.weekly_state": "written, the last run's note is no longer in the vault (the log names a file that is gone), the last run wrote no note, or no weekly run yet.",
     "notes.sunday": "The note the last discovery run wrote, from its own record (counts.note.file); null when that run wrote none (stopped at a cap or in triage, or still running). Never just the newest file in the folder, which can be a trial note or an older run's.",
     "notes.sunday_state": "written, the last run wrote no note, or no discovery run yet."
   }

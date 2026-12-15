@@ -41,6 +41,7 @@ class Round:
     submitted_usd: float = 0.0          # the ceilings of the requests submitted, so a fallback keeps within the cap
     still_open: List[str] = field(default_factory=list)
     stopped: Optional[str] = None
+    key_failed: bool = False            # stopped by the API key (missing, expired or rejected), not the package
     lines: List[str] = field(default_factory=list)
     _to_close: List[str] = field(default_factory=list)
 
@@ -83,7 +84,7 @@ def send_and_collect(kind: str, data_dir: Path, requests: List[Request], held: O
                 f"{minutes(api.poll_minutes)} for up to "
                 f"{api.max_wait_hours:g} hours, the library lock released meanwhile")
     except (KeyFailure, ApiUnavailable) as exc:
-        rnd.stopped = str(exc)
+        rnd.stopped, rnd.key_failed = str(exc), isinstance(exc, KeyFailure)
         return rnd
     pending = store.pending()
     if held is not None:
@@ -93,7 +94,7 @@ def send_and_collect(kind: str, data_dir: Path, requests: List[Request], held: O
     try:
         ended = wait_all(client, pending, api)
     except (KeyFailure, ApiUnavailable) as exc:
-        rnd.stopped = str(exc)
+        rnd.stopped, rnd.key_failed = str(exc), isinstance(exc, KeyFailure)
     if held is not None:
         say("Batch API: taking the library lock again to write")
         held.take(wait=LOCK_WAIT_SECONDS)
@@ -110,7 +111,7 @@ def send_and_collect(kind: str, data_dir: Path, requests: List[Request], held: O
             rnd._to_close.append(b["batch_id"])
     except (KeyFailure, ApiUnavailable) as exc:
         # Nothing is stored on a stopped round, so every batch stays open for the next run to collect whole.
-        rnd.stopped = str(exc)
+        rnd.stopped, rnd.key_failed = str(exc), isinstance(exc, KeyFailure)
     if rnd.stopped:
         rnd.replies, rnd._to_close = [], []
     rnd.still_open = [b["batch_id"] for b in pending if b["batch_id"] not in rnd._to_close]

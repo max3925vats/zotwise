@@ -95,7 +95,7 @@ def test_temp_copy_repaired_with_both_hashes_and_zotero_untouched(env):
     # The repair keeps %PDF- through the last %%EOF, as the lab preflight does.
     assert row["sha256_read"] == hashlib.sha256(CLEAN.rstrip(b"\n")).hexdigest()
     assert f"pdf_sha256={row['sha256_read']}" in fake.calls[0][2]
-    # TF-9: the record carries the hash it was given, and the note shows it.
+    # The record carries the hash it was given, and the note shows it.
     note = next((cfg.vault_root / "Literature" / "Extractions").glob("*.md")).read_text()
     assert f"\npdf_sha256: {row['sha256_read']}\n" in note
     assert _log(cfg)[0]["repaired"] is True

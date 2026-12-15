@@ -64,16 +64,26 @@ def priced(calls: List[Dict[str, Any]]) -> float:
     return sum(prices.cost(c["model"], c.get("usage") or {}, batch=False) for c in calls if c.get("usage"))
 
 
+class KeyRejected(KeyFailure):
+    """A key turned away part way through an attempt, with what its earlier calls cost: they were paid for,
+    so the run's spend and the ledger count them."""
+
+    def __init__(self, message: str, usd: float) -> None:
+        super().__init__(message)
+        self.usd = usd
+
+
 def judge(a: Attempt, result: Dict[str, Any]) -> Attempt:
     """Fills the attempt from the runner's result.
 
     Raises:
-        KeyFailure: When any call was turned away for the key.
+        KeyRejected: When any call was turned away for the key.
     """
     calls: List[Dict[str, Any]] = list(result.get("calls") or [])
-    if any(any(k in str(c.get("error") or "") for k in KEY_ERRORS) for c in calls):
-        raise KeyFailure(REJECTED)
+    # Priced before the key check, so a rejected attempt still carries what it spent.
     a.calls, a.usd, a.seconds = len(calls), priced(calls), float(result.get("seconds") or 0)
+    if any(any(k in str(c.get("error") or "") for k in KEY_ERRORS) for c in calls):
+        raise KeyRejected(REJECTED, a.usd)
     a.versions = dict(result.get("versions") or {})
     for c in calls:
         if c.get("sent") and c.get("role") not in a.sent:

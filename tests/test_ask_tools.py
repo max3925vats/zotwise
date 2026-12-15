@@ -170,7 +170,7 @@ def test_save_answer_writes_one_note_with_frontmatter(cfg):
     text = (cfg.vault_root / out["saved"]).read_text()
     assert text.startswith('---\ntype: answer\ndate: 2026-10-23\ntitle: "Ligand clusters: what drives them?"\n'
                            'question: "Why do ligands cluster?"\n---\n\nThe answer.\n')
-    assert out["obsidian_link"].startswith("obsidian://open?vault=Test%20Vault&file=Literature%2FAnswers")
+    assert out["obsidian_link"].startswith("obsidian://open?vault=Test%27s%20Vault&file=Literature%2FAnswers")
 
 
 def test_save_answer_never_overwrites(cfg):
