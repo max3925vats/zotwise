@@ -79,7 +79,7 @@ EXPLORE: List[Action] = [
            help="The run's record: options, classics, and each seed's papers pulled, above the bar, triaged and "
                 "read, with the note's path. Reads only."),
     Action(name="explore.triage", group="explore", kind="write", words=(*WORDS, "triage"), locks="discovery",
-           model_task="triage", long=True, paid="route",
+           model_task="triage", long=True, paid="route", fallback_key="triage_fallback",
            params=(NAME, p("limit", "int", "At most this many papers this start.", "--limit", minimum=1,
                            cap="max_candidates"), ROUTE, USD, WORKERS, FIVE_HOUR, WEEKLY),
            line="Triage an explore run",

@@ -99,7 +99,7 @@ def test_a_malformed_manifest_line_is_skipped(tmp_path: Path):
     assert list(arms) == ["md_x"] and outcomes == {"md_x": {"ok": 1}} and len(manifest) == 1
 
 
-def test_report_without_an_inventory_says_so_in_one_line(tmp_path: Path, monkeypatch):
+def test_report_without_an_inventory_says_so_in_one_line(tmp_path: Path, monkeypatch, capsys):
     cfg, z, skill = library(tmp_path)
     root = cfg.data_dir / "experiments" / "x"
     root.mkdir(parents=True)
@@ -108,7 +108,8 @@ def test_report_without_an_inventory_says_so_in_one_line(tmp_path: Path, monkeyp
     monkeypatch.setattr("zotwise.experiment.command.load_config", lambda: cfg)
     out = io.StringIO()
     assert experiment_main(["report", "--name", "x"], out) == 1
-    assert "inventory.json" in out.getvalue() and "Traceback" not in out.getvalue()
+    err = capsys.readouterr().err       # an error line: on stderr, not in the run's stdout
+    assert "inventory.json" in err and "inventory.json" not in out.getvalue() and "Traceback" not in err
 
 
 # ---- stray files -----------------------------------------------------------------------------------------------

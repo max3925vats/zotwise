@@ -91,6 +91,23 @@ def test_a_hand_note_is_recorded_as_the_newest_runs_note(tmp_path, monkeypatch):
     assert f"note {_today()} Discovery" in last_run_line(conn)
 
 
+def test_a_hand_note_replaces_the_note_the_newest_run_wrote(tmp_path, monkeypatch):
+    from zotwise.discovery.status import last_run_line
+    cfg, conn = _setup(tmp_path, monkeypatch)
+    own = {"file": "Literature/Discovery/2026-11-22 Discovery.md", "name": "2026-11-22 Discovery", "read": 4}
+    conn.execute("UPDATE runs SET counts = ? WHERE run_id = 'discovery-20261122T060000Z'",
+                 (json.dumps({**COUNTS, "note": own}),))
+    conn.commit()
+    add(conn, "Fresh read paper", doi="10.9/fresh")
+    assert _note([]) == 0
+    counts = json.loads(conn.execute("SELECT counts FROM runs WHERE run_id = 'discovery-20261122T060000Z'")
+                        .fetchone()[0])
+    assert counts["note"]["file"] == f"Literature/Discovery/{_today()} Discovery.md"
+    assert counts["note"]["read"] == 1 and counts["note"]["by_hand"]
+    line = last_run_line(conn)
+    assert f"note {_today()} Discovery" in line and "2026-11-22 Discovery" not in line, line
+
+
 def test_a_refresh_rewrites_the_same_file_and_keeps_ticks_and_marks(tmp_path, monkeypatch):
     cfg, conn = _setup(tmp_path, monkeypatch)
     first = add(conn, "First paper", doi="10.9/a", score=0.9)

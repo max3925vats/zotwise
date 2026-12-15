@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Sequence, Set, Tuple
 
 from ..batch_api import ApiRun, BatchStore, Request
 from ..console import alert, say
-from ..skill_api import MAX_TOKENS, Size, content_blocks, params, prompt_hash, size, system_blocks
+from ..skill_api import IMAGE_TOKENS, MAX_TOKENS, Size, content_blocks, params, prompt_hash, size, system_blocks
 from ..skill_batch import ROUTE, send_and_collect
 from .checks import OutputUnreadable, check, parse_output
 from .due import Due, pages_of
@@ -26,10 +26,6 @@ from ..session_tmp import session_tmp
 
 KIND = "equations"
 EXPECTED_OUTPUT_PER_EQUATION = 400
-# The dry run prices each page image without rendering it, so it takes the most one image can cost: the API scales
-# any larger image down to 4784 visual tokens (models with high-resolution vision; others cap lower). A 150 dpi letter
-# page (1275 x 1650 px) costs about 2714, so the estimate stays above what a page really costs.
-PAGE_IMAGE_TOKENS = 4784
 # Base64 bytes of one rendered page, for the request size check only: a dense text page at 150 dpi renders to about
 # 570 kB of PNG, 760 kB in base64. A request holds at most 12 pages, so this never reaches the 30 MB request limit and
 # never drops a request from the estimate that the run would send.
@@ -97,8 +93,9 @@ def _request(cfg: Any, run_id: str, cid: str, given: Sequence[Due], system: List
 
 def estimated_requests(cfg: Any, groups: Sequence[List[Due]], skill_dir: Path) -> Tuple[List[Request], Dict[str, str]]:
     """The requests a run would send, priced from each piece's page count with no page rendered: every page counted
-    as rendering (a run leaves out the equations of a page that fails) and at PAGE_IMAGE_TOKENS, so each estimate is
-    at or above the run's. The image blocks are left out of the parameters; nothing is sent from them."""
+    as rendering (a run leaves out the equations of a page that fails) and at IMAGE_TOKENS, the figure the run's own
+    estimate uses, so each estimate equals the run's (or is above it when a page fails) and both fit the same
+    requests. The image blocks are left out of the parameters; nothing is sent from them."""
     system = system_blocks(KIND, skill_dir)
     out: List[Request] = []
     left: Dict[str, str] = {}
@@ -114,7 +111,7 @@ def estimated_requests(cfg: Any, groups: Sequence[List[Due]], skill_dir: Path) -
                      for k, n in pages),
                    {"type": "text", "text": f'/{SKILL_NAME} "inputs" out="{OUTPUT}"'}]
         text = size(system, content)
-        sz = Size(text.system_tokens, text.input_tokens + len(pages) * PAGE_IMAGE_TOKENS,
+        sz = Size(text.system_tokens, text.input_tokens + len(pages) * IMAGE_TOKENS,
                   text.request_bytes + len(pages) * PAGE_IMAGE_B64_BYTES)
         why = sz.too_large()
         if why is not None:

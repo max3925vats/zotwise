@@ -7,11 +7,13 @@ Nothing here writes.
 import hashlib
 import json
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..ingest.collections import in_scope, resolve as resolve_collections
+from ..ingest.extract import Extractor, run_claude
 from ..ingest.input_modes import PDF
 from ..ingest.queue import Candidate, file_pdfs, read_record
 from ..ingest.skill import SKILL_DIR, SkillError, skill_name, skill_version
@@ -21,6 +23,15 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 MANIFEST = "manifest.jsonl"
 REPORT = "report.md"
 PINNED = "PINNED"
+
+
+MISSING_CLAUDE = "The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH"
+
+
+def claude_missing(extractor: Extractor) -> bool:
+    """Whether a run would start the real `claude` and it is not on the PATH: a stop before anything is written
+    (exit 2, unreachable), not a crash at the first session."""
+    return extractor is run_claude and shutil.which("claude") is None
 
 
 class PlanError(ValueError):

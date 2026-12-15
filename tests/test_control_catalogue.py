@@ -270,12 +270,41 @@ def test_the_explore_estimate_is_a_write_with_a_read_only_twin() -> None:
     assert not twin.network
 
 
-def test_both_triage_actions_take_a_run_total_for_the_batch_api() -> None:
-    # The app's review asks for a dollar amount before any Batch API start; these two need a field to give it.
+@pytest.mark.parametrize("action", [a for a in actions() if a.paid == "route"], ids=lambda a: a.name)
+def test_every_action_with_a_batch_api_route_takes_a_dollar_limit(action: Any) -> None:
+    # The app's review asks for a dollar amount before any Batch API start, so each needs a field to give it in,
+    # prefilled from the config cap (an auto run's whole-run total is any amount and starts empty).
+    dollars = [q for q in action.all_params() if q.name in ("usd_total", "usd_cap")]
+    assert dollars, action.name
+    assert all(q.flag in ("--usd-total", "--usd-cap") for q in dollars), action.name
+    assert any(q.describe()["prefill"] == "api_usd_cap_per_run" for q in dollars) or action.program != "zotwise", \
+        action.name
+
+
+def test_a_one_off_backlog_or_backfill_cap_starts_at_the_config_cap() -> None:
+    for name in ("backlog.triage", "backfill.triage"):
+        cap = _param(name, "usd_cap")
+        assert cap.flag == "--usd-cap" and cap.describe()["prefill"] == "api_usd_cap_per_run", name
+
+
+def test_a_triage_that_falls_back_by_config_names_its_key_so_the_app_can_count_it_as_paid() -> None:
+    # Weekly and explore triage send the rest to the Batch API at a usage limit when triage_fallback says so; the
+    # backlog and backfill take their fallback as an option instead, and the trial never falls back.
     for name in ("discovery.triage", "explore.triage"):
-        total = _param(name, "usd_total")
-        assert total is not None and total.flag == "--usd-total", name
-        assert total.describe()["prefill"] == "api_usd_cap_per_run", name
+        assert find(name).fallback_key == "triage_fallback", name
+        assert find(name).describe()["fallback_key"] == "triage_fallback", name
+    for name in ("backlog.triage", "backfill.triage", "discovery.triage_trial", "summaries", "ingest"):
+        assert find(name).fallback_key == "", name
+    # A dry run sends nothing, so its twin carries no fallback key.
+    from zotwise.control.model import dry
+    assert dry(find("explore.triage")).fallback_key == "" and find("db.status").describe()["fallback_key"] == ""
+
+
+def test_the_experiment_report_reads_embedding_models_from_the_cache_only() -> None:
+    report = find("experiment.report")
+    assert not report.network
+    assert "Hugging Face" not in report.help and "download" not in report.help
+    assert "cache" in report.help
 
 
 def test_naming_the_concept_map_has_a_dry_run_a_chat_may_start() -> None:

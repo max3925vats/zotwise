@@ -19,7 +19,7 @@ from typing import Any, List, Optional, Sequence, TextIO
 
 from .. import sessions
 from ..config import Config
-from ..console import item, progress, say
+from ..console import alert, item, progress, say
 from ..equations.checks import OutputUnreadable, parse_output
 from ..eligibility import corpus_paths
 from ..equations.due import Due, DueError, attachments, corpus_records, pdf_for, record_nulls, storage_dir
@@ -37,8 +37,9 @@ from ..logs.slim import slim_after_session
 from ..render.errors import RenderError
 from . import skill_arms as arms
 from .equations_report import DUE, INPUTS, MANIFEST, REPORT, UNREADABLE, write_report
-from .plan import PlanError, check_name, skill_hash
+from .plan import MISSING_CLAUDE, PlanError, check_name, claude_missing, skill_hash
 from .summaries import _dump, sessions_line
+from ..run_lines import start_line
 from ..session_tmp import session_tmp
 
 
@@ -121,15 +122,15 @@ def run_equations_experiment(cfg: Config, opts: EquationsOptions, extractor: Ext
     try:
         name = check_name(opts.name)
     except PlanError as exc:
-        say(f"{exc}; nothing written", out)
+        alert(f"{exc}; nothing written", out)
         return 1
     skill = (opts.skill_dir or EQUATIONS_SKILL_DIR).expanduser().resolve()
     if not (skill / "SKILL.md").is_file():
-        say(f"{skill} has no SKILL.md: pass --skill-dir with the lab's transcribe-equations folder; nothing written",
-            out)
+        alert(f"{skill} has no SKILL.md: pass --skill-dir with the lab's transcribe-equations folder; nothing written",
+              out)
         return 1
     if opts.reference is not None and not opts.reference.expanduser().is_file():
-        say(f"--reference {opts.reference}: no such file; nothing written", out)
+        alert(f"--reference {opts.reference}: no such file; nothing written", out)
         return 1
     model, effort = opts.model or cfg.equations_model, opts.effort or cfg.equations_effort
     root = cfg.data_dir / "experiments" / name
@@ -137,12 +138,15 @@ def run_equations_experiment(cfg: Config, opts: EquationsOptions, extractor: Ext
         return _api_arm(cfg, root, opts, model, effort, skill, out, renderer, api)
     if opts.dry_run:
         return _plan(cfg, root, opts, model, effort, skill, out, renderer)
+    if claude_missing(extractor):
+        alert(MISSING_CLAUDE, out)
+        return EXIT_UNREACHABLE
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     try:
         with locks(cfg.data_dir, (LIBRARY,), f"experiment equations {name}", lambda m: say(f"{m}", out)):
             return _run(cfg, root, opts, model, effort, skill, extractor, out, renderer)
     except LockHeld as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return EXIT_LOCK
 
 
@@ -189,10 +193,10 @@ def _api_arm(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort
                 _kept_inputs(root / INPUTS, opts.keys, out)
             return body(root / INPUTS, held)
     except (DueError, ToolMissing) as exc:
-        say(f"{exc}; nothing written", out)
+        alert(f"{exc}; nothing written", out)
         return 1
     except LockHeld as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return EXIT_LOCK
 
 
@@ -207,7 +211,7 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
             lines = _build_inputs(cfg, inputs, opts.keys, render)
         except (DueError, ToolMissing) as exc:
             shutil.rmtree(inputs, ignore_errors=True)
-            say(f"{exc}; nothing written", out)
+            alert(f"{exc}; nothing written", out)
             return 1
         say("Inputs built once:\n" + "\n".join(lines), out)
     else:
@@ -256,7 +260,7 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
             try:
                 entries += parse_output(res.proposals or "")
             except OutputUnreadable as exc:
-                say(f"repeat {n} session {b}: {exc}", out)
+                alert(f"repeat {n} session {b}: {exc}", out)
                 ok = False
         if stopped:
             break
@@ -268,11 +272,11 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
     if any(root.glob("*/equations.*.yaml")):
         _show_report(root, opts, out)
     if stopped:
-        say(f"Stopped: {stopped}. The same command resumes.", out)
+        alert(f"Stopped: {stopped}. The same command resumes.", out)
         return stop_code
     if failed:
-        say(f"{len(failed)} of {opts.repeats} repeats failed (repeat {', '.join(map(str, failed))}), not kept; "
-            "the same command runs them again.", out)
+        alert(f"{len(failed)} of {opts.repeats} repeats failed (repeat {', '.join(map(str, failed))}), not kept; "
+              "the same command runs them again.", out)
         return 1
     return 0
 
@@ -292,11 +296,13 @@ def _plan(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: s
                 n_batches = json.loads((Path(tmp) / DUE).read_text(encoding="utf-8"))["batches"]
             say("Inputs (built in a temporary folder for the plan):\n" + "\n".join(lines), out)
     except (DueError, ToolMissing) as exc:
-        say(f"{exc}; nothing written", out)
+        alert(f"{exc}; nothing written", out)
         return 1
     arm = arm_name(model, effort, skill)
     say(_arm_line(root, arm, model, effort, skill, opts.repeats, n_batches), out)
     say(sessions_line(root / arm, "equations", opts.repeats, n_batches, "input folder"), out)
+    # The caps a run would stop at, as every dry run prints them.
+    say(start_line(model, effort), out)
     say("DRY RUN: no session started, nothing written.", out)
     return 0
 

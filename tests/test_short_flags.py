@@ -15,20 +15,22 @@ import zotwise
 from zotwise import cli
 from zotwise.cli_args import RESERVED, SHORT, Parser, letters
 from zotwise.config import REPO_ROOT
+from zotwise.discovery.args import ACTIONS
 
 from ingest_fakes import config
 
 REAL_POPEN = subprocess.Popen
 
-# Every command path a parser answers --help for.
-PATHS = [[], ["ingest"], ["ingest", "rerun"], ["ingest", "adopt"], ["ingest", "clear-hold"], ["ingest", "release"],
-         ["refs"], ["experiment"], ["experiment", "run"], ["experiment", "api"], ["experiment", "report"],
-         ["experiment", "consolidate"], ["experiment", "summaries"], ["experiment", "equations"], ["consolidate"],
-         ["merges"], ["summaries"], ["equations", "fill"], ["check"], ["check", "calibrate"], ["mcp"], ["ask"],
-         ["ask", "eval"], ["ask", "eval", "report"], ["discovery"],
-         *[["discovery", a] for a in ("status", "run", "library-abstracts", "vectors", "score", "topics", "cuts",
-                                       "enrich", "triage", "triage-trial", "labels", "alerts", "backlog", "backfill",
-                                       "fit", "feeds")]]
+# Every command path a parser answers --help for: each first word zotwise takes, each discovery action, and the
+# deeper subcommands with parsers of their own.
+SUBPATHS = [["ingest", "rerun"], ["ingest", "adopt"], ["ingest", "clear-hold"], ["ingest", "release"],
+            ["experiment", "run"], ["experiment", "api"], ["experiment", "report"], ["experiment", "consolidate"],
+            ["experiment", "summaries"], ["experiment", "equations"], ["equations", "fill"], ["check", "calibrate"],
+            ["ask", "eval"], ["ask", "eval", "report"]]
+PATHS = [[], *[[c] for c in cli.COMMANDS], *[["discovery", a] for a in ACTIONS], *SUBPATHS]
+# First words the top-level parser reads itself (`zotwise index`, `zotwise zotero inventory`): their letters are
+# the top-level parser's.
+TOP_LEVEL = {"index", "render", "hubs", "all", "zotero", "migrate-keys"}
 SCRIPTS = ["auto_run.sh", "auto_backlog.sh", "weekly_run.sh", "discovery_run.sh"]
 
 
@@ -75,8 +77,14 @@ def _allowed() -> Dict[str, Set[str]]:
     return out
 
 
+def _prog(path: List[str]) -> str:
+    return "zotwise" if path[:1] and path[0] in TOP_LEVEL else " ".join(["zotwise", *path])
+
+
 def test_every_parser_was_reached(seen):
-    assert len(seen) >= len(PATHS) - 2, sorted(seen)
+    # Each path's own parser, so a letter on a parser the walk never reached is not left unchecked.
+    missing = [" ".join(path) for path in PATHS if _prog(path) not in seen]
+    assert missing == [], sorted(seen)
 
 
 def test_one_meaning_per_letter_and_none_outside_the_table(seen):

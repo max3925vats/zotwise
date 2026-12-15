@@ -30,7 +30,7 @@ _RUN = Action(
          "hour. Candidates are only added, never removed.")
 _TRIAGE = Action(
     name="discovery.triage", group="discovery", kind="write", words=("discovery", "triage"), locks="discovery",
-    model_task="triage", long=True, paid="route",
+    model_task="triage", long=True, paid="route", fallback_key="triage_fallback",
     params=(CANDIDATES, BATCH, ROUTE, USD, WORKERS, FIVE_HOUR, WEEKLY),
     line="Judge the due candidates against the library",
     help="Gives the scored candidates that wait for a verdict to a model in batches, which judges each read or "
@@ -42,7 +42,7 @@ _TRIAL = Action(
     params=(CANDIDATES, BATCH, ROUTE, p("configs", "text", "MODEL:EFFORT configurations, comma separated.",
                                         "--configs"),
             p("sample", "int", "Candidates in the sample.", "--sample", minimum=1, maximum=2000),
-            p("ticked", "bool", "Only the candidates you ticked.", "--ticked"), WORKERS, FIVE_HOUR, WEEKLY),
+            p("ticked", "bool", "Only the candidates you ticked.", "--ticked"), USD, WORKERS, FIVE_HOUR, WEEKLY),
     line="The same candidates judged by several configurations",
     help="Triages one sample of candidates with several model and effort settings, for choosing the triage "
          "settings. Starts model sessions for each configuration, so it takes a while; writes only the trial's "

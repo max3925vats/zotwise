@@ -35,6 +35,16 @@ def run_cap(cfg: Config, args: argparse.Namespace) -> float:
     return cap if total is None else min(cap, float(total))
 
 
+def run_cap_name(cfg: Config, args: argparse.Namespace) -> str:
+    """Which cap `run_cap` gives, for the lines that name it."""
+    given = getattr(args, "usd_cap", None)
+    total = getattr(args, "usd_total", None)
+    cap = cfg.api_usd_cap_per_run if given is None else float(given)
+    if total is not None and float(total) < cap:
+        return "--usd-total"
+    return "api_usd_cap_per_run" if given is None else "--usd-cap"
+
+
 CHUNK = 100
 BEFORE_WEEKLY = timedelta(minutes=30)
 AFTER_WEEKLY = timedelta(hours=12)
@@ -142,4 +152,5 @@ def chunks(rows: Sequence[sqlite3.Row], size: int = CHUNK) -> List[List[sqlite3.
     return [list(rows[i:i + size]) for i in range(0, len(rows), size)]
 
 
-__all__ = ["CHUNK", "Gate", "add_totals", "chunks", "explore_rows", "still_to_triage", "triage_skip", "weekly_window"]
+__all__ = ["CHUNK", "Gate", "add_totals", "chunks", "explore_rows", "run_cap", "run_cap_name", "still_to_triage",
+           "triage_skip", "weekly_window"]

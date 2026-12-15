@@ -29,7 +29,7 @@ from typing import Callable, List, Optional, TextIO
 
 from ..cli_args import Parser, no_options
 from ..config import Config, ConfigError, load_config
-from ..console import examples, run_console, run_id_for, verbose_now
+from ..console import alert, examples, run_console, run_id_for, verbose_now
 from ..lock import LIBRARY, LOCK_WAIT_SECONDS, LockHeld, locks
 from ..exit_codes import EXIT_LOCK
 from ..refs.command import retracted_line, short, signal_line, snapshot_items
@@ -117,7 +117,7 @@ def _with_library_lock(cfg: Config, holder: str, out: TextIO, write: Callable[[s
     run does (`lock_waiting`), each waiting line naming the holder."""
     path = cfg.data_dir / "state.sqlite"
     if not path.exists():
-        out.write("No state database yet: nothing is held.\n")
+        alert("No state database yet: nothing is held.", out)
         return 1
     def notify(message: str) -> None:
         out.write(message + "\n")
@@ -131,7 +131,7 @@ def _with_library_lock(cfg: Config, holder: str, out: TextIO, write: Callable[[s
             finally:
                 conn.close()
     except LockHeld as exc:
-        out.write(f"{exc}; nothing changed\n")
+        alert(f"{exc}; nothing changed", out)
         return EXIT_LOCK
 
 
@@ -268,11 +268,13 @@ def _ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
 
 
 def _rerun(cfg: Config, argv: List[str], out: TextIO, parse_only: bool = False) -> int:
-    """Plain `rerun KEY ...` as before; `--older-only` (keys optional) reruns only papers whose
-    newest JSON is older than the pinned skill; `--extracted-with MODEL` (no keys) every paper MODEL wrote.
+    """Plain `rerun KEY ...` extracts listed papers again (a key never extracted is refused and named); `--older-only`
+    (keys optional) reruns only papers whose newest JSON is older than the pinned skill; `--extracted-with MODEL` (no keys) every paper MODEL wrote.
     Only those two take --limit; every form takes --dry-run, which lists what would be rerun and writes nothing."""
     parser = Parser(prog="zotwise ingest rerun")
-    parser.add_argument("keys", nargs="*", metavar="KEY")
+    parser.add_argument("keys", nargs="*", metavar="KEY",
+                        help="extracted papers to extract again with the current skill; a key never extracted is "
+                             "refused and named: extract it with `ingest --items`")
     parser.add_argument("--older-only", action="store_true",
                         help="only papers whose newest JSON is at an older skill version; with no keys, all of "
                              "them. A listed key never extracted is refused and named: extract it with "

@@ -62,9 +62,10 @@ from .config import Config, ConfigError, load_config
 from .console import is_quiet, progress, run_console, run_id_for, step, take_flags
 from .checks.store import current_outcomes
 from .db.build import build_database
+from .db.stand_in import stand_in_records
 from .eligibility import WHY, split
 from .equations.store import read_current as read_fills
-from .ingest.render_step import fingerprint_for, related_context, summary_context
+from .ingest.render_step import fingerprint_for, related_context, summary_context, unreadable_records
 from .render import last_render
 from .conceptmap.model import MapError
 from .conceptmap.step import MapStep, prepare as map_prepare, write as map_write
@@ -293,8 +294,12 @@ def _command(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Con
             with locks(cfg.data_dir, (LIBRARY,), f"{args.command} (render)"):
                 code = _passes(args, cfg, vault, target, index_dir)
                 if code == 0 and args.command != "index" and _same(vault, cfg.vault_root):
-                    # The status's `last render` is the last one that worked in the configured vault.
-                    last_render.record(cfg.data_dir, args.command)
+                    # The status's `last render` is the last one that worked in the configured vault. The render
+                    # itself worked, so a record that cannot be written (a full disk) warns and fails nothing.
+                    try:
+                        last_render.record(cfg.data_dir, args.command)
+                    except OSError as exc:
+                        logger.warning("the last render record could not be written: %s", exc)
                 return code
         except LockHeld as exc:
             logger.error("%s", exc)
@@ -315,12 +320,16 @@ def _passes(args: argparse.Namespace, cfg: Config, vault: Path, target: Path, in
         # what it is given.
         in_corpus = _in_corpus(target, cfg.out_dir)
         corpus, held = split(paths, snapshot, cfg.state_path) if in_corpus else (paths, {})
+        # A corpus JSON that will not parse keeps its concepts and hub rows from the corpus database, as the
+        # ingest render does, so this render does not delete or park the hubs only it carried.
+        stand_ins = (stand_in_records(cfg.corpus_db_path, [Path(n).stem for n in unreadable_records(corpus)])
+                     if in_corpus else {})
         if held:
             step(f"Held out of the corpus: {len(held)} (" + ", ".join(f"{k} {WHY[w]}" for k, w in
                                                                     sorted(held.items())[:5])
                  + (f", +{len(held) - 5} more" if len(held) > 5 else "") + ")")
         if args.command in ("index", "all"):
-            step(f"Index: {pass_a(paths, index_dir, cfg.merges_path, snapshot, held)}")
+            step(f"Index: {pass_a(paths, index_dir, cfg.merges_path, snapshot, held, stand_ins)}")
         if args.command == "index":
             return 0
         status = 0
@@ -349,10 +358,11 @@ def _passes(args: argparse.Namespace, cfg: Config, vault: Path, target: Path, in
             entries = _load_yaml(index_dir / INDEX_NAME) or []
             # The concept map only on the corpus render into the configured vault: a comparison render or
             # another vault has no map of its own.
-            concept_map = map_prepare(cfg, dry_run=args.dry_run) if in_corpus and vault == cfg.vault_root \
+            concept_map = map_prepare(cfg, dry_run=args.dry_run) if in_corpus and _same(vault, cfg.vault_root) \
                 else MapStep()
             report = pass_c(corpus, vault, entries, load_notenames(index_dir), snapshot, dry_run=args.dry_run,
-                            layout=cfg.layout, summaries=summary_context(cfg), map_lines=concept_map.hub_lines())
+                            layout=cfg.layout, summaries=summary_context(cfg), map_lines=concept_map.hub_lines(),
+                            stand_ins=stand_ins)
             step(f"Hubs{' (dry run)' if args.dry_run else ''}: {report.total}, {len(report.written)} "
                  f"{'to write' if args.dry_run else 'written'}, {len(report.renamed)} renamed, "
                  f"{len(report.moved)} moved, "

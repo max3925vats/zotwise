@@ -194,11 +194,11 @@ def run_consolidate(cfg: Config, dry_run: bool = False, extractor: Extractor = r
             return 0
     missing = _skill_missing(skill_dir)
     if missing:
-        out.write(missing + "\n")
+        alert(missing, out)
         return 1
     if extractor is run_claude and shutil.which("claude") is None:
         # Unreachable, as in every command that starts a session (2), not an error.
-        out.write("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH\n")
+        alert("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH", out)
         return EXIT_UNREACHABLE
     run_id = utc_stamp()
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
@@ -343,7 +343,7 @@ def _run(cfg: Config, run_id: str, extractor: Extractor, out: TextIO, skill_dir:
     if res.tool_warning:
         logger.warning("%s", res.tool_warning)
     if res.outcome == AUTH:
-        say(login_stop("the consolidate session", res.limit_text or ""), out)
+        alert(login_stop("the consolidate session", res.limit_text or ""), out)
         return EXIT_UNREACHABLE, res
     if res.outcome == USAGE_LIMIT:
         return EXIT_LIMIT, res

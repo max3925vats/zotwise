@@ -186,5 +186,5 @@ def test_a_same_day_rerun_gets_its_own_id_and_never_replaces_the_fit_in_use(scri
     assert again.fit_id != in_use and again.fit_id.startswith(in_use)
     row = conn.execute("SELECT active_from FROM fits WHERE fit_id = ?", (in_use,)).fetchone()
     assert row["active_from"] is not None
-    assert active_model(conn, cfg).model_version in (in_use, again.fit_id)
+    assert active_model(conn, cfg).model_version == in_use
     assert conn.execute("SELECT COUNT(*) FROM fits").fetchone()[0] == 3

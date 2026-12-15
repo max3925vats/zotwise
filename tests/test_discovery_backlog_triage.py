@@ -333,6 +333,20 @@ def test_a_re_rank_moves_the_window_to_the_newest_version(env):
     assert {r[0] for r in conn.execute("SELECT model_version FROM backlog_batches")} == {"cold-newer-0000abcd"}
 
 
+def test_a_window_with_only_some_members_scored_under_the_newer_bar_queues_every_member(env):
+    # Another path (an explore pull, say) scored one member under a newer cold bar before any re-rank: each member
+    # is queued by its own newest score, so none drops out of the window without a word.
+    ids = _seed(env, 3)
+    _refit(env, "cold-newer-0000abcd", NOW + timedelta(days=1), scored=ids[:1])
+    fake = FakeTriage(write=_writer(()))
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0, text
+    assert sorted(r["cand_id"] for b in fake.batches for r in b) == sorted(ids)
+    # Highest score first, whichever bar each score is under: 0.5 under the newer bar is the lowest here.
+    assert [r["cand_id"] for b in fake.batches for r in b] == [ids[1], ids[2], ids[0]]
+    assert res["triaged"] == 3 and res["window_status"] == "done"
+
+
 def test_a_run_that_fails_at_once_opens_no_window(env, monkeypatch):
     from zotwise.discovery.backlog import command as backlog_command
     from zotwise.discovery.triage.context import TriageError

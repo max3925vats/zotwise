@@ -427,7 +427,7 @@ def trial_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.N
                 + f"; route {route}; configurations " + ", ".join(f"{m}:{e}" for m, e in configs)
                 + (f"; first {args.limit}" if args.limit else ""), out)
             totals = run_trial(ctx, args.sample, members, configs, route, args.limit, args.run_id, extractor,
-                               args.batch, api, out)
+                               args.batch, api, out, usd_total=getattr(args, "usd_total", None))
             data = read_data(conn, args.sample, members, ctx.skill_version)
             folder.mkdir(parents=True, exist_ok=True)
             path = note_path(folder, today or date.today())

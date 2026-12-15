@@ -151,6 +151,21 @@ def test_a_usage_limit_ends_the_run_and_marks_the_rest_not_run(cfg):
     assert len(fake.calls) == 2 and "stopped" in text
 
 
+def test_a_capped_runs_totals_rate_only_the_questions_sent(cfg):
+    fake = FakeClaude(_scripts(cfg, **{"Q-two": Script("s2").usage_limit()}))
+    code, _ = _run(cfg, fake)
+    assert code == 3
+    report = (run_dir(cfg, "t1") / "report.md").read_text()
+    totals = report.split("## Totals", 1)[1]
+    # Q1 and Q2 were sent; Q3 and Q4 never were, so they sit on their own line and in no rate.
+    assert "- Skill used: 1 of 2 asked" in totals
+    assert "- Must-cite groups met: 1 of 2" in totals
+    assert "- Trace lines: 1 of 2 asked and not stopped" in totals
+    assert "- No answer file: 0 of 2 asked" in totals
+    not_sent = next(line for line in totals.splitlines() if line.startswith("- Not sent:"))
+    assert "Q3" in not_sent and "Q4 not_run" in not_sent and not_sent.startswith("- Not sent: 2 ")
+
+
 def test_a_session_that_never_loads_the_skill_is_recorded_not_failed(cfg):
     c = cite_of(cfg, A)
     plain = Script("s1").tool("paper", {"item_key": A}, {"cite": c}).answer(f"{c}\n\nTrace: one note.")

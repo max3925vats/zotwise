@@ -11,6 +11,8 @@ every session (sessions.py). On the subscription route:
   (`sleep` is then the command's pause, which takes them again after it), so a run started by hand is not blocked
   for hours.
 - an actual usage-limit rejection (not a cap) keeps `triage_fallback` as before.
+- the locks still held by another run when the wait ends (past the lock wait): triage stops there with exit 5 and
+  the run ends as a hand stop does (sunday.py `hand_stop`): no note, and a line saying what to run later.
 
 Only the scheduled run (scripts/discovery_run.sh, `--scheduled`) waits and skips like this. A run typed by hand or
 started from the app stops at once at a cap, before or during triage, with exit 3: someone is there to run
@@ -26,7 +28,9 @@ from typing import Any, Callable, Dict, Optional, Sequence, TextIO
 from .. import sessions
 from ..config import Config
 from ..console import say
+from ..exit_codes import EXIT_LOCK
 from ..ingest.extract import Extractor, run_claude
+from ..lock import LockHeld
 from ..usage import decide, reading
 from ..usage_caps import caps_for
 from .triage.run import BATCH_API
@@ -43,12 +47,14 @@ MAX_ROUNDS = 12
 
 
 HAND_STOP_CODE = 3                  # a usage cap, as every command exits at one
+LOCKS_NOT_BACK = "could not take the locks back after the usage wait"
 
 
 @dataclass(frozen=True)
 class SundayTriage:
     """Triage's exit code, why it stopped (empty when it did not), and the note line when it was skipped.
-    `hand_stop`: a run by hand stopped at a cap; it writes no note."""
+    `hand_stop`: the run stops with no note: a run by hand at a cap, or a scheduled run whose locks another run
+    still held after its usage wait (exit 5)."""
 
     code: int
     stopped: str = ""
@@ -103,7 +109,17 @@ def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_i
             # Whatever triage wrote is committed before the locks are let go for the wait.
             if conn is not None:
                 conn.commit()
-            sleep(d["wait"])
+            held = ""
+            try:
+                sleep(d["wait"])
+            except LockHeld as exc:
+                held = str(exc)
+            if held:
+                # The pause let go of both locks and another run kept them past the lock wait: what triage stored
+                # is committed, and the run ends as a hand stop does (exit 5), with no note, saying what to run.
+                why = f"{LOCKS_NOT_BACK} ({held})"
+                say(why, out)
+                return SundayTriage(EXIT_LOCK, why, hand_stop=True)
             waited += d["wait"]
             continue
         if d["action"] == "stop":

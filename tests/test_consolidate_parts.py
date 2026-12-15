@@ -9,7 +9,7 @@ import pytest
 from zotwise.consolidate import inputs as inputs_mod
 from zotwise.consolidate.inputs import PARTS, PARTS_HEADER, parts_table, read_parts_table
 from zotwise.consolidate.run import run_consolidate
-from zotwise.consolidate.session import OK, PROPOSALS, REFUSED, run_session
+from zotwise.consolidate.session import OK, PROPOSALS, REFUSED, USAGE_LIMIT, run_session
 from zotwise.ingest import extract as extract_mod
 
 from consolidate_fakes import FakeConsolidate, library
@@ -116,6 +116,8 @@ def test_a_refusal_keeps_the_parts_written_before_it(tmp_path: Path):
 
 def test_a_limit_or_an_error_ending_is_partway_only_on_the_model_asked_for(tmp_path: Path):
     res = _session(tmp_path / "a", FakeConsolidate(mode="limit", parts=[("part-01.yaml", "[]\n")]))
+    # A usage limit, so the run exits 3 and waits it out, not 1.
+    assert res.outcome == USAGE_LIMIT
     assert res.partway and res.parts == [("part-01.yaml", "[]\n")]
     res = _session(tmp_path / "b", FakeConsolidate(mode="exit_error", parts=[("part-01.yaml", "[]\n")]))
     assert res.outcome == "failed" and res.partway

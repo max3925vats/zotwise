@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, TextIO
 
 from ..checks.rows import thresholds
-from ..console import say
+from ..console import alert, say
 from ..config import Config
 from ..related.profile import corpus_profiles
 from ..render.corpus import newest_per_key
@@ -204,18 +204,18 @@ def run_report(cfg: Config, name: str, out: TextIO, loader: Loader = cached_cand
     try:
         check_name(name)
     except PlanError as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return 1
     root = cfg.data_dir / "experiments" / name
     runs, arms, outcomes, manifest = load_runs(root)
     if not manifest:
-        say(f"No experiment {name!r} yet ({root} has no manifest).", out)
+        alert(f"No experiment {name!r} yet ({root} has no manifest).", out)
         return 1
     try:
         snapshot: Snapshot = load_snapshot(cfg.zotero_out_dir / "inventory.json")
         corpus = corpus_profiles(newest_per_key(cfg.out_dir), snapshot)
     except (RenderError, OSError, ValueError) as exc:
-        say(f"{exc}; nothing written", out)
+        alert(f"{exc}; nothing written", out)
         return 1
     results = embedding_results(runs, corpus, snapshot, root, cfg.hf_token, loader) if runs else []
     path: Path = root / REPORT

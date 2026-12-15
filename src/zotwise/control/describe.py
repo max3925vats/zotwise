@@ -140,11 +140,12 @@ DESCRIBE: Dict[str, str] = {
                                     "which triages them. A later weekly sighting releases one.",
     "discovery.held_above_bar": "Of held_out_of_weekly, those above the bar in use.",
     "discovery.held_explore_run": "The explore run the held papers belong to, or null before the migrate.",
-    "discovery.explore_only": "Candidates outside the library seen only by explore runs: each explore run "
-                              "triages its own, and they are never in the weekly queue.",
+    "discovery.explore_only": "Candidates outside the library seen only by explore runs, less those a cut that "
+                              "is on removes: each explore run triages its own, and they are never in the weekly "
+                              "queue.",
     "discovery.backlog_only": "Candidates outside the library seen only by Scholar Alert backlog or backfill runs "
-                              "(an explore sighting beside it allowed): their own triage reaches them, never the "
-                              "weekly queue.",
+                              "(an explore sighting beside it allowed), less those a cut that is on removes: their "
+                              "own triage reaches them, never the weekly queue.",
     "discovery.no_identifier": "Candidates outside the library with no DOI, arXiv, PubMed or PMC ID, or ISBN: what "
                                "the no_identifier cut removes (whether or not it is on).",
     "discovery.ticked_added": "Papers ticked in Discovery notes and added to Zotero so far.",

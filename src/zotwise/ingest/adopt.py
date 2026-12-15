@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import AbstractSet, Any, Dict, List, Optional, Sequence, TextIO, Tuple, cast
 
-from ..console import say
+from ..console import alert, say
 from ..config import Config
 from ..experiment.plan import PlanError, candidate, check_name, read_manifest, skill_hash
 from ..lock import LIBRARY, LockHeld, locks
@@ -159,7 +159,7 @@ def run_adopt(cfg: Config, experiment: str, arm: str, pairs: Sequence[str], out:
             raise AdoptError(f"no arm {arm!r} in experiment {experiment!r} ({root / arm} missing)")
         snapshot = load_snapshot(cfg.zotero_out_dir / "inventory.json")
     except (AdoptError, PlanError, RenderError, SkillError) as exc:
-        say(f"{exc}; nothing adopted", out)
+        alert(f"{exc}; nothing adopted", out)
         return 1
     pinned_hash = skill_hash(SKILL_DIR)
     out_dir = cfg.out_dir / version
@@ -175,8 +175,8 @@ def run_adopt(cfg: Config, experiment: str, arm: str, pairs: Sequence[str], out:
                        if (why := refusal(p, version, pinned_hash, out_dir, snapshot, in_batch)) is not None]
             if refused:
                 for p, why in refused:
-                    say(f"refused {p.key}={p.repeat}: {why}", out)
-                say(f"Nothing adopted ({len(refused)} of {len(picks)} refused).", out)
+                    alert(f"refused {p.key}={p.repeat}: {why}", out)
+                alert(f"Nothing adopted ({len(refused)} of {len(picks)} refused).", out)
                 return 1
             conn = st.connect(cfg.data_dir / "state.sqlite")
             done = 0
@@ -186,7 +186,7 @@ def run_adopt(cfg: Config, experiment: str, arm: str, pairs: Sequence[str], out:
                         dest = _adopt_one(conn, cfg, p, version, run_id, f"{experiment}/{arm}")
                     except BaseException:
                         # The pairs before this one stay adopted (each is whole: JSON, row and log line).
-                        say(f"Stopped at {p.key}={p.repeat}: {done} of {len(picks)} pairs adopted; nothing of "
+                        alert(f"Stopped at {p.key}={p.repeat}: {done} of {len(picks)} pairs adopted; nothing of "
                             "that pair was kept.", out)
                         raise
                     done += 1
@@ -194,7 +194,7 @@ def run_adopt(cfg: Config, experiment: str, arm: str, pairs: Sequence[str], out:
             finally:
                 conn.close()
     except LockHeld as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return EXIT_LOCK
     say(f"Adopted {len(picks)} at skill {version}; they render on the next ingest or `zotwise all`.", out)
     return 0

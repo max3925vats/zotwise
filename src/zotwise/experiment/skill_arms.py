@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 
 from ..batch_api import ApiRun, BatchStore, Request, fit
-from ..console import examples, item, say
+from ..console import alert, examples, item, say
 from ..ingest.extract import utc_iso, utc_stamp
 from ..lock import Held
 from ..skill_api import MAX_TOKENS, content_blocks, params, prompt_hash, size, system_blocks
@@ -133,7 +133,7 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
     run_id = utc_stamp()
     rnd = send_and_collect(f"{kind}-{arm}", root, reqs, held, api, noun, folder, lambda m: say(m, out))
     if rnd.stopped:
-        say(f"Stopped: {rnd.stopped}", out)
+        alert(f"Stopped: {rnd.stopped}", out)
         return 1
     source = _source_batches(BatchStore(root, f"{kind}-{arm}"))
     for reply, res in rnd.replies:

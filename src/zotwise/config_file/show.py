@@ -96,6 +96,29 @@ def _folder_verdict(folder: Path) -> str:
     return "ok"
 
 
+# The loader names the key it refuses right after the file's path ("<path>: <key> ..."), or lists several after
+# "unknown key(s)" or "missing, empty or non-string key(s):". Only those positions name a key: the rest is prose
+# that may use a key's name as an ordinary word ("the step's own model and effort").
+_LISTS = (re.compile(r"^unknown key\(s\) ([^;]*)"), re.compile(r"^missing, empty or non-string key\(s\): (.*)$"))
+_LEAD = re.compile(r"^\[?([A-Za-z0-9_.]+)\]?")
+
+
+def _error_keys(error: str) -> List[str]:
+    """The keys a loader error is about, read from where the loader puts them."""
+    rest = re.sub(r"^.*?\.toml: ", "", error, count=1)
+    for pattern in _LISTS:
+        listed = pattern.match(rest)
+        if listed:
+            return [k.strip() for k in listed.group(1).split(",") if k.strip()]
+    lead = _LEAD.match(rest)
+    return [lead.group(1)] if lead else []
+
+
+def _names(name: str, keys: List[str]) -> bool:
+    """A row fails when the error is about it, or about a key inside its table, or about the table it sits in."""
+    return any(k == name or k.startswith(name + ".") or name.startswith(k + ".") for k in keys)
+
+
 def _verdict(name: str, present: bool, placeholder: bool, error: Optional[str], cfg: Optional[Config],
              key_kind: str) -> str:
     if key_kind == "moved":
@@ -106,8 +129,7 @@ def _verdict(name: str, present: bool, placeholder: bool, error: Optional[str], 
         return "fail: not a key of the template"
     if placeholder:
         return "fail: placeholder left"
-    # The key as a whole word: `model` must not fail because the error names `summary_model`.
-    if error and re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", error):
+    if error and _names(name, _error_keys(error)):
         return f"fail: {error}"
     if not present:
         return "default"

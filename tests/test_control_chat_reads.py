@@ -4,7 +4,8 @@ A chat may start only the actions marked `chat`, on the promise that they read a
 wrong (plain `discovery topics` took the discovery lock and opened its store read-write while marked read only),
 so each zotwise chat action is run here, in this process, with the network and every child process refused, and
 the files under the data folder and the vault are compared before and after. Only the command's own run log under
-`logs/runs/` may appear. The scripts' checks (`scripts/*.sh --check`) run the repo's zotwise with its own
+`logs/runs/` may appear. Each must also end with exit 0, or at the one stop this fixture is known to reach (STOPS),
+so an action refused at parsing or stopped early cannot pass as having left everything alone. The scripts' checks (`scripts/*.sh --check`) run the repo's zotwise with its own
 config.toml, so they cannot be pointed at a fixture here; their own tests cover them.
 """
 
@@ -12,16 +13,18 @@ import hashlib
 import io
 import json
 import socket
+import sqlite3
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 
 from zotwise import config as config_module
 from zotwise.control.actions import actions
 from zotwise.control.settings import ControlCaps
+from zotwise.discovery.explore import tables as explore_tables
 
 from sunday_fakes import add as add_candidate
 from test_checks_calibrate import _fixture
@@ -31,13 +34,14 @@ CAPS = ControlCaps().as_dict()
 # Values for the parameters an action cannot run without.
 REQUIRED: Dict[str, Dict[str, Any]] = {
     "explore.estimate.dry_run": {"collection": "Chromatography"},
-    "explore.show": {"name": "none-such"},
-    "explore.note.dry_run": {"name": "none-such"},
-    "ask.eval.report": {"name": "none-such"},
+    "explore.show": {"name": "Look-around"},
+    "explore.note.dry_run": {"name": "Look-around"},
+    "ask.eval.report": {"name": "first"},
     "experiment.run.dry_run": {"name": "trial-1", "items": "PAPA0001", "repeats": 1},
     "experiment.consolidate.dry_run": {"name": "trial-1"},
-    "experiment.summaries.dry_run": {"name": "trial-1", "route": "batch_api"},
-    "experiment.equations.dry_run": {"name": "trial-1", "route": "batch_api"},
+    "experiment.summaries.dry_run": {"name": "trial-1", "route": "batch_api", "concepts": ["Protein A"]},
+    "experiment.equations.dry_run": {"name": "trial-1", "route": "batch_api", "keys": "PAPA0001"},
+    "ingest.rerun.dry_run": {"keys": "PAPA0001"},
     "ask.eval.dry_run": {"name": "trial-1"},
 }
 
@@ -75,11 +79,67 @@ def _library(tmp_path: Path) -> Path:
                   json.dumps({"window": ["2026-11-08", "2026-11-22"]})))
     conn.execute("INSERT INTO topic_lists (computed_at, library_size, topics) VALUES (?, ?, ?)",
                  ("2026-11-21T00:00:00+00:00", 2, json.dumps([{"id": "T1", "name": "Topic", "papers": 5}])))
+    # An explore run and an ask eval run, so the actions that name one read a real one.
+    explore_tables.ensure(conn)
+    conn.execute("INSERT INTO explore_runs (name, target, created_at, years, options, note_file, counts) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 ("Look-around", "collection:Chromatography", "2026-12-01T10:00:00+00:00", 5, "{}",
+                  "Literature/Discovery/Explore Look-around.md", "{}"))
     conn.commit()
     conn.close()
+    # The explore estimate's collection, holding the first paper.
+    inventory = data / "zotero" / "inventory.json"
+    inv = json.loads(inventory.read_text(encoding="utf-8"))
+    inv["collections"] = [{"key": "CHROM001", "name": "Chromatography", "parent_key": None}]
+    inv["items"][0]["collections"] = ["CHROM001"]
+    inventory.write_text(json.dumps(inv), encoding="utf-8")
+    run = data / "ask_eval" / "first"
+    run.mkdir(parents=True)
+    (run / "run.json").write_text(json.dumps({"name": "first", "model": "claude-opus-5-5", "questions": []}),
+                                  encoding="utf-8")
+    (run / "questions.yaml").write_text("questions:\n  - id: 1\n    type: value\n    question: Q\n",
+                                        encoding="utf-8")
     path = tmp_path / "config.toml"
-    path.write_text(f'vault_root = "{vault}"\ndata_dir = "{data}"\n', encoding="utf-8")
+    path.write_text(f'vault_root = "{vault}"\ndata_dir = "{data}"\nmodel = "claude-opus-5"\n'
+                    f'zotero_api = "http://127.0.0.1:23119/api"\nzotero_data_dir = "{tmp_path / "Zotero"}"\n',
+                    encoding="utf-8")
     return path
+
+
+# The chat actions this fixture cannot carry to the end, each with its exit code and the line that says where it
+# stopped: what they read before that stop is still compared. Any other stop, an exit at argument parsing among
+# them, fails the test.
+STOPS: Dict[str, Tuple[int, str]] = {
+    # Zotero's local API is refused here, as every network call is.
+    "ingest.dry_run": (2, "no answer from http://127.0.0.1:23119"),
+    "ingest.refused.dry_run": (2, "no answer from http://127.0.0.1:23119"),
+    "ingest.rerun.dry_run": (2, "no answer from http://127.0.0.1:23119"),
+    "ingest.rerun_older.dry_run": (2, "no answer from http://127.0.0.1:23119"),
+    "ingest.rerun_model.dry_run": (2, "no answer from http://127.0.0.1:23119"),
+    "explore.estimate.dry_run": (1, "no seed in the collection Chromatography"),
+    # The fixture's corpus.sqlite has only the tables the citation checks read, and no concept index is built.
+    "hubs.dry_run": (2, "there is no single-file index or hub render"),
+    "db.status": (1, "no such table: meta"),
+    "map.build.dry_run": (1, "no such table: concepts"),
+    "map.name.dry_run": (1, "no such table: concepts"),
+    "map.place.dry_run": (1, "no such table: concepts"),
+    "consolidate.dry_run": (1, "concepts.yaml missing"),
+    "summaries.dry_run": (1, "concepts.yaml missing"),
+    "summaries.status": (1, "concepts.yaml missing"),
+    "experiment.consolidate.dry_run": (1, "concepts.yaml missing"),
+    "experiment.summaries.dry_run": (1, "concepts.yaml missing"),
+    "experiment.equations.dry_run": (1, "no extraction JSON"),
+    # Files written by hand, which the fixture has none of.
+    "discovery.run.plan": (1, "watchlist.toml: not found"),
+    "ask.eval.dry_run": (1, "no questions file or skill folder"),
+    # Doctor finds faults on a fixture (no claude, no Zotero, no skills); a fault is exit 1.
+    "doctor": (1, "fail"),
+    "doctor.no_zotero": (1, "fail"),
+}
+# Stops that end in an exception, not an exit code: listed so each one is seen, and fails the day it changes.
+RAISES: Dict[str, Tuple[type, str]] = {
+    "ask.bench.index.dry_run": (sqlite3.OperationalError, "no such table: meta"),
+}
 
 
 def _refuse(*_a: Any, **_k: Any) -> Any:
@@ -123,13 +183,22 @@ def test_a_chat_action_leaves_the_library_as_it_was(action: Any, tmp_path: Path,
     argv, _ = action.argv({**given, **REQUIRED.get(action.name, {})}, CAPS, prefix=["zotwise"])
     before = _snapshot(data, vault)
     sink = io.StringIO()
-    try:
-        with redirect_stdout(sink), redirect_stderr(sink):
-            main(argv[1:])
-    except SystemExit:
-        pass
-    except Exception:   # noqa: BLE001 (a failure part way is fine here: only what it left matters)
-        pass
+    raised: Optional[BaseException] = None
+    with redirect_stdout(sink), redirect_stderr(sink):
+        try:
+            code: Any = main(argv[1:])
+        except SystemExit as exc:
+            code = exc.code
+        except Exception as exc:   # noqa: BLE001 (kept so the files are still compared, then checked below)
+            code, raised = None, exc
+    said = sink.getvalue()
+    if action.name in RAISES:
+        kind, text = RAISES[action.name]
+        assert isinstance(raised, kind) and text in str(raised), f"{action.name}: {raised!r}\n{said[-2000:]}"
+    else:
+        assert raised is None, f"{action.name} raised {raised!r}\n{said[-2000:]}"
+        want, text = STOPS.get(action.name, (0, ""))
+        assert code == want and text in said, f"{action.name} ({' '.join(argv)}) exited {code}\n{said[-2000:]}"
     after = _snapshot(data, vault)
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     assert not changed, f"{action.name} ({' '.join(argv)}) changed {changed}\n{sink.getvalue()[-2000:]}"

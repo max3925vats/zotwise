@@ -22,8 +22,9 @@ CANDIDATES = p("limit", "int", "How many candidates this start may triage (requi
                "max_candidates).", "--limit", minimum=1, cap="max_candidates")
 FALLBACK = p("fallback", "enum", "At a usage limit, send the rest to the Batch API (costs money; app only).",
              "--fallback", choices=("batch_api",))
-USD_CAP = p("usd_cap", "float", "Batch API: spend at most this many US dollars this run.", "--usd-cap",
-            minimum=0.01, maximum=500)
+USD_CAP = p("usd_cap", "float", "Batch API: spend at most this many US dollars this run (its own cap; it may be "
+            "higher than api_usd_cap_per_run).", "--usd-cap", minimum=0.01, maximum=500,
+            prefill="api_usd_cap_per_run")
 NO_ENRICH = p("no_enrich", "bool", "Use only what is stored; no OpenAlex lookups.", "--no-enrich")
 REDO_MONTH = p("redo_month", "month", "Fetch this month (YYYY-MM) again.", "--redo-month")
 

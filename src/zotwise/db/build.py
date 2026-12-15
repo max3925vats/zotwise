@@ -325,9 +325,14 @@ def build_database(cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index
         without = filled.without
         _check(conn, [p.stem for p in paths if p.stem not in set(filled.left_out)])
         counts = {t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in COLUMNS}
+        skipped_keys = sorted(Path(name).stem for name in filled.skipped)
+        was_incomplete = bool(_skipped_before(final))
+        # A build that skipped a record stores no fingerprint: it never reads as current for this corpus, so
+        # the next build tries the record again instead of leaving a paper with no earlier rows missing.
         meta = {"schema_version": SCHEMA_VERSION,
                 "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "corpus_fingerprint": fingerprint, "library_items": str(len(snapshot)),
+                **({} if skipped_keys else {"corpus_fingerprint": fingerprint}),
+                "skipped_records": json.dumps(skipped_keys), "library_items": str(len(snapshot)),
                 "extracted_items": str(counts["papers"]), "embedding_model": cfg.embedding_model or "",
                 "embedding_revision": cfg.embedding_revision or "",
                 "papers_without_vector": "" if without is None else str(without),
@@ -345,6 +350,8 @@ def build_database(cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index
         logger.error("corpus database build failed, previous database kept: %s", reason)
         return BuildResult(False, reason)
     logger.info("corpus database: %s", ", ".join(f"{t} {n}" for t, n in counts.items()))
+    if skipped_keys or was_incomplete:
+        _log_skipped(cfg, skipped_keys)
     # The database is already in place, so a report that cannot be made must not turn the build into a failure.
     try:
         found = _dangling(cfg, final, index_dir)
@@ -360,6 +367,37 @@ def build_database(cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index
     for name in found.answers:
         logger.warning("saved answer %s cites a paper no longer in the corpus", name)
     return BuildResult(True, None, counts, without, found.due, found.answers, len(found.hidden), filled.skipped)
+
+
+def _skipped_before(db: Path) -> List[str]:
+    """The keys the database being replaced was built without; none when it is missing, unreadable or older."""
+    if not db.is_file():
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key = 'skipped_records'").fetchone()
+        finally:
+            conn.close()
+        keys = json.loads(row[0]) if row else []
+    except (sqlite3.Error, ValueError):
+        return []
+    return [str(k) for k in keys] if isinstance(keys, list) else []
+
+
+def _log_skipped(cfg: Config, keys: List[str]) -> None:
+    """One `corpus-db` run log line, from a build that skipped records and from the first build after one, so
+    the weekly note reads from its newest line whether the database the week left is incomplete. Builds that
+    skip nothing after one that skipped nothing add no line."""
+    line = {"type": "corpus-db", "started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "skipped": keys}
+    try:
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        with (cfg.data_dir / "run_log.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line) + "\n")
+    except OSError as exc:
+        # The database is already in place; a line that cannot be written must not fail the build.
+        logger.warning("corpus database: the run log line could not be written: %s", exc)
 
 
 @dataclass(frozen=True)

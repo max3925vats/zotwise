@@ -335,3 +335,54 @@ def test_a_short_run_that_times_out_is_timed_out_not_refused(cfg: Config, launch
                   extra_env=(*launch.extra_env, ("FAKE_SLEEP", "30")))
     out = start(cfg, "db.status", {}, "app", launch=slow)
     assert out.outcome == "timed_out" and "ran partly" in out.message and "0.5 s" in out.message
+
+
+def test_a_batch_start_with_no_route_chosen_runs_its_main_route_on_the_subscription(cfg: Config,
+                                                                                    launch: Launch) -> None:
+    # The app's route menu calls its empty option "your subscription"; with the fallback at the Batch API the start
+    # is allowed the Batch API, and backlog triage refuses to run with no route at all.
+    out = start(cfg, "backlog.triage", {"limit": 10, "fallback": "batch_api", "usd_cap": 5}, "app",
+                allow_batch=True, execute=False, launch=launch)
+    assert out.outcome == "planned"
+    assert out.argv.count("--route") == 1 and out.argv[out.argv.index("--route") + 1] == "subscription"
+    assert out.argv[out.argv.index("--fallback") + 1] == "batch_api"
+    # A route the caller chose is kept as it is.
+    chosen = start(cfg, "backlog.triage", {"limit": 10, "route": "batch_api", "usd_cap": 5}, "app",
+                   allow_batch=True, execute=False, launch=launch)
+    assert chosen.argv.count("--route") == 1 and chosen.argv[chosen.argv.index("--route") + 1] == "batch_api"
+
+
+PARENT = textwrap.dedent("""
+    import os, subprocess, sys, time
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    with open(os.environ["FAKE_CHILD_PID"], "w") as f:
+        f.write(str(child.pid))
+    print("started the slow part", flush=True)
+    time.sleep(60)
+""")
+
+
+def test_a_timed_out_run_takes_its_children_with_it_and_keeps_what_it_printed(cfg: Config, launch: Launch,
+                                                                              tmp_path: Path) -> None:
+    # `uv run` and the scripts start zotwise as a child of their own; a timeout must not leave that one running.
+    parent = tmp_path / "parent.py"
+    parent.write_text(PARENT)
+    pid_file = tmp_path / "child.pid"
+    slow = Launch(zotwise=(sys.executable, str(parent)), script=launch.script, short_timeout=2,
+                  extra_env=(*launch.extra_env, ("FAKE_CHILD_PID", str(pid_file))))
+    out = start(cfg, "db.status", {}, "app", launch=slow)
+    assert out.outcome == "timed_out"
+    assert "started the slow part" in out.stdout
+    child = int(pid_file.read_text())
+
+    def gone() -> bool:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return True
+        return False
+    try:
+        _wait_until(gone, timeout=5)
+    finally:
+        if not gone():
+            os.kill(child, 9)

@@ -13,12 +13,15 @@ from ..config import Config
 from .common import Refusal, connect_ro
 from .eval_checks import STOPPED, Checked, check, flags
 from .eval_set import Question, load_questions
+from .eval_session import NOT_RUN, SKIPPED
 from .eval_store import QUESTIONS_COPY, REPORT_FILE, read_run
 from .eval_stream import Stream, read_stream
 
 HEAD = ("| Q | type | outcome | skill | links | invented | http | must-cite | should-cite | trace | em dashes "
         "| tool calls | notes read | PDF pages |")
 RULE = "|" + "---|" * 14
+# Outcomes of questions no session answered: they are listed, never rated.
+NOT_SENT = (NOT_RUN, SKIPPED)
 
 
 def _key_of(cfg: Config) -> Tuple[Dict[str, str], Optional[str]]:
@@ -138,9 +141,14 @@ def report_text(cfg: Config, folder: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _totals(asked: List[Question], records: Dict[int, Dict[str, Any]], checked: Dict[int, Checked]) -> List[str]:
-    """The run's totals. Every asked question is in the denominators, so a question whose answer file is missing
-    counts as not met rather than shrinking the base the rate is read against."""
+def _totals(recorded: List[Question], records: Dict[int, Dict[str, Any]],
+            checked: Dict[int, Checked]) -> List[str]:
+    """The run's totals. The rates are over the questions sent: one a usage stop never started, or one skipped
+    because the question it follows failed, says nothing about the skill, so it gets a line of its own instead.
+    Every sent question stays in the denominators, so one whose answer file is missing counts as not met rather
+    than shrinking the base the rate is read against."""
+    asked = [q for q in recorded if records[q.id]["outcome"] not in NOT_SENT]
+    not_sent = [q for q in recorded if records[q.id]["outcome"] in NOT_SENT]
     outcomes: Dict[str, int] = {}
     tokens: Dict[str, float] = {}
     for r in records.values():
@@ -158,6 +166,8 @@ def _totals(asked: List[Question], records: Dict[int, Dict[str, Any]], checked: 
     missing = [q.id for q in asked if q.id not in checked]
     return [
         "- Outcomes: " + ", ".join(f"{k} {v}" for k, v in sorted(outcomes.items())),
+        f"- Not sent: {len(not_sent)}"
+        + (f" ({', '.join(f'Q{q.id} ' + records[q.id]['outcome'] for q in not_sent)})" if not_sent else ""),
         f"- No answer file: {len(missing)} of {len(asked)} asked"
         + (f" ({', '.join(f'Q{i}' for i in missing)})" if missing else ""),
         f"- Skill used: {sum(1 for c in checked.values() if c.skill_used)} of {len(asked)} asked",

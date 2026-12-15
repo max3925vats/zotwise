@@ -112,13 +112,21 @@ def test_a_finished_run_notifies_the_note_and_its_counts(fake):
     assert "\u2014" not in r["out"] + r["osascript"][0]
 
 
-def test_a_failed_run_says_why_and_still_names_the_note(fake):
+def test_a_run_stopped_on_usage_says_why_and_still_names_the_note(fake):
     _counts(fake, {**COUNTS, "triage": {"code": 3, "stopped": "usage or rate limit at batch 4: resets 9pm"}}, code=3)
     r = _run(fake)
     assert r["code"] == 1
-    assert ("Discovery run failed: triage stopped: usage or rate limit at batch 4: resets 9pm (feeds ok · triage "
+    assert ("Discovery run stopped at a usage cap: usage or rate limit at batch 4: resets 9pm (feeds ok · triage "
             "stopped (usage or rate limit at batch 4: resets 9pm) · note 2026-11-22 Discovery: read 5") \
         in r["osascript"][0]
+    assert "failed" not in r["osascript"][0] and "end: stopped" in r["out"]
+
+
+def test_a_failed_feed_with_a_usage_stop_is_still_a_failure():
+    counts = {**COUNTS, "triage": {"code": 3, "stopped": "usage cap: 5-hour"}}
+    got = dr.notification({"outcome": "failed: crossref", "counts": counts}, 3)
+    assert got["outcome"] == "failed"
+    assert got["notification"].startswith("Discovery run failed: triage stopped: usage cap: 5-hour; feeds failed")
 
 
 def test_a_run_that_stopped_before_recording_says_why_from_its_exit_code(fake):
@@ -154,7 +162,7 @@ def test_zotero_never_up_stops_with_a_notification(fake):
 def test_claude_logged_out_stops_before_anything(fake):
     (fake["dir"] / "logged_out").touch()
     r = _run(fake)
-    assert r["code"] == 1 and r["calls"] == [] and "claude is not logged in" in r["osascript"][0]
+    assert r["code"] == 1 and r["calls"] == [] and "Claude is not signed in" in r["osascript"][0]
 
 
 def test_dry_run_checks_the_preconditions_and_runs_the_dry_run_without_a_notification(fake):
@@ -183,7 +191,7 @@ def test_dry_run_reports_a_failed_login_check_and_goes_on_with_the_dry_run(fake)
     r = _run(fake, "--dry-run")
     # The check is reported, not exited on: the dry run still shows the caps, locks and what would run.
     assert r["code"] == 0 and r["calls"] == ["discovery run --dry-run"] and r["osascript"] == []
-    assert "claude is not logged in" in r["out"] and "the real run would stop here" in r["out"]
+    assert "Claude is not signed in" in r["out"] and "the real run would stop here" in r["out"]
     assert "triage caps:" in r["out"] and "locks:" in r["out"]
 
 
@@ -194,12 +202,12 @@ def _claude_says(fake, text: str, code: int = 0) -> None:
     path.chmod(0o755)
 
 
-def test_a_login_check_without_logged_in_true_refuses_and_shows_what_claude_said(fake):
-    _claude_says(fake, "Not authenticated. Run claude /login")
+def test_a_login_check_without_logged_in_true_refuses_and_never_repeats_what_claude_said(fake):
+    _claude_says(fake, "Not authenticated as someone@example.org")
     r = _run(fake)
     assert r["code"] == 1 and r["calls"] == []
-    assert "claude is not logged in" in r["osascript"][0]
-    assert "Not authenticated. Run claude /login" in r["osascript"][0]
+    assert "Claude is not signed in" in r["osascript"][0]
+    assert "someone@example.org" not in r["osascript"][0] + r["out"]
 
 
 def test_a_login_check_with_logged_in_true_passes_in_any_spacing(fake):
@@ -354,9 +362,11 @@ def test_the_notification_counts_the_notes_real_sections_and_names_the_runs_own_
 def test_a_run_with_no_note_says_so_with_how_far_triage_got():
     counts = {"triage": {"code": 3, "stopped": "usage cap: 5-hour", "triaged": 72, "due_after": 238}}
     got = dr.notification({"outcome": "ok", "counts": counts}, 3)
-    assert got["outcome"] == "failed"
-    assert got["notification"] == ("Discovery run failed: triage stopped: usage cap: 5-hour (feeds ok · triage "
-                                   "stopped at 72 of 310 (usage cap: 5-hour) · no note)")
+    # A stop at a usage cap is expected by hand: stopped, not failed, with what finishes it.
+    assert got["outcome"] == "stopped"
+    assert got["notification"] == ("Discovery run stopped at a usage cap: usage cap: 5-hour (feeds ok · triage "
+                                   "stopped at 72 of 310 (usage cap: 5-hour) · no note); run `zotwise discovery "
+                                   "triage` later, then `zotwise discovery note`")
 
 
 def test_a_skipped_triage_is_ok_and_its_reason_is_in_the_parts():
@@ -421,6 +431,9 @@ def test_a_hand_run_stopped_at_a_cap_names_the_cap(fake):
     r = _run(fake)
     assert r["code"] == 1 and r["calls"] == ["discovery run"]
     assert "5-hour cap reached" in r["osascript"][0]
+    assert r["osascript"][0].count("Discovery run stopped at a usage cap: ") == 1
+    assert "failed" not in r["osascript"][0]
+    assert "end: stopped" in r["out"] and "end: failed" not in r["out"]
 
 
 def test_a_notify_helper_that_prints_nothing_still_notifies(fake):

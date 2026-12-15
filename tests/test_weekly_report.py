@@ -90,6 +90,48 @@ def test_auto_step_reads_this_steps_auto_run_lines():
     assert wr.auto_step([], 0) == {"status": "ok", "why": ""}
 
 
+def test_auto_step_marks_every_subscription_usage_stop_but_no_other():
+    # `cap`: a stop on subscription usage, which a later step on the Batch API route does not read.
+    five = ["2026-11-24 19:00:00 stop: 5-hour 95% >= 90%, wait 4.2 h is over --max-wait 2 h; resume with x"]
+    assert wr.auto_step(five, 1) == {"status": "stopped", "why": five[0].split("stop: ", 1)[1], "cap": "1"}
+    no_reset = ["2026-11-24 19:00:00 stop: 5-hour 95% with no reset time"]
+    assert wr.auto_step(no_reset, 1)["cap"] == "1"
+    none = ["2026-11-24 19:00:00 stop: zotwise stopped on a usage limit but the usage reading shows none (5-hour "
+            "10%, weekly 20%: under the caps); not retrying"]
+    assert wr.auto_step(none, 1)["cap"] == "1"
+    for other in ("stop: zotwise exited 9; its full output: x.log",
+                  "stop: zotwise exited 3 on the Batch API route (a usage or rate limit); no usage reading changes "
+                  "that, so not retrying",
+                  "stop: zotwise exited 5, another zotwise run holds a lock",
+                  "stop: zotwise exited 2, claude is not logged in; log in again"):
+        assert "cap" not in wr.auto_step([f"2026-11-24 19:00:00 {other}"], 1), other
+    assert "cap" not in wr.auto_step([], 1) and "cap" not in wr.auto_step(five, 2)
+
+
+def test_consolidate_at_a_usage_limit_is_a_subscription_stop(tmp_path):
+    cfg = _cfg(tmp_path)
+    assert wr.code_step("consolidate", 3)["cap"] == "1"
+    assert wr.consolidate_step(cfg, 3, "2026-11-24T23:30:00Z")["cap"] == "1"
+    assert "cap" not in wr.code_step("consolidate", 1) and "cap" not in wr.code_step("all", 3)
+
+
+REFUSAL = ("check --items refused: the thresholds or match rules changed since the stored results; run a full "
+           "`zotwise check` first")
+
+
+def test_a_check_refused_after_a_threshold_change_reads_as_a_stop_with_the_full_check(tmp_path):
+    said = tmp_path / "said.txt"
+    said.write_text(f"some progress\n{REFUSAL}\n")
+    got = wr.code_step("check", 1, said.read_text())
+    assert got["status"] == "stopped"
+    assert got["why"] == ("zotwise check --items refused: the thresholds or match rules changed since the stored "
+                          "results; run a full `zotwise check`")
+    # The line alone decides nothing: another exit, or exit 1 without it, reads as before.
+    assert wr.code_step("check", 1, "something else\n")["why"] == "zotwise check exited 1; see its run log"
+    assert wr.code_step("check", 4, REFUSAL)["why"] == "zotwise check refused: the check thresholds are not set"
+    assert wr.main(["code-step", "--step", "check", "--code", "1", "--said", str(said)]) == 0
+
+
 def test_code_step_by_exit_code():
     assert wr.code_step("consolidate", 0) == {"status": "ok", "why": ""}
     assert "usage limit" in wr.code_step("consolidate", 3)["why"]

@@ -41,7 +41,7 @@ from ...ingest.extract import Extractor, run_claude
 from ...ingest.protected import CHANGED
 from ...ingest.transcript import login_stop
 from .apikey import KeyFailure, check_not_expired, expiry_warning
-from .apirun import Spend, api_round, now_iso, resume
+from .apirun import Spend, api_round, now_iso, resume, spend_for
 from .batch import ApiResult, BatchRoute
 from .cachereport import cache_lines
 from .context import Context
@@ -253,8 +253,7 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
     t = Totals()
     route_name = opts.route or cfg.triage_mode
     if spend is None:
-        cap = cfg.api_usd_cap_per_run
-        spend = Spend(cap if opts.usd_total is None else min(cap, opts.usd_total))
+        spend = spend_for(cfg, opts.usd_total)
     api: Optional[BatchRoute] = None
     today = today or _today()
     t.key_warning = expiry_warning(cfg.anthropic_key_expires, today) or ""

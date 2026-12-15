@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import AbstractSet, Any, Dict, List, Optional, Sequence, TextIO, Tuple
 
-from ..console import say
+from ..console import alert, say
 from ..net.http import JsonClient, NetworkError
 from ..net.services import OPENALEX_API
 from .library_oa import library_dois, lookup, topics_due
@@ -222,11 +222,11 @@ def topics_command(client: JsonClient, conn: sqlite3.Connection, items: Sequence
         topics, requests, problem = recompute(client, conn, items, now)
         say(f"discovery topics --recompute: {requests} OpenAlex requests", out)
         if topics is None:
-            say(f"Recomputing failed ({problem}); the stored list is unchanged", out)
+            alert(f"Recomputing failed ({problem}); the stored list is unchanged", out)
             return 1
     stored = latest_topic_list(conn)
     if stored is None:
-        say("No topic list stored yet; run `discovery topics --recompute`", out)
+        alert("No topic list stored yet; run `discovery topics --recompute`", out)
         return 1
     for line in topics_lines(stored, exclude):
         say(line, out)

@@ -259,3 +259,11 @@ def test_a_failure_never_removes_a_json_it_did_not_make(env, monkeypatch):
     with pytest.raises(FileExistsError):
         run_adopt(cfg, EXP, ARM, ["KA=1"], io.StringIO())
     assert dest.read_text() == "written by someone else\n"
+
+
+def test_a_refused_pair_and_nothing_adopted_go_to_stderr(env, capsys):
+    z, cfg = env
+    assert run_adopt(cfg, EXP, ARM, ["KX=1"], None) == 1         # KX already has a current-version JSON
+    got = capsys.readouterr()
+    assert "refused KX=1" in got.err and "othing adopted" in got.err
+    assert "refused" not in got.out and "othing adopted" not in got.out

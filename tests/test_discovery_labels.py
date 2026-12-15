@@ -123,7 +123,7 @@ def test_labels_sync_command_refreshes_the_inventory_and_reports(tmp_path, monke
     assert command.discovery_main(["labels"], out) == 2
 
 
-def test_labels_sync_stops_when_zotero_does_not_answer(tmp_path, monkeypatch, capsys):
+def test_labels_sync_stops_with_exit_1_when_zotero_api_is_not_set(tmp_path, monkeypatch, capsys):
     cfg = config(tmp_path)
     cfg.zotero_out_dir.mkdir(parents=True)
     (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}')

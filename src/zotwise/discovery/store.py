@@ -782,7 +782,8 @@ def upsert(conn: sqlite3.Connection, cand: Candidate, feed: str, detail: str, ru
     if pre and pre != doi:
         old = conn.execute("SELECT cand_id FROM candidates WHERE doi = ?", (pre,)).fetchone()
         if old is not None and int(old[0]) != cand_id:
-            merge_candidates(conn, int(old[0]), cand_id, moved if moved is not None else Counter())
+            merge_candidates(conn, int(old[0]), cand_id, moved if moved is not None else Counter(),
+                             weekly=weekly and sighting)
     if sighting:
         conn.execute("INSERT OR IGNORE INTO sightings (cand_id, feed, detail, first_seen, run_id) VALUES (?,?,?,?,?)",
                      (cand_id, feed, detail, stamp, run_id))

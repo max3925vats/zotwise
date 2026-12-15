@@ -22,7 +22,7 @@ from typing import List, Optional, Set, TextIO
 
 from ..cli_args import Parser, no_options
 from ..config import Config, ConfigError, load_config
-from ..console import is_verbose
+from ..console import alert, is_verbose
 from ..run_options import with_poll, add_fallback_option, add_model_options, add_route_options, add_session_options, route_options, \
     session_options
 from .due import due_concepts, name_problems
@@ -43,7 +43,7 @@ def run_status(cfg: Config, out: TextIO) -> int:
     try:
         lib = load_library(cfg)
     except LibraryError as exc:
-        out.write(f"{exc}\n")
+        alert(f"{exc}", out)
         return 1
     current = read_current(cfg.summaries_path)
     moves = library_moves(current.written_from(), lib)
@@ -139,7 +139,7 @@ def summaries_main(argv: List[str], out: Optional[TextIO] = None) -> int:
         try:
             cfg = load_config()
         except ConfigError as exc:
-            out.write(f"{exc}\n")
+            alert(f"{exc}", out)
             return 1
         return run_status(cfg, out)
     parser = Parser(prog="zotwise summaries", description=__doc__.splitlines()[0])

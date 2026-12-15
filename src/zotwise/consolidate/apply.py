@@ -9,7 +9,7 @@ fingerprint covers concepts_merges.yaml).
 from typing import Any, Dict, List, Sequence, TextIO, Tuple
 
 from ..config import Config
-from ..console import say
+from ..console import alert, say
 from ..ingest.extract import utc_iso
 from ..render.passes import INDEX_NAME, _load_yaml
 from .checks import check, verb
@@ -62,7 +62,7 @@ def _pick(cfg: Config, ids: Sequence[str], out: TextIO) -> Tuple[List[Dict], Lis
     at = {e.get("id"): i for i, e in enumerate(pending)}
     unknown = [i for i in ids if i not in at]
     if unknown:
-        say(f"Not in the pending list: {', '.join(unknown)}", out)
+        alert(f"Not in the pending list: {', '.join(unknown)}", out)
     chosen = [i for i in dict.fromkeys(ids) if i in at]
     return pending, [at[i] for i in chosen], unknown
 
@@ -120,7 +120,7 @@ def revert(cfg: Config, run_id: str, out: TextIO) -> int:
     pending = read_entries(review_path(cfg))
     waiting = [i for i, e in enumerate(pending) if e.get("proposed_by") == by]
     if not mine and not waiting:
-        say(f"No entry in concepts_merges.yaml or merges_review.yaml comes from run {run_id}", out)
+        alert(f"No entry in concepts_merges.yaml or merges_review.yaml comes from run {run_id}", out)
         return 1
     # Kept first, removed after, so an interruption never loses an entry.
     stamp = utc_iso()

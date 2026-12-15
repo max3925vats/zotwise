@@ -84,7 +84,8 @@ class PassBReport:
 
 
 def pass_a(corpus: Corpus, index_dir: Path, merges_path: Optional[Path] = None,
-           snapshot: Optional[Snapshot] = None, held_out: Collection[str] = ()) -> str:
+           snapshot: Optional[Snapshot] = None, held_out: Collection[str] = (),
+           stand_ins: Optional[Mapping[str, dict]] = None) -> str:
     """Rebuild the index files from (every JSON, merges, snapshot) into index_dir. Writes no notes.
 
     `corpus` is a folder or the JSON paths, one per item key (render/corpus.py). Merge decisions are
@@ -92,19 +93,29 @@ def pass_a(corpus: Corpus, index_dir: Path, merges_path: Optional[Path] = None,
     The snapshot feeds note filenames and the paper order; None means no Zotero metadata.
     `held_out` papers (out of the corpus, eligibility.py) get note names, since their notes still render, but
     no concept index entries.
+    `stand_ins`: item key -> a record rebuilt from the corpus database, used for a paper whose JSON is missing
+    from `corpus` or will not parse, so the paper keeps its note name and concepts until the file is fixed.
     """
     snapshot = snapshot or {}
+    stand_ins = stand_ins or {}
     by_key = {p.stem: p for p in as_paths(corpus)}
     # The stem is the item key. Paper order fixes first_seen and the canonical tie-break.
     records: List[Tuple[str, dict]] = []
     # One file that will not parse fails alone: left out of the index (so it gets no note name and no concept
-    # entries) and named, instead of stopping the pass for the whole library.
+    # entries) and named, instead of stopping the pass for the whole library. With a stand-in it is still named,
+    # and its concepts stay, so no hub only it carried is deleted or parked meanwhile.
     unreadable: Dict[str, str] = {}
-    for key in paper_order(list(by_key), snapshot):
-        record, why = _read_json(by_key[key])
-        if record is None:
-            unreadable[by_key[key].name] = why
-            logger.error("pass A: skipped %s: %s", by_key[key].name, why)
+    kept: List[str] = []
+    for key in paper_order(list(dict.fromkeys([*by_key, *stand_ins])), snapshot):
+        path = by_key.get(key)
+        record, why = _read_json(path) if path is not None else (None, "")
+        if record is None and key in stand_ins:
+            record = stand_ins[key]
+            kept.append(path.name if path is not None else f"{key}.json")
+        elif record is None:
+            assert path is not None
+            unreadable[path.name] = why
+            logger.error("pass A: skipped %s: %s", path.name, why)
             continue
         records.append((key, record))
     names = note_names([_name_input(paper_view(key, rec, snapshot)) for key, rec in records])
@@ -143,6 +154,8 @@ def pass_a(corpus: Corpus, index_dir: Path, merges_path: Optional[Path] = None,
     line = f"{len(rows)} concepts, {len(names)} note names, {len(merges)} merge entries, {len(review)} review pairs"
     if unreadable:
         line += f", {len(unreadable)} unreadable skipped ({', '.join(sorted(unreadable))})"
+    if kept:
+        line += f", {len(kept)} unreadable, concepts kept from the corpus database ({', '.join(sorted(kept))})"
     logger.info("pass A: %s", line)
     return line
 

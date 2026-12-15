@@ -156,7 +156,7 @@ def test_status_lines_beside_the_queue_count_what_they_say(tmp_path):
         in lines
     # Held papers: named by the explore run they became, above the bar in use (not the newest scoring's).
     assert "Held out of weekly triage: 2 (in the explore run 'Look-back' since the migrate; 1 above the bar)" in lines
-    assert ("Explore only: 1 (outside the library, seen only by explore runs; each explore run triages its own)"
+    assert ("Explore only: 1 (outside the library, seen only by explore runs, not cut; each explore run triages its own)"
             in lines)
     # Triaged counts only among the above-bar papers: the verdict on paper 4 (under the bar) leaves 1 to triage.
     assert "Explore runs waiting for triage: Look-back (1)" in lines

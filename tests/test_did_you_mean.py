@@ -62,7 +62,13 @@ def test_workers_are_one_to_eight_in_either_spelling(argv, capsys):
     assert ("from 1 to 8" in err) or ("workers go from 1 to 8" in err)
 
 
-def test_a_near_miss_model_name_with_m_gets_the_known_names(capsys):
+def test_a_near_miss_model_name_with_m_gets_the_known_names(capsys, monkeypatch):
+    # No config.toml read: the machine's own config would change the names, and it holds secrets.
+    from zotwise import config as config_mod
+
+    def no_config(*a, **k):
+        raise config_mod.ConfigError("no config in this test")
+    monkeypatch.setattr(config_mod, "load_config", no_config)
     assert "claude-opus-5" in known_models()
     err = _refused(["-m", "claude-opus5"], capsys)
     assert "did you mean claude-opus-5" in err and "Write --model claude-opus5 to use it anyway" in err

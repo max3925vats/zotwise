@@ -14,7 +14,7 @@ from typing import List, Optional, TextIO
 from ..cli_args import Parser
 from .pool import worker_count
 from ..config import ConfigError, load_config
-from ..console import log_only
+from ..console import alert, log_only
 from ..render.errors import RenderError
 from .calibrate import run_calibration
 from .calibrate_report import MAX_BAD_SHARE, MIN_CHARS, write_outputs
@@ -38,13 +38,13 @@ def calibrate_main(argv: List[str], out: TextIO) -> int:
     try:
         cfg = load_config()
     except ConfigError as exc:
-        out.write(f"{exc}\n")
+        alert(f"{exc}", out)
         return 1
     try:
         cal = run_calibration(cfg.data_dir, args.sample, workers=worker_count(cfg.check_workers),
                               known_bad=cfg.check_known_bad)
     except (FileNotFoundError, RenderError) as exc:
-        out.write(f"Calibration not run: {exc}\n")
+        alert(f"Calibration not run: {exc}", out)
         return 1
     md, tsv = write_outputs(cal, cfg.data_dir / "checks", args.min_chars, args.max_bad_share)
     out.write(f"Calibration: {cal.papers} papers, {len(cal.cases)} cases, seed {cal.seed}, "

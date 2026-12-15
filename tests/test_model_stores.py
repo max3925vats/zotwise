@@ -11,7 +11,7 @@ from zotwise.summaries import store as sum_store
 
 @pytest.mark.parametrize("module, read", [
     (eq_store, eq_store.read_current), (eq_store, eq_store.read_refused),
-    (sum_store, sum_store.read_current),
+    (sum_store, sum_store.read_current), (sum_store, sum_store.read_refused),
 ])
 def test_both_stores_wait_as_long_for_a_writer(tmp_path, monkeypatch, module, read):
     path = tmp_path / "store.sqlite"

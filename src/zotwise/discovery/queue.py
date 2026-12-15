@@ -2,7 +2,8 @@
 
 `due_now` counts what `discovery triage` would take now, with the same query (triage/inputs.due_rows), the same
 score in use and the same papers left out (the cuts that are on, and batches still pending), so status, the run's
-check and triage never disagree. It opens nothing and creates no table: on a store from before triage's tables, or
+check and triage never disagree. The explore-only and backlog counts leave out the same cut papers, for every
+screen (`discovery status`, control status and the app). It opens nothing and creates no table: on a store from before triage's tables, or
 before any bar, it says so by returning None.
 """
 
@@ -110,13 +111,27 @@ def backlog_only_ids(conn: Optional[sqlite3.Connection]) -> Set[int]:
         return set()
 
 
-def explore_only(conn: Optional[sqlite3.Connection]) -> int:
-    return len(explore_only_ids(conn))
+def cut_ids(cfg: Config, conn: Optional[sqlite3.Connection]) -> Set[int]:
+    """The candidates the cuts that are on remove, as the weekly queue and the cut lines leave them out."""
+    if conn is None or not cfg.discovery_cuts:
+        return set()
+    try:
+        removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude),
+                           alerts_feed_on(cfg))
+    except sqlite3.OperationalError:
+        return set()     # a read-only store from before the columns a cut reads
+    return set(removal.union(cfg.discovery_cuts))
 
 
-def backlog_only(conn: Optional[sqlite3.Connection]) -> int:
-    return len(backlog_only_ids(conn))
+def explore_only(conn: Optional[sqlite3.Connection], cfg: Config) -> int:
+    """Explore-only papers not removed by a cut that is on: every screen counts them here, so they agree."""
+    return len(explore_only_ids(conn) - cut_ids(cfg, conn))
 
 
-__all__ = ["backlog_only", "backlog_only_ids", "due_line", "due_now", "explore_only", "explore_only_ids",
+def backlog_only(conn: Optional[sqlite3.Connection], cfg: Config) -> int:
+    """Backlog and backfill papers not removed by a cut that is on: every screen counts them here."""
+    return len(backlog_only_ids(conn) - cut_ids(cfg, conn))
+
+
+__all__ = ["backlog_only", "backlog_only_ids", "cut_ids", "due_line", "due_now", "explore_only", "explore_only_ids",
            "held_explore_run", "held_out"]

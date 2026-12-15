@@ -116,7 +116,7 @@ def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[C
         chosen, left, markdown = papers(inventory["items"], inventory.get("collections") or [], opts.items,
                                         opts.collections, opts.input != PDF, cfg.docling_page_marker)
     except (PlanError, UnknownModel, RenderError, OSError, ValueError) as exc:
-        say(f"{exc}; nothing sent", out)
+        alert(f"{exc}; nothing sent", out)
         return 1
     root = cfg.data_dir / "experiments" / name
     folder = root / arm.name
@@ -169,7 +169,7 @@ def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[C
         say("DRY RUN: nothing sent, nothing written.", out)
         return 0
     if opts.direct and len(todo) > 1:
-        say("--direct is for a one-paper trial: name one paper; nothing sent", out)
+        alert("--direct is for a one-paper trial: name one paper; nothing sent", out)
         return 1
     fits = _fit(todo, arm.model, batch, cap)
     if len(fits) < len(todo):
@@ -187,19 +187,19 @@ def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[C
         return _send(cfg, arm, opts.input, system, fits, root, client, batch, sleep or time.sleep,
                      clock or time.monotonic, out)
     except LockHeld as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return EXIT_LOCK
     except KeyFailure as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return EXIT_UNREACHABLE
     except ApiUnavailable as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return 1
     except Exception as exc:   # noqa: BLE001  (re-raised unless the SDK raised it)
         if not _sdk_error(exc):
             raise
         # A network or server error from the SDK is one line, not a traceback; a sent batch resumes by its id.
-        say(f"Anthropic API: {type(exc).__name__}: {exc}; the same command resumes", out)
+        alert(f"Anthropic API: {type(exc).__name__}: {exc}; the same command resumes", out)
         return 1
 
 

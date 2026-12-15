@@ -29,7 +29,8 @@ FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 #   summaries_plan: <exit> <5-hour> <weekly> <summaries written> <refused batches>
 #   equations_plan: <exit> <5-hour> <weekly> <transcribed high> <ambiguous>
 # A command past the end of its plan finds nothing to do. consolidate exits $FAKE_DIR/consolidate_code (0);
-# discovery add-ticked exits $FAKE_DIR/add_ticked_code (0).
+# discovery add-ticked exits $FAKE_DIR/add_ticked_code (0). check refuses (exit 1, the refusal line on stderr) while
+# $FAKE_DIR/check_refuses exists.
 set -euo pipefail
 if [[ " $* " == *" --parse-only "* ]]; then exit 0; fi
 echo "$*" >> "$FAKE_DIR/calls"
@@ -80,6 +81,10 @@ case "$cmd" in
     printf '{"type": "consolidate", "run_id": "%s", "started": "%s", "applied": 2, "pending": []}\n' "$run_id" "$started" >> "$FAKE_DATA/run_log.jsonl"
     exit "$code" ;;
   check)
+    if [[ -f "$FAKE_DIR/check_refuses" ]]; then
+      echo "check --items refused: the thresholds or match rules changed since the stored results; run a full \`zotwise check\` first" >&2
+      exit 1
+    fi
     printf '{"type": "check", "run_id": "%s", "started": "%s", "checked": [], "new_suspects": ["AAAA1111"], "flagged_rows": 2, "flagged_keys": ["AAAA1111"]}\n' "$run_id" "$started" >> "$FAKE_DATA/run_log.jsonl"
     exit 0 ;;
   all) exit 0 ;;
@@ -374,7 +379,7 @@ def test_claude_logged_out_stops_before_anything(fake):
     _facts(fake)
     r = _run(fake, "--now")
     _ok(r)
-    assert r["code"] == 1 and r["calls"] == [] and "claude is not logged in" in r["osascript"][0]
+    assert r["code"] == 1 and r["calls"] == [] and "Claude is not signed in" in r["osascript"][0]
 
 
 def test_dry_run_runs_nothing(fake):
@@ -483,7 +488,9 @@ def test_a_batch_api_step_skips_the_subscription_gate_and_keeps_its_dollar_cap(f
     _facts(fake, summaries_due=3)
     _plan(fake, "summaries_plan", ["0 0 0 5 0"])
     r = _run(fake, "--now")
-    assert "weekly cap reached" not in r["note"].split("Summaries", 1)[-1].split("\n", 1)[0], r["note"]
+    # Not skipped at the cap; its line names the cap only as why the earlier step stopped.
+    line = r["note"].split("Summaries", 1)[-1].split("\n", 1)[0]
+    assert line.startswith(": ok (") and "on the Batch API route after ingest stopped: weekly cap" in line, r["note"]
     summaries = [c for c in r["calls"] if c.startswith("summaries")]
     assert summaries and "--usd-total" in summaries[0], (r["calls"], r["log"], r["note"])
 
@@ -674,3 +681,73 @@ def test_the_zotero_wait_named_is_the_one_set(fake):
 def test_help_after_a_mode_prints_the_help(fake, args):
     r = _run(fake, *args)
     assert r["code"] == 0 and r["out"].startswith("Usage:") and r["calls"] == []
+
+
+# A step on the Batch API route reads no subscription usage, so any subscription stop before it leaves it to run;
+# only a stop for another reason skips it.
+
+def _batch_summaries(fake) -> None:
+    path = fake["data"].parent / "config.toml"
+    path.write_text(path.read_text().replace("[weekly_run]", 'summary_route = "batch_api"\napi_usd_cap_per_run = 7\n'
+                                             "[weekly_run]"))
+
+
+def _summaries_line(note: str) -> str:
+    return next(x for x in note.splitlines() if x.startswith("- Summaries:"))
+
+
+@pytest.mark.parametrize("kind", ["weekly_cap", "five_hour_past_max_wait", "limit_with_no_reading",
+                                  "consolidate_exit_3"])
+def test_a_batch_api_summaries_step_runs_after_any_subscription_stop(fake, kind):
+    _batch_summaries(fake)
+    _facts(fake, summaries_due=3, consolidate_new=2 if kind == "consolidate_exit_3" else 0)
+    stopped = "consolidate" if kind == "consolidate_exit_3" else "ingest"
+    if kind == "weekly_cap":
+        _plan(fake, "ingest_plan", ["0 0.1 0.65 AAAA1111 - -"])
+    elif kind == "five_hour_past_max_wait":
+        _usage_tables(fake, "[usage.ingest]\nfive_hour_max = 50\nmax_wait_hours = 0.5\n")
+        _plan(fake, "ingest_plan", ["0 0.6 0.2 AAAA1111 - -"])
+    elif kind == "limit_with_no_reading":
+        _plan(fake, "ingest_plan", ["3 0.1 0.2 - - -"])
+    else:
+        _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+        (fake["dir"] / "consolidate_code").write_text("3")
+    _plan(fake, "summaries_plan", ["0 0 0 5 0"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1, r["out"]
+    summaries = [c for c in r["calls"] if c.startswith("summaries")]
+    assert summaries and "--usd-total" in summaries[0], (r["calls"], r["log"], r["note"])
+    line = _summaries_line(r["note"])
+    # The note says the step ran on the Batch API route and why the earlier step stopped.
+    assert line.startswith("- Summaries: ok (") and f"on the Batch API route after {stopped} stopped: " in line, line
+    assert f"stopped at {stopped}: " in r["note"]
+    assert r["sleeps"] == []
+
+
+def test_a_batch_api_summaries_step_is_still_skipped_after_a_stop_that_is_no_usage_stop(fake):
+    _batch_summaries(fake)
+    _facts(fake, summaries_due=3)
+    _plan(fake, "ingest_plan", ["9 0.1 0.2 - - -"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1 and not any(c.startswith("summaries") for c in r["calls"]), r["calls"]
+    assert "- Summaries: skipped (an earlier step stopped)" in r["note"]
+
+
+# A check refused because the thresholds or match rules changed is a stop with the command that clears it.
+
+def test_a_check_refused_after_a_threshold_change_is_stopped_and_names_the_full_check(fake):
+    _facts(fake)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "check_refuses").touch()
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1, r["out"]
+    assert _commands(r)[-2:] == ["check", "all"]                         # the render still runs
+    line = next(x for x in r["note"].splitlines() if x.startswith("- Check:"))
+    assert line.startswith("- Check: stopped (") and "the thresholds or match rules changed" in line, line
+    assert "run a full `zotwise check`" in line and "exited 1" not in line
+    w = r["weekly"][0]
+    assert w["steps"]["check"]["status"] == "stopped" and w["stopped_at"] == "check"
+    assert "zotwise check" in r["osascript"][0]

@@ -7,7 +7,7 @@ import copy
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import pytest
 
@@ -154,13 +154,16 @@ _OPEN_TASK = """
   await wait(200);
   const form = document.querySelector('#dlg-in');
   for (const [k, v] of Object.entries(%(params)s)) set(form.querySelector(`[data-param="${k}"]`), v);
+  %(extra)s
   [...form.querySelectorAll('button')].find((b) => b.textContent === 'Run...').click();
   await wait(600);
 """
 
 
-def _review(name: str, query: str, params: Dict[str, str]) -> Dict[str, Any]:
-    dom = render(steps=_OPEN_TASK % {"name": name, "query": json.dumps(query), "params": json.dumps(params)})
+def _review(name: str, query: str, params: Dict[str, str], extra: str = "",
+            config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    dom = render(steps=_OPEN_TASK % {"name": name, "query": json.dumps(query), "params": json.dumps(params),
+                                     "extra": extra}, config=config)
     got = calls(dom)
     assert "stepError" not in got, got.get("stepError")
     starts = [c for c in got["spawned"] if "control" in c and "start" in c]
@@ -177,11 +180,53 @@ def test_a_batch_api_triage_start_gets_its_dollar_field_and_is_checked_with_the_
     assert f"start {name}" in words and "usd_total=20" in words and "--allow-batch" in words
 
 
-def test_a_fallback_to_the_batch_api_counts_as_a_paid_start():
-    got = _review("backlog.triage", "backlog", {"limit": "10", "route": "subscription", "fallback": "batch_api",
-                                                "usd_cap": "5"})
+def test_a_fallback_to_the_batch_api_counts_as_a_paid_start_and_its_main_route_is_the_subscription():
+    # The route menu is left at its empty option, "your subscription", as a person leaves it: the menu has no
+    # option whose value is "subscription", so the page itself must send that route.
+    got = _review("backlog.triage", "backlog", {"limit": "10", "fallback": "batch_api", "usd_cap": "5"})
     assert len(got["starts"]) == 1, got
-    assert "--allow-batch" in got["starts"][0] and "fallback=batch_api" in " ".join(got["starts"][0])
+    words = got["starts"][0]
+    assert "--allow-batch" in words and "fallback=batch_api" in words and "route=subscription" in words
+    assert "at a usage limit the rest goes to the Anthropic Batch API" in got["dialog"]
+    assert "up to the $5 you set" in got["dialog"]
+
+
+def _config_with(**values: Any) -> Dict[str, Any]:
+    config = json.loads((FIXTURES / "config.json").read_text(encoding="utf-8"))
+    for k in config["keys"]:
+        if k["key"] in values:
+            k["value"] = k["in_force"] = values[k["key"]]
+    return config
+
+
+def test_a_subscription_triage_counts_as_paid_when_config_falls_back_to_the_batch_api():
+    got = _review("discovery.triage", "judge the due", {"limit": "10"},
+                  config=_config_with(triage_fallback="batch_api"))
+    assert len(got["starts"]) == 1, got
+    words = got["starts"][0]
+    assert "--allow-batch" in words and "route=subscription" in words
+    assert "I understand" in got["dialog"]
+    assert "triage_fallback" in got["dialog"] and "at a usage limit" in got["dialog"]
+    # With the fallback off in config, the same start is subscription work, with no Batch API permission.
+    plain = _review("discovery.triage", "judge the due", {"limit": "10"})
+    assert len(plain["starts"]) == 1 and "--allow-batch" not in plain["starts"][0]
+    assert "route=subscription" in plain["starts"][0] and "I understand" not in plain["dialog"]
+
+
+def test_a_config_paid_start_names_the_config_cap_not_a_limit_it_never_asked_for():
+    tick = 'form.querySelector("[data-allow-batch]").checked = true;'
+    got = _review("discovery_run.now", "discovery run", {}, extra=tick)
+    assert len(got["starts"]) == 1 and "--allow-batch" in got["starts"][0], got
+    assert "the dollar limit you set" not in got["dialog"]
+    assert "api_usd_cap_per_run ($20)" in got["dialog"]
+
+
+def test_a_batch_api_trial_sends_the_dollar_limit_it_was_given():
+    got = _review("discovery.triage_trial", "several configurations",
+                  {"limit": "10", "route": "batch_api", "usd_total": "4"})
+    assert "A dollar limit is needed" not in got["dialog"]
+    assert len(got["starts"]) == 1 and "--allow-batch" in got["starts"][0], got
+    assert "usd_total=4" in " ".join(got["starts"][0]) and "$4" in got["dialog"]
 
 
 def test_a_one_off_backlog_cap_above_the_config_cap_starts_with_a_red_warning():
@@ -200,7 +245,7 @@ def test_concept_names_are_one_per_line_so_a_multi_word_name_stays_whole():
     assert sum(w.startswith("concepts=") for w in words) == 2
     # The form itself says so, before Run is pressed.
     opened = _OPEN_TASK.split("[...form.querySelectorAll")[0] % {"name": "summaries", "query": '"concept summaries"',
-                                                                 "params": "{}"}
+                                                                 "params": "{}", "extra": ""}
     dom = render(steps=opened)
     assert "concepts (one per line)" in text_of(dom, "dlg-in")
 

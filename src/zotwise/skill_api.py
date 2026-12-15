@@ -32,7 +32,11 @@ logger = logging.getLogger(__name__)
 
 MAX_TOKENS = 64000
 MAX_REQUEST_BYTES = 30 * 1024 * 1024       # the API's limit is 32 MB
-IMAGE_TOKENS = 1600                         # a page image as the API resizes it (long edge 1568 px), for estimates
+# One page image, for every estimate of a Batch request, a run's and its dry run's alike, so both fit the same requests
+# under a cap. The most one image can cost: the API scales any larger image down to 4784 visual tokens (models with
+# high-resolution vision; others cap lower). A 150 dpi letter page (1275 x 1650 px) was measured at about 2714, so the
+# estimate stays at or above what a rendered page really costs.
+IMAGE_TOKENS = 4784
 PDF_PAGE_TOKENS = 3000
 # The largest context the estimate allows for one request's input and output together. An upper bound, so a request
 # refused for size here is too large on any of the configured models.

@@ -50,7 +50,9 @@ def test_an_unparseable_record_is_skipped_and_named_and_the_rest_is_built(tmp_pa
     code, text = _run(cfg, z)
     logs = caplog.text
     assert "render failed" not in logs and "Render: FAILED" not in text
-    assert "Unreadable records skipped" in text and "KBAD.json (cannot be read as JSON" in text
+    # KBAD was in the corpus database, so the index and hubs keep its concepts from there.
+    assert "Unreadable records (notes left as they are; the index and hubs keep their concepts" in text
+    assert "KBAD.json (cannot be read as JSON" in text and "Unreadable records skipped" not in text
     conn = sqlite3.connect(cfg.corpus_db_path)
     keys = {r[0] for r in conn.execute("SELECT item_key FROM papers")}
     conn.close()

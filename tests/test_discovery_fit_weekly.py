@@ -126,9 +126,10 @@ def test_backlog_and_backfill_rank_keep_the_cold_version(tmp_path):
 def no_fitting(monkeypatch):
     def boom(*a, **k):
         raise AssertionError("fitted")
-    from zotwise.discovery.fit import decide
+    # Every name a caller looks the fit up by: the weekly run's and `discovery fit`'s own imports.
+    from zotwise.discovery.fit import command as fit_command
     monkeypatch.setattr(weekly, "fit_and_decide", boom)
-    monkeypatch.setattr(decide, "fit_and_decide", boom)
+    monkeypatch.setattr(fit_command, "fit_and_decide", boom)
     monkeypatch.setattr(weekly, "learned_step", boom)
 
 

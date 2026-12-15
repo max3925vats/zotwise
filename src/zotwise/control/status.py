@@ -372,7 +372,7 @@ def discovery(cfg: Config) -> Dict[str, Any]:
         adds = dict(conn.execute("SELECT outcome, COUNT(*) FROM zotero_adds GROUP BY outcome").fetchall()) \
             if _count(conn, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'zotero_adds'") else {}
         runs = _explore_runs(cfg, conn)
-        explore_only, backlog_only = queue.explore_only(conn), queue.backlog_only(conn)
+        explore_only, backlog_only = queue.explore_only(conn, cfg), queue.backlog_only(conn, cfg)
     finally:
         conn.close()
     return {"candidates": total, "waiting_for_triage": waiting, "held_out_of_weekly": held["held"],

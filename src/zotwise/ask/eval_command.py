@@ -12,7 +12,7 @@ from typing import List, Optional, TextIO
 
 from ..cli_args import Parser
 from ..config import ConfigError, load_config
-from ..console import verbose_now
+from ..console import alert, verbose_now
 from ..run_options import add_model_options, add_session_options
 from .eval_report import report_text
 from .eval_run import Options, run_dir, run_eval
@@ -49,10 +49,10 @@ def _report(argv: List[str], out: TextIO) -> int:
     try:
         out.write(short_report(report_text(cfg, folder), folder / REPORT_FILE))
     except FileNotFoundError:
-        out.write(f"{folder} has no run.json: no ask eval run named {args.name}\n")
+        alert(f"{folder} has no run.json: no ask eval run named {args.name}", out)
         return 1
     except EvalSetError as exc:
-        out.write(f"{exc}\n")
+        alert(f"{exc}", out)
         return 1
     return 0
 

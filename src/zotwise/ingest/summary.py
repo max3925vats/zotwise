@@ -158,8 +158,18 @@ def summary(r: RunReport, seconds: float, verbose: bool = False) -> List[str]:
     if untitled:
         lines.append(f"Attachment gate passed without a usable title: {capped(untitled, verbose)}")
     if r.render and r.render.get("unreadable"):
-        lines.append("Unreadable records skipped (not in the index, notes or hubs; the database keeps their "
-                     "previous rows): " + capped([f"{k} ({v})" for k, v in r.render["unreadable"].items()], verbose))
+        # A paper the corpus database already held keeps its concepts in the index and hubs from there; one it
+        # never held is left out of them until its record reads again. Either way its note is left as it is.
+        kept = set(r.render.get("unreadable_kept") or [])
+        both = r.render["unreadable"].items()
+        held = [f"{k} ({v})" for k, v in both if k in kept]
+        lost = [f"{k} ({v})" for k, v in both if k not in kept]
+        if held:
+            lines.append("Unreadable records (notes left as they are; the index and hubs keep their concepts from "
+                         "the corpus database): " + capped(held, verbose))
+        if lost:
+            lines.append("Unreadable records skipped (no earlier rows to keep, so not in the index or hubs; notes "
+                         "left as they are): " + capped(lost, verbose))
     if r.render and r.render.get("failed"):
         failed = r.render["failed"]
         lines.append(f"Render failures: {capped(failed if isinstance(failed, list) else [str(failed)], verbose)}")

@@ -4,7 +4,7 @@
     uv run python scripts/weekly_report.py usage
     uv run python scripts/weekly_report.py gates
     uv run python scripts/weekly_report.py auto-step --code N --from-line N
-    uv run python scripts/weekly_report.py code-step --step NAME --code N [--since ISO]
+    uv run python scripts/weekly_report.py code-step --step NAME --code N [--since ISO] [--said FILE]
     uv run python scripts/weekly_report.py add-step --code N --since ISO
     uv run python scripts/weekly_report.py plist --repo DIR --path DIRS
     uv run python scripts/weekly_report.py check-gate --since ISO
@@ -40,6 +40,13 @@ LABEL = "com.zotwise.weekly"
 ZOTERO_API = "http://localhost:23119/api/users/0"
 # auto_run.sh's own decision lines that end a step, after the timestamp.
 WEEKLY_CAP = "stop: weekly cap reached"
+# auto_run.sh's stop lines on subscription usage: the weekly cap, the 5-hour window (a wait past max_wait_hours or
+# no reset time) and a usage limit zotwise met while the reading shows none. A later step on the Batch API route
+# reads no subscription usage, so none of these keeps it from running.
+SUBSCRIPTION_STOPS = (WEEKLY_CAP, "stop: 5-hour ", "stop: zotwise stopped on a usage limit")
+# `zotwise check --items`'s refusal when the thresholds or match rules changed since the stored results: it deletes
+# nothing, and a full `zotwise check` clears it.
+CHECK_REFUSED = "check --items refused: the thresholds or match rules changed since the stored results"
 
 
 def config() -> Config:
@@ -188,32 +195,44 @@ def _message(line: str) -> str:
 def auto_step(log_lines: Sequence[str], code: int) -> Dict[str, str]:
     """One auto_run.sh step's result from its exit code and the auto_run.log lines it wrote:
     exit 0 is done, or stopped when it reached the weekly cap; any other exit stopped, why from its last stop
-    line."""
+    line. `cap` marks a stop on subscription usage, which a later step on the Batch API route does not read."""
     said = [_message(x) for x in log_lines if x.strip()]
     stops = [x for x in said if x.startswith("stop: ")]
     if code == 0:
         cap = [x for x in stops if x.startswith(WEEKLY_CAP)]
         if cap:
-            # `cap`: stopped only at the subscription cap, which a later step on the Batch API route does not read.
             return {"status": "stopped", "why": cap[-1][len("stop: "):], "cap": "1"}
         done = [x for x in said if x.startswith("done: ")]
         return {"status": "ok", "why": done[-1][len("done: "):] if done else ""}
     if code == 2:
         return {"status": "stopped", "why": "auto_run.sh refused its arguments (exit 2)"}
-    return {"status": "stopped", "why": stops[-1][len("stop: "):] if stops else f"auto_run.sh exited {code}"}
+    if not stops:
+        return {"status": "stopped", "why": f"auto_run.sh exited {code}"}
+    step = {"status": "stopped", "why": stops[-1][len("stop: "):]}
+    if stops[-1].startswith(SUBSCRIPTION_STOPS):
+        step["cap"] = "1"
+    return step
 
 
-def code_step(step: str, code: int) -> Dict[str, str]:
-    """A step run as one zotwise command (consolidate, render), by its exit code."""
+def code_step(step: str, code: int, said: str = "") -> Dict[str, str]:
+    """A step run as one zotwise command (consolidate, check, render), by its exit code; `said`, what the
+    command printed on stderr, tells a refused check from a failed one. Consolidate's exit 3 is a stop on
+    subscription usage (`cap`), as auto_step marks one."""
     if code == 0:
         return {"status": "ok", "why": ""}
+    if step == "check" and code == 1 and CHECK_REFUSED in said:
+        # Not a failure: the stored results stay as they were until a full check.
+        return {"status": "stopped", "why": f"zotwise {CHECK_REFUSED}; run a full `zotwise check`"}
     why = {3: "stopped on a usage limit", 4: "refused: the check thresholds are not set",
            5: "stopped: another zotwise run holds a lock"}.get(code, f"exited {code}; see its run log")
     if code == 2:
         # Only consolidate starts a model session; for the others 2 is Zotero unreachable or refused arguments.
         why = ("claude is not logged in or not found (log in: run claude, then /login)" if step == "consolidate"
                else "could not reach Zotero, or refused its arguments (exit 2); see its run log")
-    return {"status": "stopped", "why": f"zotwise {step} {why}"}
+    out = {"status": "stopped", "why": f"zotwise {step} {why}"}
+    if step == "consolidate" and code == 3:
+        out["cap"] = "1"
+    return out
 
 
 def consolidate_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
@@ -408,6 +427,16 @@ def waiting_lines(cfg: Config, now: float) -> List[str]:
     return lines_for(waiting_for_pdf(cfg.data_dir, items, today))
 
 
+def _said(path: Optional[Path]) -> str:
+    """What a step printed, from the file the script kept; "" when there is none or it cannot be read."""
+    if path is None:
+        return ""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def _print(pairs: Dict[str, Any]) -> None:
     for key, value in pairs.items():
         # One line per value, so the shell can read each with a plain `while read`.
@@ -430,6 +459,7 @@ def main(argv: List[str]) -> int:
     c.add_argument("--step", required=True)
     c.add_argument("--code", type=int, required=True)
     c.add_argument("--since", help="the weekly run's start, ISO UTC: consolidate reads its parts from run_log.jsonl")
+    c.add_argument("--said", type=Path, help="a file holding what the command printed on stderr")
     t = sub.add_parser("add-step")
     t.add_argument("--code", type=int, required=True)
     t.add_argument("--since", required=True, help="the weekly run's start, ISO UTC")
@@ -442,7 +472,7 @@ def main(argv: List[str]) -> int:
     r.add_argument("--state", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.cmd == "code-step" and not (args.step == "consolidate" and args.since):
-        _print(code_step(args.step, args.code))
+        _print(code_step(args.step, args.code, _said(args.said)))
         return 0
     try:
         cfg = config()

@@ -129,22 +129,34 @@ def _outcome_line(conn: sqlite3.Connection, run_id: str, counts: Dict[str, Any],
     say(f"Outcome: {run_outcome(row[0] if row else None, counts)['text']}", out)
 
 
-HAND_STOP_NEXT = ("the fetched papers are stored and the window moved; run `zotwise discovery triage` later, then "
-                  "`zotwise discovery note`")
+def hand_stop_next(feeds_outcome: Optional[str]) -> str:
+    """What to run after a run that stopped before its note. The weekly window moves only when every feed
+    finished (run.py `last_ok_start`), so the line says so only then."""
+    if feeds_outcome == "ok":
+        stored = "the fetched papers are stored and the window moved"
+    else:
+        stored = (f"the window did not move ({feeds_outcome or 'the feeds did not finish'}), so the next run fetches "
+                  "it again; what was fetched is stored")
+    return f"{stored}; run `zotwise discovery triage` later, then `zotwise discovery note`"
 
 
 def hand_stop(cfg: Config, conn: sqlite3.Connection, run_id: str, before: "Before", triage_code: int,
               triage_stopped: str, out: Optional[TextIO]) -> int:
-    """A run by hand stopped at a usage cap: its results go in its `runs` row, no note is written, one line says
-    what to run next and the last gives the outcome in parts. Returns the stop's exit code."""
+    """A run that stops before its note: by hand at a usage cap, or a scheduled run whose locks another run still
+    held after its usage wait (exit 5). Its results go in its `runs` row, no note is written, one line says what to
+    run next and the last gives the outcome in parts. Returns the stop's exit code.
+
+    After a lock give-up the run holds no lock here: it writes only its own `runs` row (one short transaction,
+    under the store's busy timeout), never the note, which waits for `discovery note` under the locks."""
     ensure_tables(conn)          # a stop before the first session has not made the triage tables yet
-    row = conn.execute("SELECT counts FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    row = conn.execute("SELECT counts, outcome FROM runs WHERE run_id = ?", (run_id,)).fetchone()
     counts = json.loads(row[0]) if row and row[0] else {}
     counts["triage"] = _triage_record(cfg, conn, run_id, triage_code, triage_stopped)
     counts.update(_counts_after(before))
     conn.execute("UPDATE runs SET counts = ? WHERE run_id = ?", (json.dumps(counts), run_id))
     conn.commit()
-    alert(f"Stopped at a usage cap ({triage_stopped}); no note written; {HAND_STOP_NEXT}", out)
+    head = f"Stopped: {triage_stopped}" if triage_code == EXIT_LOCK else f"Stopped at a usage cap ({triage_stopped})"
+    alert(f"{head}; no note written; {hand_stop_next(row[1] if row else None)}", out)
     _outcome_line(conn, run_id, counts, out)
     return triage_code
 

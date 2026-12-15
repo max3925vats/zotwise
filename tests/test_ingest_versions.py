@@ -313,8 +313,9 @@ def test_plain_rerun_dry_run_lists_what_would_rerun_and_writes_nothing(env, monk
     out = io.StringIO()
     assert command.ingest_main(["rerun", "KA", "KB", "KNEW", "-n"], out) == 0
     text = out.getvalue()
-    # As the real plain rerun does: KA again, KNEW as a first extraction, KB named for its hold.
-    assert "DRY RUN" in text and "Queue: 2 " in text and "  1. KA " in text and "  2. KNEW " in text
+    # As the real plain rerun does: KA again, KNEW refused as never extracted, KB named for its hold.
+    assert "DRY RUN" in text and "Queue: 1 " in text and "  1. KA " in text
+    assert "KNEW (never extracted; use `ingest --items`)" in text
     assert "Start: model" in text                                       # the model, route and cost line
     assert "KB (held after failures)" in text
     assert _tree(cfg.data_dir) == before_data and _tree(cfg.vault_root) == before_vault
@@ -325,3 +326,22 @@ def test_older_only_help_says_a_never_extracted_key_is_refused(capsys):
         command.ingest_main(["rerun", "--help"], io.StringIO())
     text = " ".join(capsys.readouterr().out.split())
     assert "never extracted is refused" in text and "ingest --items" in text
+
+
+def test_plain_rerun_refuses_a_never_extracted_key_and_points_to_ingest_items(env):
+    # A rerun moves an extracted paper to the current skill; a paper never extracted is a first extraction, which
+    # `ingest --items` does with the scope and holds a new paper goes through, so a rerun names it and leaves it.
+    tmp, z, cfg = env
+    z.item("KOLD")
+    _put(cfg, OLD, "KOLD")
+    z.item("KNEW")
+    for dry in (True, False):
+        fake = FakeExtractor()
+        code, text = _run(env, fake, limit=2, rerun=["KNEW", "KOLD"], dry_run=dry)
+        assert code == 0 and _keys(fake) == ([] if dry else ["KOLD"]), dry
+        assert "KNEW (never extracted; use `ingest --items`)" in text, dry
+        assert "KNEW" not in text.split("Listed but not queued")[0].split("Queue:")[-1], dry
+    assert not (cfg.data_dir / "out" / CURRENT / "KNEW.json").exists()
+    fake = FakeExtractor()
+    code, text = _run(env, fake, limit=1, rerun=["KNEW"])
+    assert code == 0 and fake.calls == [] and "KNEW (never extracted; use `ingest --items`)" in text

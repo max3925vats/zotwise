@@ -84,11 +84,15 @@ def test_default_output_counts_and_the_log_holds_the_lists(env):
     assert text.rstrip().splitlines()[-1].startswith("Log: ")
 
 
-def test_refuses_while_the_skill_is_absent(env, tmp_path):
+def test_refuses_while_the_skill_is_absent_and_says_why_on_stderr(env, tmp_path, capsys):
+    # On the process's own stdout, as on a terminal, so the two streams are read apart: the reason goes to
+    # stderr, where a caller piping stdout or running with --quiet still sees it.
     cfg, z, skill = env
     before = _tree(cfg.data_dir)
-    code, text = _run(cfg, tmp_path / "skill" / "missing")
-    assert code == 1 and "no SKILL.md" in text and "not pinned" in text
+    code = run_consolidate(cfg, extractor=FakeConsolidate(PROPOSALS), skill_dir=tmp_path / "skill" / "missing")
+    got = capsys.readouterr()
+    assert code == 1 and "no SKILL.md" in got.err and "not pinned" in got.err
+    assert "no SKILL.md" not in got.out
     assert _tree(cfg.data_dir) == before
 
 

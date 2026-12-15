@@ -50,7 +50,7 @@ ACTIONS: Dict[str, tuple] = {
                (*TRIAGE, "usd_total", *SESSION),
                ["discovery triage -l 50", "discovery triage -r batch_api -U 5"]),
     "triage-trial": ("the same candidates judged by several configurations (starts model sessions)", None,
-                     (*TRIAGE, "configs", "sample", "score", "ticked", "from_ticks", "variant", "skill_dir", "left", "score_ticks",
+                     (*TRIAGE, "usd_total", "configs", "sample", "score", "ticked", "from_ticks", "variant", "skill_dir", "left", "score_ticks",
                       *SESSION),
                      ["discovery triage-trial --score", "discovery triage-trial --configs claude-opus-5:medium"]),
     "ticks": ("reading ticks from a Markdown checklist into the store, kept apart from labels", ("import",),

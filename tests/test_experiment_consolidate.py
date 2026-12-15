@@ -156,7 +156,7 @@ def test_report_warns_on_tools_outside_the_list_per_repeat(tmp_path: Path):
     assert "- repeat 2:" not in text
 
 
-def test_report_only_rebuilds_from_saved_proposals_without_a_session(verbose, tmp_path: Path, monkeypatch):
+def test_report_only_rebuilds_from_saved_proposals_without_a_session(verbose, tmp_path: Path, monkeypatch, capsys):
     cfg, z, skill = library(tmp_path)
     root = cfg.data_dir / "experiments" / "cons1"
     arm = root / "a"
@@ -169,7 +169,8 @@ def test_report_only_rebuilds_from_saved_proposals_without_a_session(verbose, tm
     assert "| absorb | 1 | 1 | 1 | 0 | 1.00 | 1.00 |" in out.getvalue()
     assert (root / REPORT).exists() and not (root / INPUTS).exists()      # nothing built, no session
     assert experiment_main(["consolidate", "--name", "nothing", "--report-only"], out) == 1
-    assert "No consolidate proposals" in out.getvalue()
+    err = capsys.readouterr().err       # an error line: on stderr, not in the run's stdout
+    assert "No consolidate proposals" in err and "No consolidate proposals" not in out.getvalue()
 
 
 def test_an_unreadable_repeat_is_named_and_left_out(tmp_path: Path):

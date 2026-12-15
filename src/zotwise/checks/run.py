@@ -1,7 +1,8 @@
 """`zotwise check [--items KEY ...] [--dry-run] [--suspects]`.
 
 Refuses with one line while any threshold is unset. Otherwise takes the library lock, checks every extracted paper
-whose newest extraction or PDF changed since it was last checked (all of them once the thresholds change),
+whose newest extraction or PDF changed since it was last checked (all of them once the thresholds change; with
+--items it then refuses, exit 1, and changes nothing, since the reset would drop every other paper's results),
 recomputes duplicates over the library, prints counts per outcome and the suspect list, and appends one `check`
 line to run_log.jsonl for the weekly note. Writes only `data/checks.sqlite`, the run log and that line.
 """
@@ -32,6 +33,10 @@ REFUSED = ("zotwise check: the check thresholds are not set yet; run `zotwise ch
            "in config.toml")
 # Exit code for the refusal, so the weekly run can say "skipped" rather than "stopped".
 FLAG_ROWS_SHOWN = 2
+# --items after the thresholds or match rules changed: a reset would delete every paper's results and recheck only
+# the listed ones, so the stored results stay until a full check redoes them all.
+ITEMS_REFUSED = ("check --items refused: the thresholds or match rules changed since the stored results; "
+                 "run a full `zotwise check` first")
 
 
 @dataclass
@@ -222,7 +227,7 @@ def run_check(cfg: Config, items: Optional[List[str]], dry_run: bool, keys_only:
     # A dry run reads and reports, and plan() needs no threshold, so only a real check (and the stored suspects,
     # which the suspect rule decides) refuses before calibration.
     if t is None and not (dry_run and not keys_only):
-        out.write(REFUSED + "\n")
+        alert(REFUSED, out)
         return EXIT_UNSET
     report = Report(run_id=run_id_for("check"), started=_now())
     # --suspects prints keys alone, for scripts: the console's own lines (the log path among them) go only to the
@@ -230,7 +235,7 @@ def run_check(cfg: Config, items: Optional[List[str]], dry_run: bool, keys_only:
     with run_console(cfg.data_dir, report.run_id, io.StringIO() if keys_only else out):
         try:
             if dry_run and not keys_only:
-                return _dry_run(cfg, items, report, out, t is None)
+                return _dry_run(cfg, items, t, report, out)
             assert t is not None
             if dry_run:
                 return _stored_suspects(cfg, t, out)
@@ -244,17 +249,34 @@ def run_check(cfg: Config, items: Optional[List[str]], dry_run: bool, keys_only:
             return 1
 
 
-def _dry_run(cfg: Config, items: Optional[List[str]], report: Report, out: TextIO, unset: bool) -> int:
+def _stale(conn: sqlite3.Connection, t: Thresholds) -> bool:
+    """Stored results decided under other thresholds or match rules. An empty store has nothing to redo."""
+    if store.get_meta(conn, "thresholds") == _threshold_key(t):
+        return False
+    return conn.execute("SELECT 1 FROM paper_checks LIMIT 1").fetchone() is not None
+
+
+def _dry_run(cfg: Config, items: Optional[List[str]], t: Optional[Thresholds], report: Report,
+             out: TextIO) -> int:
     lib = load_library(cfg)
     conn = store.open_readonly(cfg.checks_path)
     done = store.checked(conn) if conn is not None else {}
+    stale = conn is not None and t is not None and _stale(conn, t)
     if conn is not None:
         conn.close()
-    due = plan(lib, done, items, report)
     say("DRY RUN: nothing written but this run's log.", out)
-    if unset:
+    if t is None:
         say("The check thresholds are not set yet, so a real check would refuse: run `zotwise check calibrate` "
             "and set them in config.toml.", out)
+    if stale and items is not None:
+        # What the real run would print, as this run's plan: it would refuse and change nothing.
+        say(ITEMS_REFUSED, out)
+        return 0
+    if stale:
+        say("The thresholds or match rules changed since the stored results: a full check resets them and "
+            "checks every paper again.", out)
+        done = {}
+    due = plan(lib, done, items, report)
     say(f"Would check {len(due)} papers ({report.up_to_date} up to date, {len(report.not_checked)} not checkable)"
         + (f": {examples(due)}" if due else ""), out)
     for line in cut([f"  not checked {key}: {why}" for key, why in sorted(report.not_checked.items())]):
@@ -285,6 +307,9 @@ def _locked(cfg: Config, items: Optional[List[str]], t: Thresholds, report: Repo
         released = _released(cfg)
         # Taken before any reset, so a paper that was a suspect under the old thresholds and still is one counts
         # as known, not new.
+        if items is not None and _stale(conn, t):
+            alert(ITEMS_REFUSED, out)
+            return 1
         before = set(suspects(conn, t, released, lib.eligible))
         if store.get_meta(conn, "thresholds") != _threshold_key(t):
             # New thresholds: every stored outcome was decided on others, so everything is due again.
@@ -345,9 +370,9 @@ def run_main(argv: List[str], out: TextIO) -> int:
     try:
         cfg = load_config()
     except ConfigError as exc:
-        out.write(f"{exc}\n")
+        alert(f"{exc}", out)
         return 1
     return run_check(cfg, args.items, args.dry_run, args.suspects, out)
 
 
-__all__ = ["EXIT_UNSET", "REFUSED", "run_check", "run_main", "suspects"]
+__all__ = ["EXIT_UNSET", "ITEMS_REFUSED", "REFUSED", "run_check", "run_main", "suspects"]

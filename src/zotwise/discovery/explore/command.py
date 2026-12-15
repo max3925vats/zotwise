@@ -47,7 +47,7 @@ from .note import note_path, rebuild, write_note
 from .report import list_lines, show_lines
 from .seeds import SeedSet, from_collection, from_recent
 from .tables import ExploreRun, ensure, get_run, has_tables, save_run
-from .triage import Gate, add_totals, chunks, explore_rows, run_cap
+from .triage import Gate, add_totals, chunks, explore_rows, run_cap, run_cap_name
 
 WHATS = ("list", "show", "triage", "note", "migrate")
 BudgetLine = Callable[[], str]
@@ -243,7 +243,7 @@ def _triage_run(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str,
     todo = rows[:args.limit] if args.limit else rows
     # One tracker for the whole run, not one per chunk, so the cap (`--usd-cap`, else `api_usd_cap_per_run`) caps
     # the run. A subscription run spends on the Batch API only when a usage limit falls back to it.
-    spend = Spend(run_cap(cfg, args))
+    spend = Spend(run_cap(cfg, args), name=run_cap_name(cfg, args))
     may_spend = route == "batch_api" or cfg.triage_fallback == "batch_api"
     say(f"discovery explore triage {run.name}: {len(rows):,} above the bar still to triage"
         + (f", this run takes {len(todo):,} (--limit)" if len(todo) < len(rows) else "")

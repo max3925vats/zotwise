@@ -89,6 +89,8 @@ feed would lose and the top 20.
 
 **Preprints from every feed** are looked up for a published version after enrichment, the found version merged in,
 and rechecked monthly for three years; `zotwise discovery preprints published` catches up the ones stored before.
+A preprint held for an explore run passes its hold to the published version, unless the weekly feeds found the
+published version themselves: then it is a new paper to the weekly run and due in its triage.
 
 ## Triage
 
@@ -149,7 +151,11 @@ A run's outcome comes in three parts, because they finish hours apart: the feeds
 prints it as its last line, and `discovery status`, the control status, the app and the notification show the same
 words, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. "feeds ok" alone never means the
 whole run finished. The next run's window moves once the feeds finish without error, whatever happens to triage and
-the note: the fetched papers are stored, and what triage did not reach stays due. The notification names the note
+the note: the fetched papers are stored, and what triage did not reach stays due. A run that stops before its note says
+what to run next (`zotwise discovery triage`, then `zotwise discovery note`) and whether the window moved: after a
+feed failed it did not, and the next run fetches that time again. A scheduled run that waited for the 5-hour window
+and then cannot take its locks back (another run kept one past the 2-hour lock wait) stops the same way, with exit
+5, its triage so far recorded and no note. While it waits for those locks the screens show it running, not stopped. The notification names the note
 the run itself wrote (or says "no note") and counts its sections: read, preprints, Scholar Alerts when there are
 any, could not triage, and the papers added to the library.
 
@@ -158,7 +164,8 @@ every screen agrees. Papers outside that queue each have a line of their own and
 
 - **Held out of weekly triage**: the papers the weekly run's old two-year look-back pulled in. `explore migrate`
   made them one explore run, which the line names; they stay held so they never come back into weekly triage.
-- **Explore only**: papers outside the library that only explore runs found. Each explore run triages its own.
+- **Explore only**: papers outside the library that only explore runs found, less those a cut that is on removes.
+  Each explore run triages its own. The control status and the app count both of these the same way.
 - **Backlog and backfill candidates**: papers outside the library that only the Scholar Alert backlog or the
   backfill found, less those a cut that is on removes, scored under the bar in use; the backfill line counts its
   own papers the same way.

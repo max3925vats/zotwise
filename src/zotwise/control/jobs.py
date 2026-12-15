@@ -4,10 +4,12 @@ zotwise actions through.
 A start is checked before anything runs, and refused with one plain line when: the caller may not start the action
 (a chat starts only read-only actions and dry runs), it would reach the Batch API or another paid API without
 permission, a lock it needs is held (the holder named), or the usage caps of its model task are reached. A model
-action started without Batch API permission gets `--route subscription` on its command line and runs with
-`ZOTWISE_SUBSCRIPTION_ONLY=1` (subscription_only.py), so no config setting moves it to a paid route.
+action with a route option and none chosen gets `--route subscription` on its command line; one started without
+Batch API permission also runs with `ZOTWISE_SUBSCRIPTION_ONLY=1` (subscription_only.py), so no config setting
+moves it to a paid route.
 
-A short action runs here (two minutes at most) and its output is returned. A long one starts detached, in its own
+A short action runs here (two minutes at most) and its output is returned; one cut off by that limit is ended with
+everything it started, and what it printed so far is returned. A long one starts detached, in its own
 session with stdin from /dev/null and output to `<data_dir>/logs/control/<job id>.log`, and keeps running when the
 app or chat that started it closes. Every start, refusal and stop is one line of
 `<data_dir>/logs/control/actions.jsonl`.
@@ -128,16 +130,17 @@ def _usage_refusal(cfg: Config, action: Action, checked: Mapping[str, Any], allo
     return None if rule.off else rule.stop_reason(cfg.data_dir, flag=takes)
 
 
-def _forced(action: Action, checked: Mapping[str, Any], allow_batch: bool) -> List[str]:
-    """`--route subscription` for a model action with a route option started without Batch API permission, and for
-    a check that keeps the route option with none chosen (a script refuses to check without one), unless the caller
-    already chose a route."""
+def _forced(action: Action, checked: Mapping[str, Any]) -> List[str]:
+    """`--route subscription` for an action with a route option when the caller chose none, as the option's own
+    help and the app's "your subscription" say: a start with Batch API permission too, whose fallback alone may be
+    the Batch API (backlog triage refuses to run with no route, and weekly triage would read triage_mode), and a
+    check that keeps the route option (a script refuses to check without one)."""
     if "route" in checked:
         return []
     if action.kind == "read":
         keeps_route = any(q.name == "route" for q in action.all_params())
         return ["--route", "subscription"] if keeps_route else []
-    if allow_batch or action.paid != "route":
+    if action.paid != "route":
         return []
     return ["--route", "subscription"]
 
@@ -212,7 +215,7 @@ def _start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow
         if why:
             return Outcome("refused", why, name)
     argv, _ = action.argv(params, cfg.control.as_dict(), launch.prefix_for(action),
-                          _forced(action, checked, allow_batch))
+                          _forced(action, checked))
     if not execute:
         return Outcome("planned", f"would run: {' '.join(argv)}", name, argv)
     env = _env(allow_batch, launch)
@@ -226,17 +229,35 @@ def _start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow
 def _run_short(action: Action, argv: List[str], env: Dict[str, str], launch: Launch,
                timeout: Optional[float] = None) -> Outcome:
     limit = launch.short_timeout if timeout is None else timeout
+    # Its own process group, so a timeout ends what it started too: `uv run` and the scripts run zotwise as a
+    # child of their own, which would otherwise keep running (and keep the output pipes open) after the timeout.
     try:
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
-                              cwd=REPO_ROOT, timeout=limit, check=False)
-    except subprocess.TimeoutExpired:
-        # Not "refused": the command did start, so some of its work may be done.
-        return Outcome("timed_out", f"{action.name} timed out after {limit:g} s; the command ran partly and may "
-                                    "have changed things", action.name, argv)
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env, cwd=REPO_ROOT, start_new_session=True)
     except OSError as exc:
         return Outcome("refused", f"could not run {argv[0]}: {exc}", action.name, argv)
-    return Outcome("ran", f"{action.name} exited {done.returncode}", action.name, argv, code=done.returncode,
-                   stdout=done.stdout, stderr=done.stderr)
+    try:
+        out, err = proc.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        # What it printed before the timeout is kept: it says how far the command got.
+        out, err = proc.communicate()
+        # Not "refused": the command did start, so some of its work may be done.
+        return Outcome("timed_out", f"{action.name} timed out after {limit:g} s; the command ran partly and may "
+                                    "have changed things", action.name, argv, stdout=out or "", stderr=err or "")
+    return Outcome("ran", f"{action.name} exited {proc.returncode}", action.name, argv, code=proc.returncode,
+                   stdout=out, stderr=err)
+
+
+def _kill_group(proc: "subprocess.Popen[str]") -> None:
+    """SIGKILL to a timed-out run's whole process group; a group already gone is fine. Should the group refuse the
+    signal, the direct child is still ended."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        proc.kill()
 
 
 def _run_long(cfg: Config, action: Action, checked: Mapping[str, Any], argv: List[str], env: Dict[str, str],

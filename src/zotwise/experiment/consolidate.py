@@ -21,7 +21,7 @@ from typing import Optional, TextIO
 from ruamel.yaml import YAML
 
 from .. import sessions
-from ..console import current, item, progress, say
+from ..console import alert, current, item, progress, say
 from ..config import Config
 from ..consolidate.inputs import InputError, build_inputs
 from ..consolidate.run import size_lines
@@ -36,7 +36,8 @@ from ..lock import LIBRARY, LockHeld, locks
 from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from ..logs.slim import slim_after_session
 from .consolidate_report import INPUTS, MANIFEST, REPORT, write_report
-from .plan import PlanError, check_name, skill_hash
+from .plan import MISSING_CLAUDE, PlanError, check_name, claude_missing, skill_hash
+from ..run_lines import start_line
 from ..session_tmp import session_tmp
 
 logger = logging.getLogger(__name__)
@@ -69,22 +70,25 @@ def run_consolidate_experiment(cfg: Config, opts: ConsolidateOptions, extractor:
     try:
         name = check_name(opts.name)
     except PlanError as exc:
-        say(f"{exc}; nothing written", out)
+        alert(f"{exc}; nothing written", out)
         return 1
     skill = (opts.skill_dir or CONSOLIDATE_SKILL_DIR).expanduser().resolve()
     if not (skill / "SKILL.md").is_file():
-        say(f"{skill} has no SKILL.md: pass --skill-dir with the lab's consolidate folder; nothing written", out)
+        alert(f"{skill} has no SKILL.md: pass --skill-dir with the lab's consolidate folder; nothing written", out)
         return 1
     model, effort = opts.model or cfg.consolidate_model, opts.effort or cfg.consolidate_effort
     root = cfg.data_dir / "experiments" / name
     if opts.dry_run:
         return _measure(cfg, root, model, effort, skill, out, opts.repeats)
+    if claude_missing(extractor):
+        alert(MISSING_CLAUDE, out)
+        return EXIT_UNREACHABLE
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     try:
         with locks(cfg.data_dir, (LIBRARY,), f"experiment consolidate {name}", lambda m: say(f"{m}", out)):
             return _run(cfg, root, model, effort, skill, opts.repeats, extractor, out)
     except LockHeld as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return EXIT_LOCK
 
 
@@ -105,12 +109,14 @@ def _measure(cfg: Config, root: Path, model: str, effort: str, skill: Path, out:
                 build_inputs(cfg, Path(tmp), None)
                 say("\n".join(measure(arm_cfg, Path(tmp), skill)), out)
         except (InputError, StoreError) as exc:
-            say(f"{exc}; nothing written", out)
+            alert(f"{exc}; nothing written", out)
             return 1
     folder = root / arm_name(model, effort, skill)
     todo = [n for n in range(1, repeats + 1) if not (folder / f"proposals.{n}.yaml").exists()]
     say(f"Would start {len(todo)} sessions" + (f": repeat {', '.join(map(str, todo))}" if todo else "")
         + (f"; {repeats - len(todo)} repeat(s) already kept, not run again" if len(todo) < repeats else ""), out)
+    # The caps a run would stop at, as every dry run prints them.
+    say(start_line(model, effort), out)
     say("DRY RUN: no session run, nothing sent, nothing written.", out)
     return 0
 
@@ -123,17 +129,17 @@ def report_only(cfg: Config, name: str, out: Optional[TextIO] = None) -> int:
     try:
         check_name(name)
     except PlanError as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return 1
     root = cfg.data_dir / "experiments" / name
     if not root.is_dir() or not any(root.glob("*/proposals.*.yaml")):
-        say(f"No consolidate proposals in {root}; nothing written", out)
+        alert(f"No consolidate proposals in {root}; nothing written", out)
         return 1
     try:
         with locks(cfg.data_dir, (LIBRARY,), f"experiment consolidate {name} report", lambda m: say(f"{m}", out)):
             show_report(root, write_report(root), out)
     except LockHeld as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return EXIT_LOCK
     return 0
 
@@ -147,7 +153,7 @@ def _run(cfg: Config, root: Path, model: str, effort: str, skill: Path, repeats:
             sizes = build_inputs(cfg, inputs, None)
         except (InputError, StoreError) as exc:
             shutil.rmtree(inputs, ignore_errors=True)
-            say(f"{exc}; nothing written", out)
+            alert(f"{exc}; nothing written", out)
             return 1
         say("Inputs built once:\n" + "\n".join(size_lines(sizes)), out)
     arm = arm_name(model, effort, skill)
@@ -204,10 +210,10 @@ def _run(cfg: Config, root: Path, model: str, effort: str, skill: Path, repeats:
     shutil.rmtree(session_tmp(cfg.data_dir) / "experiments" / root.name, ignore_errors=True)
     show_report(root, write_report(root), out)
     if stopped:
-        say(f"Stopped: {stopped}. The same command resumes.", out)
+        alert(f"Stopped: {stopped}. The same command resumes.", out)
         return stop_code
     if failed:
-        say(f"{failed} repeat{'s' if failed != 1 else ''} not kept; the same command tries again.", out)
+        alert(f"{failed} repeat{'s' if failed != 1 else ''} not kept; the same command tries again.", out)
         return 1
     return 0
 

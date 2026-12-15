@@ -222,3 +222,36 @@ def test_the_dry_estimate_is_never_below_what_the_run_prices(env, tmp_path):
     assert not left and [r.custom_id for r in dry] == [r.custom_id for r in real]
     for d, r in zip(dry, real):
         assert d.expected_usd >= r.expected_usd and d.ceiling_usd >= r.ceiling_usd
+
+
+# What the API charged for one rendered letter page at 150 dpi on the configured models, measured; a page image priced
+# below it makes the run's estimate low.
+MEASURED_PAGE_IMAGE_TOKENS = 2714
+
+
+def test_a_page_image_is_priced_at_least_at_its_measured_cost_in_the_run_and_the_dry_run():
+    from zotwise import skill_api
+    from zotwise.equations import api_route
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}
+    run_tokens = skill_api.size([{"type": "text", "text": ""}], [image]).input_tokens
+    assert run_tokens >= MEASURED_PAGE_IMAGE_TOKENS
+    assert api_route.IMAGE_TOKENS is skill_api.IMAGE_TOKENS
+    assert not hasattr(api_route, "PAGE_IMAGE_TOKENS")
+
+
+def test_the_run_and_the_dry_run_fit_the_same_requests_under_any_cap(env, tmp_path):
+    from types import SimpleNamespace
+    from zotwise.batch_api import fit
+    from zotwise.equations import api_route
+    from zotwise.equations.due import plan
+    cfg, skill = env
+    groups, _ = api_route.pieces(plan(cfg, cfg.equations_model).due)
+    runner = SimpleNamespace(cfg=cfg, skill_dir=skill, render=FakeRenderer(), run_id="r",
+                             totals=SimpleNamespace(page_failed=[]))
+    real, _ = api_route.requests_for(runner, groups, tmp_path / "real")
+    dry, _ = api_route.estimated_requests(cfg, groups, skill)
+    for d, r in zip(dry, real):
+        assert d.ceiling_usd == pytest.approx(r.ceiling_usd, rel=1e-3)
+    edges = sorted({sum(x.ceiling_usd for x in side[:n]) for side in (real, dry) for n in range(1, len(real) + 1)})
+    for cap in [e * f for e in edges for f in (0.9995, 1.0005)]:
+        assert [x.custom_id for x in fit(dry, cap)[0]] == [x.custom_id for x in fit(real, cap)[0]], cap

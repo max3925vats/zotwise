@@ -24,7 +24,7 @@ from .budget_file import status_line as budget_status_line
 from .cuts import CENTERED, alerts_feed_on, excluded, on_line
 from .fit.command import status_lines as fit_status_lines
 from .outcome import run_outcome
-from .queue import backlog_only_ids, due_line, explore_only, held_out
+from .queue import backlog_only_ids, cut_ids, due_line, explore_only, held_out
 from .reference import REFERENCE, learning, reference_line
 from .store import candidate_count, not_weekly, open_store_readonly, store_path
 from .triage.apikey import expiry_warning
@@ -170,9 +170,9 @@ def held_line(cfg: Config, conn: sqlite3.Connection) -> str:
     return f"Held out of weekly triage: {h['held']:,} ({where}; {h['above_bar']:,} above the bar)"
 
 
-def explore_only_line(conn: sqlite3.Connection) -> str:
-    return (f"Explore only: {explore_only(conn):,} (outside the library, seen only by explore runs; each explore run "
-            f"triages its own)")
+def explore_only_line(conn: sqlite3.Connection, cfg: Config) -> str:
+    return (f"Explore only: {explore_only(conn, cfg):,} (outside the library, seen only by explore runs, not cut; "
+            f"each explore run triages its own)")
 
 
 def explore_waiting(cfg: Config, conn: sqlite3.Connection) -> List[str]:
@@ -214,18 +214,6 @@ def backfill_status_line(conn: Optional[sqlite3.Connection], version: Optional[s
         return "Backfill candidates: none"    # a read-only store from before these tables
     return (f"Backfill candidates (not in the weekly run, outside the library, not cut): {n}, scored under the bar "
             f"in use {scored}, triaged {triaged}")
-
-
-def _cut_ids(conn: Optional[sqlite3.Connection], cfg: Config) -> Set[int]:
-    """The candidates the cuts that are on remove, as the cut lines count them."""
-    if conn is None or not cfg.discovery_cuts:
-        return set()
-    try:
-        removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude),
-                           alerts_feed_on(cfg))
-    except sqlite3.OperationalError:
-        return set()     # a read-only store from before the columns a cut reads
-    return set(removal.union(cfg.discovery_cuts))
 
 
 def adds_line(cfg: Config, conn: Optional[sqlite3.Connection]) -> str:
@@ -271,14 +259,14 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
         lines.append(last_run_line(conn, cfg.data_dir))
         if conn is not None:
             lines.append(held_line(cfg, conn))
-            lines.append(explore_only_line(conn))
+            lines.append(explore_only_line(conn, cfg))
             lines.extend(explore_waiting(cfg, conn))
         lines.append(reference_line(cfg, items))
         lines.append(adds_line(cfg, conn))
         lines.extend(cut_lines(conn, cfg, digest))
         lines.append(alerts_status_line(cfg, conn))
         version = _version_in_use(conn, cfg)
-        gone = _cut_ids(conn, cfg)
+        gone = cut_ids(cfg, conn)
         lines.append(backlog_status_line(conn, version, gone))
         lines.append(backfill_status_line(conn, version, gone))
         lines.extend(fit_status_lines(conn, cfg))

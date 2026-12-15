@@ -274,7 +274,8 @@ if [[ $MODE == now ]] && [[ -t 0 || -n "${WEEKLY_RUN_TERMINAL:-}" ]]; then
 fi
 
 STATE="$(mktemp "${TMPDIR:-/tmp}/weekly_run_state.XXXXXX")"
-trap 'rm -f "$STATE"' EXIT
+CHECK_SAID=""
+trap 'rm -f "$STATE" ${CHECK_SAID:+"$CHECK_SAID"}' EXIT
 STARTED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "started=$STARTED" >> "$STATE"
 # Preset: a usage reading that prints nothing is unknown, not the end of the run under set -u.
@@ -293,10 +294,19 @@ if [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
   PRE_WHY="$ZOTERO_WHY"
 fi
 # MODEL_STOP: a step stopped, so the later model steps are skipped. HARD_STOP: it stopped for a reason other than
-# a subscription usage cap; a step on the Batch API route reads no subscription usage, so only that skips it.
+# subscription usage (the weekly cap, a 5-hour limit past max_wait_hours, a usage limit, consolidate's exit 3); a
+# step on the Batch API route reads no subscription usage, so only that skips it. STOP_WHY: the first stop, named
+# in the note's line of a Batch API step that ran after it.
 MODEL_STOP=0
 HARD_STOP=0
-stopped_here() { MODEL_STOP=1; [[ ${R_cap:-0} == 1 ]] || HARD_STOP=1; }
+STOP_WHY=""
+stopped_here() {   # $1 the step that stopped
+  MODEL_STOP=1
+  [[ ${R_cap:-0} == 1 ]] || HARD_STOP=1
+  [[ -n "$STOP_WHY" ]] || STOP_WHY="$1 stopped: $R_why"
+}
+# The why of a Batch API step that ran though an earlier step stopped on subscription usage, so the note says both.
+after_stop() { if [[ $MODEL_STOP -eq 1 ]]; then echo "$1; on the Batch API route after $STOP_WHY"; else echo "$1"; fi; }
 if [[ -n "$PRE_WHY" ]]; then
   record preconditions stopped "$PRE_WHY"
   MODEL_STOP=1 HARD_STOP=1
@@ -332,11 +342,12 @@ else
   set -e
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record ingest "$R_status" "$R_why"
-  [[ $R_status == stopped ]] && stopped_here
+  [[ $R_status == stopped ]] && stopped_here ingest
 fi
 
 # Steps 3 and 4 run only when due, and are skipped when the weekly cap is already reached.
-# $5 the step's route: a step on batch_api reads no subscription usage (as auto_run.sh); its dollar cap applies.
+# $5 the step's route: a step on batch_api reads no subscription usage (as auto_run.sh); its dollar cap applies,
+# and it runs after any earlier stop on subscription usage.
 # A gate that cannot be read (a bug in its planner) records its step as stopped, so the run fails and the note
 # names the error instead of the step being skipped quietly every week; it does not set MODEL_STOP, so the
 # other steps still run.
@@ -371,7 +382,7 @@ else
   step_result "${HELPER[@]}" code-step --step consolidate --code "$CODE" --since "$STARTED"
   record consolidate "$R_status" "$R_why"
   # partial: some parts applied, not all; it stops the model steps as stopped does.
-  [[ $R_status == stopped ]] && stopped_here
+  [[ $R_status == stopped ]] && stopped_here consolidate
   [[ $R_status == partial ]] && MODEL_STOP=1 HARD_STOP=1
   # Applied merges change what is due: read the summaries gate again.
   [[ $HARD_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
@@ -388,8 +399,8 @@ else
   CODE=$?
   set -e
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
-  record summaries "$R_status" "$R_why"
-  [[ $R_status == stopped ]] && stopped_here
+  record summaries "$R_status" "$(after_stop "$R_why")"
+  [[ $R_status == stopped ]] && stopped_here summaries
 fi
 
 # Step 5: fill null equations from page images when any is due.
@@ -404,7 +415,7 @@ else
   CODE=$?
   set -e
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
-  record equations "$R_status" "$R_why"
+  record equations "$R_status" "$(after_stop "$R_why")"
 fi
 
 # Step 5b: check the week's new extractions. Code only, no model; skipped until the
@@ -418,12 +429,17 @@ elif [[ $K_configured -ne 1 ]]; then
 elif [[ -z "$K_keys" ]]; then
   record check skipped "no new extractions"
 else
+  # Its stderr is kept as well as shown: a refusal after a threshold change (exit 1 and one line) is a stop that
+  # a full `zotwise check` clears, not a failure.
+  CHECK_SAID="$(mktemp "${TMPDIR:-/tmp}/weekly_run_check.XXXXXX")"
   set +e
   # shellcheck disable=SC2086  # the keys are one word each
-  "${ZOTWISE[@]}" check --items $K_keys ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  "${ZOTWISE[@]}" check --items $K_keys ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} 2> "$CHECK_SAID"
   CODE=$?
   set -e
-  step_result "${HELPER[@]}" code-step --step check --code "$CODE"
+  cat "$CHECK_SAID" >&2
+  step_result "${HELPER[@]}" code-step --step check --code "$CODE" --said "$CHECK_SAID"
+  rm -f "$CHECK_SAID"
   record check "$R_status" "$R_why"
 fi
 

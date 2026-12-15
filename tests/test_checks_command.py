@@ -4,6 +4,7 @@ claude: the JSONs come from FakeExtractor and are then given rows that match, or
 import io
 import json
 import sqlite3
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -282,3 +283,38 @@ def _maybe_fail(key):
     if key == "BOOM":
         raise ValueError("bad PDF")
     return "ok", key
+
+
+def test_items_after_a_threshold_change_refuses_before_deleting_anything(lib, capsys):
+    tmp, z, cfg = lib
+    _check(cfg)
+    before = _rows(cfg)
+    changed = replace(cfg, check_quote_threshold=80.0)
+    # Through stdout, so the refusal is seen to go to stderr as an error line.
+    code = run_check(changed, ["GOODPAP1"], False, False, sys.stdout)
+    captured = capsys.readouterr()
+    refusal = ("check --items refused: the thresholds or match rules changed since the stored results; "
+               "run a full `zotwise check` first")
+    assert code == 1
+    assert refusal in captured.err and refusal not in captured.out
+    assert _rows(cfg) == before
+    conn = sqlite3.connect(cfg.checks_path)
+    assert conn.execute("SELECT COUNT(*) FROM paper_checks").fetchone()[0] == 2
+    conn.close()
+    # Its dry run says the same, and so does a plain dry run, which counts every paper due.
+    code, text = _check(changed, items=["GOODPAP1"], dry_run=True)
+    assert code == 0 and refusal in text
+    code, text = _check(changed, dry_run=True)
+    assert code == 0 and "Would check 2 papers (0 up to date" in text
+    assert "thresholds or match rules changed since the stored results" in text
+    # A full check resets and rechecks everything, after which --items runs again.
+    code, text = _check(changed)
+    assert code == 0 and "Check: 2 papers checked" in text
+    code, text = _check(changed, items=["GOODPAP1"])
+    assert code == 0 and "Check: 0 papers checked, 1 up to date" in text
+
+
+def test_items_on_an_empty_store_is_not_refused(lib):
+    tmp, z, cfg = lib
+    code, text = _check(cfg, items=["GOODPAP1"])
+    assert code == 0 and "Check: 1 papers checked" in text

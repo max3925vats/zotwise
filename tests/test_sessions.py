@@ -208,7 +208,11 @@ def test_no_session_starts_once_the_run_is_stopping(tmp_path, monkeypatch):
     assert extract_mod.run_claude(["bash", "-c", "echo started"], tmp_path, log) == 0
 
 
-def test_a_worker_error_still_stores_what_finished_with_it():
+def test_a_worker_error_still_stores_what_finished_with_it(monkeypatch):
+    # All three finish before the pool looks, so they come back together, bad between the two in queue order:
+    # the error is raised only after ok2, which finished with it, is stored too.
+    from concurrent.futures import ALL_COMPLETED, wait as real_wait
+    monkeypatch.setattr(sessions, "wait", lambda fs, return_when=None: real_wait(fs, return_when=ALL_COMPLETED))
     finished = []
 
     def work(item):
@@ -218,7 +222,7 @@ def test_a_worker_error_still_stores_what_finished_with_it():
 
     with pytest.raises(RuntimeError):
         run_pool(["ok1", "bad", "ok2"], work, lambda i, r: finished.append(r), workers=3)
-    assert "bad" not in finished
+    assert finished == ["ok1", "ok2"]
 
 
 def test_a_hold_left_by_a_dead_process_does_not_excuse_a_reused_pid(tmp_path):

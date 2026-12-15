@@ -216,7 +216,7 @@ def read_refused(path: Path) -> List[Refused]:
     Opened read-only, like read_current."""
     if not path.exists():
         return []
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=READ_TIMEOUT)
     try:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'refused'").fetchone() is None:
             return []

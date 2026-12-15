@@ -105,10 +105,11 @@ def chrome() -> Optional[str]:
 
 
 def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
-             doctor: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+             doctor: Optional[Dict[str, Any]] = None, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     load = lambda name: json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))  # noqa: E731
     return {"status": status if status is not None else load("status"), "actions": load("actions"),
-            "log": load("log"), "doctor": doctor if doctor is not None else load("doctor"), "config": load("config"), "jobs": [],
+            "log": load("log"), "doctor": doctor if doctor is not None else load("doctor"),
+            "config": config if config is not None else load("config"), "jobs": [],
             "settings": {"repo": "/home/example/zotwise", "uv": "/home/example/.local/bin/uv", "setupDone": True,
                          "menuBar": True, "notify": True, **(settings or {})}}
 
@@ -134,7 +135,7 @@ def chrome_command(exe: str, tmp: Path, page: Path) -> List[str]:
 
 
 def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
-           doctor: Optional[Dict[str, Any]] = None, steps: str = "") -> str:
+           doctor: Optional[Dict[str, Any]] = None, steps: str = "", config: Optional[Dict[str, Any]] = None) -> str:
     """The page's DOM after it rendered the snapshot (the fixture by default) and opened History, then ran `steps`
     (JavaScript statements, `await` allowed) as a person would click through the page. Skips the calling test where
     this machine has no Chrome, unless ZOTWISE_REQUIRE_CHROME is set (CI sets it), where that is a failure."""
@@ -143,7 +144,8 @@ def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str,
         if os.environ.get("ZOTWISE_REQUIRE_CHROME"):
             raise FileNotFoundError("no Chrome or Chromium to render the app with, and ZOTWISE_REQUIRE_CHROME is set")
         pytest.skip("no Chrome or Chromium to render the app with")
-    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor))).replace("__STEPS__", steps)
+    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor, config)))
+    stub = stub.replace("__STEPS__", steps)
     with tempfile.TemporaryDirectory() as tmp:
         page = Path(tmp) / "index.html"
         page.write_text(page_for_chrome(APP.read_text(encoding="utf-8"), stub), encoding="utf-8")

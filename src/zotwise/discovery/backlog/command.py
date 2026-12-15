@@ -36,6 +36,7 @@ from ...ingest.extract import run_claude
 from ...lock import BOTH, DISCOVERY, LockHeld, locks, run_locked
 from ...exit_codes import EXIT_LOCK
 from ..triage.apikey import KeyFailure
+from ..triage.apirun import CONFIG_CAP
 from ..triage.batch import ApiUnavailable
 from ..triage.context import TriageError, load_context
 from ..triage.subscription import TRIAGE_SKILL_DIR
@@ -175,7 +176,8 @@ def triage_source(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.N
         say(_error_line(source, args.route), out)
         return 2
     opts = BacklogOptions(args.route, args.batch or TRIAGE_BATCH, args.limit,
-                          cfg.api_usd_cap_per_run if args.usd_cap is None else args.usd_cap, args.fallback == "batch_api")
+                          cfg.api_usd_cap_per_run if args.usd_cap is None else args.usd_cap, args.fallback == "batch_api",
+                          cap_name=CONFIG_CAP if args.usd_cap is None else "--usd-cap")
 
     def body() -> int:
         conn = open_store(store_path(cfg.data_dir))

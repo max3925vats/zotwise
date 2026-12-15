@@ -62,26 +62,107 @@ def _literal_codes(node: ast.AST):
         yield from _literal_codes(node.elts[0])
 
 
+def _target_name(target: ast.AST):
+    """The name an assignment binds: `code`, `stop_code`, or the attribute of `t.code` and `self.o.code`."""
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return target.attr
+    return None
+
+
+def _bound(node: ast.AST):
+    """(name, value) for each target of an assignment, tuple unpacking `a, b.code = x, 3` included."""
+    if isinstance(node, ast.Assign):
+        pairs = [(t, node.value) for t in node.targets]
+    elif isinstance(node, ast.AnnAssign) and node.value is not None:
+        pairs = [(node.target, node.value)]
+    else:
+        return
+    for target, value in pairs:
+        if isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple):
+            for t, v in zip(target.elts, value.elts):
+                if _target_name(t) is not None:
+                    yield _target_name(t), v
+        elif _target_name(target) is not None:
+            yield _target_name(target), value
+
+
+def _exit_values(tree: ast.AST):
+    """(node, expression) for every place a module gives an exit code: a return, an assignment to a name or
+    attribute ending in `code` (`code`, `exit_code`, `stop_code`, `t.code`), and `sys.exit(...)` or
+    `SystemExit(...)`."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Return) and node.value is not None:
+            yield node, node.value
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for name, value in _bound(node):
+                if name.endswith("code"):
+                    yield node, value
+        elif isinstance(node, ast.Call) and node.args and (
+                (isinstance(node.func, ast.Attribute) and node.func.attr == "exit"
+                 and isinstance(node.func.value, ast.Name) and node.func.value.id == "sys")
+                or (isinstance(node.func, ast.Name) and node.func.id == "SystemExit")):
+            yield node, node.args[0]
+
+
+def _code_names(node: ast.AST):
+    """The names an exit expression can give, in the places `_literal_codes` reads numbers: `STOP_LIMIT`,
+    `A if x else B`, `a or B`, `(B, result)`."""
+    if isinstance(node, ast.Name):
+        yield node.id
+    elif isinstance(node, ast.IfExp):
+        yield from _code_names(node.body)
+        yield from _code_names(node.orelse)
+    elif isinstance(node, ast.BoolOp):
+        for value in node.values:
+            yield from _code_names(value)
+    elif isinstance(node, ast.Tuple) and node.elts:
+        yield from _code_names(node.elts[0])
+
+
 def test_no_command_writes_3_4_or_5_as_a_bare_number():
     # 3, 4 and 5 each mean one thing to the scripts and the app (a usage stop, the check thresholds unset, a held
     # lock), so they are always written by name: a bare 3 returned for some other stop would be waited out, a
-    # bare 5 read as a lock. Returns and `code = ...` assignments, plain or conditional, are read.
+    # bare 5 read as a lock. Returns, assignments to anything named `code` or ending in it (an attribute too),
+    # plain, conditional or unpacked, and sys.exit or SystemExit are read. A bare 2 stays allowed: it is also
+    # the code for arguments refused, as Python's own argument errors give it.
     bare = []
     for path, tree in _modules():
-        for node in ast.walk(tree):
-            values: list = []
-            if isinstance(node, ast.Return) and node.value is not None:
-                values = list(_literal_codes(node.value))
-            elif isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name) and target.id in ("code", "exit_code"):
-                        values += list(_literal_codes(node.value))
-                    elif isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple):
-                        values += [v for t, e in zip(target.elts, node.value.elts)
-                                   if isinstance(t, ast.Name) and t.id == "code" for v in _literal_codes(e)]
-            if any(v in (3, 4, 5) for v in values):
+        for node, value in _exit_values(tree):
+            if any(v in (3, 4, 5) for v in _literal_codes(value)):
                 bare.append(f"{path.relative_to(SRC)}:{node.lineno}")
     assert bare == []
+
+
+def _code_like(name: str) -> bool:
+    return name.startswith(("STOP_", "EXIT")) or name.endswith("_CODE")
+
+
+# Module names bound to a code number of their own and given as exit codes, each with the reason it stays.
+OWN_NAMES_ALLOWED = {
+    # The refusal fallback says its module cannot import the codes because the triage run imports it; it
+    # belongs to the discovery code, outside these fixes, so it is named here until it imports them by name.
+    "discovery/triage/refusals.py": {"STOP_LOGIN", "STOP_LIMIT"},
+}
+
+
+def test_no_module_gives_an_exit_code_through_a_number_of_its_own():
+    # `STOP_LOGIN, STOP_LIMIT = 2, 3` at module level and `t.code = STOP_LIMIT` later passes the bare-number
+    # check, yet is a second copy of the codes that can drift. A module-level name that reads as a code
+    # (`STOP_*`, `EXIT*`, `*_CODE`) bound to 2 to 5 and then returned or given to a `code` is flagged; one only
+    # counted or compared (`STOP_AFTER_FAILURES = 3`) is not, nor a status that is no code (`WITHDRAWN = 2`).
+    own = []
+    for path, tree in _modules():
+        rel = str(path.relative_to(SRC))
+        if rel == "exit_codes.py":
+            continue
+        numbered = {name for node in tree.body for name, value in _bound(node)
+                    if any(v in (2, 3, 4, 5) for v in _literal_codes(value)) and _code_like(name)}
+        used = {n for _, value in _exit_values(tree) for n in _code_names(value)}
+        for name in sorted((numbered & used) - OWN_NAMES_ALLOWED.get(rel, set())):
+            own.append(f"{rel}: {name}")
+    assert own == []
 
 
 def _catches_lock_held(handler: ast.ExceptHandler) -> bool:

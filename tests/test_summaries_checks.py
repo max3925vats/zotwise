@@ -52,6 +52,15 @@ def test_a_period_after_an_abbreviation_or_an_initial_does_not_end_a_sentence():
     assert sentences("Seen in vitro. Next.") == ["Seen in vitro.", "Next."]
 
 
+
+def test_a_name_ending_in_one_capital_letter_reads_as_an_initial():
+    # The rule as decided: any single capital letter before a period is an initial, so "Protein A." does not end
+    # a sentence and the one after it joins it. An uncited sentence after it therefore passes as cited; the rule
+    # keeps "J. Smith" whole, and the trade was taken knowingly.
+    assert sentences("Bound to Protein A. Elution follows [@A1].") == ["Bound to Protein A. Elution follows [@A1]."]
+    assert sentences("Bound to Protein A [@A1]. Elution follows.") == ["Bound to Protein A [@A1].", "Elution follows."]
+
+
 def test_the_real_sum1_abbreviation_failure_passes():
     # Experiment sum1, steric mass action model, repeat 1: "ca." split one cited sentence and failed the part.
     development = ("The 2015 paper finds that an extended Langmuir isotherm with salt as modulator fits as well as "

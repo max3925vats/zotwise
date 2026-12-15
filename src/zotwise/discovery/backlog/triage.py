@@ -28,7 +28,7 @@ from typing import Any, Callable, List, Optional, Sequence, TextIO, Tuple
 from ...config import Config
 from ...console import alert, say
 from ...ingest.extract import Extractor, run_claude
-from ..triage.apirun import Spend
+from ..triage.apirun import CONFIG_CAP, Spend
 from ..triage.batch import BatchRoute
 from ..triage.context import Context
 from ..triage.prices import CACHE_WRITE_MULTIPLIER_1H, UnknownModel, cost
@@ -52,6 +52,7 @@ class BacklogOptions:
     limit: Optional[int] = None
     usd_cap: float = 25.0
     fallback: bool = False
+    cap_name: str = CONFIG_CAP        # where usd_cap came from, for the lines that name it
 
 
 @dataclass
@@ -114,7 +115,7 @@ class Runner:
                                        api_usd_cap_per_run=opts.usd_cap)
         self.run_id, self.out = run_id, out
         self.extractor, self.client_factory, self.route_factory, self.now = extractor, client_factory, route_factory, now
-        self.spend = Spend(opts.usd_cap)
+        self.spend = Spend(opts.usd_cap, name=opts.cap_name)
         self.version, self.phash = ctx.bar.model_version, ctx.phash
         self.o = Outcome(w, opts.route)
 

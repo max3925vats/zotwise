@@ -11,7 +11,7 @@ import logging
 import os
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from ruamel.yaml import YAML
 
@@ -36,11 +36,13 @@ logger = logging.getLogger(__name__)
 
 
 def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, str],
-                 snapshot: Snapshot, skipped: Optional[Dict[str, str]] = None) -> Dict[str, List[PaperRow]]:
+                 snapshot: Snapshot, skipped: Optional[Dict[str, str]] = None,
+                 stand_ins: Optional[Mapping[str, Dict[str, Any]]] = None) -> Dict[str, List[PaperRow]]:
     """Canonical name -> carrying papers, resolved with pass B's own resolver.
 
     `skipped` given: a JSON that will not parse is left out and recorded there (file name -> why), as pass A
-    leaves it out of the index; otherwise it raises.
+    leaves it out of the index; otherwise it raises. `stand_ins`: item key -> the record pass A used for a
+    paper whose JSON is not in `paths` or will not parse, so its rows match the index pass A wrote.
 
     Raises:
         RenderError: On any raw concept that does not resolve, or a JSON with no note name
@@ -48,6 +50,7 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
     """
     rows: Dict[str, List[PaperRow]] = defaultdict(list)
     unresolved: List[str] = []
+    stand_ins = stand_ins or {}
     if skipped is not None:
         # Pass A gave an unreadable JSON no note name, so only those need reading here; a named one that
         # broke since pass A is caught as it is read below.
@@ -59,20 +62,27 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
     unnamed = [p.stem for p in paths if p.stem not in notenames]
     if unnamed:
         raise RenderError(f"pass C: {len(unnamed)} JSON(s) not in notenames.yaml, run pass A: {', '.join(unnamed[:10])}")
-    for path in paths:
+    sources: List[Tuple[str, Any]] = [(p.stem, p) for p in paths]
+    sources += [(k, None) for k in stand_ins if k not in {p.stem for p in paths} and k in notenames]
+    for stem, path in sources:
         try:
-            record = json.loads(path.read_bytes())
+            record = json.loads(path.read_bytes()) if path is not None else stand_ins[stem]
         except FileNotFoundError:
             # A discovery command (triage's hub list) reads this while ingest may move a JSON aside;
             # one gone mid-read is skipped and logged. Under the library lock nothing moves a JSON meanwhile.
             logger.warning("pass C: %s disappeared while being read; skipped", path.name)
             continue
         except ValueError as exc:   # JSONDecodeError and UnicodeDecodeError are both ValueErrors
-            if skipped is None:
+            if stem in stand_ins:
+                record = stand_ins[stem]
+            elif skipped is None:
                 raise RenderError(f"pass C: {path.name} is not readable JSON: {exc}") from exc
-            skipped[path.name] = f"cannot be read as JSON: {exc}"
-            continue
-        if not isinstance(record, dict) and skipped is not None:
+            else:
+                skipped[path.name] = f"cannot be read as JSON: {exc}"
+                continue
+        if not isinstance(record, dict) and stem in stand_ins:
+            record = stand_ins[stem]
+        elif not isinstance(record, dict) and skipped is not None:
             skipped[path.name] = "not a JSON object"
             continue
         concepts = record.get("concepts") or {}
@@ -85,7 +95,7 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
                     continue   # pass A and pass B skip these too
                 canonical = index.resolve(raw)
                 if canonical is None:
-                    unresolved.append(f"{path.stem}: {raw!r}")
+                    unresolved.append(f"{stem}: {raw!r}")
                     continue
                 used = buckets.setdefault(canonical, [])
                 if bucket not in used:
@@ -95,9 +105,9 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
                 phrase = concept_used_as(item)
                 if phrase and phrase not in said:
                     said.append(phrase)
-        view = paper_view(path.stem, record, snapshot)
+        view = paper_view(stem, record, snapshot)
         for canonical, used in buckets.items():
-            rows[canonical].append(paper_row(path.stem, record, used, notenames[path.stem], view,
+            rows[canonical].append(paper_row(stem, record, used, notenames[stem], view,
                                              phrases.get(canonical, []), _is_0_6_0(record)))
     if unresolved:
         raise RenderError(f"pass C: {len(unresolved)} raw concept(s) not in concepts.yaml, run pass A: "
@@ -346,14 +356,15 @@ def _write_hubs(vault: Path, entries: List[Dict[str, Any]], rows: Dict[str, List
 def pass_c(corpus: Corpus, vault: Path, entries: List[Dict[str, Any]], notenames: Dict[str, str],
            snapshot: Optional[Snapshot] = None, dry_run: bool = False,
            layout: VaultLayout = DEFAULT_LAYOUT, summaries: Optional[SummaryContext] = None,
-           map_lines: Optional[Dict[str, str]] = None) -> HubReport:
+           map_lines: Optional[Dict[str, str]] = None,
+           stand_ins: Optional[Mapping[str, Dict[str, Any]]] = None) -> HubReport:
     """Render every hub, then handle orphans. Whole-pass checks run before anything is written.
     `summaries` is the stored text; None renders no Summary section. `map_lines`: concept key -> the hub's
-    line in the concept map (none without a map)."""
+    line in the concept map (none without a map). `stand_ins`: as pass A was given them."""
     check_paths(vault, layout)
     index = ConceptIndex(entries, layout)
     skipped: Dict[str, str] = {}
-    rows = collect_rows(as_paths(corpus), index, notenames, snapshot or {}, skipped)
+    rows = collect_rows(as_paths(corpus), index, notenames, snapshot or {}, skipped, stand_ins)
     for name, why in sorted(skipped.items()):
         logger.error("pass C: skipped %s: %s", name, why)
     check_counts(entries, rows)

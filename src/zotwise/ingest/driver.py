@@ -415,7 +415,11 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
         # moves aside just before its own extraction (_extract_all), not here, so a dry run computes the same
         # list and moves nothing.
         rerun = [k for k in opts.rerun if k in decided and decided[k].reason == EXTRACTED and k not in blocked]
-        skipped_blocked = {k: blocked[k] for k in opts.rerun if k in blocked}
+        # A listed key never extracted is refused and named, as with --older-only: a first extraction is
+        # `ingest --items`, which applies the scope and holds a new paper goes through.
+        refused_new = sel.never_extracted(opts.rerun, decided)
+        explicit = [k for k in opts.rerun if k not in refused_new]
+        skipped_blocked = {**{k: blocked[k] for k in opts.rerun if k in blocked}, **refused_new}
     for key in rerun:
         decided[key] = replace(decided[key], reason=None)
     # An extracted paper whose current PDF is not the one its newest

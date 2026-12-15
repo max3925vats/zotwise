@@ -303,6 +303,7 @@ set -e
 N_outcome=failed N_notification="Discovery run: the report could not be read; see its run log"
 read_into N_ "${HELPER[@]}" notify --since "$STARTED" --code "$CODE"
 notify "$N_notification"
+# ok, stopped (at a usage cap during triage, the expected stop by hand), no_run_row or failed.
 say "end: $N_outcome"
 [[ $N_outcome == ok ]] && exit 0
 exit 1

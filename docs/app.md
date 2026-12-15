@@ -60,10 +60,16 @@ is still in the logs and the terminal output.
   run asks for usd total, the spend across the whole run (any amount), and, for backlog and backfill triage, usd
   cap, the cap per batch, prefilled with `api_usd_cap_per_run`; a one-off run asks for its own usd total, prefilled
   the same way and held to that cap (discovery triage and explore triage too, on the Batch API route). A one-off
-  backlog, backfill or explore triage's usd cap is that run's own cap and may go above `api_usd_cap_per_run`, as on
-  the command line; the review then says so in red. A start whose fallback is the Batch API counts as a paid start
-  like the Batch API route itself. The weekly run now checks your usage caps before it starts, and its dialog
-  says it starts model sessions. A discovery run is not refused at the triage caps: it fetches and scores, and its
+  backlog or backfill triage's usd cap is that run's own cap, prefilled the same way, and may go above
+  `api_usd_cap_per_run`, as on the command line; the review then says so in red. The triage trial takes no dollar
+  number: on the Batch API it is held to `api_usd_cap_per_run`, and its review says so. A route left at "your
+  subscription" is sent as `--route subscription`. A start whose fallback is the Batch API counts as a paid start
+  like the Batch API route itself, with the red dialog: a backlog or backfill triage with Fallback set to the Batch
+  API, and a discovery or explore triage on your subscription while `triage_fallback = "batch_api"` is set in
+  `config.toml` (so that setting takes effect; a start without Batch API permission runs with it off). The red
+  dialog says what the start may spend: the dollar number it was given, or `api_usd_cap_per_run` for a start that
+  takes none (the weekly and discovery runs with their Batch API box ticked, the trial). The weekly run now checks
+  your usage caps before it starts, and its dialog says it starts model sessions. A discovery run is not refused at the triage caps: it fetches and scores, and its
   triage stops at the cap and names it. The review before a discovery or weekly run says it first adds the papers ticked
   in Discovery notes to Zotero. Stopping a weekly or discovery run from the running panel ends it without a note
   or a notification, and its dialog says so. On the Discovery page, Write note writes or refreshes the weekly note from the

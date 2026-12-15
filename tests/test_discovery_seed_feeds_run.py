@@ -38,6 +38,15 @@ def _oa(path, params):
     return _openalex(path, params)
 
 
+@pytest.fixture(autouse=True)
+def agents(monkeypatch):
+    """The arXiv User-Agent each run would set, recorded instead of installed on findpapers' real connector, which
+    would keep it for every later test in the process."""
+    seen = []
+    monkeypatch.setattr(fpf, "arxiv_user_agent", lambda agent: seen.append(agent) or True)
+    return seen
+
+
 def _run(tmp_path, monkeypatch, eng, feeds="citation,s2_similar,keyword", argv=("--collect-only",)):
     web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _oa})
     cfg = _setup(tmp_path, monkeypatch, web, items=SEEDED)
@@ -85,6 +94,17 @@ def test_the_key_reaches_the_engine_only(tmp_path, monkeypatch):
     monkeypatch.setattr(fpf, "engine", lambda key: built.append(key) or FakeEngine(papers=[]))
     code, text = _main(["run", "--collect-only", "--feeds", "s2_similar"])
     assert code == 0 and built == ["s2-secret"] and "s2-secret" not in text
+
+
+def test_the_run_sets_the_arxiv_agent_with_the_arxiv_address(tmp_path, monkeypatch, agents):
+    web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _oa})
+    cfg = _setup(tmp_path, monkeypatch, web, items=SEEDED)
+    from dataclasses import replace
+    monkeypatch.setattr(command, "load_config", lambda: replace(cfg, arxiv_mailto="arxiv@example.org"))
+    monkeypatch.setattr(fpf, "engine", lambda key: FakeEngine(papers=[]))
+    code, text = _main(["run", "--collect-only", "--feeds", "s2_similar"])
+    assert code == 0, text
+    assert agents == ["zotwise/1.0 (mailto:arxiv@example.org)"]
 
 
 def test_s2_similar_asks_a_seed_once(tmp_path, monkeypatch):

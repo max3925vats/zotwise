@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from ..config import Config
 from ..checks.store import current_outcomes, render_digest as checks_digest
 from ..db.build import build_database
+from ..db.stand_in import stand_in_records
 from ..eligibility import corpus_paths, split
 from ..render.citations import corpus_bibs
 from ..render.corpus import newest_per_key
@@ -190,17 +191,21 @@ def _render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Optio
     # Items gone from Zotero or held out on their PDF render
     # their notes, and nothing else reads them.
     corpus, held = split(paths, snapshot, cfg.state_path)
-    # One file that will not parse fails alone: left out of the index, the notes and the hubs and named, instead
-    # of stopping the whole render. The database build still gets it, so it skips it and carries the paper's rows
-    # from the previous database: the paper has not left the corpus, and no summary citing it comes due.
+    # One file that will not parse fails alone: named, its note left as it is, instead of stopping the whole
+    # render. The database build still gets it, so it skips it and carries the paper's rows from the previous
+    # database: the paper has not left the corpus, and no summary citing it comes due. Passes A and C keep its
+    # concepts and hub rows from those same rows, read before the build replaces them, so a hub only it carried
+    # is not deleted or parked meanwhile. A paper the database never had is left out of the index and hubs.
     unreadable = unreadable_records(paths)
     for name, why in sorted(unreadable.items()):
         logger.error("render: skipped %s: %s", name, why)
     readable = [p for p in paths if p.name not in unreadable]
+    in_corpus = {p.name for p in corpus}
+    stand_ins = stand_in_records(cfg.corpus_db_path, [Path(n).stem for n in unreadable if n in in_corpus])
     before = _entries(cfg.index_dir)
     try:
         check_paths(cfg.vault_root, cfg.layout)
-        pass_a(readable, cfg.index_dir, cfg.merges_path, snapshot, held)
+        pass_a(readable, cfg.index_dir, cfg.merges_path, snapshot, held, stand_ins)
         after = _entries(cfg.index_dir)
         db = build_database(cfg, snapshot, corpus, cfg.index_dir, refs, fingerprint, held)
         related = related_context(cfg, snapshot)
@@ -210,7 +215,7 @@ def _render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Optio
         concept_map = map_prepare(cfg)
         entries = _load_yaml(cfg.index_dir / INDEX_NAME) or []
         hubs = pass_c([p for p in corpus if p.name not in unreadable], cfg.vault_root, entries, load_notenames(cfg.index_dir), snapshot, layout=cfg.layout,
-                      summaries=summary_context(cfg), map_lines=concept_map.hub_lines())
+                      summaries=summary_context(cfg), map_lines=concept_map.hub_lines(), stand_ins=stand_ins)
         map_write(cfg, concept_map)
     except (RenderError, MapError) as exc:
         logger.error("render failed: %s", exc)
@@ -224,6 +229,8 @@ def _render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Optio
         "papers": len(paths),
         "held_out": sorted(held),
         "unreadable": {name: unreadable[name] for name in sorted(unreadable)},
+        # Those whose concepts and hub rows came from the corpus database.
+        "unreadable_kept": sorted(f"{k}.json" for k in stand_ins),
         "notes_changed": len(notes.changed), "notes_renamed": notes.renamed,
         "hubs_written": len(hubs.written), "hubs_renamed": hubs.renamed, "hubs_moved": hubs.moved,
         "hubs_deleted": hubs.deleted, "hubs_parked": hubs.parked,

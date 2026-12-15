@@ -158,16 +158,16 @@ def run_fill(cfg: Config, opts: FillOptions, extractor: Extractor = run_claude, 
             return _dry_run(run_cfg, opts, out, overrides, skill_dir)
     missing = skill_missing(skill_dir)
     if missing:
-        out.write(missing + "\n")
+        alert(missing, out)
         return EXIT_STOP
     route = opts.route or cfg.equations_route
     if route != ROUTE and extractor is run_claude and shutil.which("claude") is None:
-        out.write("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH\n")
+        alert("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH", out)
         return EXIT_UNREACHABLE
     try:
         render = renderer or pdftoppm_renderer()
     except ToolMissing as exc:
-        out.write(f"{exc}\n")
+        alert(str(exc), out)
         return EXIT_STOP
     run_id = utc_stamp()
     cfg.data_dir.mkdir(parents=True, exist_ok=True)

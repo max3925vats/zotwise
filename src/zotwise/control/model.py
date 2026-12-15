@@ -54,6 +54,9 @@ class Action:
     parked: str = ""
     long: bool = False
     paid: str = ""
+    # The config key that, set to batch_api, sends what is left to the Batch API at a usage limit even on the
+    # subscription route (weekly and explore triage read triage_fallback); "" when no config key does.
+    fallback_key: str = ""
     network: bool = False                 # talks to a service beyond localhost
     warning: str = ""
     cli: Tuple[str, ...] = ()             # the CLI command it covers, for the coverage test; zotwise's words
@@ -111,7 +114,8 @@ class Action:
         return {"name": self.name, "group": self.group, "line": self.line, "help": self.help, "kind": self.kind,
                 "warning": self.warning, "params": [q.describe() for q in self.all_params()],
                 "locks": self.locks, "model_work": self.model_task is not None, "model_task": self.model_task,
-                "long": self.long, "route": self.route, "paid": self.paid, "network": self.network,
+                "long": self.long, "route": self.route, "paid": self.paid, "fallback_key": self.fallback_key,
+                "network": self.network,
                 "chat": self.chat, "dry_run": self.dry, "one_of": list(self.one_of), "parked": self.parked,
                 "command": self.command_line()}
 
@@ -143,7 +147,7 @@ def dry(action: Action, name: str = "", flag: str = "--dry-run", long: bool = Fa
                     "nothing.")
     return replace(action, name=name or f"{action.name}.dry_run", line=f"{action.line} (dry run)",
                    help=f"{action.help} {text}", kind="read", fixed=(*action.fixed, flag), params=loose,
-                   tail_params=loose_tail, locks="none", model_task=None, long=long, paid="", warning="",
+                   tail_params=loose_tail, locks="none", model_task=None, long=long, paid="", fallback_key="", warning="",
                    parked="")
 
 

@@ -7,7 +7,9 @@ starts a wait, `wait <seconds> s: <why>` (the weekly run's consolidate step puts
 zotwise run log puts its time and logger name before it), and nothing else until the wait ends, but the line
 about letting go of the locks written at the same moment. So a run is waiting while its log's last waiting line
 has only lines of that moment after it, and its seconds have not run out (with a margin: the next line comes
-when the run takes up again). A run killed during its wait reads as waiting until that time, never longer.
+when the run takes up again). A run killed during its wait reads as waiting until that time, never longer. After
+the wait the run takes its locks back, waiting for them when another run took them meanwhile; while it does, its
+`<lock>.wanted` file names it, so it is still running.
 
 Nothing here writes, locks or reaches the network.
 """
@@ -18,9 +20,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from .console import RUNS_DIR
-from .lock import DISCOVERY, LIBRARY, held_by, lock_path
+from .lock import DISCOVERY, LIBRARY, held_by, lock_path, wanted_by
 
-__all__ = ["WEEKLY_START", "discovery_run_live", "holds_lock", "log_wait", "waiting_runs"]
+__all__ = ["WEEKLY_START", "discovery_run_live", "holds_lock", "log_wait", "waiting_runs", "wants_lock"]
 
 WEEKLY_START = " start: weekly run"
 # `2026-12-11 10:45:34 wait 1586 s: ...`, `... consolidate: wait 3600 s: ...` (the scripts' logs) or
@@ -86,11 +88,23 @@ def holds_lock(data_dir: Path, holder: str) -> bool:
     return False
 
 
+def wants_lock(data_dir: Path, holder: str) -> bool:
+    """A live process waits for the library or the discovery lock under this holder name (its `<lock>.wanted`
+    file): after its usage wait a run takes its locks back, waiting for them when another run took them, and its
+    log's last line is then a lock wait's, not a usage wait's."""
+    for domain in (LIBRARY, DISCOVERY):
+        found = wanted_by(data_dir, domain)
+        if found is not None and found.endswith(f" {holder}"):
+            return True
+    return False
+
+
 def discovery_run_live(data_dir: Path, run_id: str, now: float) -> bool:
-    """The discovery run holds its lock, or waits for usage holding none (its run log ends on a wait): its triage
-    is "not finished" only then, and "stopped" after."""
+    """The discovery run holds its lock, waits to take it back, or waits for usage holding none (its run log ends
+    on a wait): its triage is "not finished" only then, and "stopped" after."""
     log = data_dir / RUNS_DIR / f"{run_id}.log"
-    return holds_lock(data_dir, f"discovery run {run_id}") or log_wait(_tail(log), now) is not None
+    holder = f"discovery run {run_id}"
+    return holds_lock(data_dir, holder) or wants_lock(data_dir, holder) or log_wait(_tail(log), now) is not None
 
 
 def _weekly_block_start(lines: Sequence[str]) -> Optional[float]:

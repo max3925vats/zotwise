@@ -17,6 +17,7 @@ from typing import List, Optional, TextIO
 
 from ..cli_args import Parser, no_options, subcommand
 from ..config import Config, ConfigError, load_config
+from ..console import alert
 from ..run_options import with_poll, add_fallback_option, add_model_options, add_route_options, add_session_options, route_options, \
     session_options
 from .api_route import open_ids
@@ -35,7 +36,7 @@ def run_status(cfg: Config, out: TextIO) -> int:
     try:
         p = plan(cfg, cfg.equations_model, current=current)
     except DueError as exc:
-        out.write(f"{exc}\n")
+        alert(str(exc), out)
         return 1
     # Equations in an open batch wait for it, so a run would not send them: not counted as due.
     waiting = open_ids(cfg.data_dir)

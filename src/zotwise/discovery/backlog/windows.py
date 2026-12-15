@@ -18,7 +18,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import AbstractSet, Any, List, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..labels import READ_LIKE
 from ..store import BACKFILL_MONTH, alert_backlog_only, backfill_only
@@ -164,18 +164,41 @@ def _in_open_batches(conn: sqlite3.Connection) -> Set[int]:
         "SELECT m.cand_id FROM backlog_members m JOIN backlog_batches b USING (batch_no) WHERE b.done_at IS NULL")}
 
 
+def _newest_versions(conn: sqlite3.Connection, ids: AbstractSet[int], version: str) -> Dict[int, str]:
+    """Each member's newest cold version it has a score under (`version` too, for a store with no cold bar row
+    for it). Only `backlog rank` and `backfill rank` score the whole window under a new cold bar; another path (an
+    explore pull) may score some of its members first, so one version for the whole window would drop the rest."""
+    order = [str(r[0]) for r in conn.execute("SELECT model_version FROM bars WHERE kind = 'cold' "
+                                             "GROUP BY model_version ORDER BY MAX(computed_at) DESC")]
+    if version not in order:
+        order.append(version)
+    rank = {v: i for i, v in enumerate(order)}
+    marks = ",".join("?" * len(order))
+    best: Dict[int, str] = {}
+    for cid, v in conn.execute(f"SELECT cand_id, model_version FROM scores WHERE model_version IN ({marks})", order):
+        cid = int(cid)
+        if cid in ids and (cid not in best or rank[str(v)] < rank[best[cid]]):
+            best[cid] = str(v)
+    return best
+
+
 def queue(conn: sqlite3.Connection, w: Window, version: str, phash: str, skip: AbstractSet[int]) -> List[sqlite3.Row]:
-    """The window's candidates still to triage, highest score first (the bar is not applied): scored under
-    `version`, not in the library, not removed by a cut (`skip`), no triage row under any prompt hash, not failed
-    twice under `phash`, and not in a batch still open."""
+    """The window's candidates still to triage, highest score first (the bar is not applied): each by its score
+    under the newest cold bar it is scored under (`version`, the window's, when there is none), not in the library,
+    not removed by a cut (`skip`), no triage row under any prompt hash, not failed twice under `phash`, and not in a
+    batch still open."""
     ids = members(conn, w) - set(skip) - _in_open_batches(conn)
-    rows = conn.execute(
-        "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) WHERE s.model_version = ? "
-        "AND c.in_library = 0 "
-        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
-        "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
-        "AND f.fails >= ?) ORDER BY s.score DESC, c.cand_id", (version, phash, FAILS_TO_GIVE_UP)).fetchall()
-    return [r for r in rows if int(r["cand_id"]) in ids]
+    chosen = _newest_versions(conn, ids, version)
+    out: List[sqlite3.Row] = []
+    for v in sorted(set(chosen.values())):
+        rows = conn.execute(
+            "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) "
+            "WHERE s.model_version = ? AND c.in_library = 0 "
+            "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
+            "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
+            "AND f.fails >= ?)", (v, phash, FAILS_TO_GIVE_UP)).fetchall()
+        out += [r for r in rows if chosen.get(int(r["cand_id"])) == v]
+    return sorted(out, key=lambda r: (-float(r["score"] or 0.0), int(r["cand_id"])))
 
 
 @dataclass

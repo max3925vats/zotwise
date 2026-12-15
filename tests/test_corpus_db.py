@@ -237,3 +237,29 @@ def test_a_failing_dangling_report_does_not_fail_a_finished_build(cfg, monkeypat
     assert cfg.corpus_db_path.is_file()
     assert any("dangling" in r.getMessage() and "database is locked" in r.getMessage()
                and r.levelname == "WARNING" for r in caplog.records)
+
+
+def _db_lines(cfg: Config) -> List[Dict[str, Any]]:
+    path = cfg.data_dir / "run_log.jsonl"
+    if not path.exists():
+        return []
+    return [line for line in map(json.loads, path.read_text().splitlines()) if line.get("type") == "corpus-db"]
+
+
+def test_a_build_that_skips_stores_no_fingerprint_and_logs_the_keys(cfg, monkeypatch):
+    assert _build(cfg).ok
+    assert _db_lines(cfg) == []                      # a complete build after a complete one logs nothing
+    _break_rows(monkeypatch, "BBBB0002")
+    result = _build(cfg, index=False)
+    assert result.ok and "1 record skipped" in result.line()
+    meta = dict(_rows(cfg, "SELECT key, value FROM meta"))
+    # No fingerprint, so the database never reads as current for this corpus and the next build tries again.
+    assert "corpus_fingerprint" not in meta
+    assert json.loads(meta["skipped_records"]) == ["BBBB0002"]
+    assert [line["skipped"] for line in _db_lines(cfg)] == [["BBBB0002"]]
+    # Fixed: the next build stores the fingerprint again and logs that nothing is skipped any more.
+    monkeypatch.undo()
+    assert _build(cfg, index=False).ok
+    meta = dict(_rows(cfg, "SELECT key, value FROM meta"))
+    assert meta["corpus_fingerprint"] == "fingerprint-1" and json.loads(meta["skipped_records"]) == []
+    assert [line["skipped"] for line in _db_lines(cfg)] == [["BBBB0002"], []]

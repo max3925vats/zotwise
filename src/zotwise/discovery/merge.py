@@ -3,7 +3,10 @@
 Rows that belong to the paper move to the published candidate: sightings, `shown` rows (a note listed it),
 backlog batch memberships, alert listings, trial samples, trial verdicts, reading ticks, the hold out of weekly
 triage, the record of its Zotero add and its explore memberships (left behind, they would point at no paper: the
-hold and the add would be lost to the paper and still counted). A label or a triage verdict moves only when the published
+hold and the add would be lost to the paper and still counted). The hold moves only when the weekly feeds have not
+sighted the published version themselves (before the merge, or in the sighting that brings it in): when they have,
+the paper is new to the weekly run, so the hold is dropped and the merged paper is due in the weekly triage like any
+new paper. A label or a triage verdict moves only when the published
 candidate has none of its own (its own judgement wins). Scores and failed-triage counts are the preprint's own
 and are dropped: the published candidate is scored and triaged as itself. The preprint's row then goes. What
 moved is counted per table, for the run's report.
@@ -35,14 +38,29 @@ def _in_pending_batch(conn: sqlite3.Connection, cid: int) -> bool:
     return False
 
 
-def merge_candidates(conn: sqlite3.Connection, src: int, dst: int, moved: Counter) -> None:
+HOLD = "held_for_explore"
+HOLD_DROPPED = "holds dropped: the weekly feeds saw the published version"
+
+
+def _weekly_sighted(conn: sqlite3.Connection, cid: int) -> bool:
+    """`cid` has a sighting that makes a paper due in the weekly triage (a real run's, or a collect-only run's)."""
+    from .store import DUE_SIGHTING      # store imports this module
+    return conn.execute(f"SELECT 1 FROM candidates c WHERE c.cand_id = ? AND {DUE_SIGHTING}", (cid,)).fetchone() \
+        is not None
+
+
+def merge_candidates(conn: sqlite3.Connection, src: int, dst: int, moved: Counter, weekly: bool = False) -> None:
     """Moves the preprint candidate `src` into `dst` (module docstring) and deletes `src`. No commit. A preprint in a
-    Batch API request still out is left as it is (its verdict must find it), counted, and merged by a later store."""
+    Batch API request still out is left as it is (its verdict must find it), counted, and merged by a later store.
+    `weekly`: the merge comes with a weekly feed's sighting of `dst`, not yet stored."""
     if src == dst:
         return
     if _in_pending_batch(conn, src):
         moved["merges waiting for a batch"] += 1
         return
+    if _exists(conn, HOLD) and (weekly or _weekly_sighted(conn, dst)):
+        cur = conn.execute(f"DELETE FROM {HOLD} WHERE cand_id = ?", (src,))
+        moved[HOLD_DROPPED] += cur.rowcount
     for table, keys in _MOVE:
         if not _exists(conn, table):
             continue

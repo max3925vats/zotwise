@@ -176,17 +176,20 @@ def test_the_render_runs_after_a_run_unless_no_render(env, monkeypatch):
     assert code == EXIT_OK and len(calls) == 1 and "Render: notes changed 1" in out
 
 
-def test_unpinned_skill_and_missing_pdftoppm_refuse(env, tmp_path, monkeypatch):
+def test_unpinned_skill_and_missing_pdftoppm_refuse_on_stderr(env, tmp_path, monkeypatch, capsys):
+    # On the process's own stdout, as on a terminal: the reason goes to stderr, so a caller piping stdout or
+    # running with --quiet still sees why nothing ran.
     cfg, _ = env
-    out = io.StringIO()
-    assert run_fill(cfg, FillOptions(), FakeTranscribe(), out, skill_dir=tmp_path / "none") == EXIT_STOP
-    assert "not pinned yet" in out.getvalue()
+    assert run_fill(cfg, FillOptions(), FakeTranscribe(), None, skill_dir=tmp_path / "none") == EXIT_STOP
+    got = capsys.readouterr()
+    assert "not pinned yet" in got.err and "not pinned yet" not in got.out
     _, skill = env
     monkeypatch.setattr(run_mod, "pdftoppm_renderer", lambda: (_ for _ in ()).throw(
         run_mod.ToolMissing("pdftoppm not found on PATH")))
-    out = io.StringIO()
-    assert run_fill(cfg, FillOptions(), FakeTranscribe(), out, skill_dir=skill) == EXIT_STOP
-    assert "pdftoppm not found" in out.getvalue() and not cfg.equations_path.exists()
+    assert run_fill(cfg, FillOptions(), FakeTranscribe(), None, skill_dir=skill) == EXIT_STOP
+    got = capsys.readouterr()
+    assert "pdftoppm not found" in got.err and "pdftoppm not found" not in got.out
+    assert not cfg.equations_path.exists()
 
 
 def test_status(env):

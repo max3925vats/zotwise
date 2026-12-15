@@ -29,16 +29,20 @@ flowchart TD
 
 Each model step is skipped when its weekly cap is already reached, and a stopped model step skips the ones after
 it; the render runs whatever happened before it. A step whose route key is `batch_api` reads no subscription usage:
-it runs within `api_usd_cap_per_run` even when the subscription caps are reached, and a step stopped only at a
-subscription cap does not skip it. Adding the ticked papers never stops the run: when Zotero cannot
+it runs within `api_usd_cap_per_run` even when the subscription caps are reached, and runs after any earlier step
+that stopped on subscription usage (the weekly cap, a 5-hour limit past `max_wait_hours`, a usage limit, or
+consolidate's exit 3); its line in the note says why the earlier step stopped. Any other stop still skips it. Adding the ticked papers never stops the run: when Zotero cannot
 take them, the step is marked failed and the ticks wait for the next run. The note,
 `Literature/Runs/Weekly run YYYY-MM-DD.md`, lists each step's status (the add-ticked step with how many papers it
 added and how many were already in Zotero), the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
 and after (each with the time it was read), what the Batch API runs spent, open Batch API batches and the logs' size.
 A line under Steps names ingest, summaries or equations runs started by hand while the week's batch ran ("N hand
 runs overlapped the weekly run"); they are still counted above. The check line counts the rows that cite pages the
-PDF lacks (`page_out_of_range`) beside the new suspects and flagged rows. The scripts' login check passes only when
-`claude auth status` says it is logged in, and a refusal prints what claude said. A discovery run that exits 0 but
+PDF lacks (`page_out_of_range`) beside the new suspects and flagged rows. When the check thresholds or match rules
+changed since the stored results, `zotwise check --items` refuses and deletes nothing; the check step then shows as
+stopped, and the note says to run a full `zotwise check`. The scripts' login check reads
+`claude auth status --json` and passes only when its `loggedIn` is true; a refusal says only that Claude is not
+signed in, never what claude printed (the status names the account). A discovery run that exits 0 but
 left no run row is reported as `no_run_row` in the Sunday report, not as success.
 
 ## The discovery run
@@ -54,7 +58,8 @@ note), then a notification. See
 [Discovery](discovery.md). Only the run launchd starts (the agent passes `--scheduled`) waits at the 5-hour cap
 and skips triage at the weekly one. `scripts/discovery_run.sh` typed in a terminal, and the app's The discovery run,
 now, stop at once at either cap and name it; the papers fetched are stored, and `zotwise discovery triage` then
-`zotwise discovery note` finish it later. An agent installed before this still counts as the scheduled run; install
+`zotwise discovery note` finish it later. Such a stop is notified as "Discovery run stopped at a usage cap" and
+logged `end: stopped`, not as a failure. An agent installed before this still counts as the scheduled run; install
 it again to write the flag into its plist.
 
 ## The nightly collect

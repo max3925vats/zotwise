@@ -1,9 +1,9 @@
 """`claude` not logged in stops the run, no failure counted.
 
 The transcript is TEST0056's session of run 20261111T021503Z (ingest_fakes.AUTH_EXPIRED), when the OAuth login
-had expired and three papers were counted as failures. Ingest, experiment, consolidate and summaries runs all
-stop on it with the one login line and exit 2. `ingest reclassify-auth` takes the past three off the count.
-No test runs claude.
+had expired and three papers were counted as failures. Ingest, `experiment run`, consolidate, summaries,
+equations fill, ask eval and the experiment arms all stop on it with the one login line and exit 2.
+`ingest reclassify-auth` takes the past three off the count. No test runs claude.
 """
 
 import io
@@ -15,7 +15,9 @@ from pathlib import Path
 import pytest
 
 from zotwise.consolidate.run import run_consolidate
+from zotwise.equations.run import FillOptions, run_fill
 from zotwise.experiment.consolidate import ConsolidateOptions, run_consolidate_experiment
+from zotwise.experiment.equations import EquationsOptions, run_equations_experiment
 from zotwise.experiment.run import RunOptions, run_experiment
 from zotwise.experiment.summaries import SummariesOptions, run_summaries_experiment
 from zotwise.ingest import extract as extract_mod
@@ -26,8 +28,10 @@ from zotwise.refs.run import Clients
 from zotwise.summaries.run import SummaryOptions, run_summaries
 
 import consolidate_fakes
+import equations_fakes
 import summaries_fakes
 from consolidate_fakes import FakeConsolidate
+from equations_fakes import FakeRenderer, FakeTranscribe
 from ingest_fakes import AUTH_EXPIRED, CURRENT, MODEL, FakeExtractor, FakeZotero, config
 from refs_fakes import FakeCrossref, FakeOpenAlex
 from summaries_fakes import FakeSummarize
@@ -141,11 +145,12 @@ def test_an_experiment_stops_on_it_with_exit_2_and_records_no_session(env):
     assert not (cfg.data_dir / "experiments" / "e1" / "manifest.jsonl").exists()
 
 
-def test_consolidate_stops_on_it_with_exit_2(tmp_path):
+def test_consolidate_stops_on_it_with_exit_2(tmp_path, capsys):
     cfg, z, skill = consolidate_fakes.library(tmp_path)
     out = io.StringIO()
     code = run_consolidate(cfg, extractor=FakeConsolidate("[]\n", "auth"), out=out, skill_dir=skill, verbose=True)
-    assert code == 2 and LOGIN_LINE in out.getvalue() and EXPIRED in out.getvalue()
+    err = capsys.readouterr().err       # the stop line is an error: on stderr
+    assert code == 2 and LOGIN_LINE in err and EXPIRED in err
 
 
 def test_a_consolidate_experiment_stops_on_it(tmp_path):
@@ -172,6 +177,60 @@ def test_a_summaries_experiment_stops_on_it(tmp_path):
     code = run_summaries_experiment(cfg, SummariesOptions("sum1", ["salt expulsion"], 1, skill_dir=skill),
                                     extractor=FakeSummarize(mode="auth", data_dir=cfg.data_dir), out=out)
     assert code == 2 and f"{LOGIN_LINE} (at repeat 1 batch 1" in out.getvalue()
+
+
+def test_equations_fill_stops_on_it_with_exit_2_and_nothing_counted_failed(tmp_path):
+    cfg, skill = equations_fakes.environment(tmp_path)
+    for key in ("AAAA0001", "BBBB0002"):
+        equations_fakes.write_record(cfg, key, [equations_fakes.equation("(1)")])
+        equations_fakes.add_item(cfg, key)
+    fake = FakeTranscribe(mode="auth", data_dir=cfg.data_dir)
+    out = io.StringIO()
+    code = run_fill(cfg, FillOptions(no_render=True), extractor=fake, out=out, skill_dir=skill, verbose=True,
+                    renderer=FakeRenderer())
+    assert code == 2 and len(fake.calls) == 1 and LOGIN_LINE in out.getvalue(), out.getvalue()
+
+
+def test_an_equations_experiment_stops_on_it(tmp_path):
+    cfg, skill = equations_fakes.environment(tmp_path)
+    equations_fakes.write_record(cfg, "AAAA0001", [equations_fakes.equation("(1)")])
+    equations_fakes.add_item(cfg, "AAAA0001")
+    fake = FakeTranscribe(mode="auth")
+    out = io.StringIO()
+    code = run_equations_experiment(cfg, EquationsOptions("eq1", ("AAAA0001",), 2, skill_dir=skill), fake, out,
+                                    FakeRenderer())
+    assert code == 2 and len(fake.calls) == 1 and f"{LOGIN_LINE} (at repeat 1" in out.getvalue(), out.getvalue()
+
+
+def test_an_ask_eval_stops_on_it_with_exit_2_and_the_rest_not_run(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from datetime import datetime
+
+    import ask_eval_fakes
+    import ask_fakes
+    from zotwise.ask.eval_run import Options as EvalOptions, run_dir, run_eval
+    monkeypatch.setattr("zotwise.ask.eval_run.skill_commit", lambda folder: None)
+    base = ask_fakes.build(tmp_path)
+    qfile = ask_eval_fakes.questions_yaml(tmp_path / "q.yaml", """\
+  - id: 1
+    type: value
+    question: "Q-one"
+  - id: 2
+    type: value
+    question: "Q-two"
+""")
+    cfg = replace(base, ask_eval_file=qfile, ask_skill_dir=ask_eval_fakes.skill_folder(tmp_path / "s"),
+                  model=ask_eval_fakes.MODEL)
+    lost = ask_eval_fakes.Script("s1")
+    lost.lines.append({"type": "result", "subtype": "success", "is_error": True, "result": EXPIRED})
+    lost.exit_code = 1
+    fake = ask_eval_fakes.FakeClaude({"Q-one": lost, "Q-two": lost})
+    out = io.StringIO()
+    code = run_eval(cfg, EvalOptions(name="r"), out, extractor=fake, verbose=False,
+                    now=lambda: datetime(2026, 11, 30, 10, 0))
+    assert code == 2 and len(fake.calls) == 1, out.getvalue()
+    outcomes = {q["id"]: q["outcome"] for q in json.loads((run_dir(cfg, "r") / "run.json").read_text())["questions"]}
+    assert outcomes == {1: "auth_failed", 2: "not_run"}
 
 
 # --- the one-time reclassification of past login failures ----------------------------------------------------

@@ -8,17 +8,21 @@ zotero_up() {
   [[ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$ZOTERO_URL" 2>/dev/null || true)" == 200 ]]
 }
 
-# The login check: `claude auth status` (no model session) says whether claude is logged in. Prints why not.
+# The login check: `claude auth status --json` (no model session) says whether claude is logged in. Prints why not.
+# Only the top-level `loggedIn` flag is read, and nothing claude printed is repeated: the status also names the
+# account, and this line goes into the run log, the run note and the notification.
 claude_check() {
   command -v claude >/dev/null || { echo "claude command not found (install Claude Code or fix PATH)"; return 1; }
-  local out code=0
-  out="$(claude auth status 2>&1)" || code=$?
-  # Logged in only when the output says so: an unknown or changed output format must not pass as logged in.
-  if [[ $code -ne 0 ]] || ! printf '%s' "$out" | grep -Eq '"loggedIn"[[:space:]]*:[[:space:]]*true'; then
-    # Say what claude printed (one line), so a changed output format is obvious.
-    echo "claude is not logged in (run claude, then /login); claude auth status said: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"
-    return 1
+  local out flag
+  # A failed command, output that is not JSON, or a flag that is not the boolean true all read as not signed in,
+  # so an unknown or changed output format never passes as logged in. plutil (part of macOS) reads JSON on stdin.
+  if out="$(claude auth status --json 2>/dev/null)" \
+     && flag="$(printf '%s' "$out" | plutil -extract loggedIn raw -expect bool -o - - 2>/dev/null)" \
+     && [[ "$flag" == true ]]; then
+    return 0
   fi
+  echo "Claude is not signed in (run claude, then /login)"
+  return 1
 }
 
 # Zotero's local API, opening Zotero once when it does not answer and waiting up to ZOTERO_WAIT seconds.

@@ -1,8 +1,10 @@
 """The queue's read-only counts beside the weekly queue: papers held out of weekly triage (and the explore run they
-now belong to), explore-only papers and backlog or backfill papers. Each is counted on a line of its own, never
-in the queue, and `discovery status` and the control status read the same functions."""
+now belong to), explore-only papers and backlog or backfill papers, the papers a cut that is on removes left out of
+both. Each is counted on a line of its own, never in the queue, and `discovery status` and the control status read
+the same functions."""
 
 import sqlite3
+from dataclasses import replace
 
 from zotwise.discovery import queue
 from zotwise.discovery.explore.tables import ensure as ensure_explore
@@ -41,7 +43,8 @@ def test_held_out_counts_above_the_bar_in_use_and_names_the_explore_run(tmp_path
     assert queue.held_out(cfg, conn)["explore_run"] == "Look-back"
 
 
-def test_explore_only_and_backlog_only_are_apart_and_leave_out_the_library(tmp_path):
+def _seen(tmp_path):
+    """Candidates sighted by each kind of run, one in the library; returns (cfg, open store, ids by name)."""
     cfg = make_config(tmp_path)
     conn = open_store(store_path(cfg.data_dir))
     for run_id, kind in (("w", "run"), ("b", "backlog"), ("f", "backfill"), ("e", "explore")):
@@ -55,11 +58,37 @@ def test_explore_only_and_backlog_only_are_apart_and_leave_out_the_library(tmp_p
             ids[name] = upsert(conn, Candidate(name, doi=f"10.1/{name}"), "citation", "s", run_id, NOW)
     conn.execute("UPDATE candidates SET in_library = 1 WHERE cand_id = ?", (ids["explore_in_library"],))
     conn.commit()
+    return cfg, conn, ids
+
+
+def test_explore_only_and_backlog_only_are_apart_and_leave_out_the_library(tmp_path):
+    cfg, conn, ids = _seen(tmp_path)
     # Seen only by explore runs, outside the library: 2. A paper an explore run and the backlog both saw can be
     # reached by the backlog's triage, so it counts as backlog.
-    assert queue.explore_only(conn) == 2
-    assert queue.backlog_only(conn) == 4
+    assert queue.explore_only(conn, cfg) == 2
+    assert queue.backlog_only(conn, cfg) == 4
     assert queue.explore_only_ids(conn) == {ids["explore"], ids["explore2"]}
+
+
+def test_explore_only_and_backlog_only_leave_out_the_papers_a_cut_that_is_on_removes(tmp_path):
+    cfg, conn, ids = _seen(tmp_path)
+    conn.executemany("UPDATE candidates SET language = 'de' WHERE cand_id = ?",
+                     [(ids["explore"],), (ids["backlog"],)])
+    conn.commit()
+    # The language cut off: both still count.
+    assert queue.explore_only(conn, cfg) == 2 and queue.backlog_only(conn, cfg) == 4
+    on = replace(cfg, discovery_cuts=["language"])
+    assert queue.cut_ids(on, conn) == {ids["explore"], ids["backlog"]}
+    assert queue.explore_only(conn, on) == 1 and queue.backlog_only(conn, on) == 3
+    # discovery status and control status (and the app, which reads its JSON) count the same papers.
+    from zotwise.control import status as control_status
+    from zotwise.discovery.status import backlog_status_line, explore_only_line
+    assert explore_only_line(conn, on).startswith("Explore only: 1 ")
+    assert backlog_status_line(conn, None, queue.cut_ids(on, conn)).startswith(
+        "Backlog and backfill candidates (not in the weekly run, outside the library, not cut): 3,")
+    conn.close()
+    found = control_status.discovery(on)
+    assert found["explore_only"] == 1 and found["backlog_only"] == 3
 
 
 def test_old_stores_without_the_tables_read_as_nothing(tmp_path):
@@ -69,9 +98,9 @@ def test_old_stores_without_the_tables_read_as_nothing(tmp_path):
     conn = open_store_readonly(path)
     assert conn is not None
     assert queue.held_out(cfg, conn) == {"held": 0, "above_bar": 0, "explore_run": None}
-    assert queue.explore_only(conn) == 0 and queue.backlog_only(conn) == 0
+    assert queue.explore_only(conn, cfg) == 0 and queue.backlog_only(conn, cfg) == 0
     assert queue.held_out(cfg, None) == {"held": 0, "above_bar": 0, "explore_run": None}
-    assert queue.explore_only(None) == 0 and queue.backlog_only(None) == 0
+    assert queue.explore_only(None, cfg) == 0 and queue.backlog_only(None, cfg) == 0
 
 
 def test_the_due_line_names_every_condition_of_the_queue(tmp_path):

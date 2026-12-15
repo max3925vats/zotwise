@@ -62,6 +62,9 @@ class Week:
     usd_spent: float = 0.0
     # Runs started by hand while the weekly run was going, described; they are counted in the totals above too.
     hand_runs: List[str] = field(default_factory=list)
+    # Keys the newest corpus database build of the week skipped (from its `corpus-db` line): the database it
+    # left is incomplete until a build loads them.
+    db_skipped: List[str] = field(default_factory=list)
 
 
 def read_lines(run_log: Path) -> List[Dict[str, Any]]:
@@ -111,6 +114,9 @@ def week_of(lines: Sequence[Dict[str, Any]], since: str) -> Week:
             w.summaries += _int(e.get("summaries"))
             w.explainers += _int(e.get("explainers"))
             w.summaries_run_ids.append(str(e.get("run_id")))
+        elif kind == "corpus-db":
+            # Lines come in time order, so the newest build's says what the week left.
+            w.db_skipped = _keys(e.get("skipped"))
         elif kind == "map-place":
             w.map_placed += _int(e.get("placed"))
             w.map_unplaced = _int(e.get("unplaced"))
@@ -372,6 +378,8 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
         n = len(w.hand_runs)
         lines.append(f"- {n} hand run{'s' if n > 1 else ''} overlapped the weekly run ({'; '.join(w.hand_runs)}); "
                      "counted above")
+    if w.db_skipped:
+        lines.append(f"- corpus database incomplete: {len(w.db_skipped)} skipped ({_listed(w.db_skipped)})")
     linked = [(f"[[{links[k]}]]" if k in links else k)
               + (f" ({w.after_refusal[k]} after a refusal)" if k in w.after_refusal else "") for k in w.ok]
     lines += ["", "## Papers", "", f"Ingested: {len(w.ok)}" + (f": {', '.join(linked)}" if linked else ""),
@@ -422,5 +430,6 @@ def weekly_line(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: W
             "check_page_out_of_range_rows": w.out_of_range_rows,
             "usage_before": usage_before, "usd_spent": round(w.usd_spent, 4),
             "usage_after": usage_after, "note": note,
-            # Only when a refusal fallback ran this week.
-            **({"refusal_fallback": w.fallback} if w.fallback else {})}
+            # Only when a refusal fallback ran this week, and when the corpus database was left incomplete.
+            **({"refusal_fallback": w.fallback} if w.fallback else {}),
+            **({"corpus_db_skipped": w.db_skipped} if w.db_skipped else {})}

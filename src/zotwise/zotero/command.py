@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from ..config import Config
-from ..console import current, say
+from ..console import alert, current, say
 from ..lock import LIBRARY, LockHeld, locks
 from ..exit_codes import EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from .api import PAGE_SIZE, Fetch, InventoryUnstable, ZoteroUnreachable, http_fetch
@@ -46,7 +46,7 @@ def run_inventory(cfg: Config, fetch: Fetch = http_fetch, page_size: int = PAGE_
         with locks(cfg.data_dir, (LIBRARY,), "zotero inventory", lambda m: say(m, out)):
             return _inventory(cfg, fetch, page_size, out)
     except LockHeld as exc:
-        say(str(exc), out)
+        alert(str(exc), out)
         return EXIT_LOCK
 
 
@@ -59,10 +59,10 @@ def _inventory(cfg: Config, fetch: Fetch, page_size: int, out: Any) -> int:
                                     previous_attachments(cfg.zotero_out_dir / "inventory.json"))
     except InventoryUnstable as exc:
         # Zotero answered, so this is not "unreachable": an error, exit 1, as ingest says it.
-        say(f"Zotero library read refused, nothing written: {exc}; run again", out)
+        alert(f"Zotero library read refused, nothing written: {exc}; run again", out)
         return EXIT_STOP
     except ZoteroUnreachable as exc:
-        say("Zotero local API unreachable: Zotero is not running, or 'Allow other applications "
+        alert("Zotero local API unreachable: Zotero is not running, or 'Allow other applications "
             f"on this computer to communicate with Zotero' is off ({exc})", out)
         return EXIT_UNREACHABLE
     summary = summarize(inventory)
@@ -83,16 +83,16 @@ def run_authorize(send: Optional[Send] = None, runner: Optional[Callable[..., An
         stored = authorize(send or urllib_send, runner or subprocess.run, local_root(zotero_api))
     except ZoteroNotAnswering as exc:
         # Zotero unreachable is 2 in every command; open Zotero and run again.
-        say(f"zotero authorize: {exc}; open Zotero and run again", None)
+        alert(f"zotero authorize: {exc}; open Zotero and run again", None)
         return EXIT_UNREACHABLE
     except LocalWriteError as exc:
-        say(f"zotero authorize: {exc}", None)
+        alert(f"zotero authorize: {exc}", None)
         return 1
     except subprocess.CalledProcessError:
-        say("zotero authorize: the Keychain did not take the key", None)
+        alert("zotero authorize: the Keychain did not take the key", None)
         return 1
     if not stored:
-        say("zotero authorize: Zotero allowed one write only (Allow); run again and choose Always Allow", None)
+        alert("zotero authorize: Zotero allowed one write only (Allow); run again and choose Always Allow", None)
         return 1
     say(f"zotero authorize: key stored in the Keychain (service {KEYCHAIN_SERVICE})", None)
     return 0

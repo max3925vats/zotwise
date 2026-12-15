@@ -72,7 +72,7 @@ def run_status(cfg: Config, out: TextIO) -> int:
             conn.close()
     except sqlite3.DatabaseError as exc:
         # RD-9: a corrupt or foreign file is reported, not a traceback; `db build` replaces it.
-        out.write(f"Corpus database {path} unreadable ({exc}): run `zotwise db build` or `zotwise all`.\n")
+        alert(f"Corpus database {path} unreadable ({exc}): run `zotwise db build` or `zotwise all`.", out)
         return 1
     try:
         matches: Optional[bool] = meta.get("corpus_fingerprint") == current_fingerprint(cfg)

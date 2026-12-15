@@ -22,20 +22,33 @@ from .store import INTENT_PREFIX, BatchRecord, close_batch, intended_at, intents
 from .validate import Options
 
 
+CONFIG_CAP = "api_usd_cap_per_run"
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
 @dataclass
 class Spend:
-    """The run's cap and what its submitted batches may cost at most (their ceilings)."""
+    """The run's cap and what its submitted batches may cost at most (their ceilings). `name` is where the cap
+    came from, for the lines that name it: the config key, or the run's `--usd-cap` or a lower `--usd-total`."""
 
     cap: float
     committed: float = 0.0
+    name: str = CONFIG_CAP
 
     @property
     def left(self) -> float:
         return max(0.0, self.cap - self.committed)
+
+
+def spend_for(cfg: Any, usd_total: Optional[float]) -> Spend:
+    """The weekly path's cap: api_usd_cap_per_run, or a lower `--usd-total`, named as the one that applies."""
+    cap = cfg.api_usd_cap_per_run
+    if usd_total is not None and usd_total < cap:
+        return Spend(usd_total, name="--usd-total")
+    return Spend(cap)
 
 
 @dataclass
@@ -83,11 +96,11 @@ def api_round(route: BatchRoute, conn: Any, template: BatchRecord, system: List[
     rnd.left_out = len(records) - k
     if k == 0:
         alert(f"Batch API: not submitted, even one request could cost more than the ${spend.left:.2f} left of "
-              f"api_usd_cap_per_run (${spend.cap:.2f})", out)
+              f"this run's cap, {spend.name} (${spend.cap:.2f})", out)
         return rnd
     if k < len(records):
-        alert(f"Batch API: {k} of {len(records)} requests fit within api_usd_cap_per_run (${spend.cap:.2f}) by the "
-              f"ceiling; the other {len(records) - k} stay due", out)
+        alert(f"Batch API: {k} of {len(records)} requests fit within this run's cap, {spend.name} "
+              f"(${spend.cap:.2f}), by the ceiling; the other {len(records) - k} stay due", out)
     rnd.estimate = route.prefix(k)
     sent = ids[:k]
     # The intent first, so a submit cut off midway is found again; the submit and the batch's record with signals deferred.

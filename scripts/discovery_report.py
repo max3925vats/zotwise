@@ -8,7 +8,8 @@
 writes. The config is config.toml at the repo root, or the file AUTO_RUN_CONFIG names (the tests' temp one).
 `notify` reads the candidates store read-only: the run of kind `run` started at or after `--since`, and the
 counts the run recorded there (sunday.py). It gives the run's outcome in parts (feeds, triage, note) and names the
-note the run itself recorded, or says "no note".
+note the run itself recorded, or says "no note". A stop at a usage cap during triage is its own outcome,
+`stopped`, not a failure.
 """
 
 import argparse
@@ -122,8 +123,15 @@ def _parts(run: Dict[str, Any]) -> str:
     return f"{text}: {_counts(counts)}" if counts.get("note") else text
 
 
+# `zotwise discovery run`'s exit code at a usage cap or limit during triage: by hand the expected stop, not a failure.
+USAGE_STOP = 3
+# What finishes a run stopped before its note: the fetched papers are already stored.
+FINISH_LATER = "run `zotwise discovery triage` later, then `zotwise discovery note`"
+
+
 def notification(run: Optional[Dict[str, Any]], code: int) -> Dict[str, str]:
-    """The notification line and the outcome (ok or failed). A failed run that still wrote a note says both."""
+    """The notification line and the outcome: ok, stopped (at a usage cap or limit during triage, the expected stop
+    of a run started by hand) or failed. A run that still wrote a note says both."""
     counts = (run or {}).get("counts") or {}
     if run is not None and code == 0 and counts.get("note"):
         # A triage skipped at a usage cap is no failure; the triage part says it was skipped and why.
@@ -133,11 +141,19 @@ def notification(run: Optional[Dict[str, Any]], code: int) -> Dict[str, str]:
         # it is reported as what it is rather than as "failed ... exited 0".
         return {"outcome": "no_run_row",
                 "notification": "Discovery run: no run row found for this run; see its run log"}
-    reasons: List[str] = []
     stopped = (counts.get("triage") or {}).get("stopped")
+    outcome = (run or {}).get("outcome") or ""
+    if code == USAGE_STOP and not outcome.startswith("failed"):
+        # The feeds did their part and triage stopped on usage: the run waits to be finished, nothing broke.
+        text = f"Discovery run stopped at a usage cap: {stopped or WHY_BY_CODE[USAGE_STOP]}"
+        if run is not None:
+            text += f" ({_parts(run)})"
+        if not counts.get("note"):
+            text += f"; {FINISH_LATER}"
+        return {"outcome": "stopped", "notification": text}
+    reasons: List[str] = []
     if stopped:
         reasons.append(f"triage stopped: {stopped}")
-    outcome = (run or {}).get("outcome") or ""
     if outcome.startswith("failed"):
         reasons.append(f"feeds {outcome}")
     if not reasons:

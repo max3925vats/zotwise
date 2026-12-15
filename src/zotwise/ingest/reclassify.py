@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, TextIO, Tuple
 
-from ..console import say
+from ..console import alert, say
 from ..config import Config
 from ..lock import LIBRARY, LockHeld, locks
 from ..exit_codes import EXIT_LOCK
@@ -159,7 +159,7 @@ def reclassify(cfg: Config, out: TextIO, dry_run: bool = False) -> int:
         return 0
     db = cfg.data_dir / "state.sqlite"
     if not db.exists():
-        say("No state database: nothing to reclassify.", out)
+        alert("No state database: nothing to reclassify.", out)
         return 1
     try:
         with locks(cfg.data_dir, (LIBRARY,), "ingest reclassify-limits", lambda m: say(m, out)):
@@ -178,7 +178,7 @@ def reclassify(cfg: Config, out: TextIO, dry_run: bool = False) -> int:
             finally:
                 conn.close()
     except LockHeld as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return EXIT_LOCK
     say(f"Reclassified {len(todo)}: {', '.join(f.item_key for f in todo)}", out)
     return 0

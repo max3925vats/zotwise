@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, TextIO, Tuple
 
 from .. import sessions
-from ..console import cut, examples, item, progress, result, say, tracked
+from ..console import alert, cut, examples, item, progress, result, say, tracked
 from ..run_lines import result_line, start_line, usage_line
 from ..config import Config
 from ..ingest.extract import (STOP_AFTER_FAILURES, AUTH, FAILED, OK, REFUSED, SKIPPED, USAGE_LIMIT, Context, Extractor, Outcome, Pending,
@@ -32,7 +32,8 @@ from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK, EXIT_STOP, EXIT_UNREACH
 from ..render.zotero_meta import load_snapshot
 from ..sessions import STOP_ALL, STOP_STARTING, Stop, run_pool
 from .docling import TOKENS_PER_PDF_PAGE, Markdown, page_count
-from .plan import MANIFEST, Arm, PlanError, check_name, done, make_arm, papers, run_paths
+from .plan import (MANIFEST, MISSING_CLAUDE, Arm, PlanError, check_name, claude_missing, done, make_arm, papers,
+                   run_paths)
 from ..session_tmp import session_tmp
 
 logger = logging.getLogger(__name__)
@@ -136,10 +137,10 @@ def run_experiment(cfg: Config, opts: RunOptions, extractor: Extractor = run_cla
         chosen, left, markdown = papers(inventory["items"], inventory.get("collections") or [], opts.items,
                                         opts.collections, opts.input != PDF, cfg.docling_page_marker)
     except (PlanError, OSError, ValueError) as exc:
-        say(f"{exc}; nothing written", out)
+        alert(f"{exc}; nothing written", out)
         return 1
     if not arm.model:
-        say("No model: config.toml needs `model`, or pass --model; nothing written", out)
+        alert("No model: config.toml needs `model`, or pass --model; nothing written", out)
         return 1
     if cfg.effort_missing and opts.effort is None:
         say(f"config.toml has no `effort` line: using {cfg.effort}. Add `effort = \"{cfg.effort}\"` to pin it.", out)
@@ -156,21 +157,21 @@ def run_experiment(cfg: Config, opts: RunOptions, extractor: Extractor = run_cla
         return 0 if chosen else 1
     if not chosen:
         return 1
-    if extractor is run_claude and shutil.which("claude") is None:
-        say("The `claude` command is not on PATH, nothing written: install Claude Code or fix PATH", out)
+    if claude_missing(extractor):
+        alert(MISSING_CLAUDE, out)
         return EXIT_UNREACHABLE
     try:
         with signals_raise(), locks(cfg.data_dir, (LIBRARY,), f"experiment {name}", lambda m: say(m, out)):
             return _run(cfg, arm, chosen, opts.repeats, root, extractor, out,
                         {k: m.path for k, m in markdown.items()})
     except LockHeld as exc:
-        say(f"{exc}", out)
+        alert(f"{exc}", out)
         return EXIT_LOCK
     except KeyboardInterrupt:
-        say("Interrupted (Ctrl-C); finished extractions kept, the same command resumes.", out)
+        alert("Interrupted (Ctrl-C); finished extractions kept, the same command resumes.", out)
         return 130
     except Interrupted as exc:
-        say(f"Interrupted ({exc}); finished extractions kept, the same command resumes.", out)
+        alert(f"Interrupted ({exc}); finished extractions kept, the same command resumes.", out)
         return 128 + exc.signum
 
 

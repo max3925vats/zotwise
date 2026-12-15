@@ -23,7 +23,7 @@ from ...exit_codes import EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE as EXIT_LOGIN, EX
 from ...console import alert, item, say
 from ...ingest.extract import Extractor
 from .apikey import KeyFailure
-from .apirun import Spend, api_round, now_iso, resume
+from .apirun import Spend, api_round, now_iso, resume, spend_for
 from .batch import BatchRoute
 from .context import Context
 from .store import BatchRecord, CacheStats, Usage, add_trial_usage, write_trial
@@ -142,13 +142,15 @@ def _store_api(ctx: Context, sample: str, model: str, effort: str, skill: str, r
 
 def run_trial(ctx: Context, sample: str, members: Sequence[Any], configs: Sequence[Tuple[str, str]], route: str,
               limit: Optional[int], run_id: str, extractor: Extractor, batch: int,
-              api_factory: Callable[[], BatchRoute], out: Optional[TextIO], variant: str = "") -> TrialTotals:
+              api_factory: Callable[[], BatchRoute], out: Optional[TextIO], variant: str = "",
+              usd_total: Optional[float] = None) -> TrialTotals:
     """`variant` (an arm of the redesign test): its verdicts are kept apart under that name, and `limit` counts
     the papers still to judge, so a run in a series of runs always moves on; otherwise `limit` takes the first N
     of the sample."""
     t = TrialTotals()
     try:
-        _run(ctx, sample, members, configs, route, limit, run_id, extractor, batch, api_factory, t, out, variant)
+        _run(ctx, sample, members, configs, route, limit, run_id, extractor, batch, api_factory, t, out, variant,
+             usd_total)
     except KeyFailure as exc:
         t.stopped, t.code = str(exc), EXIT_LOGIN
         alert(str(exc), out)
@@ -157,9 +159,9 @@ def run_trial(ctx: Context, sample: str, members: Sequence[Any], configs: Sequen
 
 def _run(ctx: Context, sample: str, members: Sequence[Any], configs: Sequence[Tuple[str, str]], route: str,
          limit: Optional[int], run_id: str, extractor: Extractor, batch: int, api_factory: Callable[[], BatchRoute],
-         t: TrialTotals, out: Optional[TextIO], variant: str = "") -> None:
+         t: TrialTotals, out: Optional[TextIO], variant: str = "", usd_total: Optional[float] = None) -> None:
     take = [m.cand_id for m in members][:limit] if limit and not variant else [m.cand_id for m in members]
-    spend = Spend(ctx.cfg.api_usd_cap_per_run)
+    spend = spend_for(ctx.cfg, usd_total)
     api: Optional[BatchRoute] = None
     if route == "batch_api":
         api = api_factory()

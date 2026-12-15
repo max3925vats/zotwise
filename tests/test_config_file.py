@@ -304,3 +304,25 @@ def test_a_config_error_fails_only_the_key_it_names() -> None:
     assert _verdict("model", True, False, error, None, "current") == "ok"
     assert _verdict("summary_model", True, False, error, None, "current").startswith("fail:")
     assert _verdict("effort", True, False, "consolidate_effort 'x' unknown; allowed: low, high", None, "current") == "ok"
+    # The loader's own refusal-list error, which has `model` and `effort` as whole words in its prose: it is
+    # about triage_refusal_models, so only that row fails.
+    own = ("/c/config.toml: triage_refusal_models names claude-opus-5-5:high, the step's own model and effort; "
+           "list only other models (or efforts)")
+    assert _verdict("model", True, False, own, None, "current") == "ok"
+    assert _verdict("effort", True, False, own, None, "current") == "ok"
+    assert _verdict("triage_refusal_models", True, False, own, None, "current").startswith("fail:")
+
+
+def test_a_config_error_fails_the_keys_its_list_names_and_no_other() -> None:
+    from zotwise.config_file.show import _verdict
+    unknown = "/c/config.toml: unknown key(s) embeding_model, modle; the keys are those of config.example.toml"
+    assert _verdict("embeding_model", True, False, unknown, None, "unknown").startswith("fail:")
+    assert _verdict("model", True, False, unknown, None, "current") == "ok"
+    missing = "/c/config.toml: missing, empty or non-string key(s): vault_root, data_dir"
+    assert _verdict("data_dir", True, False, missing, None, "current").startswith("fail:")
+    assert _verdict("vault_root", True, False, missing, None, "current").startswith("fail:")
+    assert _verdict("model", True, False, missing, None, "current") == "ok"
+    extract = ("/c/config.toml: extract_refusal_models names claude-opus-5-5, the step's own model; refusals are "
+               "held or sent on")
+    assert _verdict("model", True, False, extract, None, "current") == "ok"
+    assert _verdict("extract_refusal_models", True, False, extract, None, "current").startswith("fail:")

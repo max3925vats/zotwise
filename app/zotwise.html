@@ -1207,7 +1207,11 @@ function readParams(a, root) {
   for (const p of a.params) {
     const n = $(`[data-param="${p.name}"]`, root); if (!n) continue;
     if (p.kind === "bool") { if (n.checked) out[p.name] = "true"; continue; }
-    const v = n.value.trim(); if (!v) continue;
+    const v = n.value.trim();
+    // The route menu's empty option reads "your subscription", so it sends that route: a start whose fallback alone
+    // is the Batch API still needs its main route named (backlog triage refuses to run without one).
+    if (!v && p.name === "route" && (p.choices || []).includes("subscription")) { out.route = "subscription"; continue; }
+    if (!v) continue;
     out[p.name] = !p.many ? v : byLine(p) ? v.split("\n").map((x) => x.trim()).filter(Boolean) : v.split(/[\s,]+/).filter(Boolean);
   }
   return out;
@@ -1410,13 +1414,18 @@ function ticksFirstLine() {
 async function review(a, card, given) {
   if (!S.config) S.config = await call.configShow().catch(() => null);
   const params = given || readParams(a, card);
-  // A fallback to the Batch API may spend as much as the route itself, so it counts as a paid start too.
-  const batch = params.route === "batch_api" || params.fallback === "batch_api" || a.paid === "always" || (a.paid === "config" && !!card && !!$("[data-allow-batch]", card)?.checked);
+  // A fallback to the Batch API may spend as much as the route itself, so it counts as a paid start too: one the
+  // start chooses, or one config.toml sets for this task (triage_fallback), which the start would otherwise turn off.
+  const configFallback = !!a.fallback_key && configValue(a.fallback_key) === "batch_api";
+  const fallback = (params.fallback === "batch_api" || configFallback) && params.route !== "batch_api";
+  const batch = params.route === "batch_api" || fallback || a.paid === "always" || (a.paid === "config" && !!card && !!$("[data-allow-batch]", card)?.checked);
   let overCap = "";
-  if (batch && a.paid !== "config") {
+  // An action whose command takes no dollar number (the triage trial) is held to api_usd_cap_per_run by the command.
+  const dollarField = a.params.some((p) => p.name === "usd_total" || p.name === "usd_cap");
+  if (batch && a.paid !== "config" && dollarField) {
     // An auto run's usd total is the whole run's, any amount; its usd cap (per batch) is its own. A one-off run's
-    // usd total is held to api_usd_cap_per_run, as on the command line; a one-off usd cap (backlog, backfill,
-    // explore) is that run's own cap and may go above it, as on the command line, with a red line saying so.
+    // usd total is held to api_usd_cap_per_run, as on the command line; a one-off usd cap (backlog, backfill) is
+    // that run's own cap and may go above it, as on the command line, with a red line saying so.
     const wholeRun = /auto_run/.test(a.command || "");
     const cap = Number(configValue("api_usd_cap_per_run")); const usd = Number(params.usd_total ?? (wholeRun ? undefined : params.usd_cap));
     const ownCap = !wholeRun && params.usd_total === undefined;
@@ -1436,7 +1445,8 @@ async function review(a, card, given) {
   }
   // Only what a person needs to decide: whether it costs money or uses the subscription, and the command itself.
   // The task name, choices and locks are all in the command.
-  const cost = batch ? "Sends requests to the Batch API, billed to your API key." : a.model_work ? "Starts model sessions on your subscription." : "";
+  const cost = fallback ? "Starts model sessions on your subscription; at a usage limit the rest goes to the Batch API, billed to your API key."
+    : batch ? "Sends requests to the Batch API, billed to your API key." : a.model_work ? "Starts model sessions on your subscription." : "";
   const summary = el("div", {},
     cost ? el("p", { class: "small", text: cost }) : null,
     overCap ? el("p", { class: "small fail", text: overCap }) : null,
@@ -1459,7 +1469,7 @@ async function review(a, card, given) {
   const twin = twinOf(a); const dryBox = el("div", {});
   const tick = el("input", { type: "checkbox", onchange: (e) => { runBtn.disabled = !e.target.checked; } });
   openDialog(true, el("h2", { class: "danger-label" }, runLabel(a, params)),
-    a.warning ? el("p", {}, el("b", {}, "What will change: "), a.warning) : batch ? el("p", { text: "This sends requests to the Anthropic Batch API, billed to your API key, up to the dollar limit you set." }) : null,
+    a.warning ? el("p", {}, el("b", {}, "What will change: "), a.warning) : batch ? el("p", { text: batchLine(a, params, fallback, configFallback, dollarField) }) : null,
     summary, dryBox,
     el("label", { class: "check" }, tick, el("span", { text: "I understand what this changes and that I checked what the warning says to check." })),
     el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Cancel"), runBtn));
@@ -1469,6 +1479,20 @@ async function review(a, card, given) {
     runStart(twin.name, keep, false).then((r) => { $("pre", dryBox).textContent = [r.stdout, r.stderr, r.message].filter(Boolean).join("\n").trim() || "(no output)"; })
       .catch((e) => { $("pre", dryBox).textContent = e.message; });
   }
+}
+// What the red dialog says a Batch API start may spend, worded for the start: the dollar number it was given, or
+// the config cap when it was given none (a config-paid run, the trial).
+function batchLine(a, params, fallback, configFallback, dollarField) {
+  const cap = configValue("api_usd_cap_per_run");
+  const capText = cap !== undefined && cap !== null && cap !== "" ? `api_usd_cap_per_run ($${cap})` : "api_usd_cap_per_run in config.toml";
+  if (a.paid === "config") return `This lets it send requests to the Anthropic Batch API where config.toml routes them there, billed to your API key; each Batch API step spends at most ${capText}.`;
+  const wholeRun = /auto_run/.test(a.command || "");
+  const given = params.usd_total ?? params.usd_cap;
+  const limit = !dollarField || given === undefined ? capText
+    : wholeRun ? `$${params.usd_total} across the whole run${params.usd_cap !== undefined ? `, at most $${params.usd_cap} a batch` : ""}`
+    : `the $${given} you set`;
+  if (fallback) return `It runs on your subscription; at a usage limit the rest goes to the Anthropic Batch API${configFallback ? ` (${a.fallback_key} in config.toml)` : ""}, billed to your API key, up to ${limit}.`;
+  return `This sends requests to the Anthropic Batch API, billed to your API key, up to ${limit}.`;
 }
 function runLabel(a, params) {
   const n = [].concat(params.ids || []).length;

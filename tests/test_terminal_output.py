@@ -115,6 +115,16 @@ def test_the_summary_lists_papers_passed_without_a_usable_title():
     assert "Attachment gate passed without a usable title: K1 (title_too_short), K2 (no_title)" in summary(r, 1)
 
 
+def test_the_summary_tells_unreadable_records_kept_from_the_database_from_those_left_out():
+    r = RunReport(run_id="R", version="0.6.1", model="m")
+    r.render = {"unreadable": {"KA.json": "cannot be read as JSON", "KB.json": "cannot be read as JSON"},
+                "unreadable_kept": ["KA.json"]}
+    text = "\n".join(summary(r, 1))
+    assert ("the index and hubs keep their concepts from the corpus database): KA.json (cannot be read as JSON)"
+            in text)
+    assert "no earlier rows to keep, so not in the index or hubs; notes left as they are): KB.json" in text
+
+
 def test_every_command_takes_verbose_wherever_it_is_written(monkeypatch):
     seen = []
     monkeypatch.setattr("zotwise.db.command.db_main", lambda argv: seen.append((argv, console.is_verbose())) or 0)
