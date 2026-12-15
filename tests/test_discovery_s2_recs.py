@@ -124,7 +124,8 @@ def test_publication_types(types, stored, kept):
 
 
 @pytest.mark.parametrize("ext, preprint", [
-    ({"DOI": "10.1101/2026.01.01.123"}, True), ({"DOI": "10.26434/chemrxiv-2026-x"}, True),
+    ({"DOI": "10.64898/2026.01.01.123"}, True), ({"DOI": "10.26434/chemrxiv-2026-x"}, True),
+    ({"DOI": "10.1101/gad.350000.124"}, False),     # the prefix Cold Spring Harbor's journals share with bioRxiv
     ({"DOI": "10.48550/arXiv.2601.00001"}, True),
     ({"DOI": "10.1016/j.chroma.2026.1", "ArXiv": "2601.00001"}, False), ({"DOI": "10.1016/x"}, False), ({}, False)])
 def test_preprint_rules(ext, preprint):

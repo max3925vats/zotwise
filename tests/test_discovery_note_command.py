@@ -9,7 +9,7 @@ from zotwise.discovery import command
 from zotwise.discovery.store import store_path
 from zotwise.lock import DISCOVERY, locks
 
-from sunday_fakes import add, config, show, store
+from sunday_fakes import VERSION, add, config, show, store
 
 COUNTS = {"window": ["2026-11-08", "2026-11-22"], "scored": 40, "total": {"above_bar": 12},
           "feeds": {"journal": {"items": 30}}}
@@ -51,10 +51,44 @@ def test_writes_a_note_of_the_read_papers_not_yet_listed(tmp_path, monkeypatch):
     assert f"<!-- cand_id: {fresh} -->" in text and "Listed before" not in text and "Not for us" not in text.split(
         "## Highest-scored")[0]
     assert text.startswith("---\ntype: discovery\n") and "## Read" in text and "## This run" in text
-    assert "Dates covered: 2026-11-08 to 2026-11-22." in text
     row = conn.execute("SELECT note_file FROM shown WHERE cand_id = ?", (fresh,)).fetchone()
     assert row[0] == f"Literature/Discovery/{_today()} Discovery.md"
     assert "read 1" in out.getvalue()
+
+
+def test_the_footer_describes_the_papers_listed_not_the_newest_run(tmp_path, monkeypatch):
+    # The papers were collected after the newest run, so its window, feeds and counts say nothing about them.
+    cfg, conn = _setup(tmp_path, monkeypatch)
+    conn.execute("INSERT INTO bars (model_version, kind, computed_at, bar_title_abstract, bar_title_only, "
+                 "n_title_abstract, n_title_only) VALUES (?, 'cold', ?, 0.5, 0.5, 10, 10)",
+                 (VERSION, "2026-12-01T00:00:00+00:00"))
+    first = add(conn, "First new paper", doi="10.9/a", feeds=("topic",), run_id="collect-1")
+    second = add(conn, "Second new paper", doi="10.9/b", feeds=("journal", "topic"), run_id="collect-2")
+    for cid, seen in ((first, "2026-12-02T02:30:00+00:00"), (second, "2026-12-09T02:30:00+00:00")):
+        conn.execute("UPDATE candidates SET first_seen = ? WHERE cand_id = ?", (seen, cid))
+    conn.commit()
+    assert _note([]) == 0
+    text = (_folder(cfg) / f"{_today()} Discovery.md").read_text()
+    footer = text.split("## This run", 1)[1]
+    assert "2026-11-08" not in text and "journal 30" not in footer and "Scored 40" not in footer
+    assert "from: 2026-12-02\nto: 2026-12-09\n" in text
+    assert "Dates covered: 2026-12-02 to 2026-12-09 (when these papers were first found)." in footer
+    assert "journal 1, topic 2." in footer
+    assert "Scored 2, above the bar 2, triaged 2, shown 2." in footer
+    assert f"Score version: {VERSION}." in footer
+
+
+def test_a_hand_note_is_recorded_as_the_newest_runs_note(tmp_path, monkeypatch):
+    from zotwise.discovery.status import last_run_line
+    cfg, conn = _setup(tmp_path, monkeypatch)
+    add(conn, "Fresh read paper", doi="10.9/fresh")
+    assert _note([]) == 0
+    rel = f"Literature/Discovery/{_today()} Discovery.md"
+    counts = json.loads(conn.execute("SELECT counts FROM runs WHERE run_id = 'discovery-20261122T060000Z'")
+                        .fetchone()[0])
+    assert counts["note"]["file"] == rel and counts["note"]["read"] == 1
+    assert counts["window"] == COUNTS["window"]          # the run's own record is otherwise kept
+    assert f"note {_today()} Discovery" in last_run_line(conn)
 
 
 def test_a_refresh_rewrites_the_same_file_and_keeps_ticks_and_marks(tmp_path, monkeypatch):

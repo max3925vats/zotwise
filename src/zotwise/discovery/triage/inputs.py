@@ -14,10 +14,12 @@ under any prompt hash, not failed twice under the current one, and not in a Mess
 verdict stands once given: a new skill version changes the prompt hash, and counting only the current hash would make
 every paper ever triaged due again.
 Highest score first. Weekly Scholar Alert items skip the bar: a candidate below it
-with a `scholar_alert` sighting from a run of kind `run` (or a dry run from before the cutover; never a backlog run)
+with a `scholar_alert` sighting from a run of kind `run` (or a collect-only run, or a dry run from before the
+cutover; never a backlog run)
 is due too, under the same cuts and library rule. Only weekly candidates are ever due: one with no sighting from a
 run other than a backlog or backfill run (store.WEEKLY_SIGHTING) is left to `discovery backlog triage`. A dry run
-started after the store's cutover never makes a paper due (store.DUE_SIGHTING); one from before it still does. A
+started after the store's cutover never makes a paper due (store.DUE_SIGHTING); one from before it still does, and
+a collect-only run's sighting always does. A
 paper held for explore (lookback.py) is never due.
 
 An alert snippet is no abstract: such a candidate goes as title only, the snippet labelled as partial.

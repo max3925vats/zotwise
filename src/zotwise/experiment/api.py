@@ -39,7 +39,8 @@ from ..ingest.queue import Candidate
 from ..ingest.skill import skill_version
 from ..ingest.transcript import read_transcript
 from ..lock import LIBRARY, LOCK_WAIT_SECONDS, LockHeld, locks
-from ..exit_codes import EXIT_LOCK
+from ..exit_codes import EXIT_LOCK, EXIT_UNREACHABLE
+from ..render.errors import RenderError
 from ..ingest.page_choice import choose_pages, subset_pdf
 from .api_batches import BATCHES, append, pending, reconcile_all, submit, waiting_keys
 from .api_reply import classify_reply
@@ -119,7 +120,7 @@ def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[C
         inventory = _inventory(cfg)
         chosen, left, markdown = papers(inventory["items"], inventory.get("collections") or [], opts.items,
                                         opts.collections, opts.input != PDF, cfg.docling_page_marker)
-    except (PlanError, UnknownModel, OSError, ValueError) as exc:
+    except (PlanError, UnknownModel, RenderError, OSError, ValueError) as exc:
         say(f"{exc}; nothing sent", out)
         return 1
     root = cfg.data_dir / "experiments" / name
@@ -181,13 +182,22 @@ def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[C
               f"{len(todo) - len(fits)} wait for the next run", out)
     try:
         check_not_expired(cfg.anthropic_key_expires, today or date.today())
-        client = client if client is not None else default_client()
+        if client is None:
+            # The key is read only once the library lock is ours, so a run that cannot start never touches the
+            # Keychain. The lock is let go again at once: it is held only while results are written, so a long
+            # Batch wait never blocks another run.
+            with locks(cfg.data_dir, (LIBRARY,), f"experiment api {name}", lambda m: say(m, out),
+                       wait=LOCK_WAIT_SECONDS):
+                client = default_client()
         return _send(cfg, arm, opts.input, system, fits, root, client, batch, sleep or time.sleep,
                      clock or time.monotonic, out)
     except LockHeld as exc:
         say(f"{exc}", out)
         return EXIT_LOCK
-    except (KeyFailure, ApiUnavailable) as exc:
+    except KeyFailure as exc:
+        say(f"{exc}", out)
+        return EXIT_UNREACHABLE
+    except ApiUnavailable as exc:
         say(f"{exc}", out)
         return 1
 

@@ -28,19 +28,21 @@ def _skip_reason(skipped: str) -> str:
 
 
 def run_outcome(outcome: Optional[str], counts: Mapping[str, Any],
-                triaged_now: Optional[int] = None) -> Dict[str, Any]:
+                triaged_now: Optional[int] = None, live: bool = True) -> Dict[str, Any]:
     """The parts of a run's outcome and the line every screen shows.
 
     `triaged_now`: verdicts the run has stored so far, for a run with no triage record yet (still triaging, or
-    stopped before it could write one)."""
+    stopped before it could write one). `live`: the run still holds its lock or is waiting for usage. A run with no
+    triage record that is not live was killed or stopped before triage could write one, so it reads "stopped",
+    never "not finished" for days after."""
     tri = counts.get("triage")
     note = counts.get("note") or {}
     out: Dict[str, Any] = {"feeds": outcome or "running", "triaged": None, "of": None, "why": "",
                            "note": note.get("file") or None}
     if not isinstance(tri, dict):
-        out["triage"] = "not finished"
+        out["triage"] = "not finished" if live else "stopped"
         out["triaged"] = triaged_now
-        triage = "triage not finished" + (f" ({triaged_now} triaged)" if triaged_now else "")
+        triage = f"triage {out['triage']}" + (f" ({triaged_now} triaged)" if triaged_now else "")
     else:
         done = tri.get("triaged")
         after = tri.get("due_after")

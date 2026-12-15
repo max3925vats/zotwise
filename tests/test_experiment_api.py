@@ -289,3 +289,37 @@ def test_the_wait_follows_api_batch_max_wait_hours_and_says_it(env):
     assert "has not ended" in text
     # Three reads: at 0 h, 1 h, then 2 h, when the 2-hour wait is over.
     assert client.messages.batches.retrieved <= 4
+
+
+def test_a_missing_inventory_is_one_clear_line_and_exit_1(env):
+    tmp, cfg, lab = env
+    (cfg.zotero_out_dir / "inventory.json").unlink()
+    code, text = _api(cfg, NoClient(), input="pdf", items=["K1"], dry_run=True)
+    assert code == 1, text
+    assert "zotwise zotero inventory" in text and "Traceback" not in text
+
+
+def test_a_held_library_lock_stops_the_run_before_the_keychain_is_read(env, monkeypatch):
+    from zotwise.experiment import api as api_mod
+    from zotwise.lock import LIBRARY, locks
+
+    def no_key():
+        raise AssertionError("the Keychain was read while another process held the lock")
+    monkeypatch.setattr(api_mod, "default_client", no_key)
+    monkeypatch.setattr(api_mod, "LOCK_WAIT_SECONDS", 0)
+    tmp, cfg, lab = env
+    with locks(cfg.data_dir, (LIBRARY,), "a weekly run", lambda m: None):
+        code, text = _api(cfg, None, input="pdf", items=["K1"])
+    assert code == 5, text
+
+
+def test_a_key_failure_exits_2(env, monkeypatch):
+    from zotwise.discovery.triage.apikey import KeyFailure
+    from zotwise.experiment import api as api_mod
+
+    def bad_key():
+        raise KeyFailure("the Anthropic API key was rejected")
+    monkeypatch.setattr(api_mod, "default_client", bad_key)
+    tmp, cfg, lab = env
+    code, text = _api(cfg, None, input="pdf", items=["K1"])
+    assert code == 2 and "rejected" in text, text

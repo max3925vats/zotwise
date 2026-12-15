@@ -4,6 +4,7 @@ Fake sessions and a fake Batch API only."""
 import io
 import json
 import time
+from datetime import timedelta
 
 import pytest
 
@@ -294,3 +295,37 @@ def test_the_spend_is_priced_at_the_model_that_answered():
     want = cost("claude-haiku-5-5", use, write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
     assert want != cost("claude-opus-5-5", use, write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
     assert _usd(t) == pytest.approx(want)
+
+
+def _refit(cfg, version, later, scored=()):
+    """A newer cold bar, as a cold refit makes; `scored`: candidates a re-rank scored under it."""
+    conn = _store(cfg)
+    conn.execute("INSERT INTO bars (model_version, kind, bar_title_abstract, bar_title_only, n_title_abstract, "
+                 "n_title_only, computed_at) VALUES (?,?,?,?,?,?,?)",
+                 (version, "cold", 0.5, 0.4, 10, 10, later.isoformat()))
+    for i, cid in enumerate(scored):
+        conn.execute("INSERT INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
+                     "VALUES (?,?,?,?,?,?)", (cid, version, "{}", 0.5 + i * 0.01, 1, later.isoformat()))
+    conn.commit()
+    conn.close()
+
+
+def test_a_cold_refit_does_not_stall_a_window_ranked_under_the_older_version(env):
+    ids = _seed(env, 3)
+    _refit(env, "cold-newer-0000abcd", NOW + timedelta(days=1))
+    fake = FakeTriage(write=_writer(()))
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0, text
+    assert [r["cand_id"] for b in fake.batches for r in b] == ids      # in the order it was ranked under
+    assert res["triaged"] == 3 and res["window_status"] == "done"
+
+
+def test_a_re_rank_moves_the_window_to_the_newest_version(env):
+    ids = _seed(env, 3)
+    # The re-rank scored them under the newer version, in the reverse order.
+    _refit(env, "cold-newer-0000abcd", NOW + timedelta(days=1), scored=ids)
+    fake = FakeTriage(write=_writer(()))
+    _, _, res = _run(["--route", "subscription"], fake)
+    assert [r["cand_id"] for b in fake.batches for r in b] == ids[::-1]
+    conn = _store(env)
+    assert {r[0] for r in conn.execute("SELECT model_version FROM backlog_batches")} == {"cold-newer-0000abcd"}

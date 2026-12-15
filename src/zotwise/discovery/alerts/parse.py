@@ -308,24 +308,35 @@ def _drop_sightings(conn: sqlite3.Connection, key: str) -> Set[int]:
     return cands
 
 
+# The columns parsing writes, in this order; every other column of a listing is matching's.
+_PARSE_COLUMNS = ("msg_uid", "idx", "alert_date", "alert_query", "raw_title", "raw_authors_venue", "raw_snippet",
+                  "resolved_url")
+
+
+def _columns(conn: sqlite3.Connection) -> List[str]:
+    return [r[1] for r in conn.execute("PRAGMA table_info(alert_listings)")]
+
+
 def _write(conn: sqlite3.Connection, row: sqlite3.Row, parsed: ParsedMessage, now: datetime, version: int) -> Set[int]:
     """Writes the message's listings and row; returns the candidates that lost a sighting (rejected only)."""
     key = row["msg_uid"]
     lost: Set[int] = set()
     if parsed.status == REJECTED:
         lost = _drop_sightings(conn, key)
-    # A re-parse keeps the match of a listing with the same title and URL, so matching is not paid again.
-    kept = {(r["raw_title"], r["resolved_url"]): (r["cand_id"], r["match"], r["match_score"], r["doi"], r["record"])
+    # A re-parse keeps everything matching wrote for a listing with the same title and URL (the candidate, method,
+    # score, DOI, record, note, where it was resolved from, confidence), so matching is not paid again and nothing
+    # it found is lost. Every column the parser does not write counts as matching's, so a new one is kept too.
+    match_cols = [c for c in _columns(conn) if c not in _PARSE_COLUMNS]
+    kept = {(r["raw_title"], r["resolved_url"]): tuple(r[c] for c in match_cols)
             for r in conn.execute("SELECT * FROM alert_listings WHERE msg_uid = ?", (key,))}
     conn.execute("DELETE FROM alert_listings WHERE msg_uid = ?", (key,))
     date = parsed.date or row["alert_date"]
+    cols = list(_PARSE_COLUMNS) + match_cols
+    insert = f"INSERT INTO alert_listings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})"
     for idx, x in enumerate(parsed.listings):
-        cand_id, match, score, doi, record = kept.get((x.title, x.url), (None, None, None, None, None))
-        conn.execute("INSERT INTO alert_listings (msg_uid, idx, alert_date, alert_query, raw_title, raw_authors_venue, "
-                     "raw_snippet, resolved_url, cand_id, match, match_score, doi, record) "
-                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                     (key, idx, date, parsed.alert_query, x.title, x.authors_venue, x.snippet, x.url, cand_id, match,
-                      score, doi, record))
+        matched = kept.get((x.title, x.url), (None,) * len(match_cols))
+        conn.execute(insert, (key, idx, date, parsed.alert_query, x.title, x.authors_venue, x.snippet, x.url)
+                     + tuple(matched))
     conn.execute("UPDATE alert_messages SET alert_date = ?, subject = ?, kind = ?, alert_query = ?, parsed_at = ?, "
                  "parser_version = ?, listings = ?, status = ?, reject_reason = ?, authserv_id = ?, "
                  "dkim_domains = ? WHERE msg_uid = ?",

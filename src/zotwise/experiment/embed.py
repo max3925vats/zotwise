@@ -1,4 +1,4 @@
-"""The report's embedding part, with each downloaded candidate model, offline.
+"""The report's embedding part, with each candidate model (downloaded from Hugging Face the first time).
 
 Each run's profile (the text related works embeds) is embedded; so are the current corpus papers, the neighbours
 a run is ranked against. Every vector goes to <experiment>/embeddings.sqlite, never to the production

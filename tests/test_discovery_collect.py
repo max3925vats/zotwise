@@ -124,3 +124,25 @@ def test_doctor_and_status_report_the_nightly_agent(tmp_path, monkeypatch):
     got = nightly_schedule(cfg, now)
     assert got["installed"] and got["on"] and got["next"].startswith("2026-12-14T02:30")
     assert got["last"] == {"last": "2026-12-13T02:31:00+00:00", "code": 1, "failures": 2, "result": "crossref 503"}
+
+
+def test_a_collect_only_sighting_makes_a_paper_due_for_the_hand_triage(tmp_path, monkeypatch):
+    # The hand flow is collect-only, then triage: a paper only a collect-only run has seen must be due, even with the
+    # store's dry-run cutover before that run.
+    from zotwise.discovery.triage.inputs import due_rows
+    from zotwise.discovery.triage.store import ensure_tables
+    web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex}, headers={"api.openalex.org": BUDGET})
+    cfg = _setup(tmp_path, monkeypatch, web)
+    conn = open_store(store_path(cfg.data_dir))
+    set_state(conn, "dry_run_cutover", "2026-01-01T00:00:00+00:00")
+    conn.close()
+    assert _main(["run", "--collect-only", "--feeds", "journal"])[0] == 0
+    conn = open_store(store_path(cfg.data_dir))
+    ensure_tables(conn)
+    new = [int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 0").fetchall()]
+    assert new
+    for cid in new:
+        conn.execute("INSERT OR REPLACE INTO scores (cand_id, model_version, score, above_bar, scored_at) "
+                     "VALUES (?, 'v', 0.9, 1, 't')", (cid,))
+    conn.commit()
+    assert {int(r["cand_id"]) for r in due_rows(conn, "v", "p", set())} == set(new)

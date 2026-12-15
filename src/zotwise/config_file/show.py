@@ -12,6 +12,7 @@ their account tags, as every other output names them.
 """
 
 import json
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -19,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from ..config import EFFORTS, Config, ConfigError, account_tag, load_config
 from ..discovery.triage.prices import PRICES
-from ..doctor.checks import PLACEHOLDER, writable
+from ..doctor.checks import PLACEHOLDER
 from .defaults import UNKNOWN, fallback_config, in_force, text_for
 from .keys import ADDRESS_KEYS, ADDRESS_TABLES, MOVED, SECRET_KEYS, kind
 from .scan import Scan, scan
@@ -28,7 +29,7 @@ __all__ = ["ADDRESS", "ADDRESS_KEYS", "ADDRESS_TABLES", "SECRET_KEYS", "hide_add
 
 # An address anywhere in a value (a mailbox folder may be named after one): shown by its account tag.
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-# Folders doctor checks for being writable.
+# Folders whose verdict says whether this user may write in them (doctor also tries a file there).
 FOLDERS = ("vault_root", "data_dir")
 
 
@@ -85,6 +86,16 @@ def _read(path: Path) -> Optional[str]:
         return None
 
 
+def _folder_verdict(folder: Path) -> str:
+    """The folder exists and its permissions let this user write in it. Asked of the file system, never tried:
+    `config show` is a read a chat may run, so it creates no probe file (doctor tries one)."""
+    if not folder.is_dir():
+        return f"fail: {folder} does not exist"
+    if not os.access(folder, os.W_OK | os.X_OK):
+        return f"fail: {folder} is not writable"
+    return "ok"
+
+
 def _verdict(name: str, present: bool, placeholder: bool, error: Optional[str], cfg: Optional[Config],
              key_kind: str) -> str:
     if key_kind == "moved":
@@ -100,8 +111,7 @@ def _verdict(name: str, present: bool, placeholder: bool, error: Optional[str], 
     if not present:
         return "default"
     if cfg is not None and name in FOLDERS:
-        check = writable(name, getattr(cfg, name))
-        return check.status if check.status == "ok" else f"{check.status}: {check.detail}"
+        return _folder_verdict(getattr(cfg, name))
     return "ok"
 
 

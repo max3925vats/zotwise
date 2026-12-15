@@ -100,8 +100,8 @@ SCRIPTS += [
                 "several hours."),
     Action(name="weekly_run.dry_run", group="scheduled", kind="read", program=_WEEKLY, fixed=("--dry-run",),
            long=True, line="What the weekly run would do",
-           help="Prints what each step of the weekly run would do, running nothing and writing nothing. Opens "
-                "Zotero if it is closed, as the real run does. Takes a minute or two."),
+           help="Prints what each step of the weekly run would do, running nothing and writing nothing. It only "
+                "checks whether Zotero answers and never opens it; the real run opens it. Takes a minute or two."),
     Action(name="weekly_run.install", group="scheduled", kind="write", program=_WEEKLY, fixed=("--install",),
            line="Install the weekly schedule",
            help="Writes and loads the macOS launchd agent that starts the weekly run, at the day and time in the "

@@ -17,7 +17,7 @@ import argparse
 import re
 import sqlite3
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
 from ...config import Config
 from ...console import alert, say
@@ -127,11 +127,17 @@ def status_lines(cfg: Config) -> List[str]:
         conn.close()
 
 
-def candidate_counts(conn: Any) -> Tuple[int, int, int]:
-    """(backfill-only candidates not in the library, of those scored, of those triaged)."""
+def candidate_counts(conn: Any, gone: AbstractSet[int] = frozenset(), in_use: bool = False,
+                     version: Optional[str] = None) -> Tuple[int, int, int]:
+    """(backfill-only candidates not in the library, of those scored, of those triaged). `gone` are the
+    candidates the cuts that are on remove, left out of every count. With `in_use`, scored means scored under
+    `version`, the bar in use (none with no bar), as discovery status counts every line; without it, under any
+    version, as backfill's own status counts the windows it ranked."""
     library = {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 1")}
-    ids = backfill_only(conn) - library
-    scored = {int(r[0]) for r in conn.execute("SELECT DISTINCT cand_id FROM scores")}
+    ids = backfill_only(conn) - library - set(gone)
+    scored = {int(r[0]) for r in (conn.execute("SELECT DISTINCT cand_id FROM scores WHERE model_version = ?",
+                                               (version,)) if in_use else
+                                  conn.execute("SELECT DISTINCT cand_id FROM scores"))}
     triaged = {int(r[0]) for r in conn.execute("SELECT DISTINCT cand_id FROM triage")} if _has(conn, "triage") \
         else set()
     return len(ids), len(ids & scored), len(ids & triaged)

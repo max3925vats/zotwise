@@ -256,7 +256,7 @@ def _writes_configured(args: argparse.Namespace, cfg: Config, vault: Path, index
 def _command(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Config) -> int:
     if args.command == "zotero":
         if args.target == "authorize":
-            return run_authorize()
+            return run_authorize(zotero_api=cfg.zotero_api)
         if args.target != "inventory":
             parser.error("the zotero subcommands are `inventory` and `authorize`")
         return run_inventory(cfg)

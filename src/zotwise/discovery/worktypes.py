@@ -76,11 +76,26 @@ def s2_type(pub_types: Optional[Sequence[str]]) -> Optional[str]:
 # findpapers' `PaperType` values (BibTeX entry types) in the spellings kept above; any other value is
 # stored as itself, which `kept_type` drops (proceedings, whole books, theses, reports, misc).
 FINDPAPERS_KEPT: Dict[str, str] = {"article": "article", "inbook": "book-chapter", "incollection": "book-chapter"}
-# bioRxiv and medRxiv DOIs: 10.1101 up to 2025-11-29, 10.64898 from 2025-11-30. Both stay, as old DOIs keep theirs.
-RXIV_DOI_PREFIXES = ("10.1101/", "10.64898/")
-# DOIs that are preprints whatever the source calls them: bioRxiv and medRxiv, ChemRxiv, arXiv. The one list every
-# record builder and the published-version finder read, so a server's new prefix is added here once and reaches all.
-PREPRINT_DOI_PREFIXES = RXIV_DOI_PREFIXES + ("10.26434/", "10.48550/")
+# bioRxiv and medRxiv DOIs: 10.1101 up to 2025-11-29, 10.64898 from 2025-11-30. Both stay, as old DOIs keep theirs
+# (the DOIs the bioRxiv API answers for).
+SHARED_RXIV_PREFIX = "10.1101/"
+RXIV_DOI_PREFIXES = (SHARED_RXIV_PREFIX, "10.64898/")
+# DOIs that are preprints whatever the source calls them: bioRxiv and medRxiv's new prefix, ChemRxiv, arXiv. The one
+# list every record builder and the published-version finder read, so a server's new prefix is added here once and
+# reaches all. 10.1101 is not in it: Cold Spring Harbor's journals (Genome Research, Genes & Development, ...) share
+# it with bioRxiv, so such a DOI is a preprint only when Crossref's type for it is posted-content (`preprint_doi`).
+PREPRINT_DOI_PREFIXES = ("10.64898/", "10.26434/", "10.48550/")
+POSTED_CONTENT = "posted-content"
+
+
+def preprint_doi(doi: Optional[str], crossref_type: Optional[str] = None) -> bool:
+    """Whether the DOI says the paper is a preprint: a preprint server's own prefix, or bioRxiv's shared 10.1101
+    when Crossref's type is posted-content. A source that gives no Crossref type passes None."""
+    if not doi:
+        return False
+    if doi.startswith(PREPRINT_DOI_PREFIXES):
+        return True
+    return doi.startswith(SHARED_RXIV_PREFIX) and (crossref_type or "").lower() == POSTED_CONTENT
 
 
 def findpapers_type(paper_type: Optional[str], found_in: AbstractSet[str],
@@ -89,7 +104,7 @@ def findpapers_type(paper_type: Optional[str], found_in: AbstractSet[str],
     DOI, and preprint-server DOIs. No type at all is stored as None (kept)."""
     value = str(paper_type).strip().lower() if paper_type else None
     arxiv_only = doi is None and set(found_in) == {"arxiv"}
-    if value == "unpublished" or arxiv_only or (doi is not None and doi.startswith(PREPRINT_DOI_PREFIXES)):
+    if value == "unpublished" or arxiv_only or preprint_doi(doi):
         return "preprint", True
     if value is None:
         return None, False

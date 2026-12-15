@@ -5,16 +5,23 @@ the notification, the app) builds its words from this one function."""
 from zotwise.discovery.outcome import run_outcome
 
 
-def test_feeds_ok_with_no_triage_record_is_not_a_finished_run() -> None:
-    # The row the feeds stage writes, before triage and the note, or of a run killed in triage.
-    out = run_outcome("ok", {"total": {"items": 10}})
+def test_feeds_ok_with_no_triage_record_is_not_finished_only_while_the_run_lives() -> None:
+    # The row the feeds stage writes, before triage and the note: while the run holds its lock (or waits for
+    # usage) triage is not finished yet.
+    out = run_outcome("ok", {"total": {"items": 10}}, live=True)
     assert out["feeds"] == "ok" and out["triage"] == "not finished" and out["note"] is None
     assert out["text"] == "feeds ok · triage not finished · no note"
+    # Once nothing holds it, the run was killed or stopped before triage wrote its record: stopped, never
+    # "not finished" for days.
+    out = run_outcome("ok", {"total": {"items": 10}}, live=False)
+    assert out["triage"] == "stopped" and out["text"] == "feeds ok · triage stopped · no note"
 
 
 def test_a_run_killed_in_triage_shows_how_far_triage_got() -> None:
-    out = run_outcome("ok", {}, triaged_now=72)
-    assert out["text"] == "feeds ok · triage not finished (72 triaged) · no note"
+    assert run_outcome("ok", {}, triaged_now=72, live=True)["text"] == \
+        "feeds ok · triage not finished (72 triaged) · no note"
+    assert run_outcome("ok", {}, triaged_now=72, live=False)["text"] == \
+        "feeds ok · triage stopped (72 triaged) · no note"
 
 
 def test_a_triage_stopped_at_a_cap_says_how_far_of_how_many_and_why() -> None:

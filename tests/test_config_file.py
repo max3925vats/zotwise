@@ -246,6 +246,10 @@ def test_a_refusal_model_list_entry_the_config_check_refuses_is_refused(files: t
     assert code == 1 and "refused, nothing written" in text and config.read_text() == before
     code, text = _run(["set", "triage_refusal_models", '["not-a-model"]', "--apply"], files)
     assert code == 1 and config.read_text() == before
+    cfg = load_config(config)
+    own = f"{cfg.triage_model}:{cfg.triage_effort}"
+    code, text = _run(["set", "triage_refusal_models", f'["{own}"]', "--apply"], files)
+    assert code == 1 and "the step's own model and effort" in text and config.read_text() == before
 
 
 def test_show_names_the_models_and_efforts_a_model_list_picks_from(tmp_path) -> None:
@@ -254,3 +258,40 @@ def test_show_names_the_models_and_efforts_a_model_list_picks_from(tmp_path) -> 
     from zotwise.discovery.triage.prices import PRICES
     got = rows(tmp_path / "config.toml", tmp_path / "config.example.toml")
     assert got["models"] == list(PRICES) and got["efforts"] == list(EFFORTS)
+
+
+def test_show_writes_no_probe_file_and_still_flags_a_folder_it_cannot_write(files: tuple[Path, Path]) -> None:
+    # A chat may run `config show`: it checks the folders without creating anything in them (a create and delete
+    # would still move the folder's modification time).
+    config, _ = files
+    folders = [config.parent / "vault", config.parent / "data"]
+    before = [f.stat().st_mtime_ns for f in folders]
+    code, text = _run(["show", "--json"], files)
+    assert code == 0 and [f.stat().st_mtime_ns for f in folders] == before
+    assert {r["key"]: r for r in json.loads(text)["keys"]}["data_dir"]["verdict"] == "ok"
+    folders[1].chmod(0o555)
+    try:
+        code, text = _run(["show", "--json"], files)
+    finally:
+        folders[1].chmod(0o755)
+    assert {r["key"]: r for r in json.loads(text)["keys"]}["data_dir"]["verdict"].startswith("fail")
+
+
+def test_set_without_apply_builds_its_diff_in_memory_and_writes_no_copy(files: tuple[Path, Path], tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    # config.toml holds keys, so a dry `config set` (a chat may run it) never writes a copy of it anywhere, a temp
+    # folder included; a value the config load refuses is still refused.
+    import tempfile
+
+    def no_temp(*a: object, **k: object) -> None:
+        raise AssertionError("a temporary file or folder was made")
+    for name in ("TemporaryDirectory", "NamedTemporaryFile", "mkstemp", "mkdtemp"):
+        monkeypatch.setattr(tempfile, name, no_temp)
+    config, _ = files
+    folder_before = config.parent.stat().st_mtime_ns
+    text_before = config.read_text()
+    code, text = _run(["set", "ingest_limit", "7"], files)
+    assert code == 0 and "ingest_limit = 7" in text
+    code, text = _run(["set", "ingest_limit", "0"], files)
+    assert code != 0
+    assert config.read_text() == text_before and config.parent.stat().st_mtime_ns == folder_before

@@ -60,6 +60,8 @@ feeds, store and score, with no model and no note. Each dated feed (journals, au
 topics, keywords) remembers the date it was collected through, so the next night, and the weekly run, fetch only
 from there (with the usual few days of overlap). The weekly window does not move: the discovery run triages
 everything since the last run, the nights' papers included, and its note says how many nights collected for it.
+The papers a collect-only run brings are due for triage as a real run's are, so by hand `zotwise discovery run
+--collect-only`, then `zotwise discovery triage`, then `zotwise discovery note` does what the weekly run does.
 
 The nightly run takes both locks like any discovery run. When one is held (the weekly ingest, the discovery run,
 explore triage), it waits for it, up to `discovery_collect_wait_hours` (default 12), then gives up for the night;

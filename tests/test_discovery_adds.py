@@ -217,6 +217,21 @@ def test_dry_run_changes_nothing(tmp_path):
     assert result.waiting == 1 and zot.created == [] and note.read_text() == before
 
 
+def test_dry_run_counts_a_repeat_tick_as_the_real_run_would(tmp_path):
+    # A paper ticked in two notes: the real run adds it once and marks the second tick already in Zotero.
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    cid = add(conn, "Paper", doi="10.9/p")
+    _note(cfg, "2026-11-22 Discovery.md", [_line(cid)])
+    _note(cfg, "2026-11-29 Discovery.md", [_line(cid)])
+    zot = FakeZotero()
+    dry = add_ticked(cfg, conn, [], [], lambda: writer(zot, _keychain), FakeCrossref(), TODAY, dry_run=True)
+    assert zot.created == []
+    real = add_ticked(cfg, conn, [], [], lambda: writer(zot, _keychain), FakeCrossref(), TODAY)
+    assert len(real.added) == 1 and real.already == 1
+    assert (dry.waiting, dry.already) == (1, 1), dry.line()
+
+
 def test_no_doi_paper_links_its_arxiv_page_and_a_chapter_keeps_its_doi_in_extra(tmp_path):
     cfg = config(tmp_path)
     conn = store(cfg)
@@ -567,3 +582,44 @@ def test_authorize_exits_2_when_zotero_does_not_answer():
     def send(method, url, headers, body, timeout):
         raise ZoteroNotAnswering("Zotero's local API does not answer (refused)")
     assert run_authorize(send, lambda *a, **k: None) == 2
+
+
+# Every Zotero write goes to the host and port of zotero_api, as every read does, and only on this machine.
+
+def test_local_writes_go_to_the_host_and_port_of_zotero_api():
+    from zotwise.zotero.localwrite import LOCAL_ROOT, LocalWriteError, local_root
+    assert local_root("http://localhost:23120/api/users/0") == "http://localhost:23120/api/"
+    assert local_root("http://127.0.0.1:23119/api") == "http://127.0.0.1:23119/api/"
+    assert local_root(None) == LOCAL_ROOT
+    # Off this machine the key would leave it: no write is tried at all.
+    with pytest.raises(LocalWriteError):
+        local_root("http://zotero.example.org:23119/api/users/0")
+
+
+def test_add_ticked_writes_on_the_configured_port(tmp_path, monkeypatch):
+    cfg = replace(config(tmp_path), zotero_api="http://localhost:23120/api/users/0")
+    conn = store(cfg)
+    _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    conn.close()
+    zot, urls = FakeZotero(), []
+
+    def send(method, url, headers, body, timeout):
+        urls.append(url)
+        return zot(method, url, headers, body, timeout)
+    code, _ = _main(cfg, monkeypatch, ["add-ticked"], Deps(send=send, runner=_keychain, crossref=FakeCrossref(),
+                                                           today=lambda: TODAY))
+    assert code == 0 and zot.created and urls
+    assert all(u.startswith("http://localhost:23120/api/") for u in urls)
+
+
+def test_authorize_asks_the_configured_port():
+    from zotwise.zotero.command import run_authorize
+    urls = []
+
+    def send(method, url, headers, body, timeout):
+        urls.append(url)
+        if method == "GET":
+            return 200, {"Zotero-Server-ID": SID}, "{}"
+        return 200, {}, json.dumps({"key": "K", "remember": False})
+    assert run_authorize(send, lambda *a, **k: None, "http://localhost:23120/api/users/0") == 1
+    assert urls and all(u.startswith("http://localhost:23120/api/") for u in urls)

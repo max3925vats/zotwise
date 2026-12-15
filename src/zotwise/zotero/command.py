@@ -20,7 +20,8 @@ from ..lock import LIBRARY, LockHeld, locks
 from ..exit_codes import EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from .api import PAGE_SIZE, Fetch, InventoryUnstable, ZoteroUnreachable, http_fetch
 from .inventory import build_inventory, previous_attachments
-from .localwrite import KEYCHAIN_SERVICE, LocalWriteError, Send, ZoteroNotAnswering, authorize, urllib_send
+from .localwrite import (KEYCHAIN_SERVICE, LocalWriteError, Send, ZoteroNotAnswering, authorize, local_root,
+                         urllib_send)
 from .report import format_summary, summarize
 
 logger = logging.getLogger(__name__)
@@ -72,12 +73,14 @@ def _inventory(cfg: Config, fetch: Fetch, page_size: int, out: Any) -> int:
     return 0
 
 
-def run_authorize(send: Optional[Send] = None, runner: Optional[Callable[..., Any]] = None) -> int:
-    """`zotwise zotero authorize`: asks Zotero for a local API key (a dialog opens in Zotero) and stores a lasting
-    one in the Keychain, for discovery's ticked papers. The key is never shown."""
+def run_authorize(send: Optional[Send] = None, runner: Optional[Callable[..., Any]] = None,
+                  zotero_api: Optional[str] = None) -> int:
+    """`zotwise zotero authorize`: asks Zotero for a local API key (a dialog opens in Zotero) at the host and port
+    of `zotero_api` and stores a lasting one in the Keychain, for discovery's ticked papers. The key is never
+    shown."""
     say("Asking Zotero for a local API key: switch to Zotero and choose Always Allow in its dialog", None)
     try:
-        stored = authorize(send or urllib_send, runner or subprocess.run)
+        stored = authorize(send or urllib_send, runner or subprocess.run, local_root(zotero_api))
     except ZoteroNotAnswering as exc:
         # Zotero unreachable is 2 in every command; open Zotero and run again.
         say(f"zotero authorize: {exc}; open Zotero and run again", None)

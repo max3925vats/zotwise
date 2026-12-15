@@ -308,3 +308,22 @@ def test_the_sunday_wait_sleeps_through_the_given_pause(cfg, monkeypatch):
 
     res = sunday_triage(cfg, None, [], "run1", io.StringIO(), sleep=pause, wait=True)
     assert len(paused) == 1 and res.code == 0 and len(step.calls) == 1
+
+
+def test_an_error_in_the_tick_step_stops_nothing(cfg, monkeypatch):
+    # A note that cannot be rewritten (a file error) leaves its ticks for the next run; the run itself goes on.
+    from zotwise.discovery import command, sunday
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": [], "collections": []}))
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(sunday, "refresh_inventory", lambda c: [])
+
+    def broken(*a, **k):
+        raise OSError("the note could not be rewritten")
+    monkeypatch.setattr(command, "ticks_step", broken)
+    ran = []
+    monkeypatch.setattr(command, "_run", lambda *a, **k: ran.append(True) or 0)
+    out = io.StringIO()
+    code = command.discovery_main(["run", "--scheduled"], out)
+    assert code == 0 and ran == [True]
+    assert "could not be rewritten" in out.getvalue()

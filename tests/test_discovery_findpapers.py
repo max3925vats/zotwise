@@ -230,7 +230,8 @@ def test_every_paper_type_is_covered():
 
 @pytest.mark.parametrize("found_in, doi, preprint", [
     ({"arxiv"}, None, True), ({"arxiv", "semantic_scholar"}, None, False), ({"semantic_scholar"}, None, False),
-    ({"arxiv"}, "10.1016/j.x", False), (set(), "10.1101/2026.01.01.1", True), (set(), "10.26434/chemrxiv-1", True),
+    ({"arxiv"}, "10.1016/j.x", False), (set(), "10.64898/2026.01.01.1", True),
+        (set(), "10.1101/gr.278000.123", False), (set(), "10.26434/chemrxiv-1", True),
     (set(), "10.48550/arxiv.2601.1", True)])
 def test_preprint_rules(found_in, doi, preprint):
     c = fpf.to_candidate(paper(doi=doi, paper_type=PaperType.ARTICLE, found_in=found_in))

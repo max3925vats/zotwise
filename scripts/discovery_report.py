@@ -117,7 +117,8 @@ def _parts(run: Dict[str, Any]) -> str:
     """The run's outcome in parts (feeds, triage, note), the note named by the run's own record, then the note's
     counts when there is one: the `runs` row's outcome alone only speaks for the feeds."""
     counts = run.get("counts") or {}
-    text = run_outcome(run.get("outcome") or "", counts)["text"]
+    # The report is made after the run's process has ended: a triage with no record of its own stopped.
+    text = run_outcome(run.get("outcome") or "", counts, live=False)["text"]
     return f"{text}: {_counts(counts)}" if counts.get("note") else text
 
 

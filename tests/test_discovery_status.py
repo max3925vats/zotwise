@@ -161,8 +161,8 @@ def test_status_lines_beside_the_queue_count_what_they_say(tmp_path):
     # Triaged counts only among the above-bar papers: the verdict on paper 4 (under the bar) leaves 1 to triage.
     assert "Explore runs waiting for triage: Look-back (1)" in lines
     # Backlog and backfill: outside the library, explore-only apart, scores under the bar in use only.
-    assert ("Backlog and backfill candidates (not in the weekly run, outside the library): 2, scored under the bar "
-            "in use 1, triaged 0") in lines
+    assert ("Backlog and backfill candidates (not in the weekly run, outside the library, not cut): 2, scored under "
+            "the bar in use 1, triaged 0") in lines
     model = next(i for i, ln in enumerate(lines) if ln.startswith("Cold model "))
     # 8 of the 9 outside the library are scored under the bar in use; 6 above it (papers 0 to 3, the explore one,
     # the backlog one); the one unscored is a backlog paper the weekly run never scores.
@@ -181,7 +181,8 @@ def test_the_last_run_without_a_triage_record_counts_its_verdicts(tmp_path):
     conn.commit()
     conn.close()
     lines = command.status_lines(cfg, [])
-    assert "Last discovery run, 2026-11-29: feeds ok · triage not finished (1 triaged) · no note" in lines
+    # Nothing holds its lock: the run stopped before triage wrote its record.
+    assert "Last discovery run, 2026-11-29: feeds ok · triage stopped (1 triaged) · no note" in lines
 
 
 def test_the_alerts_line_is_on_only_with_the_feed_and_counts_unmatched_and_ignored(tmp_path):
@@ -198,3 +199,29 @@ def test_the_alerts_line_is_on_only_with_the_feed_and_counts_unmatched_and_ignor
                                       "unmatched 1, ignored 2, not matched yet 1)")
     off = replace(cfg, discovery_feeds=("journal",))
     assert status_line(off, conn).startswith("Scholar Alerts: off (scholar_alert is not in discovery_feeds); ")
+
+
+def test_the_backlog_and_backfill_lines_leave_out_cut_papers_and_count_under_the_bar_in_use(tmp_path):
+    from triage_fakes import NOW, VERSION
+    cfg = dataclasses.replace(_rich_store(tmp_path), discovery_cuts=("retracted",))
+    conn = open_store(store_path(cfg.data_dir))
+    conn.execute('INSERT INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
+                 ("f1", "backfill", NOW.isoformat(), NOW.isoformat(), "ok", "{}"))
+    in_use = upsert(conn, Candidate("Backfill scored", doi="10.8/a"), "journal", "f", "f1", NOW)
+    elsewhere = upsert(conn, Candidate("Backfill scored elsewhere", doi="10.8/b"), "journal", "f2", "f1", NOW)
+    cut = upsert(conn, Candidate("Backfill retracted", doi="10.8/c"), "journal", "f3", "f1", NOW)
+    for cid, version in ((in_use, VERSION), (elsewhere, "other"), (cut, VERSION)):
+        conn.execute("INSERT INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
+                     "VALUES (?,?,?,?,?,?)", (cid, version, "{}", 0.9, 1, NOW.isoformat()))
+    # The backlog paper scored under the bar in use, and one backfill paper, are retracted: the cut removes them.
+    backlog = conn.execute("SELECT cand_id FROM candidates WHERE doi = '10.7/b'").fetchone()[0]
+    conn.executemany("UPDATE candidates SET retracted = 1 WHERE cand_id = ?", [(backlog,), (cut,)])
+    conn.commit()
+    conn.close()
+    lines = command.status_lines(cfg, [])
+    # Backlog and backfill together: 2 backlog and 3 backfill outside the library, less the 2 cut.
+    assert ("Backlog and backfill candidates (not in the weekly run, outside the library, not cut): 3, scored "
+            "under the bar in use 1, triaged 0") in lines
+    # Backfill alone: the one scored under another version is not counted as scored.
+    assert ("Backfill candidates (not in the weekly run, outside the library, not cut): 2, scored under the bar "
+            "in use 1, triaged 0") in lines

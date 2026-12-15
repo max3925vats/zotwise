@@ -54,3 +54,13 @@ def test_the_steps_own_model_at_another_effort_is_an_error_where_refusals_are_pe
 def test_consolidate_allows_its_own_model_at_another_effort(tmp_path):
     assert _cfg(tmp_path, 'consolidate_refusal_models = ["claude-opus-5-5:max"]\n').consolidate_refusal_models == \
         (("claude-opus-5-5", "max"),)
+
+
+def test_triage_refusal_models_naming_triage_model_and_effort_is_an_error(tmp_path):
+    with pytest.raises(ConfigError, match="triage_refusal_models names claude-opus-5:medium, the step's own model"):
+        _cfg(tmp_path, 'triage_model = "claude-opus-5"\ntriage_effort = "medium"\n'
+                       'triage_refusal_models = ["claude-sonnet-5-5:medium", "claude-opus-5:medium"]\n')
+    # Another effort of the same model is a real second try, as for consolidate.
+    assert _cfg(tmp_path, 'triage_model = "claude-opus-5"\ntriage_effort = "medium"\n'
+                          'triage_refusal_models = ["claude-opus-5:high"]\n').triage_refusal_models == \
+        (("claude-opus-5", "high"),)

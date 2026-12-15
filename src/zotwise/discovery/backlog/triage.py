@@ -8,7 +8,8 @@ Per invocation: the route is explicit (`subscription` or `batch_api`); a subscri
 not fit what is left, the run stops there with one line and the queue waits (the queue is the store). A batch begun
 and not finished (a stop or a crash) is finished first on the next run.
 
-Queue: the window's candidates (windows.queue), highest score first; the bar is not applied. After each ranked
+Queue: the window's candidates (windows.queue), highest score first under the cold version the window was ranked
+under (windows.ranked_version); the bar is not applied. After each ranked
 batch the rule (stop.py) reads the window's last two ranked batches pooled; when it fires, the stop point is the
 score of the last ranked candidate, and a uniform sample of 300 below it is triaged as check batches. Recall at
 0.90 or more ends the window; under it ranked batches resume and the rule and check repeat with a new sample.

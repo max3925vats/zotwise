@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .store import Candidate, normalize_doi
 from .vectors import rebuild_abstract
-from .worktypes import PREPRINT_DOI_PREFIXES, europepmc_type, s2_type
+from .worktypes import europepmc_type, preprint_doi, s2_type
 
 CROSSREF, OPENALEX, EUROPEPMC, SEMANTICSCHOLAR = "crossref", "openalex", "europepmc", "semanticscholar"
 # The OpenAlex fields a work candidate needs (the author and topic feeds, alert matching); referenced works give
@@ -280,7 +280,8 @@ def from_semanticscholar(paper: Mapping[str, Any]) -> Optional[Candidate]:
     journal_name = journal.get("name") if isinstance(journal, dict) else None
     # With no DOI, an arXiv ID makes a preprint only when nothing says a journal version exists
     # (a PubMed or PMC ID, or a journal name).
-    is_preprint = (doi.startswith(PREPRINT_DOI_PREFIXES) if doi
+    # Semantic Scholar gives no Crossref type, so a shared-prefix DOI alone is not taken as a preprint.
+    is_preprint = (preprint_doi(doi) if doi
                    else bool(ext.get("ArXiv")) and not ext.get("PubMed") and not ext.get("PubMedCentral")
                    and not (isinstance(journal_name, str) and journal_name.strip()))
     return Candidate(title=title, doi=doi, abstract=abstract or None,

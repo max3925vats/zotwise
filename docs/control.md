@@ -28,7 +28,7 @@ A chat then has these tools:
 |---|---|
 | `status` | One snapshot: what is running, locks, the last weekly and discovery runs, usage against the caps, papers waiting and on hold, concepts, discovery, schedules and the latest notes |
 | `actions` | The actions a chat may dry-run, each with its help and parameters |
-| `dry_run` | Runs one of those actions and returns its output; a long one starts as a job |
+| `dry_run` | Runs one of those actions to its end and returns its output. It records no job and changes no store, note or setting; the command keeps only its own run log in `data/logs/runs/`, as every zotwise command does |
 | `jobs`, `job_log` | The control jobs, newest first, and the end of one job's log |
 | `holds` | Why each held or refused paper is held, and the action that clears it |
 | `report` | The last weekly or discovery run's own note, or why there is none (a run stopped before it wrote one) |
@@ -38,19 +38,27 @@ What the status lines mean, where people misread them most:
 
 - **Last discovery run** is given in parts: the feeds, the triage and the note, for example
   `feeds ok · triage stopped at 72 of 310 (usage cap: ...) · no note`. "ok" alone is only ever the feeds. A triage
-  that says "not finished" is still running or was stopped before it wrote its record.
+  with no record of its own says "not finished" only while the run holds its lock or waits for usage, and
+  "stopped" after.
+- **Waiting for usage (weekly run)**, or discovery run or auto run: a scheduled run waiting for the 5-hour usage
+  window. It lets go of its locks while it waits, so it shows under no lock and no job; the line comes from the
+  run's own log, says until when, and the run goes on by itself.
 - **Waiting for triage** is the weekly triage queue itself, the number `zotwise discovery status` prints. Papers held
   out of weekly triage (and the explore run they belong to), explore-only papers and backlog or backfill papers have
   lines of their own. "Above the bar" always means the bar in use.
 - **Usage** gives the reading's age and what wrote it (`weekly 80.0% ...; read 8 h ago from a map log`), says
   `over the ingest weekly cap` when a reading is at or over it, and `rejected until <time>` when the service was
   refusing sessions. A window shown as "reset since the reading" started anew after the reading: there is no
-  number for it yet, which is not 0. An experiment's reading counts only while nothing newer was logged outside
-  `experiments/`, for the status and every cap check alike.
+  number for it yet, which is not 0. Only session logs hold readings: an experiment's reading counts only while no
+  production session has logged since, for the status and every cap check alike; the ask server's log, run logs
+  and the scripts' logs never end or replace a reading.
 - **Last successful render** is recorded by every render of the configured vault (`all`, `render`, `hubs`, and
   the render inside ingest, summaries and the weekly run); it reads "not recorded yet" until the first one after an
   update.
-- **Notes** are each run's own, from its own record; a run that wrote no note says so.
+- **Notes** are each run's own, from its own record; a run that wrote no note says so. A weekly run stopped at a
+  step still writes its note.
+- The JSON status carries `"schema": 2` since its keys were renamed; an app built for schema 1 asks for a newer
+  zotwise.
 
 Ask it things like "what is zotwise doing right now?", "why are these papers on hold?" or "what would the next
 ingest pick up?". A chat only looks and dry-runs. It never starts a run that writes, costs money or starts model
@@ -80,7 +88,7 @@ uv run zotwise control start ingest --param limit=5 --yes    # runs it, as a job
 uv run zotwise control jobs
 ```
 
-The markers in the actions list say what each action does: `chat` (a chat may run it), `long` (it starts as a job),
+The markers in the actions list say what each action does: `chat` (a chat may run it), `long` (started from the app or a terminal, it runs as a job; a chat's dry run of it runs to its end instead),
 `model` (it starts model sessions), `network` (it sends requests to outside services), `paid` (it can send paid
 API requests: always, on the Batch API route, or where config.toml routes it), `write` (it changes stores, records
 or notes) and `destructive` (it is hard to take back, such as re-extractions, merges and their reverts).
@@ -100,8 +108,8 @@ A start is refused, with one plain line saying why, when:
 
 ## Jobs
 
-A long action starts as a job that runs on its own, so it keeps going when the app or the chat that started it
-closes. Its output goes to `data/logs/control/<job id>.log`, and every start, refusal and stop is one line of
+A long action started from the app or a terminal starts as a job that runs on its own, so it keeps going when the
+app closes. A chat's dry run is never a job: it runs to its end and returns its output. Its output goes to `data/logs/control/<job id>.log`, and every start, refusal and stop is one line of
 `data/logs/control/actions.jsonl`. A short action runs straight away (two minutes at most) and returns its output.
 
 ## Changing settings from the terminal

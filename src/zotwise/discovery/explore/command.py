@@ -27,7 +27,7 @@ from ...console import alert, result, say
 from ...ingest.collections import CollectionError
 from ...ingest.extract import Extractor, run_claude
 from ...lock import BOTH, DISCOVERY, LockHeld, locks, wanted_by
-from ...exit_codes import EXIT_LOCK
+from ...exit_codes import EXIT_LIMIT, EXIT_LOCK
 from ...net.services import openalex_client
 from ...related.embeddings import EmbedderFactory
 from ...run_lines import result_line, start_line, usage_line
@@ -266,6 +266,11 @@ def _triage_run(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str,
         # has one: the next chunk would only meet the same stop.
         if t.code != EXIT_OK or t.stopped:
             stopped, code = t.stopped or f"triage stopped (exit {t.code})", t.code
+            break
+        # Papers left out over the cap mean the whole run's dollar cap is spent: every later chunk would be left
+        # out too. The run stops before its work is done, which is a cap stop (3), as a usage cap is.
+        if t.left_out:
+            stopped, code = f"the run's USD cap (${spend.cap:.2f}) is reached; {t.left_out:,} still due", EXIT_LIMIT
             break
     done = sum(totals.by_route.values())
     for line in report_lines(ctx, args.run_id, totals):

@@ -16,12 +16,18 @@ import time
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OWN_LOG = "auto_run.log"            # the script's own log is not a session log
 RUN_LOGS = Path("logs") / "runs"    # nor is a zotwise run log
+# Nor are these: the ask server's daily log, control jobs' output, the scripts' and launchd's logs. None holds a
+# reading, and none says production sessions ran, so none may end an experiment's reading either.
+OTHER_LOG_DIRS = (RUN_LOGS, Path("logs") / "ask", Path("logs") / "control")
+OTHER_LOG_NAMES = (OWN_LOG, "weekly_run.log")
+OTHER_LOG_PATTERNS = ("*_launchd.log", "rematch-*.log")
 WAIT_MARGIN = 120                   # sleep until resetsAt plus 2 minutes
 WEEKLY_TYPES = ("seven_day", "overage")   # a rejected status on one of these stops instead of waiting
 
@@ -36,20 +42,26 @@ def data_dir(config: Optional[Path] = None) -> Path:
     return path if path.is_absolute() else config.parent / path
 
 
+def _session_log_name(name: str) -> bool:
+    return name.endswith(".log") and name not in OTHER_LOG_NAMES \
+        and not any(fnmatch(name, pattern) for pattern in OTHER_LOG_PATTERNS)
+
+
 def _candidates(root: Path) -> List[Path]:
-    """Every *.log under root (any depth), newest first. The script's own log and zotwise's run logs
-    (logs/runs/) never hold an event, so they are left out without being read."""
-    runs = root / RUN_LOGS
+    """Every session *.log under root (any depth), newest first. The scripts' own logs, zotwise's run logs
+    (logs/runs/), the ask server's and the control jobs' logs never hold an event, so they are left out without
+    being read."""
+    others = [root / d for d in OTHER_LOG_DIRS]
     stamped: List[Tuple[float, Path]] = []
     # os.walk, not rglob: sessions running meanwhile create and delete temp folders and rename logs, and
     # a folder that vanishes mid-walk is skipped here instead of raising.
     for folder, dirs, files in os.walk(root):
         here = Path(folder)
-        if here == runs or runs in here.parents:
+        if any(here == o or o in here.parents for o in others):
             dirs[:] = []
             continue
         for name in files:
-            if not name.endswith(".log") or name == OWN_LOG:
+            if not _session_log_name(name):
                 continue
             p = here / name
             try:
@@ -88,8 +100,9 @@ def newest_reading(root: Path) -> Tuple[Optional[Path], Optional[Dict[str, Any]]
     Logs are read newest first, each once, stopping at the first with an event, so a large logs tree costs one
     stat per file and reads only the eventless logs newer than the reading (an eventless log is skipped, never
     read as 0). An experiment's session log holds a real reading too, but an experiment can run at any time on
-    another model, so its reading stands only while it is newer than every other log here (outside experiments/,
-    with a reading or not): once production work has logged since, the experiment says nothing current. The
+    another model, so its reading stands only while it is newer than every production session log here (outside
+    experiments/, with a reading or not): once production work has logged since, the experiment says nothing
+    current. Logs that are not session logs (the ask server's, run logs, the scripts') never count here. The
     status and every cap check read through this one rule."""
     experiments = root / EXPERIMENTS
     production_seen = False

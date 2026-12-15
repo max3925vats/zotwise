@@ -16,7 +16,9 @@ import subprocess
 import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app" / "zotwise.html"
@@ -90,7 +92,11 @@ STUB = r"""
 
 
 def chrome() -> Optional[str]:
-    """A Chrome or Chromium to run headless, or None when this machine has none."""
+    """A Chrome or Chromium to run headless, or None when this machine has none. ZOTWISE_CHROME, when set, names
+    the one to use (CI sets it to the Chrome it installs)."""
+    named = os.environ.get("ZOTWISE_CHROME")
+    if named and os.path.exists(named):
+        return named
     for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
         found = shutil.which(name)
         if found:
@@ -107,25 +113,42 @@ def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[st
                          "menuBar": True, "notify": True, **(settings or {})}}
 
 
+# Web fonts the app links; the test page drops them, as Chrome could only fetch them from the web.
+_WEB_FONT = re.compile(r'<link[^>]*(?:fonts\.googleapis\.com|fonts\.gstatic\.com)[^>]*>\n?')
+
+
+def page_for_chrome(html_text: str, stub: str) -> str:
+    """The app page as the test hands it to Chrome: no web font links, the runtime stub before its module script."""
+    page = _WEB_FONT.sub("", html_text)
+    at = page.index('<script type="module">')
+    return page[:at] + stub + page[at:]
+
+
+def chrome_command(exe: str, tmp: Path, page: Path) -> List[str]:
+    """Headless Chrome printing the page's DOM. Its own background traffic (updates, sync) is off, and every host
+    name resolves to nothing, so neither Chrome nor the page reaches the network."""
+    return [exe, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
+            "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-extensions",
+            "--host-resolver-rules=MAP * ~NOTFOUND", f"--user-data-dir={tmp}/profile", "--virtual-time-budget=6000",
+            "--dump-dom", page.as_uri()]
+
+
 def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
            doctor: Optional[Dict[str, Any]] = None, steps: str = "") -> str:
     """The page's DOM after it rendered the snapshot (the fixture by default) and opened History, then ran `steps`
-    (JavaScript statements, `await` allowed) as a person would click through the page."""
+    (JavaScript statements, `await` allowed) as a person would click through the page. Skips the calling test where
+    this machine has no Chrome, unless ZOTWISE_REQUIRE_CHROME is set (CI sets it), where that is a failure."""
     exe = chrome()
     if exe is None:
-        raise FileNotFoundError("no Chrome or Chromium to render the app with")
-    html = APP.read_text(encoding="utf-8")
+        if os.environ.get("ZOTWISE_REQUIRE_CHROME"):
+            raise FileNotFoundError("no Chrome or Chromium to render the app with, and ZOTWISE_REQUIRE_CHROME is set")
+        pytest.skip("no Chrome or Chromium to render the app with")
     stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor))).replace("__STEPS__", steps)
-    at = html.index('<script type="module">')
     with tempfile.TemporaryDirectory() as tmp:
         page = Path(tmp) / "index.html"
-        page.write_text(html[:at] + stub + html[at:], encoding="utf-8")
-        # Chrome's own background traffic (updates, sync) is turned off; the page itself loads nothing.
-        proc = REAL_POPEN([exe, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
-                           "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
-                           "--disable-sync", "--disable-extensions", f"--user-data-dir={tmp}/profile",
-                           "--virtual-time-budget=6000", "--dump-dom", page.as_uri()],
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        page.write_text(page_for_chrome(APP.read_text(encoding="utf-8"), stub), encoding="utf-8")
+        proc = REAL_POPEN(chrome_command(exe, Path(tmp), page), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True)
         out, err = proc.communicate(timeout=120)
     if proc.returncode != 0:
         raise RuntimeError(f"chrome exited {proc.returncode}: {err[-500:]}")

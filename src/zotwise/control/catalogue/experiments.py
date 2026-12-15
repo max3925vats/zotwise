@@ -95,9 +95,11 @@ EXPERIMENTS: List[Action] = [
     _RUN, dry(_RUN),
     _API, dry(_API, keep=("name", "items", "collection", "input", "skill_dir", "model", "effort", "direct")),
     Action(name="experiment.report", group="experiments", kind="write", words=("experiment", "report"),
-           params=(NAME,), line="Write the experiment's report",
-           help="Writes report.md in the experiment's folder from its saved runs. No model calls; rewrites only "
-                "that report."),
+           params=(NAME,), network=True, line="Write the experiment's report",
+           help="Writes report.md in the experiment's folder from its saved runs, the experiment's own "
+                "embeddings.sqlite beside it, and, when the experiment has more than one input mode or an API arm, "
+                "extraction_alternatives.md and spot_check.md. No model calls, but an embedding model not yet on "
+                "this Mac is downloaded from Hugging Face the first time."),
     _CONSOLIDATE, dry(_CONSOLIDATE, keep=("name", "model", "effort", "skill_dir")),
     _SUMMARIES, dry(_SUMMARIES, keep=("name", "concepts", "model", "effort", "skill_dir", "route")),
     _EQUATIONS, dry(_EQUATIONS, keep=("name", "keys", "model", "effort", "skill_dir", "route")),

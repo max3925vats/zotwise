@@ -3,7 +3,7 @@
 import json
 from datetime import date, datetime, timezone
 
-from zotwise.discovery.lookback import held_ids, lookback_papers, release_held
+from zotwise.discovery.lookback import held_above_bar, held_count, held_ids, lookback_papers, release_held
 from zotwise.discovery.store import Candidate, open_store, store_path, upsert
 from zotwise.discovery.triage.inputs import due_rows
 from zotwise.discovery.triage.store import ensure_tables
@@ -164,3 +164,18 @@ def test_dry_runs_after_the_cutover_make_nothing_due(tmp_path):
     upsert(conn, Candidate("After the cutover", doi="10.9/after-the-cutover", authors=({"family": "Roe"},)),
            "topic", "T1", "r1", NOW, weekly=True)
     assert after in {int(r["cand_id"]) for r in due_rows(conn, VERSION, "p", set())}
+
+
+def test_the_held_count_leaves_out_merged_away_and_library_papers(tmp_path):
+    conn = _store(tmp_path)
+    _run(conn, "r1", "run", "2026-11-27")
+    held = _paper(conn, "Old citer", "citation", "r1", pub_date="2025-03-02")
+    owned = _paper(conn, "Old owned", "citation", "r1", pub_date="2025-03-02")
+    gone = _paper(conn, "Old merged", "citation", "r1", pub_date="2025-03-02")
+    for cid in (held, owned, gone):
+        conn.execute("INSERT INTO held_for_explore (cand_id, reason, held_at) VALUES (?, 'lookback', 't')", (cid,))
+    conn.execute("UPDATE candidates SET in_library = 1 WHERE cand_id = ?", (owned,))
+    conn.execute("DELETE FROM candidates WHERE cand_id = ?", (gone,))
+    conn.commit()
+    assert held_count(conn) == 1
+    assert held_above_bar(conn, VERSION) == 1

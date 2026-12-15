@@ -85,16 +85,17 @@ class Probes:
     http_ok: Callable[[str], bool] = _http_ok
     which: Callable[[str], Optional[str]] = shutil.which
     alive: Callable[[int], bool] = field(default=lambda pid: _alive(pid))
-    # Whether the running Zotero takes local writes: "yes", "no" (an older Zotero) or "down" (not answering).
-    local_writes: Callable[[], str] = field(default=lambda: _local_writes())
+    # Whether the running Zotero takes local writes at a local API root: "yes", "no" (an older Zotero) or "down"
+    # (not answering).
+    local_writes: Callable[[str], str] = field(default=lambda root: _local_writes(root))
     home: Path = field(default_factory=Path.home)
     is_macos: bool = sys.platform == "darwin"
 
 
-def _local_writes() -> str:
+def _local_writes(root: str) -> str:
     from ..zotero.localwrite import ZoteroNotAnswering, server_id
     try:
-        return "yes" if server_id() else "no"
+        return "yes" if server_id(root=root) else "no"
     except ZoteroNotAnswering:
         return "down"
 
@@ -181,7 +182,8 @@ def claude_login(p: Probes) -> Check:
     except ValueError:
         found = {}
     if isinstance(found, dict) and found.get("loggedIn") is True:
-        return Check(OK, "claude login", f"signed in ({found.get('authMethod') or 'unknown method'})")
+        # Worded like the `zotero writes` line: doctor reads the sign-in, it never starts a session.
+        return Check(OK, "claude login", f"signed in (not tried); {found.get('authMethod') or 'unknown method'}")
     return Check(FAIL, "claude login", "not signed in: model sessions cannot start", "claude auth login")
 
 

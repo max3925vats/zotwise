@@ -1,5 +1,6 @@
 """`zotwise doctor`: each check with fakes for commands, Zotero and the clock of processes."""
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -27,7 +28,8 @@ def probes(tmp_path, keychain=True, claude=True, zotero=True, alive=True, macos=
             return (0 if keychain else 44), ""
         raise AssertionError(f"unexpected command {cmd}")
     return c.Probes(run=run, http_ok=lambda url: zotero, which=lambda name: "/bin/claude" if claude else None,
-                    alive=lambda pid: alive, home=tmp_path / "home", is_macos=macos, local_writes=lambda: writes)
+                    alive=lambda pid: alive, home=tmp_path / "home", is_macos=macos,
+                    local_writes=lambda root: writes)
 
 
 def write_config(tmp_path, extra=""):
@@ -323,6 +325,24 @@ def test_zotero_writes_says_the_key_is_in_the_keychain_and_was_not_tried(tmp_pat
     found = _add_checks(tmp_path, "")[-1]
     assert found.status == "ok" and found.name == "zotero writes"
     assert "a key is in the Keychain (not tried)" in found.detail
+
+
+def test_claude_login_says_signed_in_and_not_tried_as_zotero_writes_does(tmp_path):
+    """Doctor reads only the sign-in flags; it never starts a session, and the line says so the same way."""
+    found = c.claude_login(probes(tmp_path))
+    assert found.status == "ok" and found.detail.startswith("signed in (not tried)")
+    assert "claude.ai" in found.detail
+
+
+def test_the_zotero_write_check_asks_the_host_and_port_of_zotero_api(tmp_path):
+    from zotwise.config import load_config
+    from zotwise.doctor import discovery_checks as dc
+    asked = []
+    p = dataclasses.replace(probes(tmp_path), local_writes=lambda root: asked.append(root) or "yes")
+    cfg = load_config(write_config(tmp_path).parent / "config.toml")
+    cfg = dataclasses.replace(cfg, zotero_api="http://localhost:23120/api/users/0")
+    dc.add_collection(cfg, p, offline=False)
+    assert asked == ["http://localhost:23120/api/"]
 
 
 def test_a_lock_held_by_a_live_process_names_its_holder_and_stays_ok(tmp_path):

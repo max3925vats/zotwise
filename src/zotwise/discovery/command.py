@@ -10,7 +10,8 @@
   counts; no triage, no note, the window left where it is. `run --dry-run`: a check that writes nothing
   (check.py). `run --plan` lists the requests a run would make and sends none.
 - `score [--no-enrich] [--report]`: enrich, embed and score every unscored candidate.
-- `topics [--recompute]`: the topic list with its counts, kept or dropped.
+- `topics [--recompute]`: the topic list with its counts, kept or dropped; plain, it reads the store read-only under
+  no lock, and `--recompute` (OpenAlex) stores a new list under the discovery lock.
 - `cuts`: for every staged cut, on or off, what it removes or would remove from the stored
   candidates. Reads only, like `status`.
 - `enrich --refresh primary-topic | language`: OpenAlex primary topics, or languages, for stored
@@ -224,7 +225,23 @@ def _refresh(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> in
     return 0 if not stats.stopped and not stats.failed else 1
 
 
+def _topics_list(cfg: Config, out: Optional[TextIO]) -> int:
+    """Plain `discovery topics`: prints the stored list from the store opened read-only, under no lock, so a chat
+    may run it while a run holds the lock."""
+    conn = open_store_readonly(store_path(cfg.data_dir))
+    if conn is None:
+        say("No topic list stored yet; run `discovery topics --recompute`", out)
+        return 1
+    try:
+        # No request is made without --recompute; the client is only the command's signature.
+        return topics_command(openalex_client(cfg.openalex_api_key), conn, [], datetime.now(timezone.utc), False,
+                              out, frozenset(cfg.topic_exclude))
+    finally:
+        conn.close()
+
+
 def _topics(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO]) -> int:
+    """`discovery topics --recompute`: asks OpenAlex and stores a new list, under the discovery lock."""
     now = datetime.now(timezone.utc)
     conn = open_store(store_path(cfg.data_dir))
     try:
@@ -438,7 +455,12 @@ def _real_run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Names
                 alert(str(exc), out)
                 return exc.code
             # Ticked papers first: what is added is in Zotero before anything else reads the library.
-            ticks_step(cfg, items, out, add_deps())
+            try:
+                ticks_step(cfg, items, out, add_deps())
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                # A note that cannot be read or rewritten (or a store hiccup) costs only this run's adds: what was
+                # not marked waits for the next run, and the run itself goes on.
+                alert(f"Ticked papers: not finished ({exc}); the rest wait for the next run", out)
             return _run(cfg, items, args, out, factory, extractor, client_factory, pause=pause)
         finally:
             held.release()
@@ -529,9 +551,10 @@ def _unlocked_writer(cfg: Config, items: Sequence[Dict[str, Any]], args: argpars
         "library-abstracts": ((DISCOVERY,), lambda: _library_abstracts(cfg, items, out)),
         "vectors": (BOTH, lambda: _vectors(cfg, items, out)),
         "score": (BOTH, lambda: _score(cfg, items, args, out, factory)),
-        "topics": ((DISCOVERY,), lambda: _topics(cfg, items, args, out)),
         "enrich": ((DISCOVERY,), lambda: _refresh(cfg, args, out)),
     }
+    if args.action == "topics" and args.recompute:
+        return (DISCOVERY,), lambda: _topics(cfg, items, args, out)
     if args.action == "preprints":
         # The catch-up takes the discovery lock itself (its --status and --dry-run only read).
         return None
@@ -609,6 +632,8 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
                 domains, body = writer
                 code = run_locked(cfg.data_dir, domains, f"discovery {args.action} {args.run_id}", body,
                                   lambda m: alert(m, con.out))
+            elif args.action == "topics":
+                code = _topics_list(cfg, con.out)
             elif args.action == "preprints":
                 code = preprints_command(cfg, items, args, con.out, lambda: budget_line(cfg.openalex_api_key))
             elif args.action == "triage":

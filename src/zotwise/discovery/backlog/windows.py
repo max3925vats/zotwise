@@ -136,6 +136,22 @@ def members(conn: sqlite3.Connection, w: Window) -> Set[int]:
     return {int(r[0]) for r in rows} & alert_backlog_only(conn)
 
 
+def ranked_version(conn: sqlite3.Connection, w: Window) -> Optional[str]:
+    """The cold version the window was last ranked under: the newest cold bar any of its members has a score
+    under. A cold refit makes a newer bar the weekly run scores under, but only `backlog rank` or `backfill rank`
+    scores the backlog's candidates under it, so the window stays on the version it was ranked under until a
+    re-rank moves it. None when no member is scored (triage then uses the newest cold bar)."""
+    ours = members(conn, w)
+    if not ours:
+        return None
+    for (version,) in conn.execute("SELECT model_version FROM bars WHERE kind = 'cold' "
+                                   "ORDER BY computed_at DESC").fetchall():
+        scored = {int(r[0]) for r in conn.execute("SELECT cand_id FROM scores WHERE model_version = ?", (version,))}
+        if scored & ours:
+            return str(version)
+    return None
+
+
 def _in_open_batches(conn: sqlite3.Connection) -> Set[int]:
     return {int(r[0]) for r in conn.execute(
         "SELECT m.cand_id FROM backlog_members m JOIN backlog_batches b USING (batch_no) WHERE b.done_at IS NULL")}
@@ -266,4 +282,4 @@ def set_state(conn: sqlite3.Connection, key: str, value: Any) -> None:
 
 __all__ = ["ALERTS", "BACKFILL", "CHECK", "CHECKING", "DONE", "OPEN", "RANKED", "STOPPED", "Batch", "Window", "WindowError", "batches",
            "finish_batch", "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
-           "ranked_history", "save_window", "spend", "still_to_triage", "verdict_counts", "windows"]
+           "ranked_history", "ranked_version", "save_window", "spend", "still_to_triage", "verdict_counts", "windows"]

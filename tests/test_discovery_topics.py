@@ -129,7 +129,7 @@ def test_migration_from_a_version_2_store(tmp_path):
     raw.executescript(V2)
     raw.close()
     conn = open_store(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
     cols = {r[1] for r in conn.execute("PRAGMA table_info(candidates)")}
     assert {"library_cites", "enriched_at"} <= cols
     assert "openalex_id" in {r[1] for r in conn.execute("PRAGMA table_info(library_topics)")}
@@ -157,3 +157,26 @@ def test_an_excluded_topic_is_not_followed_and_is_marked(tmp_path):
     assert lines[0].endswith("2 kept of 3 topics held by 5 or more library papers; 1 excluded by topic_exclude")
     assert [line.split()[4] for line in lines[2:]] == ["kept", "kept", "excluded"]
     conn.close()
+
+
+def test_plain_topics_reads_the_store_read_only_and_takes_no_lock(tmp_path, monkeypatch):
+    # A chat may run plain `discovery topics`: it must neither wait on a run's lock nor open the store for writing.
+    import io
+    from zotwise.config import Config
+    from zotwise.discovery import command
+    from zotwise.lock import DISCOVERY, locks
+    cfg = Config(vault_root=tmp_path / "vault", data_dir=tmp_path / "data")
+    cfg.zotero_out_dir.mkdir(parents=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}', encoding="utf-8")
+    conn = open_store(store_path(cfg.data_dir))
+    items = _library(conn, {"T1": 23, "T2": 6})
+    tp.compute_topic_list(FakeClient({"T1": 15000, "T2": 1000}), conn, items, NOW)
+    conn.close()
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    monkeypatch.setattr(command, "open_store", lambda *a, **k: (_ for _ in ()).throw(AssertionError("opened rw")))
+    before = store_path(cfg.data_dir).read_bytes()
+    out = io.StringIO()
+    with locks(cfg.data_dir, (DISCOVERY,), "a discovery run", lambda m: None):
+        assert command.discovery_main(["topics"], out) == 0
+    assert "Topic list of 2026-11-22" in out.getvalue()
+    assert store_path(cfg.data_dir).read_bytes() == before

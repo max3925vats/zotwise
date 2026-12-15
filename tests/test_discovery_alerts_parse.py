@@ -163,6 +163,21 @@ def test_reparse_keeps_the_matched_doi_and_record(tmp_path):
     assert tuple(row) == ("10.1/x", '{"title": "T"}')
 
 
+def test_reparse_keeps_every_match_field_of_an_unchanged_listing(tmp_path):
+    conn = _cache(tmp_path, ["rel_author_pdf"])
+    parse_cached(conn, tmp_path, T0)
+    conn.execute("UPDATE alert_listings SET cand_id = 9, match = 'page', match_score = 0.9, doi = '10.1/x', "
+                 "record = '{}', match_note = 'followed a landing page', resolved_from = '10.1101/pre', "
+                 "confidence = 'medium' WHERE idx = 1")
+    conn.commit()
+    before = dict(conn.execute("SELECT * FROM alert_listings WHERE idx = 1").fetchone())
+    parse_cached(conn, tmp_path, T0, reparse=True)
+    after = dict(conn.execute("SELECT * FROM alert_listings WHERE idx = 1").fetchone())
+    assert after == before
+    assert (after["match_note"], after["resolved_from"], after["confidence"]) == (
+        "followed a landing page", "10.1101/pre", "medium")
+
+
 def test_an_unknown_charset_is_unparsed_not_a_crash(tmp_path):
     raw = (FIXTURES / "kw_query.eml").read_bytes().replace(b'charset="utf-8"', b'charset="x-no-such-charset"')
     assert b"x-no-such-charset" in raw

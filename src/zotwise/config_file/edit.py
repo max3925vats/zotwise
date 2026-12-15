@@ -15,7 +15,6 @@ import json
 import os
 import re
 import shutil
-import tempfile
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -23,7 +22,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..cli_args import closest
-from ..config import ConfigError, load_config
+from ..config import CONFIG_PATH, ConfigError, config_from_text, load_config
 from ..discovery_schedule import too_close
 from .keys import ADDRESS_KEYS, ADDRESS_TABLES, MOVED, RETIRED, SECRET_KEYS, settable
 from .scan import Entry, Scan, scan, value_span
@@ -173,32 +172,26 @@ def plan(text: str, name: str, value: str, template: str) -> Planned:
 
 
 def validate(new: str, config_path: Path) -> Optional[str]:
-    """None when the new text parses and loads as a config, else why not. It is loaded from a temporary copy,
-    so nothing is written beside config.toml."""
+    """None when the new text parses and loads as a config, else why not. It is loaded from memory, as if it were
+    config.toml: config.toml holds keys, so no copy of it is written anywhere."""
     try:
         tomllib.loads(new)
     except tomllib.TOMLDecodeError as exc:
         return f"the new file would not be valid TOML: {exc}"
-    with tempfile.TemporaryDirectory(prefix="zotwise-config-") as folder:
-        probe = Path(folder) / "config.toml"
-        probe.write_text(new, encoding="utf-8")
-        try:
-            load_config(probe)
-        except ConfigError as exc:
-            return str(exc).replace(str(probe), config_path.name)
+    try:
+        config_from_text(new, config_path)
+    except ConfigError as exc:
+        return str(exc).replace(str(config_path), config_path.name)
     return None
 
 
-def schedule_warning(new: str) -> Optional[str]:
+def schedule_warning(new: str, config_path: Path = CONFIG_PATH) -> Optional[str]:
     """The warning `zotwise doctor` gives when the weekly and discovery runs would start under 12 hours apart,
-    for the new text (None when they would not, or it does not load)."""
-    with tempfile.TemporaryDirectory(prefix="zotwise-config-") as folder:
-        probe = Path(folder) / "config.toml"
-        probe.write_text(new, encoding="utf-8")
-        try:
-            cfg = load_config(probe)
-        except ConfigError:
-            return None
+    for the new text (None when they would not, or it does not load). Loaded from memory, as `validate` is."""
+    try:
+        cfg = config_from_text(new, config_path)
+    except ConfigError:
+        return None
     return too_close(cfg.weekly_run, cfg.discovery_run)
 
 

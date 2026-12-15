@@ -10,8 +10,9 @@ less the overlap (indexes are late) instead of from the window's start, when tha
 today once the feed is done without error. The seed feeds keep their own per-seed records (`findpapers_seeds`),
 and the alert and recommendation feeds are not windowed by date, so they are left as they are.
 
-A collect-only run's sightings never make a paper due on their own (store.DUE_SIGHTING). The real run takes them
-up before it fetches: the sightings of every collect-only run since the last ok real run are given the real run's
+A collect-only run's sightings make a paper due as a real run's do (store.DUE_SIGHTING), so the hand flow
+(collect-only, then triage, then the note) triages what the nights collected. The real run takes them up before it
+fetches: the sightings of every collect-only run since the last ok real run are given the real run's
 id, so triage, the release of held papers and the learned fit's week see them as this week's. The nights' `runs`
 rows stay; the real run's counts record how many nights collected for it.
 """

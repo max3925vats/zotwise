@@ -94,7 +94,7 @@ def run_set(key: str, value: str, do_apply: bool, out: TextIO, config_path: Path
         return 1
     out.write(planned.diff(config_path))
     if key.split(".")[0] in ("weekly_run", "discovery_run"):
-        close = schedule_warning(planned.new)
+        close = schedule_warning(planned.new, config_path)
         if close:
             out.write(f"warning: {close}\n")
     if not do_apply:

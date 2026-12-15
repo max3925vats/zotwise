@@ -59,7 +59,7 @@ def _lines(lines: List[str], out: TextIO) -> None:
 
 def _parser(sub: str, examples: List[str]) -> Any:
     p = command_parser(f"zotwise control {sub}", LINES[sub], examples)
-    p.add_argument("--json", action="store_true", help="one JSON object (schema 1)")
+    p.add_argument("--json", action="store_true", help="one JSON object, with its schema number (2 for status, 1 for the rest)")
     return p
 
 

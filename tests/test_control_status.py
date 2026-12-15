@@ -37,7 +37,7 @@ def live_pid(monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
 
 def test_snapshot_has_every_section_and_a_schema(cfg: Config) -> None:
     snap = status.snapshot(cfg)
-    assert snap["schema"] == 1
+    assert snap["schema"] == 2
     assert set(status.SECTIONS) <= set(snap)
     for name in status.SECTIONS:
         assert set(snap[name]) in ({"ok", "value"}, {"ok", "error"}), name

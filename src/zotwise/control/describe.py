@@ -15,19 +15,26 @@ DESCRIBE: Dict[str, str] = {
     "locks.discovery": "Who holds the discovery lock now (discovery.sqlite and the Discovery folder), or null when "
                        "it is free.",
     "locks.legacy": "A lock file left by a run started before the library and discovery locks existed, or null.",
-    "jobs": "Control jobs (actions started from the app, a chat dry run or `zotwise control start`) still "
+    "jobs": "Control jobs (actions started from the app or `zotwise control start`; a chat dry run runs to its end and "
+            "is never a job) still "
             "running. Scheduled runs started by launchd are never listed here; one holding a lock shows under "
             "locks.",
     "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its "
                         "outcome and its note. Null when the log has no run yet. A null outcome (no end line) means "
-                        "it is still running or was stopped; a stopped run writes no note.",
+                        "it is still running (see waiting: a run waiting for usage holds no lock) or was killed; a "
+                        "run that stopped at a step still writes its note, so a stopped run may still have a note.",
     "last_runs.sunday": "The newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone "
                         "(written when they finish, which moves the weekly window); parts gives the feeds, the "
                         "triage and the note apart, with parts.text the line to show (for example: feeds ok, "
-                        "triage stopped at 72 of 310, no note). A triage of 'not finished' is still running or was "
-                        "stopped before it wrote its record; triaged then counts the verdicts stored so far. note "
+                        "triage stopped at 72 of 310, no note). With no triage record yet, triage reads 'not "
+                        "finished' only while the run holds its lock or waits for usage, and 'stopped' after; "
+                        "triaged then counts the verdicts stored so far. note "
                         "is this run's own note, null when it wrote none; log is its run log.",
     "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
+    "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run, discovery run, "
+                         "or auto run when one was started on its own), read from the run's own log: its waiting "
+                         "line, since, until and its message. A run that waits holds no lock, so it shows under no "
+                         "lock and no job; it is not idle, and goes on by itself at until.",
     "usage.state": "current: a subscription usage reading at least one of whose windows resets in the future. "
                    "stale: every window of the newest reading has passed its reset time, so it says nothing about "
                    "usage now. none: no session log holds a reading. Only a current reading gives percentages.",
@@ -166,7 +173,8 @@ DESCRIBE: Dict[str, str] = {
                          "result (last, an ISO time; code; failures, the failed nights in a row; result, the run's "
                          "last line), null before the first night. It fetches, stores and scores, with no model.",
     "notes.weekly": "The note the last weekly run wrote, as its own block of data/weekly_run.log names it; null "
-                    "when that run wrote none (stopped, or still running). Never just the newest file in the folder.",
+                    "when that run wrote none (still running, or killed before its report). A run stopped at a "
+                    "step still writes one. Never just the newest file in the folder.",
     "notes.weekly_state": "written, the last run wrote no note, or no weekly run yet.",
     "notes.sunday": "The note the last discovery run wrote, from its own record (counts.note.file); null when that "
                     "run wrote none (stopped at a cap or in triage, or still running). Never just the newest file "

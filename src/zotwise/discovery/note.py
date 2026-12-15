@@ -29,7 +29,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML, YAMLError
@@ -288,13 +288,28 @@ def section_lines(section: str, items: Sequence[Item], link: Callable[[str], str
     return lines
 
 
+# A note written by hand (`discovery note`) has no run of its own: its counts hold this key, with the score version
+# its papers are shown under, and its footer's numbers are those of the papers it lists.
+LISTED_KEY = "listed"
+
+
 def footer_lines(counts: Mapping[str, Any], triaged: int, shown: int) -> List[str]:
-    """The run's numbers: items per feed, scored, above the bar, triaged, shown, date range."""
+    """The run's numbers: items per feed, scored, above the bar, triaged, shown, date range. For a note written by
+    hand, the same numbers for the papers it lists, and the score version they are shown under."""
     feeds = counts.get("feeds") or {}
     total = counts.get("total") or {}
     window = counts.get("window") or ["?", "?"]
     per_feed = ", ".join(f"{name} {feeds[name].get('items', 0)}" for name in feeds) or "none"
     above = total.get("above_bar")
+    listed = counts.get(LISTED_KEY)
+    if isinstance(listed, dict):
+        return ["## This run", "",
+                "Written by hand from the verdicts in the store: these numbers are the papers listed.",
+                f"Listed per feed: {per_feed}.",
+                f"Scored {counts.get('scored', 0)}, above the bar {'-' if above is None else above}, "
+                f"triaged {triaged}, shown {shown}.",
+                f"Dates covered: {window[0]} to {window[1]} (when these papers were first found).",
+                f"Score version: {listed.get('version') or 'none'}.", ""]
     return ["## This run", "",
             f"Found per feed: {per_feed}.",
             f"Scored {counts.get('scored', 0)}, above the bar {'-' if above is None else above}, triaged {triaged}, "
@@ -384,16 +399,22 @@ def _snapshot_items(cfg: Config) -> List[Dict[str, Any]]:
         return []
 
 
+Describe = Callable[[Mapping[str, Sequence[Item]]], Tuple[Mapping[str, Any], int]]
+
+
 def write_note(cfg: Config, conn: sqlite3.Connection, run_id: str, day: date, counts: Mapping[str, Any],
-               triaged: int, refresh: Optional[Path] = None) -> NoteResult:
+               triaged: int, refresh: Optional[Path] = None, describe: Optional[Describe] = None) -> NoteResult:
     """Writes the note and records every listed item in `shown`. `refresh`: an existing weekly note to rewrite
-    in place, its ticked and marked lines kept (note_refresh.py)."""
+    in place, its ticked and marked lines kept (note_refresh.py). `describe`: for a note written by hand, the
+    footer's counts and triaged number from the sections listed, in place of `counts` and `triaged`."""
     ensure_tables(conn)          # triage may have stopped before creating its tables
     folder = cfg.vault_root / cfg.discovery_dir
     path = refresh if refresh is not None else note_path(folder, day)
     rel = str(PurePosixPath(cfg.discovery_dir) / path.name)
     sections = gather(conn, counts.get("model_version"), cfg.discovery_note_top_not,
                       rel if refresh is not None else None)
+    if describe is not None:
+        counts, triaged = describe(sections)
     shown = sum(len(v) for s, v in sections.items() if s != TOP_NOT)
     window = counts.get("window") or [day.isoformat(), day.isoformat()]
     folder.mkdir(parents=True, exist_ok=True)

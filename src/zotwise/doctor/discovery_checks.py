@@ -7,7 +7,7 @@ from typing import Any, Dict, List
 from ..config import Config
 from ..discovery.reference import CollectionError, empty_collections, reference_keys
 from ..ingest.collections import resolve
-from ..zotero.localwrite import KEYCHAIN_SERVICE
+from ..zotero.localwrite import KEYCHAIN_SERVICE, LocalWriteError, local_root
 from .checks import FAIL, OK, SKIPPED, WARN, Check, Probes
 
 AUTHORIZE = "zotwise zotero authorize"
@@ -72,14 +72,19 @@ def add_collection(cfg: Config, p: Probes, offline: bool) -> List[Check]:
     if cfg.scope_collections and not (key and _covered(cfg.scope_collections, collections, key)):
         out.append(Check(WARN, "add ticked", f"{name!r} is not inside scope_collections: ingest will not extract "
                                              "the papers added there"))
-    out.append(_writes(p, offline))
+    out.append(_writes(cfg, p, offline))
     return out
 
 
-def _writes(p: Probes, offline: bool) -> Check:
+def _writes(cfg: Config, p: Probes, offline: bool) -> Check:
     if offline:
         return Check(SKIPPED, "zotero writes", "not checked (--no-zotero)")
-    state = p.local_writes()
+    try:
+        # At the host and port of zotero_api, where the `zotero` check reads and every write goes.
+        root = local_root(cfg.zotero_api)
+    except LocalWriteError as exc:
+        return Check(WARN, "zotero writes", f"not checked: {exc}")
+    state = p.local_writes(root)
     if state == "down":
         return Check(WARN, "zotero writes", "not checked: Zotero's local API does not answer", "open -a Zotero")
     if state != "yes":

@@ -72,6 +72,9 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
     running = _section(snap, "jobs")
     if running is not None:
         out.append("jobs: " + (", ".join(f"{j['id']} (pid {j['pid']})" for j in running) or "none running"))
+    # A scheduled run waiting for usage holds no lock and is no job, yet it is not idle.
+    for w in (_section(snap, "last_runs") or {}).get("waiting") or []:
+        out.append(f"Waiting for usage ({w['run']}): until {str(w['until']).replace('T', ' ')[:16]}, {w['message']}")
     usage = _section(snap, "usage")
     if usage is not None:
         out += _usage(usage)
@@ -89,7 +92,11 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
         out.append(f"  {p['extracted_with_other_model']} extracted with a model other than the configured "
                    f"{p['configured_model']} ({p['extracted_with_other_model_and_refused_before']} of them refused "
                    "before); refusal fallback " + (", ".join(p["refusal_fallback"]) or "off"))
-        out.append(f"  database built {corpus['database']['built']}, last render {corpus['render']['last']}")
+        # A time zotwise has no record of reads as such, never "None".
+        built = corpus["database"]["built"]
+        last = corpus["render"]["last"]
+        out.append(f"  database {f'built {built}' if built else 'not built yet'}, "
+                   f"last render {last or 'not recorded yet'}")
     concepts = _section(snap, "concepts")
     if concepts is not None:
         refused = concepts.get("summaries_refused")

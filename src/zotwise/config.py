@@ -687,12 +687,17 @@ def _triage(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
     cap = raw.get("api_usd_cap_per_run", DEFAULT_API_USD_CAP)
     if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap < 0:
         raise ConfigError(f"{path}: api_usd_cap_per_run must be a number of at least 0")
+    model = _text(raw, "triage_model", path, DEFAULT_TRIAGE_MODEL)
+    effort = _choice(raw, "triage_effort", path, EFFORTS, DEFAULT_TRIAGE_EFFORT)
+    refusals = _model_efforts(raw, "triage_refusal_models", path, DEFAULT_TRIAGE_REFUSAL_MODELS)
+    # The refusal walk skips the main model at its own effort, so that entry would only be refused again; another
+    # effort of the same model is a real second try.
+    if (model, effort) in refusals:
+        raise ConfigError(f"{path}: triage_refusal_models names {model}:{effort}, the step's own model and effort; "
+                          f"list only other models (or efforts)")
     return dict(triage_mode=_choice(raw, "triage_mode", path, TRIAGE_ROUTES, "subscription"),
                 triage_fallback=_choice(raw, "triage_fallback", path, TRIAGE_FALLBACKS, "none"),
-                triage_model=_text(raw, "triage_model", path, DEFAULT_TRIAGE_MODEL),
-                triage_effort=_choice(raw, "triage_effort", path, EFFORTS, DEFAULT_TRIAGE_EFFORT),
-                triage_refusal_models=_model_efforts(raw, "triage_refusal_models", path,
-                                                     DEFAULT_TRIAGE_REFUSAL_MODELS),
+                triage_model=model, triage_effort=effort, triage_refusal_models=refusals,
                 api_usd_cap_per_run=float(cap), anthropic_key_expires=_date(raw, "anthropic_key_expires", path),
                 triage_interests_file=_optional_path(raw, "triage_interests_file", path))
 
@@ -770,10 +775,24 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
         ConfigError: When the file is missing, is not valid TOML, or lacks a key.
     """
     try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         raise ConfigError(f"{path} not found: copy config.example.toml to config.toml and set its paths") from None
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{path} unreadable: {exc}") from None
+    return config_from_text(text, path)
+
+
+def config_from_text(text: str, path: Path = CONFIG_PATH) -> Config:
+    """A config from its text, as if read from `path` (relative folders are read against its folder, and messages
+    name it), with nothing written: `config set` checks a change in memory, since config.toml holds keys.
+
+    Raises:
+        ConfigError: When the text is not valid TOML, or lacks a key.
+    """
+    try:
+        raw = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path} unreadable: {exc}") from None
     unknown = sorted(set(raw) - KNOWN_KEYS)
     if unknown:

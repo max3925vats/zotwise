@@ -4,8 +4,11 @@
 `uv run zotwise ...` from the checkout, or plain `zotwise` with the environment active.
 
 Commands marked **model** start Claude Code sessions on your subscription (or, on the `batch_api` route, API
-requests that cost money); **paid** ones send Anthropic API requests that cost money. Every one of them has a dry
-run (`-n`) that shows what it would do and starts nothing.
+requests that cost money); **paid** ones send Anthropic API requests that cost money. Almost every one of them has
+a dry run (`-n`) that shows what it would do and starts nothing. Three have none and refuse `-n` rather than run
+for real: `map name` (its `--try N` is a smaller real run: model sessions that name the first N groups into a check file and change nothing else), `ingest rerun KEY` for named papers (`-n` goes with
+`--older-only` or `--extracted-with`), and the `experiment summaries` and `experiment equations` arms on the
+subscription (their dry run is on the `batch_api` route).
 
 ## Every command
 
@@ -93,7 +96,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service; writes nothing | |
 | `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note (what the nightly collect runs) | |
 | `zotwise discovery triage` | Triage the due candidates; `--route`, `--usd-total` (Batch API: at most this this run, held to `api_usd_cap_per_run`) | **model** |
-| `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; no network, no model; `-n` lists what it would write | |
+| `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; its footer describes the papers it lists, and it is recorded as the last discovery run's note; no network, no model; `-n` lists what it would write | |
 | `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
 | `zotwise discovery add-ticked` | Add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed); a paper the store knows by no DOI, arXiv ID, PMID, PMC ID or ISBN is skipped and its line marked `no identifier, not added`; `-n` lists them and writes nothing | |
 | `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many and asks first (`--yes` does not ask) | |
@@ -154,7 +157,7 @@ Every command uses the same numbers, so the scheduled scripts and the app can ac
 |---|---|
 | 0 | Finished, or nothing to do; also a run that gave way to a scheduled run (it says so, and the same command resumes) |
 | 1 | Any other stop, or an error (an unstable Zotero read included, in `zotero inventory`, ingest, `discovery add-ticked` and `discovery run`: Zotero answered) |
-| 2 | Zotero or Claude Code unreachable (the `claude` command not on the PATH included), or not signed in; also arguments refused, Python's own argument errors included |
-| 3 | A usage cap or a usage limit, in every command that starts model work (`ask eval` at the weekly run's window included); also a dollar-cap stop |
+| 2 | Zotero or Claude Code unreachable (the `claude` command not on the PATH included), or not signed in (in `experiment api`, the Anthropic API key missing or rejected); also arguments refused, Python's own argument errors included |
+| 3 | A usage cap or a usage limit, in every command that starts model work (`ask eval` at the weekly run's window included); also a dollar cap that stops a run before its work is done (the PaperQA bench, an explore triage run at its whole-run cap). A per-run cap that leaves the rest queued for the next run (backlog and backfill triage, the Batch API routes) is a normal finish, 0, with the reason in the run's lines |
 | 4 | The integrity-check thresholds are not set |
 | 5 | Another zotwise run holds a lock this command needs |

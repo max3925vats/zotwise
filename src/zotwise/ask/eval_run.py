@@ -139,9 +139,17 @@ def corpus_build(cfg: Config) -> Dict[str, Optional[str]]:
     return {"built_at": meta.get("built_at"), "schema_version": meta.get("schema_version")}
 
 
-def _folder(base: Path, q: Question) -> Path:
-    """A follow-up runs in its first question's folder (its session is stored by folder)."""
-    return base / f"q{q.follows if q.follows is not None else q.id}"
+def _first(q: Question, by_id: Dict[int, Question]) -> int:
+    """The question a chain of follow-ups starts from: a follow-up of a follow-up still goes back to it."""
+    while q.follows is not None:
+        q = by_id[q.follows]
+    return q.id
+
+
+def _folder(base: Path, first: int) -> Path:
+    """Every question of a chain runs in its first question's folder (a session is stored by folder, so each
+    follow-up can resume the one before it there)."""
+    return base / f"q{first}"
 
 
 def temp_base(name: str) -> Path:
@@ -172,21 +180,31 @@ def dry_run(cfg: Config, opts: Options, p: Plan, out: TextIO, now: datetime) -> 
     base = Path(tempfile.gettempdir()) / f"zotwise-ask-eval-{opts.name}-XXXX"
     say(f"Session folders under {base} (made at the start, deleted at the end); stream and answer of each "
         f"question to {run_dir(cfg, opts.name)}", out)
-    later = [f for q in firsts for f in after.get(q.id, [])]
+    # In run order: each follow-up after the question it follows, a follow-up of a follow-up included.
+    later: List[Question] = []
+    pending = [f for q in firsts for f in after.get(q.id, [])]
+    while pending:
+        f = pending.pop(0)
+        later.append(f)
+        pending.extend(after.get(f.id, []))
     say("Order: " + " ".join(f"Q{q.id}" for q in firsts)
         + ("; then " + ", ".join(f"Q{f.id} (resumes Q{f.follows})" for f in later)
            + ", each queued once its first question ends well" if later else ""), out)
     if not verbose_now():
         say("Commands: one `claude -p` per question in its own folder (--verbose prints each)", out)
         return 0
-    for q in firsts:
-        folder = _folder(base, q)
-        say(f"Q{q.id} ({q.type}) in {folder.name}/", out)
-        say("  " + shlex.join(shown(build_command(q.question, p.model, p.effort, folder / MCP_FILE))), out)
+    def show_after(q: Question, folder: Path) -> None:
         for f in after.get(q.id, []):
             say(f"  then Q{f.id} (follows {q.id}), in {folder.name}/, only after Q{q.id} ends well:", out)
             say("  " + shlex.join(shown(build_command(f.question, p.model, p.effort, folder / MCP_FILE,
                                                       f"<session id of Q{q.id}>"))), out)
+            show_after(f, folder)
+
+    for q in firsts:
+        folder = _folder(base, q.id)
+        say(f"Q{q.id} ({q.type}) in {folder.name}/", out)
+        say("  " + shlex.join(shown(build_command(q.question, p.model, p.effort, folder / MCP_FILE))), out)
+        show_after(q, folder)
     return 0
 
 
@@ -251,6 +269,7 @@ def _run(cfg: Config, opts: Options, p: Plan, target: Path, out: TextIO, extract
         return check() if check is not None else None
 
     firsts, after = run_order(p.questions)
+    by_id = {q.id: q for q in p.questions}
     base = temp_base(opts.name)
     queue: List[Question] = list(firsts)
     sessions_of: Dict[int, str] = {}
@@ -258,15 +277,16 @@ def _run(cfg: Config, opts: Options, p: Plan, target: Path, out: TextIO, extract
     mcp_files: Dict[int, Path] = {}
 
     def start(q: Question) -> None:
-        folder = _folder(base, q)
+        folder = _folder(base, _first(q, by_id))
         if q.follows is None:
             mcp_files[q.id] = prepare_folder(folder, p.skill_dir)
         bar.active(f"Q{q.id}")
         item(f"Q{q.id} started" + (f" (follows {q.follows}, resuming its session)" if q.follows else ""), out)
 
     def work(q: Question) -> Answer:
-        folder = _folder(base, q)
-        mcp = mcp_files[q.follows if q.follows is not None else q.id]
+        first = _first(q, by_id)
+        folder = _folder(base, first)
+        mcp = mcp_files[first]
         return ask(q.id, q.question, folder, mcp, target / f"{q.id}.jsonl", p.model, p.effort, extractor,
                    resume=sessions_of.get(q.follows) if q.follows is not None else None)
 

@@ -219,3 +219,50 @@ def test_a_held_library_lock_stops_the_eval_with_5_and_nothing_starts(cfg):
     with locks(cfg.data_dir, (LIBRARY,), "a weekly run", lambda m: None):
         code, text = _run(cfg, fake)
     assert code == 5 and not fake.calls, text
+
+
+CHAIN = """\
+  - id: 1
+    type: value
+    question: "Q-one: what binds?"
+    must_cite: [[AAAA1111]]
+  - id: 2
+    type: follow_up
+    follows: 1
+    question: "Q-two: and then?"
+    must_cite: [[BBBB2222]]
+  - id: 3
+    type: follow_up
+    follows: 2
+    question: "Q-three: of those, which?"
+    must_cite: [[AAAA1111]]
+"""
+
+
+def test_a_follow_up_of_a_follow_up_resumes_the_chain_in_its_first_questions_folder(cfg, tmp_path):
+    chained = replace(cfg, ask_eval_file=questions_yaml(tmp_path / "chain.yaml", CHAIN))
+    fake = FakeClaude({"Q-one": _ok(cfg, "s1", A), "Q-two": _ok(cfg, "s2", B), "Q-three": _ok(cfg, "s3", A)})
+    code, text = _run(chained, fake)
+    assert code == 0, text
+    by_q = {argv[2][:7]: (argv, cwd) for argv, cwd in fake.calls}
+    one, two, three = by_q["Q-one: "], by_q["Q-two: "], by_q["Q-three"]
+    # Every question of the chain runs where the first one's session is stored, with its MCP file.
+    assert one[1] == two[1] == three[1]
+    assert Path(three[0][three[0].index("--mcp-config") + 1]).parent == one[1]
+    # Each resumes the session of the question it follows.
+    assert two[0][two[0].index("--resume") + 1] == "s1"
+    assert three[0][three[0].index("--resume") + 1] == "s2"
+    _, qs = _record(chained)
+    assert all(q["outcome"] == "ok" for q in qs.values())
+
+
+def test_a_dry_run_shows_a_follow_up_of_a_follow_up(cfg, tmp_path):
+    chained = replace(cfg, ask_eval_file=questions_yaml(tmp_path / "chain.yaml", CHAIN))
+    out = io.StringIO()
+    code = run_eval(chained, Options(name="t1", dry_run=True), out, extractor=FakeClaude({}),
+                    now=lambda: MONDAY, verbose=True)
+    text = out.getvalue()
+    assert code == 0, text
+    assert "Order: Q1; then Q2 (resumes Q1), Q3 (resumes Q2)" in text
+    assert "--resume '<session id of Q2>'" in text and "Q-three: of those, which?" in text
+    assert "in q1/" in text and "q2/" not in text

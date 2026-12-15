@@ -1,6 +1,7 @@
 """The app as it renders, not only its source text: the page is loaded in headless Chrome with a recorded status
 snapshot (synthetic values in the shape of today's `zotwise control status --json`) and checked for what the
-dashboard, History, the menu bar and the notification say. Skipped where no Chrome or Chromium is installed."""
+dashboard, History, the menu bar and the notification say. Only the tests that render skip where no Chrome or
+Chromium is installed (and fail instead where ZOTWISE_REQUIRE_CHROME is set, as in CI)."""
 
 import copy
 import json
@@ -10,10 +11,7 @@ from typing import Any, Dict
 
 import pytest
 
-from app_render import FIXTURES, calls, chrome, render, text_of, tips
-
-pytestmark = pytest.mark.skipif(chrome() is None, reason="no Chrome or Chromium to render the app with")
-
+from app_render import FIXTURES, calls, render, text_of, tips
 
 @pytest.fixture(scope="module")
 def snap() -> Dict[str, Any]:
@@ -38,6 +36,15 @@ def test_the_fixture_is_todays_shape_with_an_outcome_production_writes(snap: Dic
     assert sunday["outcome"] == "ok" and sunday["parts"]["text"].startswith("feeds ok · ")
     assert "waiting_for_triage" in snap["discovery"]["value"]
     assert "waiting_for_triage_about" not in snap["discovery"]["value"]
+    # Every task's caps, every schedule (the nightly collect too), the waiting runs, and the schema in force.
+    from zotwise.control.status import STATUS_SCHEMA
+    from zotwise.launch_agents import AGENTS, NIGHTLY
+    from zotwise.usage_caps import TASKS
+    assert set(snap["usage"]["value"]["caps"]) == set(TASKS) and set(snap["usage"]["value"]["over"]) == set(TASKS)
+    assert set(snap["schedules"]["value"]) == {a[0] for a in AGENTS} | {NIGHTLY[0]}
+    assert {"on", "last"} <= set(snap["schedules"]["value"][NIGHTLY[0]])
+    assert snap["last_runs"]["value"]["waiting"] == []
+    assert snap["schema"] == STATUS_SCHEMA
 
 
 def test_history_gives_the_discovery_run_in_parts_with_no_older_note(dom: str) -> None:
@@ -75,12 +82,39 @@ def test_idle_tray_and_notification_say_how_old_and_whose_cap(snap: Dict[str, An
 def test_a_weekly_block_without_an_end_is_not_running_once_its_lock_and_job_are_gone(snap: Dict[str, Any]) -> None:
     s = _idle(snap)
     s["last_runs"]["value"]["weekly"].update({"ended": None, "outcome": None, "note": None})
+    s["last_runs"]["value"]["waiting"] = []
     dom = render(s)
+    # No lock, no job and no wait in its log: the run was stopped.
     assert "Idle." in text_of(dom, "now")
     assert "running or stopped" in text_of(dom, "h-runs")
     # While the library lock is held, the same block is the running weekly run.
     s["locks"]["value"]["library"] = {"holder": "pid 4242 weekly run", "since": "2026-12-08T18:30-05:00"}
     assert "Weekly run" in text_of(render(s), "now")
+
+
+def test_a_scheduled_run_waiting_for_usage_is_waiting_not_idle(snap: Dict[str, Any]) -> None:
+    # The weekly run lets go of its lock while it waits for the 5-hour window: its log's waiting line, carried
+    # in the status, is what tells the app it is still going.
+    s = _idle(snap)
+    s["last_runs"]["value"]["weekly"].update({"ended": None, "outcome": None, "note": None})
+    s["last_runs"]["value"]["waiting"] = [{"run": "weekly run", "since": "2026-12-08T19:40-05:00",
+                                           "until": "2026-12-08T21:12-05:00",
+                                           "message": "5-hour 95% >= 90%, sleeping until 21:12 EST",
+                                           "log": "/home/example/zotwise/data/weekly_run.log"}]
+    got = render(s)
+    now = text_of(got, "now")
+    assert "Waiting for usage (weekly run)" in now and "Idle." not in now
+    tray = calls(got)["tray"]
+    assert tray and tray[-1].startswith("Waiting for usage")
+
+
+def test_a_status_of_an_older_schema_asks_for_a_newer_zotwise(snap: Dict[str, Any]) -> None:
+    # The status keys were renamed under a new schema number: the app must notice an older zotwise, not read
+    # its keys as missing numbers.
+    assert "needs a newer zotwise" not in text_of(render(snap), "banner")
+    old = copy.deepcopy(snap)
+    old["schema"] = 1
+    assert "needs a newer zotwise" in text_of(render(old), "banner")
 
 
 def test_the_page_carries_no_path_of_this_machine(dom: str) -> None:

@@ -123,9 +123,10 @@ def test_an_experiment_reading_counts_only_when_newer_than_every_production_log(
     # While it is the newest, the cap check reads it too: 95 percent of the 5-hour window stops a new session.
     assert reading(cfg.data_dir, now)["log"] == str(experiment)
     assert Thresholds().stop_reason(cfg.data_dir, now) is not None
-    # A production log written later, even one without a reading, retires the experiment's reading for the
-    # status and for every cap check alike, so a run never stops or starts on a reading the status does not show.
-    later = cfg.data_dir / "logs" / "ask" / "today.log"
+    # A production session log written later, even one without a reading, retires the experiment's reading for
+    # the status and for every cap check alike, so a run never stops or starts on a reading the status does not
+    # show.
+    later = cfg.data_dir / "logs" / "summaries" / "today.log"
     later.parent.mkdir(parents=True)
     later.write_text("no reading here\n")
     old = cfg.data_dir / "logs" / "summaries" / "old.log"
@@ -134,6 +135,24 @@ def test_an_experiment_reading_counts_only_when_newer_than_every_production_log(
     assert u["from_log"]["kind"] == "production" and u["state"] == "stale"
     assert reading(cfg.data_dir, now)["log"] == str(old)
     assert Thresholds().stop_reason(cfg.data_dir, now) is None
+
+
+def test_logs_that_are_not_session_logs_never_end_or_replace_a_reading(cfg: Config) -> None:
+    from zotwise.usage import reading
+    now = time.time()
+    experiment = cfg.data_dir / "experiments" / "x" / "e.log"
+    _session_log(experiment, now + 3600, now - 600, five=0.95)
+    # Written after the experiment's session: the ask server's daily log, a run log, a control job's log and
+    # the scripts' own logs. None of them is a session, so none says production work has logged since.
+    for rel in ("logs/ask/2026-12-14.log", "logs/runs/20261214T120000Z-status.log", "logs/control/j1.log",
+                "weekly_run.log", "auto_run.log", "logs/weekly_launchd.log"):
+        path = cfg.data_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("2026-12-14 12:00:00 a line, no reading\n")
+        os.utime(path, (now - 60, now - 60))
+    u = status.usage(cfg)
+    assert u["from_log"]["kind"] == "experiment" and u["five_hour"]["pct"] == 95.0
+    assert reading(cfg.data_dir, now)["log"] == str(experiment)
 
 
 def test_an_uninstalled_agent_has_no_next_run_and_names_its_fix(cfg: Config, tmp_path: Path,

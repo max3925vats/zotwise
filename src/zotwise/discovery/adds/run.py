@@ -27,7 +27,8 @@ from ...exit_codes import EXIT_LOCK
 from ...net.http import JsonClient
 from ...net.services import crossref_client
 from ...zotero.api import Fetch
-from ...zotero.localwrite import LocalWriter, Send, ZoteroNotAnswering, server_id, urllib_send, writer
+from ...zotero.localwrite import (LOCAL_ROOT, LocalWriteError, LocalWriter, Send, ZoteroNotAnswering, local_root,
+                                  server_id, urllib_send, writer)
 from .. import sunday
 from ..reference import CollectionError, from_inventory
 from ..store import open_store, open_store_readonly, store_path
@@ -66,10 +67,11 @@ def _ask(question: str) -> bool:
         return False
 
 
-def ensure_zotero(deps: Deps, out: Optional[TextIO]) -> bool:
-    """Whether Zotero's local API answers, opening Zotero once and waiting for it when it does not."""
+def ensure_zotero(deps: Deps, out: Optional[TextIO], root: str = LOCAL_ROOT) -> bool:
+    """Whether Zotero's local API answers at `root` (local_root of zotero_api), opening Zotero once and waiting for
+    it when it does not."""
     try:
-        server_id(deps.send)
+        server_id(deps.send, root)
         return True
     except ZoteroNotAnswering:
         pass
@@ -80,7 +82,7 @@ def ensure_zotero(deps: Deps, out: Optional[TextIO]) -> bool:
         deps.sleep(ZOTERO_POLL_S)
         waited += ZOTERO_POLL_S
         try:
-            server_id(deps.send)
+            server_id(deps.send, root)
             return True
         except ZoteroNotAnswering:
             continue
@@ -115,7 +117,8 @@ def ticks_step(cfg: Config, items: Sequence[Mapping[str, Any]], out: Optional[Te
         return AddResult()
     try:
         def make_writer() -> LocalWriter:
-            return writer(deps.send, deps.runner)
+            # At the host and port of zotero_api, as every read goes; one off this machine is refused here.
+            return writer(deps.send, deps.runner, local_root(cfg.zotero_api))
         crossref = deps.crossref if deps.crossref is not None else crossref_client(cfg.crossref_mailto)
         if tick_list is None:
             return add_ticked(cfg, conn, items, _collections(cfg), make_writer, crossref, deps.today(), out, dry_run)
@@ -143,7 +146,12 @@ def add_ticked_command(cfg: Config, dry_run: bool, run_id: str, out: Optional[Te
         if not deps.ask(f'Add them to the Zotero collection "{cfg.discovery_add_collection}"? [y/N] '):
             say("Nothing added", out)
             return 0
-    if not ensure_zotero(deps, out):
+    try:
+        root = local_root(cfg.zotero_api)
+    except LocalWriteError as exc:
+        alert(f"Ticked papers: {exc}; the ticks wait", out)
+        return 1
+    if not ensure_zotero(deps, out, root):
         alert("Zotero not running (its local API did not answer 2 minutes after opening it); the ticks wait", out)
         return sunday.EXIT_ZOTERO
     try:

@@ -69,6 +69,16 @@ def test_a_chunk_with_an_exit_code_ends_the_run_with_that_code(pulled, monkeypat
     assert "Stopped: 5-hour cap" in text
 
 
+def test_a_run_stopped_at_its_whole_run_dollar_cap_exits_3_and_starts_no_more_chunks(pulled, monkeypatch,  # noqa: F811
+                                                                                   one_paper_chunks):
+    # The whole run's cap left a paper out: the run stops before its work is done, as a usage cap does.
+    fake = FakeTriage([Totals(), Totals(left_out=1)])
+    code, text = _run(monkeypatch, fake)
+    assert len(fake.spends) == 2
+    assert code == 3, text
+    assert "Stopped:" in text and "USD cap" in text
+
+
 def test_usd_cap_sets_this_runs_own_cap(pulled, monkeypatch, one_paper_chunks):  # noqa: F811
     fake = FakeTriage([])
     code, text = _run(monkeypatch, fake, "--usd-cap", "3.5")

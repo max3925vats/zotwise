@@ -7,6 +7,7 @@ from pathlib import Path
 
 from zotwise.config import Config
 from zotwise.discovery import library_preprints
+from zotwise.discovery.explore import tables as explore_tables
 from zotwise.discovery.store import Candidate, mark_in_library, open_store, store_path, upsert
 
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -123,3 +124,58 @@ def test_a_preprint_in_a_batch_still_out_is_not_merged(tmp_path):
     upsert(conn, _cand(PUB, preprint_doi=PRE), "scholar_alert", "msg-1", "run-2", NOW, moved=moved)
     assert conn.execute("SELECT COUNT(*) FROM candidates WHERE cand_id = ?", (pre_id,)).fetchone()[0] == 1
     assert moved["merges waiting for a batch"] == 1
+
+
+def _held_added_explored(conn, cid, name="ex1", item="PRE00001"):
+    explore_tables.ensure(conn)
+    conn.execute("INSERT INTO held_for_explore (cand_id, reason, held_at) VALUES (?, 'lookback', 't')", (cid,))
+    conn.execute("INSERT INTO zotero_adds (cand_id, item_key, outcome, added_at, note_file) "
+                 "VALUES (?, ?, 'added', 't', 'n.md')", (cid, item))
+    conn.execute("INSERT INTO explore_papers (name, cand_id, seed_doi, source) VALUES (?, ?, '10.5/seed', 'citers')",
+                 (name, cid))
+    conn.commit()
+
+
+def test_a_merge_moves_the_hold_the_zotero_add_and_explore_membership(tmp_path):
+    conn = open_store(store_path(tmp_path))
+    pre_id = _seed_preprint(conn)
+    _held_added_explored(conn, pre_id)
+    moved = Counter()
+    pub_id = upsert(conn, _cand(PUB, preprint_doi=PRE), "scholar_alert", "msg-1", "run-2", NOW, moved=moved)
+    for table in ("held_for_explore", "zotero_adds", "explore_papers"):
+        ids = [r[0] for r in conn.execute(f"SELECT cand_id FROM {table}")]
+        assert ids == [pub_id], table
+        assert moved[table] == 1, table
+
+
+def test_a_merge_keeps_the_published_candidates_own_rows(tmp_path):
+    conn = open_store(store_path(tmp_path))
+    pre_id = _seed_preprint(conn)
+    _held_added_explored(conn, pre_id)
+    pub_id = upsert(conn, _cand(PUB), "journal", "issn", "run-1", NOW)
+    conn.execute("INSERT INTO zotero_adds (cand_id, item_key, outcome, added_at, note_file) "
+                 "VALUES (?, 'PUB00001', 'already', 't', 'm.md')", (pub_id,))
+    conn.commit()
+    upsert(conn, _cand(PUB, preprint_doi=PRE), "scholar_alert", "msg-1", "run-2", NOW, moved=Counter())
+    assert [tuple(r) for r in conn.execute("SELECT cand_id, item_key FROM zotero_adds")] == [(pub_id, "PUB00001")]
+    for table in ("held_for_explore", "zotero_adds", "explore_papers"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table} WHERE cand_id = ?", (pre_id,)).fetchone()[0] == 0
+
+
+def test_the_migration_clears_rows_an_earlier_merge_left_on_no_paper(tmp_path, capsys):
+    path = store_path(tmp_path)
+    conn = open_store(path)
+    gone = _seed_preprint(conn)
+    kept = upsert(conn, _cand(PUB), "journal", "issn", "run-1", NOW)
+    _held_added_explored(conn, gone)
+    _held_added_explored(conn, kept, item="PUB00001")
+    # As a merge before the fix left them: the candidate gone, its rows still there.
+    conn.execute("DELETE FROM candidates WHERE cand_id = ?", (gone,))
+    conn.execute("PRAGMA user_version = 14")
+    conn.commit()
+    conn.close()
+    conn = open_store(path)
+    for table in ("held_for_explore", "zotero_adds", "explore_papers"):
+        assert [r[0] for r in conn.execute(f"SELECT cand_id FROM {table}")] == [kept], table
+    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 15
+    assert "3 rows of merged-away papers" in capsys.readouterr().err

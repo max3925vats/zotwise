@@ -69,7 +69,7 @@ def test_an_unknown_subcommand_says_what_is_near() -> None:
 def test_status_json_on_an_empty_data_folder(cfg: Config) -> None:
     code, text = _run(["status", "--json"])
     found = json.loads(text)
-    assert code == 0 and found["schema"] == 1 and found["locks"]["ok"]
+    assert code == 0 and found["schema"] == 2 and found["locks"]["ok"]
 
 
 def test_status_lines_end_with_a_result(cfg: Config) -> None:

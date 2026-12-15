@@ -211,13 +211,15 @@ def test_answers_dir_guards(tmp_path, line, reason):
 
 # The server: every tool registered, refusals as tool errors, calls logged without results.
 
-def test_server_registers_the_eleven_tools_and_marks_the_one_write(cfg):
+def test_server_registers_the_eleven_tools_and_marks_the_two_writes(cfg):
     tools = asyncio.run(build_server(cfg).list_tools())
     assert sorted(t.name for t in tools) == sorted([
         "schema", "sql", "search", "paper", "concept", "related", "citing_lineage", "outside_citations",
         "unextracted", "pdf_pages", "save_answer"])
-    writes = [t.name for t in tools if not t.annotations.read_only_hint]
-    assert writes == ["save_answer"]
+    # outside_citations keeps what OpenAlex returns in its works cache under data/, so it is not read-only either.
+    writes = sorted(t.name for t in tools if not t.annotations.read_only_hint)
+    assert writes == ["outside_citations", "save_answer"]
+    assert not any(t.annotations.destructive_hint for t in tools)
 
 
 def test_server_call_logs_without_results(cfg):

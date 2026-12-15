@@ -266,5 +266,6 @@ def test_status_reads_months_and_candidates(tmp_path, monkeypatch):
 def test_discovery_status_gains_a_backfill_line(tmp_path):
     conn = _store(tmp_path)
     bh.harvest(conn, _clients(), LISTS, ITEMS, ["2024-03"], FEEDS, NOW)
-    assert status.backfill_status_line(conn) == "Backfill candidates (not in the weekly run): 3, scored 0, triaged 0"
+    assert status.backfill_status_line(conn) == ("Backfill candidates (not in the weekly run, outside the library, "
+                                                 "not cut): 3, scored under the bar in use 0, triaged 0")
     assert status.backfill_status_line(None) == "Backfill candidates: none"

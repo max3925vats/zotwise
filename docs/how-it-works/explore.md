@@ -59,13 +59,14 @@ zotwise discovery explore triage "Multimodal 2026-12-13" --limit 200
 ```
 
 Triage judges the run's papers above the bar, highest score first, with the same `paper-triage` skill as the weekly
-run, in batches of 100, on your subscription and under the [usage caps](automation.md). It stops at a cap (exit 3,
+run, in chunks of 100 papers (sessions of 25 papers each), on your subscription and under the [usage caps](automation.md). It stops at a cap (exit 3,
 spending nothing), inside the window kept free for the weekly run (from 30 minutes before it to 12 hours after), or
 when a scheduled run is waiting for the discovery lock; start it again to go on. A paper is never triaged twice,
 whichever run or note it came from. `--route batch_api` sends it to the Batch API instead (costs money; off unless
 you choose it). The subscription route is not always free: with `triage_fallback = "batch_api"` (off by default), a
 real usage-limit rejection sends the rest to the Batch API, within `api_usd_cap_per_run` (or the run's `--usd-cap`)
-for the whole triage run, and the start line names that cap.
+for the whole triage run, and the start line names that cap. When that cap is spent before the run's papers are
+done, the run stops (exit 3, as at a usage cap) and the rest wait for the next start.
 
 ## The note
 

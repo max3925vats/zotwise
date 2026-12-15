@@ -4,9 +4,12 @@ no note says so. A weekly run with no end line is running or stopped. Temp folde
 
 import json
 import os
+import subprocess
+import sys
 from io import StringIO
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterator
 
 import pytest
 
@@ -15,6 +18,17 @@ from zotwise.control import server, status
 from zotwise.control.command import control_main
 from zotwise.control.text import status_lines
 from zotwise.discovery.store import open_store, store_path
+
+REAL_POPEN = subprocess.Popen
+
+
+@pytest.fixture
+def live_pid(monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
+    monkeypatch.setattr(subprocess, "Popen", REAL_POPEN)
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    yield proc.pid
+    proc.kill()
+    proc.wait()
 
 
 @pytest.fixture
@@ -59,7 +73,8 @@ def test_a_run_killed_in_triage_reads_in_parts_and_links_no_older_note(cfg: Conf
     _run(cfg, "20261211T011003Z-discovery-run", "2026-12-11T01:10:10.045743+00:00", {"total": {}})
     sunday = status.last_runs(cfg)["sunday"]
     assert sunday["outcome"] == "ok"
-    assert sunday["parts"]["text"] == "feeds ok · triage not finished · no note"
+    # Nothing holds its lock and it waits for nothing: it stopped, it is not still going.
+    assert sunday["parts"]["text"] == "feeds ok · triage stopped · no note"
     assert sunday["note"] is None
     assert sunday["log"] == str(cfg.data_dir / "logs" / "runs" / "20261211T011003Z-discovery-run.log")
     notes = status.notes(cfg)
@@ -68,7 +83,7 @@ def test_a_run_killed_in_triage_reads_in_parts_and_links_no_older_note(cfg: Conf
     # Local time, like every other line, and the parts, never "ok" alone.
     local = datetime(2026, 12, 11, 1, 10, tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
     assert f"last discovery run: {local}" in text
-    assert "feeds ok · triage not finished · no note" in text and ", ok" not in text
+    assert "feeds ok · triage stopped · no note" in text and ", ok" not in text
     assert "latest discovery note: none (the last run wrote no note)" in text
 
 
@@ -102,9 +117,14 @@ def test_report_discovery_says_the_last_run_wrote_no_note(cfg: Config, capsys: p
     assert code == 1 and "the last run wrote no note" in (out.getvalue() + capsys.readouterr().err)
 
 
-def test_a_triage_in_progress_counts_its_verdicts_so_far(cfg: Config) -> None:
+def test_a_triage_in_progress_counts_its_verdicts_so_far(cfg: Config, live_pid: int) -> None:
     _run(cfg, "r3", "2026-12-13T11:00:00+00:00", {}, triaged=3)
+    # The run holds its locks while it triages: not finished.
+    (cfg.data_dir / "discovery.lock").write_text(f"pid {live_pid} discovery run r3\n")
     assert status.last_runs(cfg)["sunday"]["parts"]["text"] == "feeds ok · triage not finished (3 triaged) · no note"
+    # Another process holding the lock says nothing about this run.
+    (cfg.data_dir / "discovery.lock").write_text(f"pid {live_pid} discovery backlog triage x\n")
+    assert status.last_runs(cfg)["sunday"]["parts"]["text"] == "feeds ok · triage stopped (3 triaged) · no note"
 
 
 def test_the_weekly_note_is_the_runs_own_and_no_end_line_reads_running_or_stopped(cfg: Config) -> None:

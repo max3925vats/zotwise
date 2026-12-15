@@ -40,12 +40,15 @@ new columns, so its step has nothing to change.
 Schema 13 adds `held_for_explore` (lookback.py): the papers the weekly run's old two-year look-back pulled in,
 held out of weekly triage and notes until the explore command takes them up; its step fills it once. It also adds
 `store_state`, one value per key; `dry_run_cutover` is set on the first open that knows it (the step's time on an
-older store): a dry run started after it never makes a paper due, one from before it still does.
+older store): a dry run started after it never makes a paper due, one from before it still does; a collect-only
+run's sightings always do.
 `zotero_adds` records each ticked paper added to Zotero, or found there already (discovery/adds), so none is
 added twice. `identifiers_from` is set the same way: from then on a candidate keeps its arXiv, PubMed and PMC IDs and ISBN (new
 columns), which the no_identifier cut reads.
 Schema 14 makes due once more the papers judged `not` under paper-triage 0.3.0 that were flagged as having no
 identifier though they had one other than a DOI: their rows move to `triage_superseded`, once.
+Schema 15 deletes, once, the hold, Zotero add and explore membership rows that merges made before they moved with a
+merge left pointing at a merged-away candidate.
 """
 
 import json
@@ -60,10 +63,10 @@ from typing import AbstractSet, Any, Dict, Iterable, List, Optional, Set, Tuple
 from ..refs.match import _fold
 from ..refs.openalex import _bare_doi
 from ..render.zotero_meta import normalize_for_compare
-from .merge import merge_candidates
+from .merge import drop_left_behind, merge_candidates
 
 STORE_NAME = "discovery.sqlite"
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 # The backlog match runs beside the scheduled runs, so two
 # processes may write at once. A writer waits up to this long for the other's lock instead of failing.
 BUSY_TIMEOUT_S = 60.0
@@ -86,19 +89,26 @@ BACKFILL_MONTH = f"substr(g.run_id, {len(BACKFILL_RUN_PREFIX) + 1}, 7)"
 WEEKLY_SIGHTING = ("EXISTS (SELECT 1 FROM sightings g_w LEFT JOIN runs r_w ON r_w.run_id = g_w.run_id "
                    "WHERE g_w.cand_id = c.cand_id AND COALESCE(r_w.kind, '') NOT IN " + _NOT_WEEKLY_KINDS + ")")
 # Dry runs store, score and report what they see, but from the cutover on they never make a paper due: a paper is
-# due only through a sighting of a real run, of a dry run started before the cutover, or of a run whose row is not
-# written yet (a real run writes its row at the end, before triage reads this).
+# due only through a sighting of a real run, of a collect-only run (stored as kind `dry_run` with `collect` set in
+# its counts: the hand flow triages what it collected), of a dry run started before the cutover, or of a run whose
+# row is not written yet (a real run writes its row at the end, before triage reads this).
 DRY_RUN_CUTOVER = "dry_run_cutover"
 # When candidates started keeping identifiers other than the DOI: a DOI-less one first seen earlier may have one
 # its source gave and the store did not keep.
 IDENTIFIERS_FROM = "identifiers_from"
+
+
+def _due_dry_run(r: str) -> str:
+    """A sighting of a dry run `r` that makes a paper due: a collect-only run's, or one from before the cutover."""
+    return (f"(json_extract(COALESCE({r}.counts, '{{}}'), '$.collect') = 1 OR julianday({r}.start) < "
+            f"julianday((SELECT value FROM store_state WHERE key = '{DRY_RUN_CUTOVER}')))")
+
+
 DUE_SIGHTING = ("EXISTS (SELECT 1 FROM sightings g_d LEFT JOIN runs r_d ON r_d.run_id = g_d.run_id "
                 "WHERE g_d.cand_id = c.cand_id AND (r_d.kind IS NULL OR r_d.kind = 'run' OR (r_d.kind = 'dry_run' "
-                "AND julianday(r_d.start) < julianday((SELECT value FROM store_state WHERE key = '"
-                + DRY_RUN_CUTOVER + "')))))")
+                f"AND {_due_dry_run('r_d')})))")
 # The same rule for one sighting `g` joined to its run `r`: the Scholar Alert path's bar skip uses it.
-DUE_RUN = ("(r.kind = 'run' OR (r.kind = 'dry_run' AND julianday(r.start) < julianday((SELECT value FROM "
-           "store_state WHERE key = '" + DRY_RUN_CUTOVER + "'))))")
+DUE_RUN = f"(r.kind = 'run' OR (r.kind = 'dry_run' AND {_due_dry_run('r')}))"
 NOT_HELD = "NOT EXISTS (SELECT 1 FROM held_for_explore h WHERE h.cand_id = c.cand_id)"
 
 SCHEMA = """
@@ -544,6 +554,14 @@ def _to_v14(conn: sqlite3.Connection) -> None:
           "triage once more")
 
 
+def _to_v15(conn: sqlite3.Connection) -> None:
+    """Schema 15: rows a merge left on a merged-away candidate go (merge.py), once, and say how many."""
+    dropped = drop_left_behind(conn)
+    if dropped:
+        _tell(f"Discovery store: {dropped} rows of merged-away papers removed (holds, Zotero adds, explore "
+              "memberships)")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -581,7 +599,7 @@ def state_value(conn: sqlite3.Connection, key: str) -> Optional[str]:
 
 # user_version a step upgrades from -> the step. A new store skips them all (nothing to upgrade).
 MIGRATIONS = {1: _to_v2, 2: _to_v3, 3: _to_v4, 4: _to_v5, 5: _to_v6, 6: _to_v7, 7: _to_v8, 8: _to_v9, 9: _to_v10,
-              10: _to_v11, 11: _to_v12, 12: _to_v13, 13: _to_v14}
+              10: _to_v11, 11: _to_v12, 12: _to_v13, 13: _to_v14, 14: _to_v15}
 
 
 def open_store(path: Path) -> sqlite3.Connection:

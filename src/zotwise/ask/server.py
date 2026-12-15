@@ -174,7 +174,8 @@ def build_server(cfg: Config) -> MCPServer:
         return call(cfg, "citing_lineage", lambda c, item_key, direction: library.citing_lineage(c, item_key, direction),
                     item_key=item_key, direction=direction)
 
-    @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
+    # Not read-only: the works OpenAlex returns are kept in a cache under data_dir, so a call can write there.
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                              open_world_hint=True))
     def outside_citations(item_keys: List[str]) -> Dict[str, Any]:
         """Works the given library papers cite that the library does not hold, most-cited first (up to 25):

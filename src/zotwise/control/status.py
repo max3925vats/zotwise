@@ -19,10 +19,15 @@ from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, confi
 from ..lock import DISCOVERY, LIBRARY, held_by, legacy_holder, lock_path
 from ..usage import local, window
 from ..usage_caps import TASKS, caps_for
+from ..waiting import WEEKLY_START, discovery_run_live, waiting_runs
 from . import records
 from .describe import for_sections
 
-__all__ = ["SECTIONS", "holds", "snapshot"]
+__all__ = ["SECTIONS", "STATUS_SCHEMA", "holds", "snapshot"]
+
+# Raised whenever a key is renamed or its meaning changes, so an app built for the older keys says it needs a
+# newer zotwise instead of reading a renamed number as missing. 2: the discovery and usage keys renamed.
+STATUS_SCHEMA = 2
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -78,17 +83,21 @@ def _tail(path: Path, n: int = 400) -> List[str]:
 
 
 def last_runs(cfg: Config) -> Dict[str, Any]:
-    weekly = _fields(_block(_tail(cfg.data_dir / "weekly_run.log"), " start: weekly run"))
+    weekly = _fields(_block(_tail(cfg.data_dir / "weekly_run.log"), WEEKLY_START))
     auto = _tail(cfg.data_dir / "auto_run.log")
     auto_block = _block(auto, " start: ")
+    sunday = _sunday_run(cfg)
     return {
         "weekly": {"started": weekly.get("start_at"), "ended": weekly.get("end_at"), "outcome": weekly.get("end"),
                    "note": _weekly_note(cfg, weekly), "log": str(cfg.data_dir / "weekly_run.log")}
         if weekly else None,
-        "sunday": _sunday_run(cfg),
+        "sunday": sunday,
         "auto_run": {"started": auto_block[0][:19] if auto_block else None, "first": auto_block[0][20:] if auto_block
                      else None, "last": auto[-1] if auto else None, "log": str(cfg.data_dir / "auto_run.log")}
         if auto else None,
+        # A scheduled run waiting for usage holds no lock: read from its log's waiting line, so no screen calls it
+        # idle.
+        "waiting": waiting_runs(cfg.data_dir, Path(sunday["log"]) if sunday else None, time.time()),
     }
 
 
@@ -126,12 +135,15 @@ def _sunday_run(cfg: Config) -> Optional[Dict[str, Any]]:
         conn.close()
     if row is None:
         return None
-    parts = run_outcome(row["outcome"] or "", counts, triaged)
+    log = cfg.data_dir / "logs" / "runs" / f"{row['run_id']}.log"
+    # "not finished" only while the run holds its lock or waits for usage (holding none); after that, stopped.
+    parts = run_outcome(row["outcome"] or "", counts, triaged,
+                        live=discovery_run_live(cfg.data_dir, row["run_id"], time.time()))
     note = parts["note"]
     return {"run_id": row["run_id"], "started": row["start"], "started_local": _local_iso(row["start"]),
             "outcome": row["outcome"] or "", "parts": parts, "counts": counts,
             "note": str(cfg.vault_root / note) if note else None,
-            "log": str(cfg.data_dir / "logs" / "runs" / f"{row['run_id']}.log")}
+            "log": str(log)}
 
 
 def _local_iso(text: Optional[str]) -> Optional[str]:
@@ -525,7 +537,8 @@ SECTIONS: Dict[str, Callable[[Config], Any]] = {
 
 def snapshot(cfg: Config, only: Optional[List[str]] = None) -> Dict[str, Any]:
     """Every section (or those named), each {"ok": true, "value": ...} or {"ok": false, "error": "..."}."""
-    out: Dict[str, Any] = {"schema": 1, "taken": datetime.now().astimezone().isoformat(timespec="seconds")}
+    out: Dict[str, Any] = {"schema": STATUS_SCHEMA,
+                           "taken": datetime.now().astimezone().isoformat(timespec="seconds")}
     for name, fn in SECTIONS.items():
         if only and name not in only:
             continue

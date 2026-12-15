@@ -70,3 +70,10 @@ def test_status_reads_the_record_not_the_newest_all_log(cfg: Config) -> None:
     last_render.record(cfg.data_dir, "hubs")
     got = status.corpus(cfg)["render"]
     assert got["last"] is not None and got["by"] == "hubs"
+
+
+def test_the_status_line_with_no_render_recorded_says_so_never_none(cfg: Config) -> None:
+    from zotwise.control.text import status_lines
+    text = "\n".join(status_lines(status.snapshot(cfg, ["corpus"])))
+    assert "last render not recorded yet" in text and "database built not built yet" not in text
+    assert "None" not in text

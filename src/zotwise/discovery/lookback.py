@@ -75,9 +75,14 @@ def held_ids(conn: sqlite3.Connection) -> Set[int]:
         return set()      # a store from before the table, opened read-only
 
 
+# Held rows that still mean a paper waiting: its candidate exists (a merge may have taken it into another) and is
+# not in the library (a library paper is never triaged, held or not).
+_HELD = ("held_for_explore h JOIN candidates c ON c.cand_id = h.cand_id AND COALESCE(c.in_library, 0) != 1")
+
+
 def held_count(conn: sqlite3.Connection) -> int:
     try:
-        return int(conn.execute("SELECT COUNT(*) FROM held_for_explore").fetchone()[0])
+        return int(conn.execute(f"SELECT COUNT(*) FROM {_HELD}").fetchone()[0])
     except sqlite3.OperationalError:
         return 0
 
@@ -85,7 +90,7 @@ def held_count(conn: sqlite3.Connection) -> int:
 def held_above_bar(conn: sqlite3.Connection, version: str) -> int:
     """Held papers above the bar of `version`: the bar in use, as triage uses it."""
     try:
-        return int(conn.execute("SELECT COUNT(*) FROM held_for_explore h JOIN scores s USING (cand_id) "
+        return int(conn.execute(f"SELECT COUNT(*) FROM {_HELD} JOIN scores s ON s.cand_id = h.cand_id "
                                 "WHERE s.model_version = ? AND s.above_bar = 1", (version,)).fetchone()[0])
     except sqlite3.OperationalError:
         return 0

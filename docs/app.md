@@ -20,7 +20,8 @@ is still in the logs and the terminal output.
 
 - **Dashboard.** A slim Now strip at the top: grey with the next scheduled run when nothing runs, green with what
   runs in plain words ("Extracting papers"), a progress count where its log has one, and Stop (the task name and how
-  long it has run are on hover). Below it the corpus (papers extracted, waiting and on hold; the other counts under
+  long it has run are on hover). A scheduled run waiting for the 5-hour usage window shows as
+  `Waiting for usage (weekly run)` with when it goes on, never as idle, though it holds no lock while it waits. Below it the corpus (papers extracted, waiting and on hold; the other counts under
   More; hover a number for what it counts), holds and refusals by paper title with a one-word reason (the key and
   the full reason on hover; click a title to open the item in Zotero), and the two
   usage windows as rings with the cap marked on each (this card starts folded; its title line gives both readings;
@@ -124,8 +125,8 @@ The page holds no path, name or address of its own: the zotwise folder and the `
 | Permission | What the app uses it for | Without it |
 |---|---|---|
 | Full access (files and programs) | Running `uv run zotwise ...`, reading its settings file, opening Zotero and Obsidian, the setup terminal | The app cannot work and says so |
-| Menu bar | Only once you turn the item on in Settings: what is running (or "idle" with the weekly usage, its age and a "!" when over the ingest weekly cap) and the last runs' own notes | No menu bar item |
-| Notifications | A job you started from the app ends, the weekly usage crosses the ingest cap (at the default caps; told again after a stretch with no current reading), doctor fails at launch | No notifications |
+| Menu bar | Only once you turn the item on in Settings: what is running, a run waiting for usage included (or "idle" with the weekly usage, its age and a "!" when over the ingest weekly cap) and the last runs' own notes | No menu bar item |
+| Notifications | A job you started from the app ends, the weekly usage crosses the ingest cap (at the default caps; told again after a stretch with no current reading), doctor finds a failure at launch (a warning alone does not notify) | No notifications |
 
 Quitting the app (Cmd+Q) stops its refresh, closes the setup terminal and removes the menu bar item. Jobs started
 from it keep running, since they are separate from the app; while one runs, the sidebar says so, and the dashboard

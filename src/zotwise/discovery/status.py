@@ -9,10 +9,13 @@ line of their own, counted by the same functions the control status reads.
 
 import json
 import sqlite3
+import time
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional, Sequence, Set
+from pathlib import Path
+from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Set
 
 from ..config import Config
+from ..waiting import discovery_run_live
 from .adds import add_counts
 from .alerts.command import status_line as alerts_status_line
 from .backfill.command import candidate_counts as backfill_counts
@@ -99,9 +102,10 @@ def score_lines(conn: Any, cfg: Config, gone: Set[int]) -> List[str]:
             f"  candidates scored {len(above)}, above the bar {sum(above.values())}, unscored {len(unscored)}{parts}"]
 
 
-def last_run_line(conn: Optional[sqlite3.Connection]) -> str:
+def last_run_line(conn: Optional[sqlite3.Connection], data_dir: Optional[Path] = None) -> str:
     """The newest real run's outcome in parts: the `runs` row's own outcome is written when the feeds end, so it
-    says nothing about triage and the note."""
+    says nothing about triage and the note. With `data_dir`, a run with no triage record reads "not finished"
+    only while it holds its lock or waits for usage, and "stopped" after."""
     if conn is None:
         return "Last discovery run: none yet"
     row = conn.execute("SELECT run_id, start, outcome, counts FROM runs WHERE kind = 'run' ORDER BY start DESC "
@@ -120,7 +124,8 @@ def last_run_line(conn: Optional[sqlite3.Connection]) -> str:
         day = datetime.fromisoformat(str(row[1])).astimezone().date().isoformat()
     except ValueError:
         day = str(row[1])[:10]
-    return f"Last discovery run, {day}: {run_outcome(row[2], counts, triaged_now)['text']}"
+    live = True if data_dir is None else discovery_run_live(data_dir, str(row[0]), time.time())
+    return f"Last discovery run, {day}: {run_outcome(row[2], counts, triaged_now, live=live)['text']}"
 
 
 def held_line(cfg: Config, conn: sqlite3.Connection) -> str:
@@ -149,31 +154,47 @@ def explore_waiting(cfg: Config, conn: sqlite3.Connection) -> List[str]:
     return [line] if line else []
 
 
-def backlog_status_line(conn: Optional[sqlite3.Connection], version: Optional[str] = None) -> str:
-    """Backlog and backfill candidates outside the library (explore-only ones have their own line), how many are
-    scored under the bar in use and triaged."""
+def backlog_status_line(conn: Optional[sqlite3.Connection], version: Optional[str] = None,
+                        gone: AbstractSet[int] = frozenset()) -> str:
+    """Backlog and backfill candidates outside the library (explore-only ones have their own line) and not removed
+    by a cut that is on (`gone`), as on every other line; how many are scored under the bar in use and triaged."""
     if conn is None:
         return "Backlog and backfill candidates: none"
     try:
-        ids = backlog_only_ids(conn)
+        ids = backlog_only_ids(conn) - set(gone)
         scored = {int(r[0]) for r in conn.execute("SELECT DISTINCT cand_id FROM scores WHERE model_version = ?",
                                                   (version,))}
         triaged = {int(r[0]) for r in conn.execute("SELECT DISTINCT cand_id FROM triage")}
     except sqlite3.OperationalError:
         return "Backlog and backfill candidates: none"     # a read-only store from before these tables
-    return (f"Backlog and backfill candidates (not in the weekly run, outside the library): {len(ids)}, scored under "
-            f"the bar in use {len(ids & scored)}, triaged {len(ids & triaged)}")
+    return (f"Backlog and backfill candidates (not in the weekly run, outside the library, not cut): {len(ids)}, "
+            f"scored under the bar in use {len(ids & scored)}, triaged {len(ids & triaged)}")
 
 
-def backfill_status_line(conn: Optional[sqlite3.Connection]) -> str:
-    """Backfill-only candidates not in the library, how many are scored and triaged."""
+def backfill_status_line(conn: Optional[sqlite3.Connection], version: Optional[str] = None,
+                         gone: AbstractSet[int] = frozenset()) -> str:
+    """Backfill-only candidates not in the library and not cut, how many are scored under the bar in use
+    (`version`), as the backlog line counts them, and triaged."""
     if conn is None:
         return "Backfill candidates: none"
     try:
-        n, scored, triaged = backfill_counts(conn)
+        n, scored, triaged = backfill_counts(conn, gone, in_use=True, version=version)
     except sqlite3.OperationalError:
         return "Backfill candidates: none"    # a read-only store from before these tables
-    return f"Backfill candidates (not in the weekly run): {n}, scored {scored}, triaged {triaged}"
+    return (f"Backfill candidates (not in the weekly run, outside the library, not cut): {n}, scored under the bar "
+            f"in use {scored}, triaged {triaged}")
+
+
+def _cut_ids(conn: Optional[sqlite3.Connection], cfg: Config) -> Set[int]:
+    """The candidates the cuts that are on remove, as the cut lines count them."""
+    if conn is None or not cfg.discovery_cuts:
+        return set()
+    try:
+        removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude),
+                           alerts_feed_on(cfg))
+    except sqlite3.OperationalError:
+        return set()     # a read-only store from before the columns a cut reads
+    return set(removal.union(cfg.discovery_cuts))
 
 
 def adds_line(cfg: Config, conn: Optional[sqlite3.Connection]) -> str:
@@ -213,7 +234,7 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
         lines.append(f"Candidates in the store: {candidate_count(conn)}")
         lines.extend(store_lines(conn))
         lines.append(due_line(cfg, conn))
-        lines.append(last_run_line(conn))
+        lines.append(last_run_line(conn, cfg.data_dir))
         if conn is not None:
             lines.append(held_line(cfg, conn))
             lines.append(explore_only_line(conn))
@@ -222,8 +243,10 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
         lines.append(adds_line(cfg, conn))
         lines.extend(cut_lines(conn, cfg))
         lines.append(alerts_status_line(cfg, conn))
-        lines.append(backlog_status_line(conn, _version_in_use(conn, cfg) if conn is not None else None))
-        lines.append(backfill_status_line(conn))
+        version = _version_in_use(conn, cfg) if conn is not None else None
+        gone = _cut_ids(conn, cfg)
+        lines.append(backlog_status_line(conn, version, gone))
+        lines.append(backfill_status_line(conn, version, gone))
         lines.extend(fit_status_lines(conn, cfg))
     finally:
         if conn is not None:

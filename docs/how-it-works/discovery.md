@@ -113,6 +113,11 @@ by concept. After them comes a collapsed list of the highest-scored papers triag
 the bar, triaged and shown, which score was in use, and any bulk import. The next run moves papers you saved into
 an "Added to library" section.
 
+`zotwise discovery note` writes the same note by hand, from the verdicts already stored. Its papers may have been
+collected and triaged after the last discovery run, so its footer counts the papers it lists (per feed, scored,
+above the bar, triaged and shown), the days they were first found and the score version they are shown under. It
+is recorded as the last discovery run's note, so `discovery status`, the control status and the app name it.
+
 ### Ticking papers into Zotero
 
 Every paper line starts with a tick box. Tick the ones you want, and the next discovery or weekly run (or `zotwise
@@ -151,7 +156,8 @@ every screen agrees. Papers outside that queue each have a line of their own and
   made them one explore run, which the line names; they stay held so they never come back into weekly triage.
 - **Explore only**: papers outside the library that only explore runs found. Each explore run triages its own.
 - **Backlog and backfill candidates**: papers outside the library that only the Scholar Alert backlog or the
-  backfill found.
+  backfill found, less those a cut that is on removes, scored under the bar in use; the backfill line counts its
+  own papers the same way.
 
 Every "above the bar" on the screen means the bar in use (the learned score once it is on), as triage uses it. The
 first line dates the Zotero snapshot the library counts read; the feed counts are sightings across every run, so a
@@ -165,7 +171,9 @@ like them, each run with an estimate first, its own note and its own triage. See
 
 **backfill** fills in history at your own pace: past months of the journal, author, topic, Europe PMC and
 preprint feeds, oldest first and resumable, triaged until the share of close and adjacent papers in recent batches
-falls below 1%. Its results go to notes grouped by concept.
+falls below 1%. Its results go to notes grouped by concept. It keeps the cold score: a window is triaged under the
+score version it was ranked under, so a refit of the cold score never stalls it, and `backfill rank` run again moves
+it to the newest version.
 
 There is also `zotwise discovery backlog`, a one-time catch-up tool for old Scholar Alert emails. It is still in
 development.

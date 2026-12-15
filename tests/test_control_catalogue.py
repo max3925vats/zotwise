@@ -75,14 +75,7 @@ def test_destructive_actions_carry_a_warning() -> None:
             assert len(a.warning) > 40, f"{a.name} is destructive and has no warning"
 
 
-def test_chat_entries_are_read_only_or_dry_runs() -> None:
-    chat = [a for a in actions() if a.chat]
-    assert len(chat) > 20
-    for a in chat:
-        assert a.kind == "read" and a.model_task is None and a.paid == "" and not a.network, a.name
-        # No flag that makes a command write.
-        assert not set(a.fixed) & {"--apply", "--fill", "--recompute", "--now", "--install", "--uninstall",
-                                   "--refresh", "--redo", "--override"}, a.name
+# The chat actions are run for real, and what they leave compared, in test_control_chat_reads.py.
 
 
 def test_dry_runs_write_nothing_and_take_no_lock() -> None:

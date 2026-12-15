@@ -699,7 +699,8 @@ const meaning = (key) => S.status?.describe?.[key] || "";
 function tooOld() {
   if (!S.status || S.statusError) return null;
   const missing = NEEDS.filter((k) => !(k in S.status));
-  if (S.status.schema !== 1 || missing.length) return missing;
+  // The status keys were renamed under schema 2: an older zotwise answers 1.
+  if (S.status.schema !== 2 || missing.length) return missing;
   return null;
 }
 async function refresh() {
@@ -731,6 +732,9 @@ function running() {
   const weeklyJob = (jobs || []).some((j) => String(j.action || "").startsWith("weekly_run"));
   const libraryHeld = !!locks?.library?.holder;
   if (w && w.started && !w.ended && libraryHeld && !weeklyJob) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
+  // A scheduled run waiting for the 5-hour usage window lets go of its locks, so no lock shows it; the status
+  // reads the wait from the run's own log. Waiting is not idle.
+  for (const v of runs?.waiting || []) out.push({ label: `Waiting for usage (${v.run})`, started: v.since, by: "the schedule", wait: v });
   if (!out.length) for (const [d, v] of Object.entries(locks || {})) if (v && v.holder) out.push({ label: `${d} lock held`, started: v.since, by: v.holder });
   return out;
 }
@@ -787,7 +791,9 @@ function runOutcome(r) {
 }
 function nowJob(r) {
   const prog = el("span", { class: "small muted" });
-  const row = el("div", { class: "job", "data-tip": `${r.label}, running ${span(r.started)}${r.by ? `, started by ${r.by}` : ""}` }, el("b", { text: r.job ? plainName(r.label) : r.label[0].toUpperCase() + r.label.slice(1) }), prog);
+  const tip = r.wait ? `${r.wait.message}; it holds no lock while it waits and goes on by itself` : `${r.label}, running ${span(r.started)}${r.by ? `, started by ${r.by}` : ""}`;
+  const row = el("div", { class: "job", "data-tip": tip }, el("b", { text: r.job ? plainName(r.label) : r.label[0].toUpperCase() + r.label.slice(1) }), prog);
+  if (r.wait && toDate(r.wait.until)) prog.textContent = ` until ${clock(toDate(r.wait.until))}`;
   if (r.job) {
     call.log(r.job.id, 8).then((l) => {
       // Extraction logs count papers as "[done/total]"; where there is one, show it as a bar.
@@ -1605,7 +1611,7 @@ function renderSettings() {
       } else await S.desktop.tray.remove().catch(() => {});
       S.settings.menuBar = on; note.textContent = ""; await saveSettings(); setTray();
     }),
-    toggle("Notifications", "When a job you started here ends, when weekly usage crosses its cap, and when doctor finds a problem at launch.", S.settings.notify !== false, async (e) => {
+    toggle("Notifications", "When a job you started here ends, when weekly usage crosses its cap, and when doctor finds a failure at launch (a warning alone does not notify).", S.settings.notify !== false, async (e) => {
       const on = e.target.checked;
       if (on) await S.desktop.permissions.request(["notifications"]).catch(() => null);
       S.settings.notify = on; await saveSettings();

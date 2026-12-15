@@ -4,6 +4,7 @@ dry run of anything but a chat action is refused, and the ask server is left exa
 import asyncio
 import io
 import json
+import subprocess
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from zotwise.config import Config
 from zotwise.control.actions import actions
 from zotwise.control.server import INSTRUCTIONS, NAME, build_control_server
 
+REAL_POPEN = subprocess.Popen          # the guard in conftest refuses processes; one test here starts one
 CONTROL_TOOLS = ["actions", "doctor", "dry_run", "holds", "job_log", "jobs", "report", "status"]
 ASK_TOOLS = ["citing_lineage", "concept", "outside_citations", "paper", "pdf_pages", "related", "save_answer",
              "schema", "search", "sql", "unextracted"]
@@ -37,7 +39,9 @@ def _call(cfg: Config, tool: str, args: dict[str, Any]) -> Any:
     return found.get("result", found)
 
 
-def test_the_tools_are_these_and_every_one_is_read_only(cfg: Config) -> None:
+def test_the_tools_are_these_and_every_one_is_marked_read_only(cfg: Config) -> None:
+    # The marks are only labels: dry_run's is held to by running a real chat action through it (below), and every
+    # chat action is run and its leavings compared in test_control_chat_reads.py.
     tools = asyncio.run(build_control_server(cfg).list_tools())
     assert sorted(t.name for t in tools) == CONTROL_TOOLS
     assert all(t.annotations.read_only_hint and not t.annotations.destructive_hint for t in tools)
@@ -71,14 +75,48 @@ def test_dry_run_of_an_unknown_action_names_the_closest(cfg: Config) -> None:
     assert found["outcome"] == "refused" and "ingest.dry_run" in found["message"]
 
 
-def test_dry_run_writes_nothing_so_its_read_only_annotation_holds(cfg: Config) -> None:
+def test_a_refused_dry_run_writes_nothing(cfg: Config) -> None:
     found = _call(cfg, "dry_run", {"action": "merges.accept", "params": {"ids": "3"}})
     assert found["outcome"] == "refused"
     assert not (cfg.data_dir / "logs" / "control").exists() and not (cfg.data_dir / "control").exists()
 
 
+def test_a_dry_run_that_runs_leaves_the_data_folder_as_it_was(tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    # A real chat action through the tool, as a chat starts it: a child process running zotwise, here on a
+    # fixture store and config (the launch prefix is the one thing replaced). Only its own run log may appear.
+    import sys
+    from zotwise.control import jobs
+    from zotwise.discovery.store import open_store, store_path
+    from test_control_chat_reads import _snapshot
+    data, vault = tmp_path / "data", tmp_path / "vault"
+    data.mkdir()
+    vault.mkdir()
+    conn = open_store(store_path(data))
+    conn.execute("INSERT INTO topic_lists (computed_at, library_size, topics) VALUES (?, ?, ?)",
+                 ("2026-11-21T00:00:00+00:00", 2, json.dumps([{"id": "T1", "name": "Topic", "papers": 5}])))
+    conn.commit()
+    conn.close()
+    (data / "zotero").mkdir()
+    (data / "zotero" / "inventory.json").write_text('{"items": []}', encoding="utf-8")
+    config = tmp_path / "config.toml"
+    config.write_text(f'vault_root = "{vault}"\ndata_dir = "{data}"\n', encoding="utf-8")
+    child = ("import sys; from pathlib import Path; from zotwise import config as c; "
+             f"c.load_config.__defaults__ = (Path({str(config)!r}),); "
+             "from zotwise.cli import main; sys.exit(main(sys.argv[1:]))")
+    monkeypatch.setattr(jobs, "default_prefix", lambda: [sys.executable, "-c", child])
+    monkeypatch.setattr(subprocess, "Popen", REAL_POPEN)
+    cfg = Config(vault_root=vault, data_dir=data)
+    before = _snapshot(data, vault)
+    found = _call(cfg, "dry_run", {"action": "discovery.topics"})
+    assert found["outcome"] == "ran" and found["code"] == 0, found
+    assert "Topic list of 2026-11-21" in found["stdout"] + found["stderr"]
+    assert _snapshot(data, vault) == before
+    assert not (data / "control").exists() and not (data / "logs" / "control").exists()
+
+
 def test_status_holds_jobs_and_report_on_an_empty_folder(cfg: Config) -> None:
-    assert _call(cfg, "status", {})["schema"] == 1
+    assert _call(cfg, "status", {})["schema"] == 2
     assert _call(cfg, "holds", {})["holds"] == []
     assert _call(cfg, "jobs", {})["jobs"] == []
     assert _call(cfg, "report", {"kind": "weekly"})["path"] is None

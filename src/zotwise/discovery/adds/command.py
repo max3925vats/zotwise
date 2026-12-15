@@ -121,6 +121,9 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
     if dry_run:
         result.waiting = len(to_add)
         result.why_waiting = "dry run: would add them"
+        # A paper's later ticks are marked already in Zotero once its first tick's add is made, so the dry run
+        # counts them as the real run would when its adds succeed.
+        result.already += len(repeats)
         for _tick, row in to_add:
             say(f"  would add: {row['title']}", out)
         for title in result.no_identifier:

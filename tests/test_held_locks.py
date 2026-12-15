@@ -46,7 +46,14 @@ def cfg_file(tmp_path: Path, monkeypatch) -> Path:
 
 
 @pytest.mark.parametrize("argv, domain", COMMANDS, ids=[" ".join(a[:3]) for a, _ in COMMANDS])
-def test_a_held_lock_stops_the_command_with_exit_5(cfg_file, capsys, argv, domain):
+def test_a_held_lock_stops_the_command_with_exit_5(cfg_file, capsys, monkeypatch, argv, domain):
+    if argv[:2] == ["discovery", "add-ticked"]:
+        # add-ticked asks Zotero (at zotero_api's host and port) before it takes the lock: a fake that answers,
+        # so the test never depends on a Zotero running on this machine.
+        from zotwise.discovery import command
+        from zotwise.discovery.adds.run import Deps
+        monkeypatch.setattr(command, "add_deps", lambda: Deps(send=lambda *a: (200, {"Zotero-Server-ID": "s"}, "{}"),
+                                                             opener=lambda: None, sleep=lambda s: None))
     # The discovery commands that write the library too take both locks, library first, so holding the
     # discovery lock stops them as well.
     with locks(cfg_file, (domain,), "another run", lambda m: None):
