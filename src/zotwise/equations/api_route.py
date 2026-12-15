@@ -85,7 +85,8 @@ def requests_for(runner: Any, groups: Sequence[List[Due]], tmp_root: Path) -> Tu
 def run_api(runner: Any, run: Sequence[Due], resumable: Sequence[Due], api: ApiRun, held: Any,
             more: bool = False) -> None:
     """Request every paper of the run, collect every ended equations batch, store through the session's code. `more`:
-    a refusal fallback round after the run's own, which adds to the totals instead of setting them."""
+    a round after the run's own (a refusal fallback, or what a usage limit left), whose batches, split papers and
+    over-cap items add to the totals instead of setting them."""
     cfg, totals, out = runner.cfg, runner.totals, runner.out
     totals.route = ROUTE
     runner.prov = replace(runner.prov, route=ROUTE, skill_hash=prompt_hash(KIND, runner.skill_dir))

@@ -50,7 +50,8 @@ def test_a_manual_fit_never_replaces_a_run_fit(tmp_path, monkeypatch):
     weeks["id"] = "run-y"
     run2 = d.fit_and_decide(cfg, conn, [], None, SUNDAY + timedelta(days=7), None, base, d.RUN, "r2")
     assert run2.active
-    manual = d.fit_and_decide(cfg, conn, [], None, SUNDAY + timedelta(days=7, hours=2), None, base, d.MANUAL)
+    # Any client means enrichment ran: a manual fit with it, at or above the run line, is stored.
+    manual = d.fit_and_decide(cfg, conn, [], object(), SUNDAY + timedelta(days=7, hours=2), None, base, d.MANUAL)
     assert manual.fit_id != run2.fit_id
     assert active_model(conn, cfg).model_version == run2.fit_id
     kinds = {r[0]: r[1] for r in conn.execute("SELECT fit_id, kind FROM fits")}

@@ -19,7 +19,7 @@ from ..cli_args import Parser, no_options, subcommand
 from ..config import Config, ConfigError, load_config
 from ..run_options import with_poll, add_fallback_option, add_model_options, add_route_options, add_session_options, route_options, \
     session_options
-from .due import DueError, plan
+from .due import DueError, no_snapshot_line, plan
 from .report import stored_line
 from .run import DEFAULT_LIMIT, FillOptions, run_fill
 from .store import read_current, read_refused
@@ -49,6 +49,7 @@ def run_status(cfg: Config, out: TextIO) -> int:
         f"Stored for the current extraction: {sum(by_status.values())} ({stored_line(by_status, by_conf)})",
         f"No page: {len(p.no_page)}",
         f"No PDF: {len(p.no_pdf)}",
+        *no_snapshot_line(p),
     ]
     if not marks:
         lines.append("Refused on a model: none")

@@ -231,6 +231,10 @@ def check_record(record: Dict[str, Any], key: str) -> Dict[str, Any]:
     Raises:
         RenderError: Naming the field or item shape the renderer refuses.
     """
+    source = record.get("source")
+    # Every later check reads source as a mapping; anything else is refused here, naming the field.
+    if source is not None and not isinstance(source, dict):
+        raise RenderError(f"source is a {type(source).__name__}, not an object")
     record = coerce_null_lists(record, key)
     check_item_key(record, key)
     check_item_shapes(record, key)
@@ -249,17 +253,29 @@ def check_item_key(record: dict, key: str) -> None:
         raise RenderError(f"source.item_key {claimed!r} disagrees with the filename's item key {key!r}")
 
 
-def _wanted(paths: List[Path], notes: Path, names: Dict[str, str], snapshot: Snapshot) -> Dict[str, Path]:
+def _wanted(paths: List[Path], notes: Path, names: Dict[str, str], snapshot: Snapshot
+            ) -> Tuple[Dict[str, Path], Dict[str, str]]:
+    """Item key -> the note path each paper renders to, and item key -> why a paper has none (its JSON,
+    read to name a note notenames.yaml does not list, is unreadable); that paper fails alone."""
     wanted: Dict[str, Path] = {}
+    unnamed: Dict[str, str] = {}
     for path in paths:
         name = names.get(path.stem)
         if name is None:
+            try:
+                record = json.loads(path.read_bytes())
+            except (OSError, ValueError) as exc:
+                unnamed[path.stem] = f"cannot be read as JSON: {type(exc).__name__}: {exc}"
+                continue
+            if not isinstance(record, dict):
+                unnamed[path.stem] = "is not a JSON object"
+                continue
             # Same policy as index-miss: render, log, never write the index from pass B.
-            name = base_name(_name_input(paper_view(path.stem, json.loads(path.read_bytes()), snapshot)))
+            name = base_name(_name_input(paper_view(path.stem, record, snapshot)))
             logger.warning("notename-miss %s: not in %s, using %r unchecked for collisions",
                            path.stem, NOTENAMES_NAME, name)
         wanted[path.stem] = notes / f"{name}.md"
-    return wanted
+    return wanted, unnamed
 
 
 def pass_b(corpus: Corpus, vault: Path, index_dir: Path, snapshot: Snapshot, refs: Optional[RefsView] = None,
@@ -284,7 +300,7 @@ def render_notes(corpus: Corpus, vault: Path, index_dir: Path, snapshot: Snapsho
     notes = vault / layout.paper_dir
     index = ConceptIndex(_load_yaml(index_dir / INDEX_NAME) or [], layout)
     names = load_notenames(index_dir)
-    wanted = _wanted(paths, notes, names, snapshot)
+    wanted, unnamed = _wanted(paths, notes, names, snapshot)
     # The reference layer, read-only; None renders `Not resolved yet.` and no links.
     citations = CitationContext(refs, names, snapshot, corpus_bibs(paths), layout.paper_dir)
     scan = find_notes(notes)
@@ -294,6 +310,8 @@ def render_notes(corpus: Corpus, vault: Path, index_dir: Path, snapshot: Snapsho
     report = PassBReport(renamed=len(plan.moves) - len(refused))
     for path in tracked(paths, "notes", lambda p: p.stem):
         try:
+            if path.stem in unnamed:
+                raise RenderError(unnamed[path.stem])
             if path.stem in plan.blocked:
                 raise RenderError(f"cannot take note name: {plan.blocked[path.stem]}")
             if render_one(path, wanted[path.stem], index, snapshot, citations, related, scan.loaded.get(path.stem),

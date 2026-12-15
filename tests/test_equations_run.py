@@ -202,6 +202,18 @@ def test_status(env):
     assert "No page: 1" in text and "No PDF: 0" in text and "Refused on a model: none" in text
 
 
+def test_without_a_snapshot_status_and_the_dry_run_say_why_nothing_is_due(env):
+    cfg, skill = env
+    (cfg.zotero_out_dir / "inventory.json").unlink()
+    out = io.StringIO()
+    assert run_status(cfg, out) == 0
+    text = out.getvalue()
+    assert "Due on claude-opus-5-5: 0" in text and "No PDF: 3" in text
+    assert "No Zotero snapshot, so every equation counts as having no PDF" in text
+    code, text = _run(cfg, skill, dry_run=True)
+    assert code == EXIT_OK and "No Zotero snapshot, so every equation counts as having no PDF" in text
+
+
 def test_weekly_gate_counts_what_a_plain_run_would_take(env, monkeypatch):
     import importlib.util
     import sys

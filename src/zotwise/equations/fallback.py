@@ -11,7 +11,7 @@ straight to the first listed model they are not marked on. Each session is the r
 """
 
 from dataclasses import replace
-from typing import Any, Dict, List, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..console import progress, say
 from ..ingest.protected import CHANGED
@@ -81,11 +81,15 @@ def run_fallback(main: Any, dues: Sequence[Due], models: Sequence[Model], marks:
 
 
 def _sorted(fb: Any, items: Sequence[List[Due]]) -> Round[List[Due]]:
-    """Each paper by the outcome `settle` gave its equations (none: not run)."""
+    """Each paper by the outcome `settle` gave its equations (none: not run). An equation whose page did not
+    render gets no outcome, so the paper's is taken from any of its equations that has one."""
     got: Dict[str, str] = fb.outcomes
 
+    def outcome(g: List[Due]) -> Optional[str]:
+        return next((got[d.eq.id] for d in g if d.eq.id in got), None)
+
     def pick(o: str) -> List[List[Due]]:
-        return [g for g in items if got.get(g[0].eq.id) == o]
+        return [g for g in items if outcome(g) == o]
 
     return Round(ok=pick(OK), refused=pick(REFUSED), failed=pick(FAILED), stopped=fb.totals.stopped)
 

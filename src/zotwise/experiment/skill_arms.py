@@ -23,6 +23,7 @@ from ..skill_batch import plan_line, send_and_collect
 
 ROUTE = "batch_api"
 PREFIX = "api-"
+UNITS = "units"     # per-unit outputs of repeats not yet whole
 
 
 def arm_name(session_arm: str) -> str:
@@ -77,20 +78,34 @@ def _equations_writer(batch: Path, lines: List[str]) -> Callable[[Path], None]:
 
 # ---- requests, the plan, and a run ---------------------------------------------------------------------------------
 
+def _unit_file(folder: Path, kind: str, n: int, i: int) -> Path:
+    """One unit's checked output of one repeat, kept until the repeat is whole."""
+    return folder / UNITS / f"{kind}.{n}.u{i}.yaml"
+
+
+def kept(folder: Path, kind: str) -> Callable[[int, int], bool]:
+    """Whether repeat n's unit i needs no request: the whole repeat's file, or that unit's own output, is kept.
+    A unit that came back ok is paid for, so it is never sent again for the same repeat."""
+    def done(n: int, i: int) -> bool:
+        return (folder / f"{kind}.{n}.yaml").exists() or _unit_file(folder, kind, n, i).is_file()
+    return done
+
+
 def requests(kind: str, units: List[Tuple[str, Callable[[Path], None]]], skill: Path, model: str, effort: str,
-             repeats: int, invocation: str, expected: int, done: Callable[[int], bool]) -> List[Request]:
-    """One request per unit and repeat not yet kept."""
+             repeats: int, invocation: str, expected: int, done: Callable[[int, int], bool]) -> List[Request]:
+    """One request per unit and repeat not yet kept (`done(repeat, unit index)`)."""
     system = system_blocks(kind, skill)
     out: List[Request] = []
     with tempfile.TemporaryDirectory(prefix=f"zotwise-{kind}-arm-") as tmp:
         for i, (unit, write) in enumerate(units, 1):
+            todo = [n for n in range(1, repeats + 1) if not done(n, i)]
+            if not todo:
+                continue
             folder = Path(tmp) / f"u{i}"
             write(folder)
             content = content_blocks(folder, invocation)
             sz = size(system, content)
-            for n in range(1, repeats + 1):
-                if done(n):
-                    continue
+            for n in todo:
                 out.append(Request(f"r{n}-u{i}", params(model, effort, system, content), sz.usd(model, expected),
                                    sz.usd(model, MAX_TOKENS),
                                    {"unit": unit, "repeat": n, "index": i, "model": model, "effort": effort,
@@ -100,9 +115,13 @@ def requests(kind: str, units: List[Tuple[str, Callable[[Path], None]]], skill: 
 
 
 def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, dry_run: bool, held: Optional[Held],
-            parse: Callable[[str], List[Any]], dump: Callable[[List[Any]], str], noun: str, out: TextIO) -> int:
-    """Send what fits, collect, keep one file per complete repeat (`<arm>/<kind>.<n>.yaml`) and a manifest line per
-    request (`<kind>_manifest.jsonl`, with `route`)."""
+            parse: Callable[[str], List[Any]], dump: Callable[[List[Any]], str], noun: str, out: TextIO,
+            units: int, repeats: int) -> int:
+    """Send what fits, collect, keep each ok unit's output (`<arm>/units/`), one file per complete repeat
+    (`<arm>/<kind>.<n>.yaml`) and a manifest line per reply (`<kind>_manifest.jsonl`, with `route`).
+
+    A repeat is whole once every one of its `units` has an ok output, whichever run collected it: replies from a
+    batch an earlier run submitted count the same as this run's, and a failed unit is the only one asked again."""
     fits, _ = fit(reqs, api.cap)
     if dry_run:
         say(plan_line(reqs, fits, api.cap, noun), out)
@@ -115,20 +134,17 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
     if rnd.stopped:
         say(f"Stopped: {rnd.stopped}", out)
         return 1
-    by_repeat: Dict[int, List[Tuple[int, Any]]] = {}
-    failed: Dict[int, int] = {}
     for reply, res in rnd.replies:
         n, i = int(reply.meta["repeat"]), int(reply.meta["index"])
-        entries: List[Any] = []
         if res.outcome == "ok":
             try:
-                entries = parse(res.proposals or "")
+                parse(res.proposals or "")
             except Exception as exc:  # noqa: BLE001  (each kind's own OutputUnreadable; any is a failed reply)
                 res.outcome, res.reason = "failed", str(exc)
         if res.outcome == "ok":
-            by_repeat.setdefault(n, []).append((i, entries))
-        else:
-            failed[n] = failed.get(n, 0) + 1
+            unit_file = _unit_file(folder, kind, n, i)
+            unit_file.parent.mkdir(parents=True, exist_ok=True)
+            unit_file.write_text(res.proposals or "", encoding="utf-8")
         item(f"{res.outcome:<14} repeat {n} {reply.meta['unit']}" + (f"  ({res.reason})" if res.reason else ""), out,
              problem=res.outcome != "ok")
         row = {"ts": utc_iso(), "run_id": run_id, "arm": arm, "repeat": n, "unit": reply.meta["unit"],
@@ -138,19 +154,26 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
         with (root / f"{kind}_manifest.jsonl").open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(row) + "\n")
     rnd.close()
-    expected = {int(r.meta["repeat"]) for r in reqs}
-    per_repeat = len({int(r.meta["index"]) for r in reqs})
-    for n, got in by_repeat.items():
-        if n in expected and not failed.get(n) and len(got) == per_repeat:
-            entries = [e for _, part in sorted(got, key=lambda x: x[0]) for e in part]
-            (folder / f"{kind}.{n}.yaml").write_text(dump(entries), encoding="utf-8")
+    for n in range(1, repeats + 1):
+        _assemble(folder, kind, n, units, parse, dump)
     if rnd.still_open:
         say(f"Still open, collected by the next run: {examples(rnd.still_open)}", out)
     return 0
+
+
+def _assemble(folder: Path, kind: str, n: int, units: int, parse: Callable[[str], List[Any]],
+              dump: Callable[[List[Any]], str]) -> None:
+    """Repeat n's file from its units' outputs, in unit order, once every unit has one."""
+    target = folder / f"{kind}.{n}.yaml"
+    parts = [_unit_file(folder, kind, n, i) for i in range(1, units + 1)]
+    if target.exists() or not parts or not all(p.is_file() for p in parts):
+        return
+    entries = [e for p in parts for e in parse(p.read_text(encoding="utf-8"))]
+    target.write_text(dump(entries), encoding="utf-8")
 
 
 def system_hash(kind: str, skill: Path) -> str:
     return prompt_hash(kind, skill)
 
 
-__all__ = ["PREFIX", "ROUTE", "arm_name", "equations_units", "requests", "run_arm", "summaries_units", "system_hash"]
+__all__ = ["PREFIX", "ROUTE", "arm_name", "equations_units", "kept", "requests", "run_arm", "summaries_units", "system_hash"]

@@ -323,3 +323,32 @@ def test_a_key_failure_exits_2(env, monkeypatch):
     tmp, cfg, lab = env
     code, text = _api(cfg, None, input="pdf", items=["K1"])
     assert code == 2 and "rejected" in text, text
+
+
+def test_a_reply_for_a_kept_run_does_not_hide_it(env):
+    """A second reply for a paper whose run is already kept leaves the kept run counted: no manifest line."""
+    tmp, cfg, lab = env
+    client = FakeClient()
+    code, text = _api(cfg, client, input="pdf", items=["K1"])
+    assert code == 0 and [m["outcome"] for m in _manifest(cfg)] == ["ok"], text
+    arm = _manifest(cfg)[0]["arm"]
+    folder = cfg.data_dir / "experiments" / "alt" / arm
+    first = json.loads((folder / "batches.jsonl").read_text().splitlines()[1])
+    batches = client.messages.batches
+    batches.by_id["msgbatch_9"] = batches.by_id["msgbatch_1"]
+    with (folder / "batches.jsonl").open("a") as fh:
+        fh.write(json.dumps({"batch_id": "msgbatch_9", "submitted_at": first["submitted_at"],
+                             "papers": first["papers"]}) + "\n")
+    code, text = _api(cfg, client, input="pdf", items=["K1"])
+    assert code == 0, text
+    assert [m["outcome"] for m in _manifest(cfg)] == ["ok"] and "already kept" in text
+
+
+def test_a_pdf_whose_pages_cannot_be_counted_is_left_out_and_named(env):
+    """Priced at no pages it could pass the cap and MAX_PAGES unseen, so it is not sent."""
+    tmp, cfg, lab = env
+    [k2] = [p for p in (tmp / "Zotero" / "storage").rglob("*.pdf") if p.read_bytes() == _pdf(2)]
+    k2.write_bytes(b"%PDF-1.4\nnot a real pdf\n%%EOF\n")
+    code, text = _api(cfg, NoClient(), input="pdf", items=["K1", "K2"], dry_run=True)
+    assert code == 0 and "1 requests to send" in text, text
+    assert "K2 (pages could not be counted)" in text

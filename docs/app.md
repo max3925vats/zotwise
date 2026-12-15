@@ -55,6 +55,7 @@ is still in the logs and the terminal output.
   and anything that spends money on the Batch API. They open a warning with what will change and, where one exists,
   what the dry run reports, and run only after you tick "I understand". Edits that are easy to undo or redo (accepting
   or rejecting a merge, installing or removing a schedule) show what will change in the plain dialog, with no tick.
+  A field that takes several concept names takes them one per line, so a name with spaces or commas stays whole.
   Batch API work asks for exactly the dollar numbers its command takes, named as the command names them: an auto
   run asks for usd total, the spend across the whole run (any amount), and, for backlog and backfill triage, usd
   cap, the cap per batch, prefilled with `api_usd_cap_per_run`; a one-off run asks for its own usd total, prefilled
@@ -62,7 +63,8 @@ is still in the logs and the terminal output.
   backlog, backfill or explore triage's usd cap is that run's own cap and may go above `api_usd_cap_per_run`, as on
   the command line; the review then says so in red. A start whose fallback is the Batch API counts as a paid start
   like the Batch API route itself. The weekly run now checks your usage caps before it starts, and its dialog
-  says it starts model sessions. The review before a discovery or weekly run says it first adds the papers ticked
+  says it starts model sessions. A discovery run is not refused at the triage caps: it fetches and scores, and its
+  triage stops at the cap and names it. The review before a discovery or weekly run says it first adds the papers ticked
   in Discovery notes to Zotero. Stopping a weekly or discovery run from the running panel ends it without a note
   or a notification, and its dialog says so. On the Discovery page, Write note writes or refreshes the weekly note from the
   verdicts already stored (after a run stopped at a usage cap and you triaged later). Experiments, the ask eval and adopting

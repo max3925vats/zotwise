@@ -56,6 +56,20 @@ def test_null_with_page_is_due_and_the_rest_are_sorted_out(env):
     assert (eq.label, eq.numbered, eq.page, eq.extracted_at) == ("Eq. 1", True, 3, EXTRACTED_AT)
 
 
+def test_without_a_snapshot_nothing_is_due_until_it_is_back(env):
+    write_record(env, "AAAA0001", [equation("(1)")])
+    add_item(env, "AAAA0001")
+    inventory = env.zotero_out_dir / "inventory.json"
+    saved = inventory.read_text()
+    inventory.unlink()
+    p = plan(env, "claude-opus-5-5")
+    assert p.due == [] and [e.id for e in p.no_pdf] == ["AAAA0001#1"]
+    assert "inventory.json" in p.no_snapshot
+    inventory.write_text(saved)
+    p = plan(env, "claude-opus-5-5")
+    assert _ids(p.due) == ["AAAA0001#1"] and p.no_snapshot == ""
+
+
 def test_stored_stale_and_extraction_now_has_an_expression(env):
     write_record(env, "AAAA0001", [equation("(1)"), equation("(2)")])
     add_item(env, "AAAA0001")

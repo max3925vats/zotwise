@@ -170,3 +170,21 @@ def test_boosted_in_use_gets_its_own_id_and_streak(scripted):
     assert outs[1].active and outs[1].fit_id.endswith("-gb")
     assert active_model(conn, boosted).model_version == outs[1].fit_id
     assert active_model(conn, cfg).model_version == COLD_V       # no logistic fit is in use
+
+
+def test_a_same_day_rerun_gets_its_own_id_and_never_replaces_the_fit_in_use(scripted, monkeypatch):
+    cfg, conn, run = scripted
+    outs = run([True, True], [d.RUN] * 2)
+    monkeypatch.setattr(d, "build_training", lambda *a, **k: synthetic(seed=1))     # the second fit's labels
+    monkeypatch.setattr(d, "qualify", lambda *a: (False, "scripted"))
+    in_use = outs[1].fit_id
+    assert active_model(conn, cfg).model_version == in_use
+    # The same day, the same labels and a failing check: before, the rerun took the same id and its row
+    # replaced the one in use with no active date, so the learned bar went off without a word.
+    again = d.fit_and_decide(cfg, conn, [], None, SUNDAY + timedelta(days=7, hours=2), None,
+                             Bar(COLD_V, 0.4, 0.3, 6, 6, SUNDAY.isoformat()), d.RUN, "run-again")
+    assert again.fit_id != in_use and again.fit_id.startswith(in_use)
+    row = conn.execute("SELECT active_from FROM fits WHERE fit_id = ?", (in_use,)).fetchone()
+    assert row["active_from"] is not None
+    assert active_model(conn, cfg).model_version in (in_use, again.fit_id)
+    assert conn.execute("SELECT COUNT(*) FROM fits").fetchone()[0] == 3

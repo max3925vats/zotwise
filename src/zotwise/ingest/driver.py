@@ -401,8 +401,10 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
     elif opts.older_only:
         # Computed for a dry run too: --dry-run lists what would run and what would be skipped.
         rerun, report.current_skipped = sel.older_only(cfg, opts.rerun, decided, inventory, version, blocked)
-        explicit = list(opts.rerun) if opts.rerun else rerun
-        skipped_blocked = {k: blocked[k] for k in explicit if k in blocked}
+        # A listed key never extracted is refused and named, never queued as a first extraction.
+        refused_new = sel.never_extracted(opts.rerun, decided)
+        explicit = [k for k in opts.rerun if k not in refused_new] if opts.rerun else rerun
+        skipped_blocked = {**{k: blocked[k] for k in explicit if k in blocked}, **refused_new}
     elif opts.rerun and not opts.dry_run:
         # Only a paper whose one obstacle is its existing JSON is re-extracted; a paper held after failures or
         # ineligible keeps its JSON in the corpus (a refusal hold does not block it). Its JSON
@@ -541,9 +543,11 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
     for line in lines:
         con.line(line)
     con.result(result_line(lines[0].removeprefix("Summary: "), cfg.data_dir, report.route))
-    if report.route == api_route.ROUTE:
+    # A run that fell back ends on the subscription route, but its fallback papers went to the Batch API and cost
+    # money, so it says what they spent as well as the usage.
+    if report.route == api_route.ROUTE or report.fell_back:
         con.line(f"Spent: ${report.api_usd:.2f} of the ${report.usd_total:g} cap")
-    elif (usage := usage_line(cfg.data_dir)) is not None:
+    if report.route != api_route.ROUTE and (usage := usage_line(cfg.data_dir)) is not None:
         con.line(usage)
     return exit_code(report)
 

@@ -321,3 +321,12 @@ def test_a_trial_arm_checks_the_triage_caps_before_each_session(env):
     code, text = _trial(cfg, skill_dir, "--configs", THREE, extractor=fake)
     assert code == 3 and fake.calls == [], text
     assert "5-hour" in text
+
+
+@pytest.mark.parametrize("argv", [("--limit", "0"), ("--limit", "-2"), ("--batch", "0")])
+def test_a_trial_limit_or_batch_below_one_is_refused_before_any_session(env, argv):
+    cfg, skill_dir, ids = env
+    fake = PerModel()
+    code, text = _trial(cfg, skill_dir, "--configs", THREE, *argv, extractor=fake)
+    assert code == 2 and "--batch and --limit must be at least 1" in text
+    assert fake.calls == []

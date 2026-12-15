@@ -8,7 +8,7 @@ one more column, `packet`, the packet's file name, so the session never has to d
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Set
 
 from .due import Due
 from .keys import previous_summaries
@@ -41,14 +41,19 @@ def _cut(text: str, cut: bool) -> str:
 
 
 def slugs(due: Sequence[Due]) -> Dict[str, str]:
-    """Concept key -> packet file stem; a slug two concepts share gets a counter."""
-    seen: Dict[str, int] = {}
+    """Concept key -> packet file stem; a slug two concepts share gets a counter, the first one free, since a
+    concept's own slug may already end in one (`foo-2`)."""
+    taken: Set[str] = set()
     out: Dict[str, str] = {}
     for d in due:
         base = d.concept.slug or "concept"
-        n = seen.get(base, 0)
-        seen[base] = n + 1
-        out[d.concept.key] = base if n == 0 else f"{base}-{n + 1}"
+        stem, n = base, 1
+        # Compared folded: on a case-insensitive disk two stems differing in case are one file.
+        while stem.casefold() in taken:
+            n += 1
+            stem = f"{base}-{n}"
+        taken.add(stem.casefold())
+        out[d.concept.key] = stem
     return out
 
 

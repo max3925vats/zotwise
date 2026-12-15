@@ -95,3 +95,49 @@ def test_consolidate_has_no_batch_arm_and_its_dry_run_keeps_the_measurement(tmp_
     assert code == 0 and "One Batch API request would hold: system about" in text and "DRY RUN" in text
     assert "subscription only" in text and not (cfg.data_dir / "experiments" / "c1").exists()
     assert not hasattr(ConsolidateOptions("c1", 1), "route")
+
+
+def test_a_resumed_batch_keeps_its_replies_rather_than_sending_them_again(tmp_path):
+    """A batch still open when a run stops is collected by the next one, and its replies make the repeat file."""
+    cfg, z, skill = library(tmp_path)
+    assert run_summaries_experiment(cfg, SummariesOptions("sum2", NAMES, 1, skill_dir=skill),
+                                    FakeSummarize(data_dir=cfg.data_dir), io.StringIO()) == 0
+    client = FakeSkillClient(_summaries_make, cfg.summary_model, status=["in_progress"])
+    opts = SummariesOptions("sum2", (), 1, skill_dir=skill, route="batch_api")
+    out = io.StringIO()
+    assert run_summaries_experiment(cfg, opts, out=out, api=_api(client)) == 0, out.getvalue()
+    root = cfg.data_dir / "experiments" / "sum2"
+    api_arm = next(p for p in root.iterdir() if p.is_dir() and p.name.startswith("api-"))
+    assert not (api_arm / "summaries.1.yaml").exists() and len(client.sent()) == 2
+    client.messages.batches.status = ["ended"]
+    out = io.StringIO()
+    assert run_summaries_experiment(cfg, opts, out=out, api=_api(client)) == 0, out.getvalue()
+    assert (api_arm / "summaries.1.yaml").is_file(), out.getvalue()
+    assert len(client.sent()) == 2
+
+
+def test_a_partly_ok_repeat_sends_only_its_missing_units_next_time(tmp_path):
+    cfg, z, skill = library(tmp_path)
+    assert run_summaries_experiment(cfg, SummariesOptions("sum3", NAMES, 1, skill_dir=skill),
+                                    FakeSummarize(data_dir=cfg.data_dir), io.StringIO()) == 0
+    refuse = {"on": True}
+
+    def behaviour(folder):
+        return "refusal" if refuse["on"] and "pore salt depletion" in (folder / "concepts.tsv").read_text() \
+            else "ok"
+
+    client = FakeSkillClient(_summaries_make, cfg.summary_model, behaviour)
+    opts = SummariesOptions("sum3", (), 1, skill_dir=skill, route="batch_api")
+    out = io.StringIO()
+    run_summaries_experiment(cfg, opts, out=out, api=_api(client))
+    root = cfg.data_dir / "experiments" / "sum3"
+    api_arm = next(p for p in root.iterdir() if p.is_dir() and p.name.startswith("api-"))
+    assert not (api_arm / "summaries.1.yaml").exists() and len(client.sent()) == 2, out.getvalue()
+    refuse["on"] = False
+    out = io.StringIO()
+    run_summaries_experiment(cfg, opts, out=out, api=_api(client))
+    assert len(client.sent()) == 3, out.getvalue()
+    (resent,) = client.messages.batches.created[-1]
+    assert "pore salt depletion" in json.dumps(resent["params"]["messages"])
+    kept = (api_arm / "summaries.1.yaml").read_text()
+    assert "salt expulsion" in kept and "pore salt depletion" in kept

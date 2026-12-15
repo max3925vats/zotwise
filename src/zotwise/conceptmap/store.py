@@ -3,9 +3,9 @@
 The file is the user's to edit: names, areas, descriptions, pins and exclusions. zotwise rewrites it whole when it
 places hubs or names groups, so YAML comments in it are not kept; every value is.
 
-A machine group the user renamed or moved to another area becomes a user group, so zotwise never touches it
-again. To see the edit, zotwise keeps what it last wrote for each machine group (name, area, description) in a
-small sidecar, concept_map.written.json, beside the map file.
+A machine group the user renamed, moved to another area or redescribed becomes a user group, so zotwise never
+touches it again. To see the edit, zotwise keeps what it last wrote for each machine group (name, area,
+description) in a small sidecar, concept_map.written.json, beside the map file.
 """
 
 import json
@@ -30,7 +30,8 @@ _GROUP_ID = re.compile(r"^g-[a-z0-9][a-z0-9-]*$")
 HEADER = """\
 # The concept map: areas on top, groups in the middle, concept hubs as the leaves.
 # Edit names, areas, descriptions, `pinned` (hubs always in a group) and `excluded` (hubs never put back).
-# Renaming a group or moving it to another area makes it yours (decided_by: user): zotwise leaves it alone.
+# Renaming a group, moving it to another area or changing its description makes it yours (decided_by: user):
+# zotwise leaves it alone.
 # To fold one group into another, give it `merge_into: <group id>`. `hubs` and `unplaced` are zotwise's.
 # Comments here are not kept: zotwise rewrites this file when it places hubs or names groups.
 """
@@ -172,20 +173,28 @@ def parse(text: str, path: Path) -> ConceptMap:
 
 
 def _flip_edited(cmap: ConceptMap, written: Mapping[str, List[str]]) -> ConceptMap:
-    """A machine group whose name or area differs from what zotwise last wrote was edited: it becomes the user's."""
+    """A machine group whose name, area or description differs from what zotwise last wrote was edited: it
+    becomes the user's. An entry written before descriptions were kept has two values; its description counts as
+    unchanged."""
     groups = []
     for g in cmap.groups:
         last = written.get(g.id)
-        if g.decided_by == MACHINE and last is not None and (g.name, g.area) != (last[0], last[1]):
-            logger.info("map: group %s was renamed or moved by hand; it is now decided_by user", g.id)
+        if g.decided_by == MACHINE and last is not None and _edited(g, last):
+            logger.info("map: group %s was renamed, moved or redescribed by hand; it is now decided_by user", g.id)
             g = replace(g, decided_by=USER)
         groups.append(g)
     return replace(cmap, groups=tuple(groups))
 
 
+def _edited(g: Group, last: List[str]) -> bool:
+    if (g.name, g.area) != (last[0], last[1]):
+        return True
+    return len(last) > 2 and g.description != last[2]
+
+
 def load(path: Path) -> Optional[ConceptMap]:
-    """The map file, validated, hand edits applied (renamed or moved groups become the user's, merges folded in);
-    None when there is no file yet.
+    """The map file, validated, hand edits applied (renamed, moved or redescribed groups become the user's, merges
+    folded in); None when there is no file yet.
 
     Raises:
         MapError: On a bad edit, naming the line and the reason.

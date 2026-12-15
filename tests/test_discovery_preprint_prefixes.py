@@ -5,7 +5,9 @@ only knows 10.1101 calls every new bioRxiv paper a journal article. Each list us
 they drifted; these tests pin the new prefix everywhere and keep the lists from being typed out again.
 
 Cold Spring Harbor's journals (Genome Research, Genes & Development, ...) share 10.1101 with bioRxiv, so a 10.1101
-DOI is a preprint only when Crossref's type for it is posted-content; the DOI alone never says so.
+DOI is a preprint when Crossref's type for it is posted-content. With no Crossref type (Semantic Scholar,
+findpapers), bioRxiv's own DOI shape says so: a dated 10.1101/YYYY.MM.DD.NNNNNN or a bare number; a journal's DOI
+(10.1101/gr., 10.1101/gad., ...) does not.
 """
 
 from zotwise.discovery import published, records
@@ -30,21 +32,57 @@ def test_shared_list_knows_both_rxiv_prefixes_and_only_the_new_one_alone_says_pr
     assert not any(p.startswith(SHARED_RXIV_PREFIX) for p in published.PREPRINT_PREFIXES)
 
 
-def test_a_10_1101_doi_is_a_preprint_only_when_crossref_says_posted_content():
+BARE_RXIV = "10.1101/123456"
+
+
+def test_a_10_1101_doi_is_a_preprint_by_crossrefs_type_else_by_biorxivs_shape():
     assert preprint_doi(NEW_RXIV) and preprint_doi(OLD_RXIV, "posted-content")
-    assert not preprint_doi(OLD_RXIV) and not preprint_doi(CSH_JOURNAL, "journal-article")
-    assert not preprint_doi(CSH_JOURNAL)
+    assert not preprint_doi(CSH_JOURNAL, "journal-article") and not preprint_doi(OLD_RXIV, "journal-article")
+    # No Crossref type known: the DOI's shape decides.
+    assert preprint_doi(OLD_RXIV) and preprint_doi(BARE_RXIV)
+    for journal in (CSH_JOURNAL, "10.1101/gad.350000.122", "10.1101/cshperspect.a041000", "10.1101/lm.053000.121",
+                    "10.1101/2025.11.20", "10.1101/2025.11.20.600001.x"):
+        assert not preprint_doi(journal), journal
 
 
-def test_semantic_scholar_record_is_preprint_by_the_new_prefix_only():
+def test_semantic_scholar_record_is_preprint_by_prefix_or_biorxiv_shape():
     assert from_semanticscholar(s2_paper("R1", doi=NEW_RXIV)).is_preprint is True
-    # Semantic Scholar gives no Crossref type, so a 10.1101 DOI may be a Cold Spring Harbor journal's.
+    assert from_semanticscholar(s2_paper("R1", doi=OLD_RXIV)).is_preprint is True
+    # Semantic Scholar gives no Crossref type; a Cold Spring Harbor journal's DOI has not bioRxiv's shape.
     assert from_semanticscholar(s2_paper("R1", doi=CSH_JOURNAL)).is_preprint is False
 
 
-def test_findpapers_type_is_preprint_by_the_new_prefix_only():
+def test_findpapers_type_is_preprint_by_prefix_or_biorxiv_shape():
     assert findpapers_type("article", {"semanticscholar"}, NEW_RXIV) == ("preprint", True)
+    assert findpapers_type("article", {"semanticscholar"}, BARE_RXIV) == ("preprint", True)
     assert findpapers_type("article", {"semanticscholar"}, CSH_JOURNAL) == ("article", False)
+
+
+def test_the_stored_10_1101_flags_are_recomputed_once_on_open(tmp_path):
+    from zotwise.discovery.store import SCHEMA_VERSION, open_store, store_path
+    path = store_path(tmp_path)
+    conn = open_store(path)
+    rows = [("S2 bioRxiv paper", OLD_RXIV, None, 0), ("Bare bioRxiv number", BARE_RXIV, None, None),
+            ("CSH journal flagged by the old prefix rule", CSH_JOURNAL, "journal-article", 1),
+            ("CSH journal posted", "10.1101/gad.1", "posted-content", 1),
+            ("Never flagged journal", "10.1101/gr.2", None, None),
+            ("Other prefix", "10.1016/j.x.1", None, 0)]
+    for title, doi, wtype, flag in rows:
+        conn.execute("INSERT INTO candidates (title, doi, work_type, is_preprint, first_seen, last_seen, in_library) "
+                     "VALUES (?,?,?,?,'t','t',0)", (title, doi, wtype, flag))
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+    conn.commit()
+    conn.close()
+    conn = open_store(path)
+    got = {r["doi"]: r["is_preprint"] for r in conn.execute("SELECT doi, is_preprint FROM candidates")}
+    assert got == {OLD_RXIV: 1, BARE_RXIV: 1, CSH_JOURNAL: 0, "10.1101/gad.1": 1, "10.1101/gr.2": None,
+                   "10.1016/j.x.1": 0}
+    # Once: a flag set by hand after the step stays.
+    conn.execute("UPDATE candidates SET is_preprint = 0 WHERE doi = ?", (OLD_RXIV,))
+    conn.commit()
+    conn.close()
+    conn = open_store(path)
+    assert conn.execute("SELECT is_preprint FROM candidates WHERE doi = ?", (OLD_RXIV,)).fetchone()[0] == 0
 
 
 def test_the_published_version_finder_reads_crossrefs_type_for_10_1101():

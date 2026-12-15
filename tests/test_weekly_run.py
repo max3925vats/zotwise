@@ -172,11 +172,12 @@ def fake(tmp_path):
 
 
 def _facts(fake, consolidate_new: int = 0, summaries_due: int = 0, refused_lines: Optional[List[str]] = None,
-           equations_due: int = 0) -> None:
+           equations_due: int = 0, **errors: str) -> None:
+    # errors: `<gate>_error` keys, a gate the library could not read.
     fake["facts"].write_text(json.dumps({"consolidate_new": consolidate_new, "summaries_due": summaries_due,
                                          "equations_due": equations_due,
                                          "concepts_refused": 1 if refused_lines else 0,
-                                         "refused_lines": refused_lines or []}))
+                                         "refused_lines": refused_lines or [], **errors}))
 
 
 def _plan(fake, name: str, lines: List[str]) -> None:
@@ -340,6 +341,21 @@ def test_a_summaries_stop_skips_the_equations_fill(fake):
     r = _run(fake, "--now")
     assert "equations" not in _commands(r) and "all" in _commands(r)
     assert "Equations fill: skipped (an earlier step stopped)" in r["note"]
+
+
+def test_an_unreadable_gate_stops_only_its_own_step_and_fails_the_run(fake):
+    _facts(fake, equations_due=7, summaries_due_error="KeyError: 'plan'")
+    _plan(fake, "equations_plan", ["0 0.1 0.1 5 1"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1, r["out"]
+    # The equations fill still runs: one unreadable gate stops nothing else.
+    assert _commands(r) == ["discovery", "ingest", "equations", "equations", "all"]
+    assert "Summaries: stopped (cannot tell whether it is due: KeyError: 'plan')" in r["note"]
+    assert "Equations fill: ok" in r["note"]
+    w = r["weekly"][0]
+    assert w["outcome"] == "stopped" and w["steps"]["summaries"]["status"] == "stopped"
+    assert "KeyError: 'plan'" in w["reason"]
 
 
 def test_summaries_refused_lists_the_retry_command(fake):

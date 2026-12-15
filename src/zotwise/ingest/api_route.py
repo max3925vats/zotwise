@@ -41,7 +41,7 @@ from ..experiment.api_request import MAX_PAGES, MAX_REQUEST_BYTES, Paper, api_ar
     system_blocks
 from ..lock import LOCK_WAIT_SECONDS, Held
 from . import summary
-from .extract import FAILED, GATE_HOLDS, OK, WRONG_PDF, Context, Outcome, _keep_previous_log, _prepare, utc_iso
+from .extract import FAILED, GATE_HOLDS, OK, SKIPPED, WRONG_PDF, Context, Outcome, _keep_previous_log, _prepare, utc_iso
 from .input_items import prepare, schema_for
 from .input_modes import MD, MIXED, PDF
 from .protected import writing
@@ -258,7 +258,8 @@ def _write(cfg: Config, ctx: Context, conn: Any, report: RunReport, con: Console
             if reply.error is not None or reply.message is None:
                 o.reason = reply.error or "no message"
             elif final.exists():
-                o.reason = f"{final} already exists"
+                # Never overwritten, and nothing about the paper: skipped, so it counts toward no hold.
+                o.outcome, o.reason = SKIPPED, f"{final} already exists"
             else:
                 log.parent.mkdir(parents=True, exist_ok=True)
                 _keep_previous_log(log)

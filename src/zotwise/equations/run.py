@@ -35,7 +35,7 @@ from ..refusal_fallback import Model, Tally, header_line, models_for
 from ..run_options import override_lines
 from ..sessions import STOP_ALL, STOP_STARTING, Stop, run_pool
 from .checks import Checked, OutputUnreadable, check, parse_output
-from .due import Due, DueError, Plan, pages_of, plan
+from .due import Due, DueError, Plan, no_snapshot_line, pages_of, plan
 from .inputs import batches, write_batch
 from . import api_route as equations_api
 from .pages import PageRenderer, ToolMissing, pdftoppm_renderer
@@ -105,7 +105,7 @@ def plan_lines(p: Plan, run: Sequence[Due], limit: int) -> List[str]:
     lines = [f"Null equations in the corpus: {len(p.nulls)}; due: {len(p.due)}"
              + (f"; this run takes {len(run)} (--limit {limit})" if len(p.due) > len(run) else ""),
              f"Already answered for this extraction: {len(p.stored)}; no page: {len(p.no_page)}; "
-             f"no PDF: {len(p.no_pdf)}"]
+             f"no PDF: {len(p.no_pdf)}", *no_snapshot_line(p)]
     if p.held:
         lines.append(f"Skipped, refused on this model before: {len(p.held)} (`equations status` lists them)")
     return lines
@@ -459,7 +459,8 @@ def _sessions(cfg: Config, run: Sequence[Due], run_id: str, prov: Provenance, ex
         rest = [d for g in groups for d in g if d.eq.id not in runner.settled]
         say(f"Usage limit: the remaining {len(rest)} equations go to the Batch API (equations_fallback)", out)
         totals.stopped, totals.fell_back = None, len(rest)
-        equations_api.run_api(runner, rest, resumable, access.api, access.lock)
+        # Added to the sessions already counted, so the run's batches and ok counts cover both routes.
+        equations_api.run_api(runner, rest, resumable, access.api, access.lock, more=True)
         totals.route = "subscription"
     return runner.prov
 

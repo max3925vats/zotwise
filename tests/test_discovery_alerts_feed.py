@@ -226,3 +226,54 @@ def test_matching_can_be_limited_to_an_account_and_a_date(tmp_path):
     assert report.unmatched == 1
     left = {r[0] for r in conn.execute("SELECT msg_uid FROM alert_listings WHERE match IS NULL")}
     assert left == {"a-1-2", "b-1-1"}
+
+
+def test_a_title_only_sighting_is_linked_and_a_later_match_gives_its_candidate_the_doi(tmp_path, monkeypatch):
+    """Matching stops before a listing; the run sights it title-only. The next run matches it: the late pass takes
+    it again (its candidate has no DOI) and the candidate gets the DOI, with no second candidate."""
+    from types import SimpleNamespace
+    from zotwise.discovery.alerts.match import candidate_json
+    from zotwise.discovery.feeds import scholar_alert as sa
+    from zotwise.discovery.feeds.common import Clients, FeedResult, Window
+    conn = open_store(store_path(tmp_path))
+    tag = account_tag(ALERTS)
+    conn.execute("INSERT INTO alert_messages (msg_uid, account, alert_date, status) VALUES ('m1', ?, '2026-11-20', "
+                 "'parsed')", (tag,))
+    conn.execute("INSERT INTO alert_listings (msg_uid, idx, alert_date, raw_title, raw_authors_venue) VALUES "
+                 "('m1', 0, '2026-11-20', 'Membrane adsorbers for virus clearance', 'J Holloway - Biotechnol Prog, "
+                 "2026')")
+    conn.commit()
+    matcher = {"match": None}
+
+    def match(conn_, *a, **k):
+        if matcher["match"]:
+            rec = Candidate("Membrane adsorbers for virus clearance", doi="10.1002/btpr.9",
+                            authors=({"family": "Holloway", "given": "J"},), year=2026)
+            conn_.execute("UPDATE alert_listings SET match = 'crossref', doi = ?, record = ?, "
+                          "match_note = 'title rank 1' WHERE msg_uid = 'm1'", (rec.doi, candidate_json(rec)))
+            conn_.commit()
+        return SimpleNamespace(requests=0, stopped=None if matcher["match"] else "budget")
+
+    monkeypatch.setattr(sa, "fetch", lambda *a, **k: SimpleNamespace(warnings=[]))
+    monkeypatch.setattr(sa, "parse_cached", lambda *a, **k: None)
+    monkeypatch.setattr(sa, "match_listings", match)
+    source = sa.AlertSource(tmp_path, ALERTS)
+
+    def run(window, run_id):
+        result, stats = FeedResult(sa.NAME), sa.AlertStats()
+        sa.scholar_alert_feed(window, Clients(None, None, None), conn, source, T0, result, stats)
+        for cand, detail in result.records:
+            upsert(conn, cand, sa.NAME, detail, run_id, T0, weekly=True)
+        sa.link_listings(conn, stats.sighted)
+        return result
+
+    assert len(run(Window(date(2026, 11, 15), date(2026, 11, 22)), "r1").records) == 1
+    row = conn.execute("SELECT cand_id FROM alert_listings").fetchone()
+    assert row["cand_id"] is not None                       # linked when sighted, title-only
+    first = row["cand_id"]
+    matcher["match"] = True
+    assert len(run(Window(date(2026, 11, 23), date(2026, 11, 29)), "r2").records) == 1
+    cands = conn.execute("SELECT cand_id, doi FROM candidates").fetchall()
+    assert [tuple(c) for c in cands] == [(first, "10.1002/btpr.9")]
+    # Once its candidate has the DOI, the late pass leaves it alone.
+    assert run(Window(date(2026, 11, 30), date(2026, 12, 6)), "r3").records == []

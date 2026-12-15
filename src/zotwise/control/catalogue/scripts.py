@@ -112,10 +112,11 @@ SCRIPTS += [
            help="Unloads the launchd agent of the weekly run and removes its file, so no weekly run starts by "
                 "itself. Install it again to bring the schedule back.", warning=_SCHEDULE_WARNING.format(what="the weekly run")),
     Action(name="discovery_run.now", group="scheduled", kind="write", program=_SUNDAY, locks="both", long=True,
-           network=True, model_task="triage", paid="config", line="The discovery run, now",
+           network=True, model_task="triage", cap_at_start=False, paid="config", line="The discovery run, now",
            help="Runs the discovery run once now: preconditions, the discovery run (feeds, scoring, "
-                "triage in model sessions, the note), then a notification. At a usage cap it stops at once and names "
-                "the cap (only the scheduled run waits); the fetched papers are stored, and Judge the due "
+                "triage in model sessions, the note), then a notification. A start at a usage cap is not refused: "
+                "fetching and scoring still run, and triage stops at the cap and names it (only the scheduled run "
+                "waits); the fetched papers are stored, and Judge the due "
                 "candidates then Write note finish it later. When triage_fallback is on (off by "
                 "default), a real usage-limit rejection (not a usage cap) sends the rest to the Batch API, within "
                 "api_usd_cap_per_run, when you let it use the Batch API. Takes about an hour."),

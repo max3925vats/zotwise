@@ -137,12 +137,12 @@ def _api_arm(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort
         waiting = BatchStore(root, f"summaries-{arm}").pending_ids()
         reqs = [r for r in arms.requests("summaries", units, skill, model, effort, opts.repeats,
                                          '/summarize-concepts "inputs" out="summaries.yaml"', 4000,
-                                         lambda n: (folder / f"summaries.{n}.yaml").exists())
+                                         arms.kept(folder, "summaries"))
                 if r.custom_id not in waiting]
         say(f"Experiment {root.name}, arm {arm} (Batch API): model {model}, effort {effort}, prompt "
             f"{arms.system_hash('summaries', skill)[:8]}; {len(units)} concepts, {opts.repeats} repeats", out)
         code = arms.run_arm("summaries", root, arm, reqs, api, opts.dry_run, held, parse_output, _dump, "concept",
-                            out)
+                            out, len(units), opts.repeats)
         if not opts.dry_run and any(folder.glob("summaries.*.yaml")):
             show_report(root, write_report(root), out)
         return code

@@ -147,6 +147,7 @@ def _run(cfg: Config, root: Path, model: str, effort: str, skill: Path, repeats:
     run_id = utc_stamp()
     stopped = None
     stop_code = EXIT_STOP   # what a stop exits with: 3 for a usage limit, 2 for a lost login
+    failed = 0              # repeats this run tried and could not keep: exit 1, so a rerun is not taken as clean
     for n in range(1, repeats + 1):
         kept = folder / f"proposals.{n}.yaml"
         if kept.exists():
@@ -166,6 +167,8 @@ def _run(cfg: Config, root: Path, model: str, effort: str, skill: Path, repeats:
         _keep_parts(folder / f"parts.{n}", res)
         if res.outcome == OK and taken.taken:
             kept.write_text(kept_text(res, taken), encoding="utf-8")
+        elif res.outcome not in (USAGE_LIMIT, AUTH):
+            failed += 1
         item(f"{res.outcome:<14} repeat {n}  {duration(res.seconds)}" + (f"  ({res.reason})" if res.reason else ""), out,
              problem=res.outcome != OK)
         if res.setup_warning:
@@ -192,6 +195,9 @@ def _run(cfg: Config, root: Path, model: str, effort: str, skill: Path, repeats:
     if stopped:
         say(f"Stopped: {stopped}. The same command resumes.", out)
         return stop_code
+    if failed:
+        say(f"{failed} repeat{'s' if failed != 1 else ''} not kept; the same command tries again.", out)
+        return 1
     return 0
 
 

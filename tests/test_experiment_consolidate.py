@@ -256,7 +256,7 @@ def test_repeats_writing_parts_are_joined_and_the_report_counts_the_parts(tmp_pa
 
     out = io.StringIO()
     code = run_consolidate_experiment(cfg, ConsolidateOptions("cons2", 2, skill_dir=skill), extractor=by_repeat, out=out)
-    assert code == 0
+    assert code == 1                                                  # repeat 2 refused: not a clean run
     root = cfg.data_dir / "experiments" / "cons2"
     arm = arm_name(cfg.consolidate_model, cfg.consolidate_effort, skill)
     kept = (root / arm / "proposals.1.yaml").read_text()
@@ -281,3 +281,19 @@ def test_a_skill_before_0_2_0_has_no_parts_table(tmp_path: Path):
     assert "Parts written" not in (root / REPORT).read_text()
     arm = arm_name(cfg.consolidate_model, cfg.consolidate_effort, skill)
     assert (root / arm / "proposals.1.yaml").read_text() == R1 and not (root / arm / "parts.1").exists()
+
+
+def test_a_failed_repeat_exits_1_and_a_later_usage_limit_still_exits_3(tmp_path: Path):
+    cfg, z, skill = library(tmp_path)
+    out = io.StringIO()
+    code = run_consolidate_experiment(cfg, ConsolidateOptions("cons4", 1, skill_dir=skill),
+                                      extractor=FakeConsolidate(R1, "failed_reply"), out=out)
+    assert code == 1, out.getvalue()
+    fakes = [FakeConsolidate(R1, "failed_reply"), FakeConsolidate(R1, "limit")]
+
+    def by_repeat(argv, cwd, log_path):
+        return fakes.pop(0)(argv, cwd, log_path)
+
+    code = run_consolidate_experiment(cfg, ConsolidateOptions("cons5", 2, skill_dir=skill), extractor=by_repeat,
+                                      out=io.StringIO())
+    assert code == 3

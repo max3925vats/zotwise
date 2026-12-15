@@ -48,13 +48,13 @@ def _env(tmp_path, monkeypatch, pos, ticks, unsaved=0):
     return cfg
 
 
-def _run(cfg):
+def _run(cfg, client=None):
     out = io.StringIO()
-    code = fc.fit_command(cfg, [], None, "fit-1", out, None, NOW)
+    code = fc.fit_command(cfg, [], client, "fit-1", out, None, NOW)
     return code, out.getvalue().splitlines()
 
 
-def test_a_preview_fit_reports_and_stores_a_manual_row(tmp_path, monkeypatch):
+def test_a_preview_fit_reports_and_writes_nothing(tmp_path, monkeypatch):
     cfg = _env(tmp_path, monkeypatch, 30, 10, 30)          # 30 positive, 25 negative by weight
     code, lines = _run(cfg)
     assert code == 0, lines
@@ -75,10 +75,32 @@ def test_a_preview_fit_reports_and_stores_a_manual_row(tmp_path, monkeypatch):
     assert any(ln.startswith("A run fit like it would") for ln in lines)
     assert "A run fit needs 70 more positive and 75 more negative" in lines
     assert lines[-1] == f"Score in use: cold {COLD_V}"
+    assert "Not stored: a preview writes nothing" in lines
     conn = open_store(store_path(cfg.data_dir))
-    row = conn.execute("SELECT kind, active_from FROM fits").fetchone()
-    assert tuple(row) == ("manual", None)
+    assert conn.execute("SELECT COUNT(*) FROM fits").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM bars WHERE kind = 'learned'").fetchone()[0] == 0
     assert not any("\u2014" in ln for ln in lines)
+
+
+def test_a_no_enrich_fit_above_the_run_line_is_a_preview_too(tmp_path, monkeypatch):
+    cfg = _env(tmp_path, monkeypatch, 120, 120)
+    code, lines = _run(cfg)                      # no client: --no-enrich
+    assert code == 0, lines
+    assert any(ln.startswith("Fit learned-") and ln.endswith("(preview: --no-enrich)") for ln in lines)
+    assert "Not stored: a preview writes nothing" in lines
+    conn = open_store(store_path(cfg.data_dir))
+    assert conn.execute("SELECT COUNT(*) FROM fits").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM bars WHERE kind = 'learned'").fetchone()[0] == 0
+
+
+def test_an_enriched_fit_above_the_run_line_stores_a_manual_row(tmp_path, monkeypatch):
+    cfg = _env(tmp_path, monkeypatch, 120, 120)
+    out = io.StringIO()
+    code = fc.fit_command(cfg, [], object(), "fit-1", out, None, NOW)     # any client: enrichment on
+    assert code == 0, out.getvalue()
+    conn = open_store(store_path(cfg.data_dir))
+    row = conn.execute("SELECT fit_id, kind, active_from FROM fits").fetchone()
+    assert (row["kind"], row["active_from"]) == ("manual", None) and row["fit_id"].endswith("-m")
 
 
 def test_below_twenty_counts_only_and_no_row(tmp_path, monkeypatch):
@@ -110,10 +132,10 @@ def test_a_stale_label_set_says_to_sync_first(tmp_path, monkeypatch):
 
 
 def test_status_lines(tmp_path, monkeypatch):
-    cfg = _env(tmp_path, monkeypatch, 30, 30)
+    cfg = _env(tmp_path, monkeypatch, 120, 120)
     conn = open_store(store_path(cfg.data_dir))
     assert fc.status_lines(conn, cfg) == [f"Score in use: cold {COLD_V}", "Newest fit: none"]
-    _run(cfg)
+    _run(cfg, object())       # enriched and above the run line: stored
     lines = fc.status_lines(conn, cfg)
     assert lines[0] == f"Score in use: cold {COLD_V}"
     assert lines[1].startswith("Newest fit: learned-2026-12-02-") and "(manual, 2026-12-02): 60 positive, 30 " \

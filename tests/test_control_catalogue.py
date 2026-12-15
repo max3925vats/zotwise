@@ -165,6 +165,16 @@ def test_a_merge_id_is_the_form_a_consolidate_run_writes() -> None:
             coerce(ids, wrong)
 
 
+def test_concept_names_from_control_or_chat_keep_their_spaces_and_commas_one_per_line() -> None:
+    concepts = find("summaries").all_params()
+    param = next(q for q in concepts if q.name == "concepts")
+    # One name per --param, or several in one value one per line; a space or comma never splits a name.
+    assert coerce(param, "protein A chromatography") == ["protein A chromatography"]
+    assert coerce(param, ["ion exchange, salt", "Protein A"]) == ["ion exchange, salt", "Protein A"]
+    assert coerce(param, "protein A chromatography\n ion exchange, salt \n\n") == ["protein A chromatography",
+                                                                                     "ion exchange, salt"]
+
+
 def test_calibrate_really_writes_its_report_so_no_chat_may_start_it(tmp_path, monkeypatch) -> None:
     # The chat flag is checked against what the command really writes, not against the kind it was given:
     # run the action's own argv on a fixture corpus and see what appears under data/.

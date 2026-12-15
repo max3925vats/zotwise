@@ -70,10 +70,14 @@ Once you have saved enough papers, a **learned score** takes over: a logistic re
 similarity to the library, to your extraction profiles, to papers you saved and passed over, the number of library
 papers each candidate cites, and which feeds found it. Its bar keeps at least 95% of your saves above it in
 cross-validation. It switches in only after two qualifying fits in a row (at least 100 positive and 100 negative
-labels by weight), and `discovery_learned = "off"` keeps the cold score.
+labels by weight), and `discovery_learned = "off"` keeps the cold score. A refit on the same day gets its own id,
+so it never replaces the fit in use. `zotwise discovery fit` previews a fit by hand: with `--no-enrich`, or below
+100 and 100, it only reports and writes nothing.
 
 **Labels** come from what you do, not from forms: a candidate you later save to Zotero is a positive; one shown as
-read and not saved four weeks later is a weak negative. A one-time calibration note of 100 candidates
+read and not saved four weeks later is a weak negative. A paper saved only into a Reference collection is
+neutral: no positive, and an earlier weak negative is dropped; once it moves into another collection (out of
+Pending Imports, say) it counts as a save. A one-time calibration note of 100 candidates
 with tick boxes adds strong labels in both directions.
 
 Optional **cuts** remove whole classes before scoring: work types discovery does not keep, sources you no longer

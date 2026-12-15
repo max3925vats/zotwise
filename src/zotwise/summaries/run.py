@@ -484,7 +484,8 @@ def _batches(cfg: Config, lib: Library, stored: Current, run: Sequence[Due], run
         rest = summaries_api.remaining(groups, runner.settled)
         say(f"Usage limit: the remaining {len(rest)} concepts go to the Batch API (summary_fallback)", out)
         totals.stopped, totals.fell_back = None, len(rest)
-        summaries_api.run_api(runner, rest, build(resumable, lib, stored), access.api, access.lock)
+        # Added to the batches already counted, so the run's batches and ok counts cover both routes.
+        summaries_api.run_api(runner, rest, build(resumable, lib, stored), access.api, access.lock, add=True)
         totals.route = "subscription"
     return runner.prov
 

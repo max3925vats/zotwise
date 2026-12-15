@@ -280,7 +280,7 @@ def from_semanticscholar(paper: Mapping[str, Any]) -> Optional[Candidate]:
     journal_name = journal.get("name") if isinstance(journal, dict) else None
     # With no DOI, an arXiv ID makes a preprint only when nothing says a journal version exists
     # (a PubMed or PMC ID, or a journal name).
-    # Semantic Scholar gives no Crossref type, so a shared-prefix DOI alone is not taken as a preprint.
+    # Semantic Scholar gives no Crossref type, so a shared-prefix DOI is a preprint only in bioRxiv's own shape.
     is_preprint = (preprint_doi(doi) if doi
                    else bool(ext.get("ArXiv")) and not ext.get("PubMed") and not ext.get("PubMedCentral")
                    and not (isinstance(journal_name, str) and journal_name.strip()))

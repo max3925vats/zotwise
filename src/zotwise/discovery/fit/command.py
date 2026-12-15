@@ -3,8 +3,9 @@ in use for `discovery status`.
 
 It reads the stored labels (it refreshes nothing in Zotero; run `discovery labels sync` first when the inventory
 is newer than the newest label), takes the library and discovery locks (stops at once when it is held), and fits as kind
-`manual`: a preview from 20 positives and 20 negatives by weight, which reports but never counts toward the
-switch. Below 20 of either it prints the label counts and stores nothing.
+`manual`, which reports but never counts toward the switch. Below 100 positives or 100 negatives by weight, or
+with `--no-enrich`, it is a preview from 20 of each and writes nothing. Below 20 of either it prints the label
+counts and stores nothing.
 """
 
 import sqlite3
@@ -69,7 +70,9 @@ def report_lines(o: FitOutcome, cfg: Config, in_use: str) -> List[str]:
     assert o.result is not None and o.training is not None
     p, s = o.result.primary, o.result.shadow
     preview = not o.eligibility.ok(RUN_MIN)
-    lines = [f"Fit {o.fit_id}" + (" (preview: below 100 positive and 100 negative by weight)" if preview else ""),
+    why = (" (preview: below 100 positive and 100 negative by weight)" if preview
+           else " (preview: --no-enrich)" if o.preview else "")
+    lines = [f"Fit {o.fit_id}{why}",
              f"Training rows: {o.training.n} labelled candidates with vectors ({o.eligibility.line()}); "
              f"left out without a vector {o.training.not_embedded}",
              f"Unknown cites: {o.training.n_unknown_cites} labelled candidates"]
@@ -96,6 +99,8 @@ def report_lines(o: FitOutcome, cfg: Config, in_use: str) -> List[str]:
         lines.append(f"A run fit like it would not qualify: {o.reason}")
     if preview:
         lines.append(f"A run fit {o.eligibility.missing(RUN_MIN)}")
+    if o.preview:
+        lines.append("Not stored: a preview writes nothing")
     lines.append(f"Score in use: {in_use}")
     return lines
 

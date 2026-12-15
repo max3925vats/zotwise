@@ -250,3 +250,20 @@ def test_plain_rerun_is_unchanged_and_the_cli_keeps_limit_and_dry_run_to_older_o
     for argv in (["rerun"], ["rerun", "KA", "--dry-run"], ["rerun", "KA", "--limit", "1"]):
         # Arguments refused are exit 2 in every command, argparse's own errors included.
         assert command.ingest_main(argv, io.StringIO()) == 2
+
+
+def test_older_only_with_keys_refuses_a_never_extracted_key_and_names_every_key_left_out(env):
+    # --older-only moves papers to the current skill; a paper never extracted is new work, which `ingest --items`
+    # does, so it is named rather than quietly extracted.
+    tmp, z, cfg = env
+    z.item("KOLD")
+    _put(cfg, OLD, "KOLD")
+    z.item("KNEW")
+    fake = FakeExtractor()
+    code, text = _older(env, fake, ["KNEW", "KOLD", "KGONE"])
+    assert code == 0 and _keys(fake) == ["KOLD"]
+    assert not (cfg.data_dir / "out" / CURRENT / "KNEW.json").exists()
+    assert "KNEW (never extracted; use `ingest --items`)" in text
+    assert "KGONE (not in Zotero)" in text
+    code, text = _older(env, FakeExtractor(), ["KNEW"], dry_run=True)
+    assert "Queue: 0 " in text and "KNEW (never extracted; use `ingest --items`)" in text

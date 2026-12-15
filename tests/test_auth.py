@@ -259,3 +259,20 @@ def test_the_dry_run_takes_no_lock(env):
     (cfg.data_dir / LOCK_NAME).write_text(str(os.getpid()))
     out = io.StringIO()
     assert reclassify_auth(cfg, out, dry_run=True) == 0 and "3 to reclassify" in out.getvalue()
+
+
+def test_reclassify_auth_also_marks_the_matching_extractions_rows(env):
+    from zotwise.ingest.extract import AUTH
+    from zotwise.ingest.reclassify_auth import reclassify_auth
+    tmp, z, cfg = env
+    _past(cfg)
+    conn = st.connect(cfg.data_dir / "state.sqlite")
+    for key in ("TEST0056", "KREAL"):
+        st.record_extraction(conn, {"run_id": "20261111T021503Z", "item_key": key, "skill_version": CURRENT,
+                                    "json_path": None, "model_requested": "m", "effort": "high", "models_served": [],
+                                    "model_mismatch": 0, "sha256_zotero": None, "sha256_read": None,
+                                    "extracted_at": None, "outcome": "failed", "reason": "session ended in error"})
+    conn.close()
+    assert reclassify_auth(cfg, io.StringIO()) == 0
+    rows = {r["item_key"]: r["outcome"] for r in _db(cfg).execute("SELECT item_key, outcome FROM extractions")}
+    assert rows == {"TEST0056": AUTH, "KREAL": "failed"}

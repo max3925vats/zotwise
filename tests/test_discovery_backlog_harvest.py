@@ -231,3 +231,20 @@ def test_bad_options(tmp_path, monkeypatch, argv, msg):
     monkeypatch.setattr(command, "load_config", lambda: cfg)
     out = io.StringIO()
     assert command.discovery_main(["backlog", "harvest", *argv], out) == 2 and msg in out.getvalue()
+
+
+def test_an_account_empty_at_the_first_harvest_is_searched_again_at_the_next(tmp_path):
+    log = []
+    fakes = _fakes(log)
+    main = fakes[account_tag(MAIN)]
+    kept, main.messages = main.messages, {}
+    conn, report = _harvest(tmp_path, fakes)
+    assert {a.role: a.oldest for a in report.accounts}["backlog"] is None
+    main.messages = kept                     # the alerts arrive (or the filter is fixed) after the first harvest
+    log.clear()
+    conn, report = _harvest(tmp_path, fakes, conn=conn)
+    assert ("main", "SEARCH all") in log
+    assert {a.role: a.oldest for a in report.accounts}["backlog"] == "2026-08"
+    log.clear()
+    _harvest(tmp_path, fakes, conn=conn)
+    assert ("main", "SEARCH all") not in log            # found once, stored, never asked again

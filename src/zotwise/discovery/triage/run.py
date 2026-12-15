@@ -61,6 +61,12 @@ ClientFactory = Callable[[], Any]
 CacheKey = Tuple[str, str, str]          # (route, model, effort)
 
 
+def below_one(*counts: Optional[int]) -> bool:
+    """A count given below 1: `--limit 0` would run everything and a negative limit count from the end, and
+    `--batch 0` never ends; None (not given) is fine."""
+    return any(c is not None and c < 1 for c in counts)
+
+
 @dataclass(frozen=True)
 class TriageOptions:
     route: Optional[str] = None      # --route; None: triage_mode

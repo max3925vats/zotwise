@@ -130,7 +130,9 @@ allows. Usage is read before every start, and only the main process writes.
 Two lock files keep writers apart: `data/library.lock` for the library's stores, records and the vault's paper and
 concept folders, and `data/discovery.lock` for the candidates store and the Discovery folder. A run that needs both
 always takes the library lock first. Dry runs and status commands take none. A lock left by a process that has
-died is cleared, and every take and release is logged by month under `data/logs/lock_history/`.
+died is cleared, and so is an empty lock file more than about a minute old (a process stopped before it wrote its
+id), which status and the app already show as free. Every take and release is logged by month under
+`data/logs/lock_history/`.
 
 ## Refusal fallback (opt-in)
 

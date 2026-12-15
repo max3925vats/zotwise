@@ -149,3 +149,79 @@ def test_child_tables_carry_the_record(cfg):
     kinds = {r[0] for r in _rows(cfg, "SELECT kind FROM issues")}
     assert {"source_issue", "unextractable", "flag_reason"} <= kinds
     assert _rows(cfg, "SELECT count(*) FROM related") == [(0,)]   # no model configured
+
+
+def test_a_number_equation_label_builds(cfg):
+    bad = json.loads(json.dumps(NEW))
+    bad["key_equations"][0]["label"] = 3
+    _put(cfg, "0.6.0", "BBBB0002", bad)
+    result = _build(cfg)
+    assert result.ok, result.reason
+    assert _rows(cfg, "SELECT label FROM equations WHERE item_key = 'BBBB0002' AND position = 1") == [("Eq. 3",)]
+
+
+def _rows_of(cfg: Config, key: str) -> Dict[str, List[tuple]]:
+    return {t: sorted(_rows(cfg, f"SELECT * FROM {t} WHERE item_key = ?", key), key=repr)
+            for t in ("papers", "authors", "paper_concepts", "results", "parameters", "equations", "exhibits",
+                      "list_items", "key_citations", "issues", "fts")}
+
+
+def _break_rows(monkeypatch, key: str) -> None:
+    """Make one record's rows fail as a malformed field would."""
+    from zotwise.db import build
+
+    real = build.paper_rows
+
+    def rows(k, *args, **kwargs):
+        if k == key:
+            raise TypeError("expected string or bytes-like object, got 'int'")
+        return real(k, *args, **kwargs)
+
+    monkeypatch.setattr(build, "paper_rows", rows)
+
+
+def test_a_record_that_fails_is_skipped_named_and_keeps_its_previous_rows(cfg, monkeypatch, caplog):
+    assert _build(cfg).ok
+    before = _rows_of(cfg, "BBBB0002")
+    assert before["papers"] and before["equations"]
+    _break_rows(monkeypatch, "BBBB0002")
+    result = _build(cfg, index=False)
+    assert result.ok, result.reason
+    assert result.skipped == {"BBBB0002.json": "TypeError: expected string or bytes-like object, got 'int'"}
+    assert "BBBB0002.json" in result.line() and "1 record skipped" in result.line()
+    assert any("BBBB0002.json" in r.getMessage() and "TypeError" in r.getMessage() for r in caplog.records)
+    # Still in the corpus database as it was, so it has not left the corpus.
+    assert _rows_of(cfg, "BBBB0002") == before
+    assert result.dangling == []
+    assert _rows(cfg, "SELECT count(*) FROM papers") == [(2,)]
+
+
+def test_an_unreadable_record_is_skipped_and_keeps_its_previous_rows(cfg):
+    assert _build(cfg).ok
+    before = _rows_of(cfg, "BBBB0002")
+    (cfg.out_dir / "0.6.0" / "BBBB0002.json").write_text("{cut")
+    result = _build(cfg, index=False)
+    assert result.ok, result.reason
+    assert list(result.skipped) == ["BBBB0002.json"] and "JSONDecodeError" in result.skipped["BBBB0002.json"]
+    assert _rows_of(cfg, "BBBB0002") == before
+
+
+def test_a_record_that_fails_with_no_earlier_rows_is_left_out(cfg, monkeypatch):
+    _break_rows(monkeypatch, "BBBB0002")
+    result = _build(cfg)
+    assert result.ok, result.reason
+    assert list(result.skipped) == ["BBBB0002.json"]
+    assert _rows(cfg, "SELECT item_key FROM papers") == [("AAAA0001",)]
+    assert _rows(cfg, "SELECT value FROM meta WHERE key = 'extracted_items'") == [("1",)]
+
+
+def test_previous_rows_are_not_carried_from_another_schema(cfg, monkeypatch):
+    assert _build(cfg).ok
+    conn = sqlite3.connect(cfg.corpus_db_path)
+    conn.execute("UPDATE meta SET value = 'older' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+    _break_rows(monkeypatch, "BBBB0002")
+    result = _build(cfg, index=False)
+    assert result.ok, result.reason
+    assert _rows(cfg, "SELECT item_key FROM papers") == [("AAAA0001",)]

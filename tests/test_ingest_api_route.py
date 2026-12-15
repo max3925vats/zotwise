@@ -176,6 +176,14 @@ def test_the_fallback_sends_the_rest_of_the_queue_after_a_usage_limit(env):
     assert _run_line(cfg)["fell_back"] == 2 and "go to the Batch API (extract_fallback)" in text
 
 
+def test_a_run_that_fell_back_prints_what_the_batch_api_spent(env):
+    # The run ends on the subscription route, but the papers that fell back cost money: the spend line says how much.
+    tmp, z, cfg = env
+    code, text = _ingest(_with(cfg, extract_fallback="batch_api"), z, _api(FakeClient()), extractor=FakeExtractor(
+        {"K2": "limit", "K1": "limit"}))
+    assert code == 0 and "Spent: $" in text and " cap" in text, text
+
+
 def test_dry_run_prints_the_plan_and_sends_nothing(env):
     tmp, z, cfg = env
     code, text = _ingest(cfg, z, _api(FakeClient()), route="batch_api", workers=3, dry_run=True)
@@ -226,3 +234,24 @@ def test_a_real_usage_limit_with_the_fallback_off_stops_and_submits_nothing(env)
         {"K2": "limit", "K1": "limit"}))
     assert code == 3, text
     assert not _sent(client)
+
+
+def test_a_reply_whose_final_json_appeared_meanwhile_is_skipped_not_failed(env):
+    # A JSON in place says nothing about the paper; failing it would count toward a hold for no fault of its own.
+    tmp, z, cfg = env
+    api = _api(FakeClient(status=["in_progress", "ended"]))
+
+    def sleep(_):
+        final = cfg.out_dir / VERSION / "K1.json"
+        final.parent.mkdir(parents=True, exist_ok=True)
+        final.write_text("{}")
+    api.sleep = sleep
+    code, text = _ingest(cfg, z, api, route="batch_api")
+    assert code == 0, text
+    assert "K1" not in _rows(cfg)
+    conn = sqlite3.connect(cfg.data_dir / "state.sqlite")
+    try:
+        assert conn.execute("SELECT count(*) FROM failures WHERE item_key = 'K1'").fetchone()[0] == 0
+    finally:
+        conn.close()
+    assert "already exists" in text

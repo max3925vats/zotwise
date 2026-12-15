@@ -136,6 +136,20 @@ def test_the_fallback_sends_what_a_usage_limit_left(env):
     assert len(read_current(cfg.summaries_path).keys()) == len(client.sent())
 
 
+def test_a_usage_fallback_adds_its_requests_to_the_batches_counts(env, monkeypatch):
+    from zotwise.summaries import inputs as inputs_mod
+    monkeypatch.setattr(inputs_mod, "BATCH_MAX", 1)
+    monkeypatch.setattr(inputs_mod, "BATCH_MAX_LONG", 1)
+    cfg, z, skill = env
+    cfg = cfg.__class__(**{**cfg.__dict__, "summary_fallback": "batch_api"})
+    client = FakeSkillClient(make, cfg.summary_model)
+    code, text = _run(cfg, skill, _api(client), FakeSummarize(modes=["ok", "limit"], data_dir=cfg.data_dir))
+    assert code == EXIT_OK, text
+    line = _line(cfg)
+    # The batch stored before the limit and every request after it both count, and never more ok than run.
+    assert line["batches_ok"] == 1 + len(client.sent()) <= line["batches"]
+
+
 def test_without_the_fallback_a_usage_limit_stops_with_exit_3(env):
     cfg, z, skill = env
     client = FakeSkillClient(make, cfg.summary_model)

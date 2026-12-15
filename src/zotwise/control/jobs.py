@@ -117,7 +117,7 @@ def _lock_refusal(cfg: Config, action: Action) -> Optional[str]:
 def _usage_refusal(cfg: Config, action: Action, checked: Mapping[str, Any], allow_batch: bool) -> Optional[str]:
     """The usage caps of the action's task, with its own cap options over them, when reached; None otherwise. A
     start on the Batch API reads no subscription usage."""
-    if action.model_task is None or (allow_batch and checked.get("route") == BATCH_ROUTE):
+    if action.model_task is None or not action.cap_at_start or (allow_batch and checked.get("route") == BATCH_ROUTE):
         return None
     five, weekly = checked.get("five_hour_max"), checked.get("weekly_max")
     rule = thresholds_for(cfg, action.model_task, float(five) if five is not None else None,
@@ -197,6 +197,8 @@ def _start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow
         action = find(name)
     except ActionError as exc:
         return Outcome("refused", str(exc), name)
+    if action.parked:
+        return Outcome("refused", f"{name} is parked and cannot be started: {action.parked}", name)
     if caller == "chat" and not action.chat:
         return Outcome("refused", f"{name} is not started from a chat: a chat runs only read-only actions and dry "
                                   f"runs. Start it from the zotwise app or the terminal.", name)

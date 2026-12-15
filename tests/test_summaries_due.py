@@ -7,7 +7,7 @@ import pytest
 from zotwise.config import Config
 from zotwise.render.concepts import ConceptIndex
 from zotwise.summaries.due import EXPLICIT, NEW, REFRESH, Due, DueError, due_concepts
-from zotwise.summaries.inputs import BATCH_TOKENS, Built, batches, packet
+from zotwise.summaries.inputs import BATCH_TOKENS, Built, batches, packet, slugs
 from zotwise.summaries.keys import key_moves
 from zotwise.summaries.library import Concept, Library, Paper
 from zotwise.summaries.store import EXPLAINER, LONG, NOT_GENERAL, SHORT, SUMMARY, Current, Stored
@@ -171,3 +171,13 @@ def test_an_explainer_only_packet_has_names_lists_and_used_as_lines_only():
     assert not any(k in text for k in ("[A]", "A 2001", "Title A", "Core finding"))
     full = packet(Due(c, NEW, NEW, SHORT), library)
     assert "## A\nLabel: A 2001\nYear: 2001\nTitle: Title A" in full and "Comparison to prior: prior" in full
+
+
+def test_every_concept_gets_its_own_packet_file_stem():
+    def due(key: str, slug: str) -> Due:
+        return Due(Concept(key, key, slug, (), (), (), (), (), ()), NEW, None, SHORT)
+
+    # A concept whose own slug is `foo-2` and two concepts slugged `foo`, in either order.
+    for order in (["foo", "foo", "foo-2"], ["foo-2", "foo", "foo"]):
+        got = slugs([due(f"k{i}", s) for i, s in enumerate(order)])
+        assert len(set(got.values())) == 3, got

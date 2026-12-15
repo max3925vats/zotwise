@@ -69,11 +69,14 @@ def requests_for(items: Sequence[Built], tmp_root: Path, model: str, effort: str
 
 
 def run_api(runner: Any, items: Sequence[Built], resumable: Sequence[Built], api: ApiRun, held: Any,
-            more: bool = False) -> None:
+            more: bool = False, add: bool = False) -> None:
     """Request every item, collect every ended summaries batch (this run's and any left open), store through the
     session's own code. `resumable` are the concepts of open batches, built so their replies can be stored. `more`:
-    a refusal fallback round after the run's own, which adds to the totals instead of setting them."""
+    a refusal fallback round after the run's own, which adds to the totals instead of setting them and leaves its
+    refusals to the fallback's own report. `add`: a round after the run's own sessions (what a usage limit left),
+    whose batches and over-cap items add to the totals; its refusals are listed as the run's own."""
     cfg, totals, out = runner.cfg, runner.totals, runner.out
+    add = add or more
     totals.route = ROUTE
     runner.prov = replace(runner.prov, route=ROUTE, skill_hash=prompt_hash(KIND, runner.skill_dir))
     tmp_root = session_tmp(cfg.data_dir) / f"summaries-api-{runner.run_id}"
@@ -82,7 +85,7 @@ def run_api(runner: Any, items: Sequence[Built], resumable: Sequence[Built], api
                                       runner.run_id)
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
-    totals.over_cap = totals.over_cap + list(left) if more else list(left)
+    totals.over_cap = totals.over_cap + list(left) if add else list(left)
     rnd = send_and_collect(KIND, cfg.data_dir, requests, held, api, "concept", runner.logs,
                            lambda m: say(m, out))
     totals.api_ceiling += rnd.submitted_usd
@@ -93,7 +96,7 @@ def run_api(runner: Any, items: Sequence[Built], resumable: Sequence[Built], api
         alert(f"Stopped: {rnd.stopped}", out)
         return
     by_key = {b.due.concept.key: b for b in [*items, *resumable]}
-    totals.batches = totals.batches + len(rnd.replies) if more else len(rnd.replies)
+    totals.batches = totals.batches + len(rnd.replies) if add else len(rnd.replies)
     for reply, res in rnd.replies:
         b = by_key.get(str(reply.meta.get("key")))
         if b is None:

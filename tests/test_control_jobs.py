@@ -137,6 +137,29 @@ def test_weekly_run_now_checks_the_usage_caps_at_its_start(cfg: Config, launch: 
     assert "(ingest cap" in out.message and "--weekly-max" not in out.message
 
 
+def test_a_discovery_run_at_the_triage_cap_is_not_refused_before_it_collects(cfg: Config, launch: Launch) -> None:
+    resets = time.time() + 3600 * 24
+    event = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
+        "five_hour": {"utilization": 0.1, "resetsAt": resets}, "seven_day": {"utilization": 0.7, "resetsAt": resets}}}}
+    (cfg.data_dir / "logs").mkdir()
+    (cfg.data_dir / "logs" / "session.log").write_text(json.dumps(event) + "\n")
+    # Collecting and scoring use no model; the run's triage stops at the cap itself and names it.
+    for name in ("discovery_run.now", "discovery.run"):
+        assert start(cfg, name, {}, "app", execute=False, launch=launch).outcome == "planned", name
+    # Triage on its own is still refused at the cap.
+    out = start(cfg, "discovery.triage", {"limit": 5}, "app", launch=launch)
+    assert out.outcome == "refused" and "weekly cap reached" in out.message
+
+
+@pytest.mark.parametrize("caller", ["app", "cli", "chat"])
+def test_the_parked_benchmark_cannot_be_started_by_anyone(cfg: Config, launch: Launch, caller: str) -> None:
+    for name, params in (("ask.bench.index", {}), ("ask.bench.run", {"name": "x", "usd_total": 1})):
+        out = start(cfg, name, params, caller, allow_batch=caller != "chat", execute=False, launch=launch)
+        assert out.outcome == "refused" and "parked" in out.message, (name, out.message)
+    # Its dry runs still work.
+    assert start(cfg, "ask.bench.index.dry_run", {}, "app", execute=False, launch=launch).outcome == "planned"
+
+
 # ---- routes and the subscription-only environment ----------------------------------------------------------------
 
 def test_model_start_without_batch_is_forced_to_the_subscription(cfg: Config, launch: Launch) -> None:

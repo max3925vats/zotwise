@@ -42,6 +42,9 @@ HISTORY_DIR = Path("logs") / "lock_history"     # one <YYYY-MM>.jsonl per month
 LEGACY_HISTORY = Path("logs") / "lock_history.jsonl"     # the old single file, moved at first use
 NEAR_MONTH_START = 7 * 86400     # within this of a month's start, the previous month is read too
 WANTED = ".wanted"                           # `<lock>.wanted`: a process is waiting for that lock
+# An empty lock file is a process stopped between creating the lock and writing its id. A live run writes its id at
+# once, so one this old is no longer being written and is treated as stale.
+EMPTY_STALE_SECONDS = 60
 _PID = re.compile(r"^pid (\d+) ")
 
 
@@ -80,30 +83,52 @@ def _read(path: Path) -> Optional[str]:
         return None
 
 
-def _clear_stale(path: Path, text: str, notify: Callable[[str], None]) -> bool:
-    """Remove a lock whose recorded process is gone. True when removed. The file is renamed aside
-    first and checked again, so a run that took the lock in between is never removed by mistake."""
+def _old_empty(path: Path, text: Optional[str]) -> bool:
+    """An empty lock file older than EMPTY_STALE_SECONDS: no run is still about to write its id into it."""
+    if text is None or text.strip():
+        return False
+    try:
+        return time.time() - path.stat().st_mtime > EMPTY_STALE_SECONDS
+    except FileNotFoundError:
+        return False
+
+
+def _stale(path: Path, text: str) -> bool:
+    """A lock whose recorded process is gone, or an old empty one."""
+    if _old_empty(path, text):
+        return True
     match = _PID.match(text)
-    if match is None or _alive(int(match.group(1))):
+    return match is not None and not _alive(int(match.group(1)))
+
+
+def _clear_stale(path: Path, text: str, notify: Callable[[str], None]) -> bool:
+    """Remove a stale lock (`_stale`). True when removed. The file is renamed aside first and checked again, so a run
+    that took the lock in between is never removed by mistake: its file has its own id, or, while still empty, is
+    too new to be stale (renaming keeps the modification time)."""
+    if not _stale(path, text):
         return False
     aside = path.with_name(f".{path.name}.stale.{os.getpid()}")
     try:
         os.rename(path, aside)
     except FileNotFoundError:
         return True      # another run cleared it first
-    if _read(aside) != text:
+    again = _read(aside)
+    if again != text or (not text.strip() and not _old_empty(aside, again)):
         os.rename(aside, path)   # not the file we judged stale: put it back
         return False
     aside.unlink()
-    notify(f"removed a stale lock {path} ({text.strip()}): that process is no longer running")
+    why = ("an empty lock file, left by a process stopped before it wrote its id" if not text.strip()
+           else f"{text.strip()}: that process is no longer running")
+    notify(f"removed a stale lock {path} ({why})")
     return True
 
 
 def held_by(path: Path) -> Optional[str]:
     """Who holds the lock, without taking it: the file's text when its process is alive or cannot be read from it,
-    None when free, stale or this process's own. A stale lock is left for the next run that takes the lock to clear."""
+    None when free, stale (an old empty file included) or this process's own. A stale lock is left for the next run
+    that takes the lock to clear."""
     text = _read(path)
-    if text is None:
+    if text is None or _old_empty(path, text):
         return None
     match = _PID.match(text)
     if match is not None and (int(match.group(1)) == os.getpid() or not _alive(int(match.group(1)))):
@@ -135,19 +160,33 @@ def lock(path: Path, holder: str, notify: Callable[[str], None] = _stderr) -> It
             text = _read(path)
             if text is not None and _clear_stale(path, text, notify):
                 continue
-            text = (text or "released while checking; run again").strip()
-            raise LockHeld(f"another zotwise run holds {_name(path)} {path} ({text})") from None
+            shown = "released while checking; run again" if text is None else text.strip() or "an empty lock file"
+            raise LockHeld(f"another zotwise run holds {_name(path)} {path} ({shown})") from None
     else:
         raise LockHeld(f"could not take {path}: it keeps reappearing; run again")
     mine = f"pid {os.getpid()} {holder}\n"
+    created = os.fstat(fd).st_ino
+    open_fd: Optional[int] = fd
     try:
         os.write(fd, mine.encode())
         os.close(fd)
+        open_fd = None
         yield
     finally:
-        # Only the owner removes the lock.
-        if _read(path) == mine:
+        if open_fd is not None:
+            os.close(open_fd)
+        # Only the owner removes the lock: the file with its id, or the very file it created when writing the id
+        # failed partway (empty or cut short), which would otherwise block every writer until it went stale.
+        text = _read(path)
+        if text == mine or (text is not None and mine.startswith(text) and _inode(path) == created):
             path.unlink(missing_ok=True)
+
+
+def _inode(path: Path) -> Optional[int]:
+    try:
+        return path.stat().st_ino
+    except FileNotFoundError:
+        return None
 
 
 def check_legacy(data_dir: Path, notify: Callable[[str], None] = _stderr) -> None:

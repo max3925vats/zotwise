@@ -137,19 +137,23 @@ def _equations_due(cfg: Config) -> int:
 
 
 def gates(cfg: Config) -> Dict[str, Any]:
-    """consolidate_new, summaries_due and equations_due, with `*_error` when one cannot be read (its step is then
-    skipped)."""
+    """consolidate_new, summaries_due and equations_due, with `*_error` when one cannot be read: its step is then
+    recorded as stopped with that error, so the run fails and the note says why, while the other steps still
+    run."""
     override = os.environ.get("WEEKLY_RUN_FACTS")
     if override:
         facts = json.loads(Path(override).read_text())
-        return {"consolidate_new": facts.get("consolidate_new", 0), "summaries_due": facts.get("summaries_due", 0),
-                "equations_due": facts.get("equations_due", 0)}
+        out_facts: Dict[str, Any] = {"consolidate_new": facts.get("consolidate_new", 0),
+                                     "summaries_due": facts.get("summaries_due", 0),
+                                     "equations_due": facts.get("equations_due", 0)}
+        out_facts.update({k: v for k, v in facts.items() if k.endswith("_error")})
+        return out_facts
     out: Dict[str, Any] = {}
     for key, read in (("consolidate_new", _consolidate_new), ("summaries_due", _summaries_due),
                       ("equations_due", _equations_due)):
         try:
             out[key] = read(cfg)
-        except Exception as exc:  # noqa: BLE001  any library error skips the step and says why; never a crash
+        except Exception as exc:  # noqa: BLE001  any library error stops only this step and names it; never a crash
             out[key], out[f"{key}_error"] = 0, f"{type(exc).__name__}: {exc}"
     return out
 

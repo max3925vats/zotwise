@@ -151,7 +151,12 @@ class BatchStore:
         """Intent, then the submit and its record with signals deferred: a Ctrl-C waits for the record."""
         intent = self.intend(requests, extra)
         with deferred_signals():
-            batch_id = submit(client, requests)
+            try:
+                batch_id = submit(client, requests)
+            except Exception as exc:   # noqa: BLE001  (re-raised; only the intent's settling depends on it)
+                if refused_before_create(exc):
+                    self._append({"intent": intent, "status": ABANDONED, "at": utc_iso()})
+                raise
             self.record(batch_id, requests, extra, intent)
         return batch_id
 
@@ -171,6 +176,22 @@ class BatchStore:
                 self._append({"intent": row["intent"], "status": ABANDONED, "at": utc_iso()})
             lines.append(decision_line(self.kind, row["intent"], len(items), d))
         return lines
+
+
+UNSURE_4XX = (408, 409)   # a timeout or a conflict may come after the batch was made
+
+
+def refused_before_create(exc: BaseException) -> bool:
+    """True only when the error proves no batch was made: the API refused the request with a 4xx (a rejected key
+    included) other than a timeout or a conflict. A network error, a timeout or a 5xx may have come after the batch
+    was created, so its intent is left for the reconcile, which lists the account's batches: abandoning it here could
+    orphan a batch that exists, and its items could then be sent twice."""
+    from .discovery.triage.apikey import KeyFailure, REJECTED
+    if isinstance(exc, KeyFailure):
+        # `guarded` turns a 401 or 403 into this line; the other KeyFailure lines are never raised by a submit.
+        return str(exc) == REJECTED
+    status = getattr(exc, "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500 and status not in UNSURE_4XX
 
 
 def submit(client: Any, requests: Sequence[Request]) -> str:

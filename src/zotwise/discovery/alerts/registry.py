@@ -112,6 +112,10 @@ def datacite_record(doi: str, data: Mapping[str, Any]) -> Optional[Record]:
     return Record(cand, "datacite", general)
 
 
+# Crossref types that mean "not the paper, follow it" (a review of one, a part of one).
+CROSSREF_FOLLOW_TYPES = frozenset({"peer-review", "component"})
+
+
 @dataclass
 class Registry:
     """The lookups of one resolver pass, each answer kept. `counts` tallies requests per service."""
@@ -226,9 +230,12 @@ class Registry:
         cr = crossref_record(item)
         if cr is None:
             return replace(rec, crossref_seen=True)
+        # OpenAlex often types a peer review or a figure as an article; Crossref's type is what sends the checks
+        # on to the paper itself, so it wins for those two. Any other OpenAlex type stays.
+        keep_cr = rec.source == "openalex" and cr.work_type in CROSSREF_FOLLOW_TYPES
         return replace(rec, relation=cr.relation, update_to=cr.update_to, retracted=rec.retracted or cr.retracted,
                        withdrawn=rec.withdrawn or cr.withdrawn, crossref_seen=True,
-                       work_type=rec.work_type if rec.source != "openalex" or not cr.work_type else rec.work_type)
+                       work_type=cr.work_type if keep_cr else rec.work_type)
 
     def by_pii(self, pii: str) -> Optional[str]:
         """The DOI Crossref lists under this PII, when exactly one record has it."""

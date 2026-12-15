@@ -4,7 +4,8 @@ first, into the raw cache; then parse.
 Accounts: `scholar_imap_user`, then every `scholar_imap_backlog_users` entry (Gmail or iCloud); within a month the
 alerts account goes first. Each account logs in once per harvest and keeps its read-only session for every month
 (alerts/imap.py, unchanged allowlist). Its oldest month is found once, with one search over all time, and stored
-in `backlog_state`; months before it are never searched.
+in `backlog_state`; months before it are never searched. An account with no alerts at all is searched over all
+time again at the next harvest, until one is found.
 
 A month is done when every UID its search returned is cached (or skipped as a copy of a cached message); done
 months are not searched again, and `--redo-month YYYY-MM` clears one. The current month is never marked done, since
@@ -109,11 +110,12 @@ def _set_state(conn: sqlite3.Connection, key: str, value: Any) -> None:
 
 
 def _oldest_month(conn: sqlite3.Connection, session: Session) -> Optional[str]:
-    """The account's oldest alert month: stored after the first search over all time."""
+    """The account's oldest alert month: stored after the first search over all time that finds one. An account
+    found empty is searched again at the next harvest: its alerts may arrive, or its filter be fixed, later."""
     key = f"oldest_month:{session.source.tag}"
     stored = _state(conn, key)
-    if stored is not None:
-        return str(stored) or None
+    if stored:
+        return str(stored)
     boxes, _ = mailboxes_to_read(session)
     dates = [d for d in (oldest_date(session, mailbox) for mailbox, _ in boxes) if d is not None]
     oldest = month_key(min(dates)) if dates else ""

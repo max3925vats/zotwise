@@ -8,7 +8,9 @@ real `discovery run`, after the Zotero inventory is refreshed.
 - Negative, weight 0.5, source `unsaved`: shown as read (close or adjacent in notes before paper-triage 0.3.0; a
   preprint is any of them), not saved, 28 days or more after it was first shown.
 - A Reference paper (reference.py) is never a positive: a candidate saved straight into a Reference collection,
-  or in the library only through one, gets no label (and no unsaved negative either: it was saved).
+  or in the library only through one, is neutral. It gets no label, and an earlier unsaved negative is deleted
+  (it was saved after all); a calibration tick stays, being his own answer. Once it moves out of every Reference
+  collection (from Pending Imports into a theme, say) it is an ordinary save and turns positive.
 - An explore note's listing (`shown` section `explore`) is never a note save, nor the day a paper was first shown:
   explore looks back more widely than the weekly run and must not tune discovery. A paper saved from one is
   positive only by the in-library rule, like any library paper, and leaving one unticked is never a negative.
@@ -58,12 +60,14 @@ class LabelStats:
     new_positive: List[sqlite3.Row] = field(default_factory=list)
     new_negative: int = 0
     flipped: int = 0                                            # negatives turned positive by a save
+    cleared: int = 0                                            # unsaved negatives deleted by a Reference save
 
     def lines(self) -> List[str]:
         kinds = ", ".join(f"{k} {n}" for k, n in sorted(self.by_kind.items())) or "none"
         out = [f"Labels: {kinds}",
                f"  new since the last sync: positive {len(self.new_positive)} (of them {self.flipped} were negative), "
-               f"unsaved negative {self.new_negative}"]
+               f"unsaved negative {self.new_negative}"
+               + (f", unsaved negative cleared by a Reference save {self.cleared}" if self.cleared else "")]
         rows = [f"  + {' '.join((r['title'] or '').split())} "
                 f"({'https://doi.org/' + r['doi'] if r['doi'] else 'no DOI'})" for r in self.new_positive]
         return out + cut(rows)
@@ -138,6 +142,7 @@ def sync_labels(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: 
     stamp, today = now.isoformat(), now.astimezone().date()
     stats = LabelStats()
     writes: List[Tuple[int, str, float, str, str]] = []
+    clears: List[Tuple[int]] = []
     rows = conn.execute("SELECT cand_id, doi, title, authors, title_key, in_library FROM candidates").fetchall()
     for row in rows:
         cid = int(row["cand_id"])
@@ -147,7 +152,10 @@ def sync_labels(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: 
             if _saved(row, first, by_doi, by_key):
                 label = (POS, POS_WEIGHT, SAVE)
             elif _saved(row, first, any_doi, any_key):
-                continue                # saved, but only into a Reference collection
+                # Saved, but only into a Reference collection: neutral, so "not saved" no longer holds.
+                if had == (NEG, UNSAVED):
+                    clears.append((cid,))
+                continue
             elif sections & set(VERDICT_SECTIONS) and today - first >= timedelta(days=UNSAVED_AFTER_DAYS):
                 label = (NEG, UNSAVED_WEIGHT, UNSAVED)
             else:
@@ -167,6 +175,8 @@ def sync_labels(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: 
         else:
             stats.new_negative += 1
     conn.executemany("INSERT OR REPLACE INTO labels (cand_id, label, weight, source, time) VALUES (?,?,?,?,?)", writes)
+    conn.executemany("DELETE FROM labels WHERE cand_id = ? AND source = 'unsaved'", clears)
+    stats.cleared = len(clears)
     conn.commit()
     stats.by_kind = {f"{r[0]} {r[1]}": int(r[2]) for r in
                      conn.execute("SELECT label, source, COUNT(*) FROM labels GROUP BY label, source")}

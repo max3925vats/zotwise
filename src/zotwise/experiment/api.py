@@ -3,18 +3,19 @@
 One Messages request per paper, no tools: the skill as the cached system prompt, the input, the invocation line
 (api_request.py). Batch API by default; `--direct` sends one paper's request on its own, streamed (64,000
 max_tokens is past the SDK's limit for a request that is not streamed). The reply goes through a session's checks
-(api_reply.py). Runs land in `<experiment>/<arm>/<key>.1.json`, the manifest gains one line each.
+(api_reply.py). Runs land in `<experiment>/<arm>/<key>.1.json`, the manifest gains one line each (none for a
+reply to a run already kept, which would hide it).
 
 Cost: before anything is sent each request is priced (no network) and the run keeps within `api_usd_cap_per_run`,
 or `--usd-total` when lower, by the ceiling (every reply at max_tokens): the papers that fit go, in order, and the
-rest wait for the next run. The submitted batch is stored in `<arm>/batches.jsonl` and polled every `api_batch_poll_minutes` for
+rest wait for the next run. A paper whose PDF pages cannot be counted is left out and named, since it could
+not be priced or held to the page limit. The submitted batch is stored in `<arm>/batches.jsonl` and polled every `api_batch_poll_minutes` for
 up to `api_batch_max_wait_hours`; a later run resumes a batch left open rather than submitting its papers again. The library lock is
 taken only while results are written (lock_waiting: a held lock is waited for), so a long Batch wait never blocks
 the match. The API key comes from the Keychain into memory only (triage's apikey.py), never printed or stored.
 """
 
 import hashlib
-import io
 import shutil
 import sys
 import time
@@ -22,8 +23,6 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
-
-from pypdf import PdfReader
 
 from ..batch_api import minutes
 from ..checks.pages import PdfUnavailable, pdf_bytes
@@ -49,6 +48,7 @@ from .api_request import ESTIMATE_NOTE, MAX_PAGES, MAX_REQUEST_BYTES, Estimate, 
 from .plan import MANIFEST, Arm, PlanError, check_name, done, papers, run_paths
 from .run import _inventory, manifest_line
 from ..session_tmp import session_tmp
+from ..skill_api import pdf_pages
 
 
 
@@ -83,8 +83,11 @@ def _paper(cfg: Config, c: Candidate, mode: str, md_path: Optional[str]) -> Tupl
     except PdfUnavailable as exc:
         return None, str(exc), ""
     sha = hashlib.sha256(data).hexdigest()
-    p = Paper(key=c.item_key, title=c.title, pdf=data, sha256_read=sha, pages=_count(data, c.item_key))
-    if p.pages and p.pages > MAX_PAGES:
+    p = Paper(key=c.item_key, title=c.title, pdf=data, sha256_read=sha, pages=pdf_pages(data))
+    if p.pages is None:
+        # Priced at no pages, it could pass the cost cap and MAX_PAGES unseen.
+        return None, "pages could not be counted", ""
+    if p.pages > MAX_PAGES:
         return None, f"{p.pages} pages, over {MAX_PAGES}", ""
     if md_path:
         raw = Path(md_path).read_bytes()
@@ -99,14 +102,6 @@ def _paper(cfg: Config, c: Candidate, mode: str, md_path: Optional[str]) -> Tupl
         return None, f"{choice.left_out}, {len(choice.pages)} of {choice.total} pages ({choice.share:.0%})", \
             choice.line()
     return replace(p, attached=choice.pages, attached_pdf=subset_pdf(data, choice.pages)), None, choice.line()
-
-
-def _count(data: bytes, key: str) -> Optional[int]:
-    """Pages of the repaired bytes (ingest's count_pages reads a path; nothing is written here)."""
-    try:
-        return len(PdfReader(io.BytesIO(data)).pages) or None
-    except Exception:  # noqa: BLE001  (not counted; `pages` is then left out, as count_pages does)
-        return None
 
 
 def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[Callable[[float], None]] = None,
@@ -281,10 +276,15 @@ def _write(cfg: Config, arm: Arm, root: Path, got: List[Tuple[str, Dict[str, Any
             final, log = run_paths(root, arm, key, 1)
             o = Outcome(item_key=key, outcome=FAILED, sha256_read=meta["sha256_read"], pages=meta["pages"],
                         extracted_at=meta["extracted_at"], md_sha256=meta.get("md_sha256"))
+            if final.exists():
+                # The kept run stays the one the report counts: a manifest line for this reply would be the
+                # run's latest and hide it, whatever the reply says.
+                counts["already kept"] = counts.get("already kept", 0) + 1
+                item_line(f"{'already kept':<14} {key}  {str(meta.get('title') or '')[:60]}  (this reply is "
+                          f"not recorded)", out)
+                continue
             if error is not None or message is None:
                 o.reason = error or "no message"
-            elif final.exists():
-                o.reason = f"{final} already exists"
             else:
                 classify_reply(key, arm.model, meta["sha256_read"], message, session_tmp(cfg.data_dir) / "experiments" / root.name / key, final, log, o,
                                route == "batch", meta.get("pages_attached") or ())

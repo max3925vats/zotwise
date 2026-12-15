@@ -157,7 +157,7 @@ details>summary::before{content:"\25B8  ";color:var(--muted)}
 details[open]>summary::before{content:"\25BE  "}
 label.f{display:grid;gap:3px;margin:8px 0}
 label.f>span{font-size:.8rem;color:var(--muted);display:flex;gap:6px;align-items:center}
-input[type=text],input[type=number],input[type=search],input[type=time],select{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 9px;min-height:34px;width:100%}
+input[type=text],input[type=number],input[type=search],input[type=time],select,textarea{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 9px;min-height:34px;width:100%}
 .check{display:flex;gap:8px;align-items:flex-start;margin:10px 0}
 .check input{width:18px;height:18px;margin-top:2px}
 
@@ -1173,6 +1173,9 @@ function picks(p) {
   return [];
 }
 let uid = 0;
+// A list of free text (concept names) is split on new lines only; keys and ids, which hold no spaces, on spaces
+// and commas too.
+const byLine = (p) => p.many && ["text", "path"].includes(p.kind);
 function paramInput(p, value, inline) {
   // A dollar field starts at the config key the catalogue names (api_usd_cap_per_run), which the person may change.
   const v = value ?? p.default ?? (p.prefill ? configValue(p.prefill) : undefined) ?? (p.required && START[p.name] !== undefined ? START[p.name] : "");
@@ -1184,6 +1187,9 @@ function paramInput(p, value, inline) {
     const isRoute = p.name === "route";
     input = el("select", at, el("option", { value: "" }, isRoute ? "your subscription" : p.default ? `the default (${p.default})` : "the default"),
       ...(p.choices || []).filter((c) => !(isRoute && c === "subscription")).map((c) => el("option", { value: c, selected: String(v) === c }, ROUTE_WORDS[c] || c)));
+  } else if (byLine(p)) {
+    // Names such as concept names hold spaces and commas, so a list of them is typed one per line.
+    input = el("textarea", { ...at, rows: 3, placeholder: "one per line" }, Array.isArray(v) ? v.join("\n") : String(v));
   } else {
     const list = picks(p); const id = `dl-${++uid}`;
     input = el("input", { ...at, type: ["int", "float"].includes(p.kind) ? "number" : "text", value: Array.isArray(v) ? v.join(" ") : String(v), step: p.kind === "float" ? "any" : null, min: p.minimum ?? null, max: p.maximum ?? null, placeholder: list.length ? "pick below" : words, list: list.length ? id : null });
@@ -1196,7 +1202,7 @@ function paramInput(p, value, inline) {
       return inline ? el("span", {}, input, dl, chips) : el("label", { class: "f" }, el("span", {}, words, " ", q(p.help)), input, dl, chips);
     }
   }
-  return inline ? input : el("label", { class: "f" }, el("span", {}, words, p.required ? " (required)" : "", " ", q(p.help + (p.cap ? ` At most the [control] ${p.cap} in config.toml.` : ""))), input);
+  return inline ? input : el("label", { class: "f" }, el("span", {}, words, p.required ? " (required)" : "", byLine(p) ? " (one per line)" : "", " ", q(p.help + (p.cap ? ` At most the [control] ${p.cap} in config.toml.` : ""))), input);
 }
 function readParams(a, root) {
   const out = {};
@@ -1204,7 +1210,7 @@ function readParams(a, root) {
     const n = $(`[data-param="${p.name}"]`, root); if (!n) continue;
     if (p.kind === "bool") { if (n.checked) out[p.name] = "true"; continue; }
     const v = n.value.trim(); if (!v) continue;
-    out[p.name] = p.many ? v.split(/[\s,]+/).filter(Boolean) : v;
+    out[p.name] = !p.many ? v : byLine(p) ? v.split("\n").map((x) => x.trim()).filter(Boolean) : v.split(/[\s,]+/).filter(Boolean);
   }
   return out;
 }

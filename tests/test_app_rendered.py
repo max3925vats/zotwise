@@ -191,6 +191,20 @@ def test_a_one_off_backlog_cap_above_the_config_cap_starts_with_a_red_warning():
     assert "above api_usd_cap_per_run ($20)" in got["dialog"]
 
 
+def test_concept_names_are_one_per_line_so_a_multi_word_name_stays_whole():
+    got = _review("summaries", "concept summaries", {"limit": "5",
+                                                      "concepts": "protein A chromatography\nion exchange, salt\n\n"})
+    assert len(got["starts"]) == 1, got
+    words = got["starts"][0]
+    assert "concepts=protein A chromatography" in words and "concepts=ion exchange, salt" in words
+    assert sum(w.startswith("concepts=") for w in words) == 2
+    # The form itself says so, before Run is pressed.
+    opened = _OPEN_TASK.split("[...form.querySelectorAll")[0] % {"name": "summaries", "query": '"concept summaries"',
+                                                                 "params": "{}"}
+    dom = render(steps=opened)
+    assert "concepts (one per line)" in text_of(dom, "dlg-in")
+
+
 # The Settings page: the Batch API fallbacks as switches and the refusal-fallback model lists, each saved through
 # `config set --apply`, so the same checks as loading config.toml refuse a bad value.
 

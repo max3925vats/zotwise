@@ -257,3 +257,30 @@ def test_a_value_that_is_not_a_doi_is_never_asked_and_counts_as_not_registered()
     r = _resolver(cr=cr, dc=dc)
     assert r.reg.lookup(citation) is None and r.reg.crossref_item(citation) is None
     assert cr.calls == [] and dc.calls == []
+
+
+def test_an_openalex_record_takes_crossrefs_peer_review_or_component_type_and_is_followed():
+    paper = cr_item("10.1039/d1cb00085c", title=TITLE)
+    review = cr_item("10.5555/rev.20260001", title=f"Author response for {TITLE}", work_type="peer-review",
+                     relation={"is-review-of": [{"id-type": "doi", "id": "10.1039/d1cb00085c"}]})
+    oa = FakeOpenAlex({"10.5555/rev.20260001": oa_work("10.5555/rev.20260001",
+                                                                  title=f"Author response for {TITLE}")})
+    cr = FakeCrossref({"10.1039/d1cb00085c": paper, "10.5555/rev.20260001": review})
+    res = _resolver(oa, cr).by_link("https://doi.org/10.5555/rev.20260001")
+    assert res.cand.doi == "10.1039/d1cb00085c" and "followed from review" in res.note
+    part = "10.1234/abcd.5678.t001"
+    oa = FakeOpenAlex({part: oa_work(part, title="Table 1")})
+    cr = FakeCrossref({"10.1234/abcd.5678": cr_item("10.1234/abcd.5678", title=TITLE),
+                       part: cr_item(part, title="Table 1", work_type="component",
+                                     relation={"is-part-of": [{"id-type": "doi", "id": "10.1234/abcd.5678"}]})})
+    res = _resolver(oa, cr).by_link(f"https://doi.org/{part}")
+    assert res.cand.doi == "10.1234/abcd.5678" and "parent of component" in res.note
+
+
+def test_an_openalex_record_keeps_its_own_type_for_any_other_crossref_type():
+    from zotwise.discovery.alerts.registry import Registry as Reg
+    oa = FakeOpenAlex({"10.1016/j.x.2026.1": oa_work("10.1016/j.x.2026.1", title=TITLE, work_type="review")})
+    cr = FakeCrossref({"10.1016/j.x.2026.1": cr_item("10.1016/j.x.2026.1", title=TITLE, work_type="journal-article")})
+    reg = Reg(oa, cr)
+    rec = reg.lookup("10.1016/j.x.2026.1")
+    assert rec is not None and reg.with_crossref(rec).work_type == "review"

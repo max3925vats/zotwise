@@ -106,7 +106,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery explore note NAME` | Write the run's note again from the store, keeping your ticks and text outside its markers (no network, no model); `-n` counts the papers it would list and writes nothing | |
 | `zotwise discovery explore migrate` | The held look-back papers become the run "Look-back, Nov to Dec 2026" (network: an OpenAlex count per seed); `-n` counts from the store and sends nothing | |
 | `zotwise discovery labels sync` | Labels from your saves and calibration ticks | |
-| `zotwise discovery fit` | A manual learned fit and its report | |
+| `zotwise discovery fit` | A manual learned fit and its report; with `--no-enrich` or below 100 and 100 labels, a preview that writes nothing | |
 | `zotwise discovery feeds` | Yield per feed and pruning proposals | |
 | `zotwise discovery topics` | The topic list and its counts | |
 | `zotwise discovery alerts ...` | Scholar Alerts: fetch, parse, match, rematch, confidence, status | |

@@ -8,6 +8,7 @@ from ..render.corpus import newest_per_key, parse_version
 from .queue import EXTRACTED, Candidate, order, read_record
 
 FAILURE_HOLD = "held after failures"
+NEVER_EXTRACTED = "never extracted; use `ingest --items`"
 
 
 def refusal_hold(model: str) -> str:
@@ -44,6 +45,14 @@ def rerun_blocks(decided: Dict[str, Candidate], failure_held: Set[str], holds: D
         elif run_model is not None and run_model in holds.get(key, []):
             out[key] = refusal_hold(run_model)
     return out
+
+
+def never_extracted(rerun: List[str], decided: Dict[str, Candidate]) -> Dict[str, str]:
+    """Listed keys a rerun refuses because they were never extracted, with the reason: a rerun moves a paper's
+    extraction to the current skill, while a paper's first extraction is `ingest --items`, which applies the scope and
+    holds a new paper goes through. A paper ineligible for another reason (no PDF, say) gives that reason instead."""
+    return {k: decided[k].reason or NEVER_EXTRACTED for k in dict.fromkeys(rerun)
+            if k in decided and decided[k].reason != EXTRACTED}
 
 
 def older_only(cfg: Config, rerun: List[str], decided: Dict[str, Candidate], inventory: Dict[str, Any],

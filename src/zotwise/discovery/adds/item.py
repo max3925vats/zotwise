@@ -12,6 +12,7 @@ lacks, such as DOI on a book chapter, goes in Extra as `DOI: ...`, Zotero's own 
 import json
 import logging
 import sqlite3
+import urllib.parse
 from typing import Any, Dict, List, Mapping, Optional
 
 from ...net.http import Blocked, BudgetExhausted, JsonClient, NetworkError
@@ -47,7 +48,8 @@ def crossref_extra(client: Optional[JsonClient], doi: Optional[str]) -> Dict[str
     if client is None or not doi:
         return {}
     try:
-        answer = client.get(CROSSREF_WORK.format(doi=doi), {})
+        # Quoted, slash kept: a DOI may hold `#`, `?`, `<` or `;`, which would cut or bend the URL path.
+        answer = client.get(CROSSREF_WORK.format(doi=urllib.parse.quote(doi, safe="/")), {})
     except (NetworkError, Blocked, BudgetExhausted) as exc:
         logger.warning("Crossref lookup failed for %s, adding from the store alone: %s", doi, exc)
         return {}

@@ -256,7 +256,7 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
             + (" (failed)" if result.error else ""), out)
     say(step_line("feeds", since(feeds_before), time.monotonic() - feeds_start) + f"; {format_crossref_429s()}", out)
     if "scholar_alert" in feeds:
-        link_listings(conn)     # each matched listing points at its stored candidate
+        link_listings(conn, alert_stats.sighted)     # each sighted listing points at its stored candidate
         notes.extend(alert_stats.notes)
     if "s2_recs" in feeds:
         # A failed feed is named in its own alert line; the key advice still applies (a 429 is likelier keyless).

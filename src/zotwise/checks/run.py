@@ -263,13 +263,15 @@ def _locked(cfg: Config, items: Optional[List[str]], t: Thresholds, report: Repo
     lib = load_library(cfg)
     conn = store.connect(cfg.checks_path)
     try:
+        released = _released(cfg)
+        # Taken before any reset, so a paper that was a suspect under the old thresholds and still is one counts
+        # as known, not new.
+        before = set(suspects(conn, t, released))
         if store.get_meta(conn, "thresholds") != _threshold_key(t):
             # New thresholds: every stored outcome was decided on others, so everything is due again.
             conn.execute("DELETE FROM paper_checks")
             conn.execute("DELETE FROM row_checks")
             store.set_meta(conn, "thresholds", _threshold_key(t))
-        released = _released(cfg)
-        before = set(suspects(conn, t, released))
         due = plan(lib, store.checked(conn), items, report)
         workers = pool.worker_count(cfg.check_workers)
         with progress(len(due), "papers") as bar:

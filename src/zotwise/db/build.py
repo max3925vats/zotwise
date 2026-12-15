@@ -2,7 +2,8 @@
 
 Every build writes corpus.sqlite.tmp from scratch, runs the checks, then renames it over corpus.sqlite
 in one step. A failed build or failed check deletes the temp file, logs the reason and leaves the
-previous database byte-identical. Inputs are read, never written: the corpus JSONs, the snapshot, the
+previous database byte-identical. A single record that cannot be loaded does not fail the build: it is
+skipped and named, and keeps its rows from the previous database when that has them. Inputs are read, never written: the corpus JSONs, the snapshot, the
 index files from pass A, the reference caches, the state database's citations table and the
 embedding cache.
 """
@@ -58,6 +59,7 @@ class BuildResult:
     dangling: List[str] = field(default_factory=list)
     answers_citing: List[str] = field(default_factory=list)
     hidden_citing: int = 0
+    skipped: Dict[str, str] = field(default_factory=dict)   # file name -> reason, records the build could not load
 
     def line(self) -> str:
         if not self.ok:
@@ -70,8 +72,13 @@ class BuildResult:
                         + (f", cited by {len(self.answers_citing)} saved answers" if self.answers_citing else ""))
         elif self.answers_citing:
             dangling = f"; {len(self.answers_citing)} saved answers cite papers not in the corpus"
+        skipped = ""
+        if self.skipped:
+            names = sorted(self.skipped)
+            skipped = (f"; {len(names)} record{'s' if len(names) != 1 else ''} skipped ({', '.join(names[:5])}"
+                       + (f" +{len(names) - 5} more" if len(names) > 5 else "") + ")")
         return (f"built, {self.counts.get('papers', 0)} papers, {self.counts.get('related', 0)} related rows, "
-                f"{self.counts.get('fts', 0)} text rows{missing}{dangling}")
+                f"{self.counts.get('fts', 0)} text rows{missing}{dangling}{skipped}")
 
 
 def _insert(conn: sqlite3.Connection, table: str, rows: List[Any]) -> None:
@@ -193,9 +200,17 @@ def _check(conn: sqlite3.Connection, keys: Sequence[str]) -> None:
         raise CheckFailed(f"{n} concept_summaries row(s) without a concepts row")
 
 
+@dataclass(frozen=True)
+class Filled:
+    without: Optional[int]      # extracted papers without a vector; None while Related is off
+    skipped: Dict[str, str]     # file name -> why it could not be loaded
+    left_out: List[str]         # skipped item keys with no rows carried from the previous database
+
+
 def _fill(conn: sqlite3.Connection, cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index_dir: Path,
-          view: Optional[RefsView], held_out: Collection[str] = ()) -> Optional[int]:
-    """Every table; returns the count of extracted papers without a vector (None while Related is off)."""
+          view: Optional[RefsView], held_out: Collection[str] = (), previous: Optional[Path] = None) -> Filled:
+    """Every table. A record that cannot be loaded is skipped and named; its rows come from `previous`, the
+    database this build replaces, when that has them."""
     entries = _load_yaml(index_dir / INDEX_NAME) or []
     index = ConceptIndex(entries, cfg.layout)
     notenames = load_notenames(index_dir)
@@ -205,21 +220,32 @@ def _fill(conn: sqlite3.Connection, cfg: Config, snapshot: Snapshot, paths: Sequ
     paper_concepts: List[Any] = []
     fills = read_fills(cfg.equations_path)     # equation transcriptions: an input of the build
     checks = current_outcomes(cfg.checks_path)   # the results and parameters check column
+    skipped: Dict[str, str] = {}
     for path in paths:
-        record = json.loads(path.read_bytes())
-        if not isinstance(record, dict):
-            raise CheckFailed(f"{path.name}: top level is not an object")
+        try:
+            record = json.loads(path.read_bytes())
+            if not isinstance(record, dict):
+                raise ValueError("top level is not an object")
+            source = record.get("source")
+            at = source.get("extracted_at") if isinstance(source, dict) else None
+            rows = paper_rows(path.stem, path.parent.name, record, snapshot, notenames, index, view,
+                              cfg.layout.paper_dir, fills, for_extraction(checks, path.stem, at))
+        except Exception as exc:  # one record that cannot be read or turned into rows fails alone
+            skipped[path.name] = f"{type(exc).__name__}: {exc}"
+            logger.error("corpus database: skipped %s: %s", path.name, skipped[path.name])
+            continue
         records[path.stem] = record
-        source = record.get("source")
-        at = source.get("extracted_at") if isinstance(source, dict) else None
-        rows = paper_rows(path.stem, path.parent.name, record, snapshot, notenames, index, view, cfg.layout.paper_dir,
-                          fills, for_extraction(checks, path.stem, at))
         paper_concepts += rows["paper_concepts"]
         for table, table_rows in rows.items():
             _insert(conn, table, table_rows)
-    _insert(conn, "concept_links", link_rows(entries, load_merges(cfg.merges_path), index))
     stamps = {k: (r.get("source") or {}).get("extracted_at") or "" for k, r in records.items()
               if isinstance(r.get("source") or {}, dict)}
+    skipped_keys = [Path(name).stem for name in skipped]
+    carried = _carry_over(conn, previous, skipped_keys) if skipped_keys and previous is not None else {}
+    for key, (at, concept_rows) in carried.items():
+        stamps[key] = at
+        paper_concepts += concept_rows
+    _insert(conn, "concept_links", link_rows(entries, load_merges(cfg.merges_path), index))
     summaries, concept_fts = _summary_rows(cfg, entries, index, paper_concepts, stamps)
     _insert(conn, "concept_summaries", summaries)
     _insert(conn, "concept_fts", concept_fts)
@@ -228,7 +254,59 @@ def _fill(conn: sqlite3.Connection, cfg: Config, snapshot: Snapshot, paths: Sequ
     _insert(conn, "citations", citations)
     related, without = _related_rows(cfg, records, snapshot, citations, paper_concepts, held_out)
     _insert(conn, "related", related)
-    return without
+    return Filled(without, skipped, sorted(set(skipped_keys) - set(carried)))
+
+
+def _carry_over(conn: sqlite3.Connection, previous: Path, keys: Sequence[str]
+                ) -> Dict[str, Tuple[str, List[Any]]]:
+    """Copy the previous database's rows of `keys` (papers skipped from this build) into this one, so a
+    paper that failed to load has not left the corpus and no summary citing it comes due. Returns item key ->
+    (its extracted_at, its paper_concepts rows) for the keys it carried. Nothing is carried from a missing,
+    unreadable or other-schema database; a key with no papers row there is simply left out."""
+    if not previous.is_file():
+        return {}
+    try:
+        old = sqlite3.connect(f"file:{previous}?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        logger.warning("corpus database: previous database unreadable, skipped papers left out: %s", exc)
+        return {}
+    marks = ", ".join("?" * len(keys))
+    out: Dict[str, Tuple[str, List[Any]]] = {}
+    try:
+        version = old.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+        if version is None or version[0] != SCHEMA_VERSION:
+            logger.warning("corpus database: previous database has another schema, skipped papers left out")
+            return {}
+        papers = old.execute(f"SELECT {', '.join(COLUMNS['papers'])} FROM papers WHERE item_key IN ({marks})",
+                             list(keys)).fetchall()
+        found = [r[0] for r in papers]
+        if not found:
+            return {}
+        known = {r[0] for r in conn.execute("SELECT concept_key FROM concepts")}
+        fmarks = ", ".join("?" * len(found))
+        child: Dict[str, List[Any]] = {}
+        for table in CHILD_TABLES:
+            cols = ", ".join(f'"{c}"' for c in COLUMNS[table])
+            child[table] = old.execute(f"SELECT {cols} FROM {table} WHERE item_key IN ({fmarks})", found).fetchall()
+        # A concept gone from the index since then has no row to join; its link is dropped, not the build.
+        dropped = [r for r in child["paper_concepts"] if r[1] not in known]
+        child["paper_concepts"] = [r for r in child["paper_concepts"] if r[1] in known]
+        if dropped:
+            logger.warning("corpus database: %d carried concept link(s) name concepts no longer indexed, dropped",
+                           len(dropped))
+    except sqlite3.Error as exc:
+        logger.warning("corpus database: previous database unreadable, skipped papers left out: %s", exc)
+        return {}
+    finally:
+        old.close()
+    _insert(conn, "papers", papers)
+    for table, rows in child.items():
+        _insert(conn, table, rows)
+    at = COLUMNS["papers"].index("extracted_at")
+    for row in papers:
+        out[row[0]] = (row[at] or "", [r for r in child["paper_concepts"] if r[0] == row[0]])
+        logger.warning("corpus database: %s keeps its rows from the previous database", row[0])
+    return out
 
 
 def build_database(cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index_dir: Path,
@@ -243,13 +321,14 @@ def build_database(cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index
         tmp.unlink(missing_ok=True)
         conn = sqlite3.connect(tmp)
         conn.executescript(DDL)
-        without = _fill(conn, cfg, snapshot, paths, index_dir, view, held_out)
-        _check(conn, [p.stem for p in paths])
+        filled = _fill(conn, cfg, snapshot, paths, index_dir, view, held_out, final)
+        without = filled.without
+        _check(conn, [p.stem for p in paths if p.stem not in set(filled.left_out)])
         counts = {t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in COLUMNS}
         meta = {"schema_version": SCHEMA_VERSION,
                 "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "corpus_fingerprint": fingerprint, "library_items": str(len(snapshot)),
-                "extracted_items": str(len(paths)), "embedding_model": cfg.embedding_model or "",
+                "extracted_items": str(counts["papers"]), "embedding_model": cfg.embedding_model or "",
                 "embedding_revision": cfg.embedding_revision or "",
                 "papers_without_vector": "" if without is None else str(without),
                 **{f"rows.{t}": str(n) for t, n in counts.items()}}
@@ -274,7 +353,7 @@ def build_database(cfg: Config, snapshot: Snapshot, paths: Sequence[Path], index
                     "outside the corpus; hidden, not due", len(found.hidden))
     for name in found.answers:
         logger.warning("saved answer %s cites a paper no longer in the corpus", name)
-    return BuildResult(True, None, counts, without, found.due, found.answers, len(found.hidden))
+    return BuildResult(True, None, counts, without, found.due, found.answers, len(found.hidden), filled.skipped)
 
 
 @dataclass(frozen=True)

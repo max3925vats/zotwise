@@ -106,6 +106,9 @@ def test_a_paper_is_checked_again_only_when_it_changed(lib):
     # New thresholds: everything is due again.
     code, text = _check(replace(cfg, check_quote_threshold=80.0))
     assert "Check: 2 papers checked" in text
+    # A suspect that was already one before the thresholds changed is not new.
+    line = [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()][-1]
+    assert line["new_suspects"] == [] and line["suspects"] == ["BADPAPR2"]
     # The suspect rule acts on stored outcomes: changing it checks nothing again.
     code, text = _check(replace(cfg, check_quote_threshold=80.0, check_suspect_share=0.9))
     assert "Check: 0 papers checked, 2 up to date" in text and "Suspects: 0" in text

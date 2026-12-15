@@ -49,11 +49,17 @@ def _stripped(raw: str) -> str:
     return _LEADING_WORD.sub("", raw).strip().strip("()[]. ")
 
 
-def parse_label(raw: Optional[str]) -> Optional[str]:
+def _text(raw: Any) -> Optional[str]:
+    # A label that is not a string (a bare number) reads as its text, so one odd record cannot stop a build.
+    return None if raw is None else raw if isinstance(raw, str) else str(raw)
+
+
+def parse_label(raw: Any) -> Optional[str]:
     """Return the label id, or None when no digit-bearing token exists."""
-    if raw is None:
+    text = _text(raw)
+    if text is None:
         return None
-    text = _stripped(raw)
+    text = _stripped(text)
     match = _TOKEN.search(text)
     # A space between the letter and the number is dropped from the id ("(A 1)" is A1).
     return match.group(0).replace(" ", "") if match else None
@@ -83,7 +89,7 @@ def assign_labels(equations: List[Dict[str, Any]], citekey: str, warn: bool = Tr
     first_raw: Dict[str, str] = {}
     colliding: Set[str] = set()
     for eq, lab in zip(equations, parsed):
-        raw = eq.get("label")
+        raw = _text(eq.get("label"))
         shown = raw if raw is not None else "<null>"
         if lab.norm in first_raw:
             colliding.add(lab.norm)
@@ -99,7 +105,7 @@ def assign_labels(equations: List[Dict[str, Any]], citekey: str, warn: bool = Tr
     taken = {lab.block_id for lab in parsed if lab.norm not in colliding}
     out: List[EqLabel] = []
     for eq, lab in zip(equations, parsed):
-        raw = eq.get("label")
+        raw = _text(eq.get("label"))
         # A null label is never a parsed id, so an unnumbered equation keeps its u-id.
         if lab.norm not in colliding or raw is None:
             out.append(lab)

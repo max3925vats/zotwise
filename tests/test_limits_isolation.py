@@ -293,3 +293,25 @@ def test_an_unstable_library_read_exits_1_writing_nothing(env):
     code = run_ingest(cfg, Options(limit=1), fetch=moving, extractor=FakeExtractor(), out=out)
     assert code == 1 and "Total-Results" in out.getvalue()
     assert not (cfg.zotero_out_dir / "inventory.json").exists()
+
+
+def _failed_row(cfg, key: str, run_id: str) -> None:
+    from zotwise.ingest import state as st
+    conn = st.connect(cfg.data_dir / "state.sqlite")
+    st.record_extraction(conn, {"run_id": run_id, "item_key": key, "skill_version": "0.6.1", "json_path": None,
+                                "model_requested": "m", "effort": "high", "models_served": [], "model_mismatch": 0,
+                                "sha256_zotero": None, "sha256_read": None, "extracted_at": None,
+                                "outcome": "failed", "reason": "session ended in error"})
+    conn.close()
+
+
+def test_reclassification_also_marks_the_matching_extractions_row(env):
+    # Left at `failed`, the paper's own record would still say it failed after its failure came off the count.
+    cfg = _failed_history(env)
+    _failed_row(cfg, "TEST0028", "R1")
+    _failed_row(cfg, "TEST0028", "R0")          # an earlier run's failure, not the one reclassified
+    _failed_row(cfg, "OTHER001", "R1")
+    assert reclassify(cfg, io.StringIO()) == 0
+    conn = sqlite3.connect(cfg.data_dir / "state.sqlite")
+    rows = sorted(conn.execute("SELECT item_key, run_id, outcome FROM extractions"))
+    assert rows == [("OTHER001", "R1", "failed"), ("TEST0028", "R0", "failed"), ("TEST0028", "R1", USAGE_LIMIT)]

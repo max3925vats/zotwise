@@ -38,7 +38,7 @@ from ..triage.apikey import KeyFailure
 from ..triage.batch import ApiUnavailable
 from ..triage.context import TriageError, load_context
 from ..triage.apirun import Spend
-from ..triage.run import EXIT_OK, Totals, TriageOptions, report_lines, triage
+from ..triage.run import EXIT_OK, Totals, TriageOptions, below_one, report_lines, triage
 from ..triage.subscription import TRIAGE_SKILL_DIR
 from . import fetch
 from .dry import dry_start, dry_triage
@@ -200,6 +200,9 @@ def _triage(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespa
             extractor: Extractor, client_factory: Optional[Any]) -> int:
     name = args.explore_name
     route = args.route or "subscription"
+    if below_one(getattr(args, "limit", None)):
+        alert("discovery explore triage: --limit must be at least 1", out)
+        return 2
     if getattr(args, "usd_cap", None) is not None and args.usd_cap < 0:
         alert("discovery explore triage: --usd-cap must be 0 or more", out)
         return 2

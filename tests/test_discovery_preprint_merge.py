@@ -177,5 +177,5 @@ def test_the_migration_clears_rows_an_earlier_merge_left_on_no_paper(tmp_path, c
     conn = open_store(path)
     for table in ("held_for_explore", "zotero_adds", "explore_papers"):
         assert [r[0] for r in conn.execute(f"SELECT cand_id FROM {table}")] == [kept], table
-    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 15
+    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 16
     assert "3 rows of merged-away papers" in capsys.readouterr().err

@@ -153,3 +153,19 @@ def test_a_passed_over_item_moves_out_of_its_callout():
                          "<!-- cand_id: 7 --> (added 2026-11-16)\n  Why: p. Found by: journal.\n")
     assert ("first\n> - **Q** (J, 2026). Lee. [doi.org/10.9/q](https://doi.org/10.9/q) <!-- cand_id: 8 -->\n"
             ">   Why: q. Found by: journal.\n\n## This run") in text
+
+
+def test_only_a_zotero_save_moves_a_line_never_a_calibration_tick(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    a = add(conn, "A", doi="10.9/a")
+    b = add(conn, "B", doi="10.9/b")
+    one = _note(cfg, "2026-11-15 Discovery.md", NOTE)
+    show(conn, a, 7, doi="10.9/a", note_file=one)
+    show(conn, b, 7, doi="10.9/b", note_file=one)
+    conn.executemany("INSERT INTO labels (cand_id, label, weight, source, time) VALUES (?, 'pos', 1.0, ?, 't')",
+                     [(a, "zotero_save"), (b, "tick")])
+    conn.commit()
+    stats = update_past_notes(conn, cfg.vault_root, {}, NOW.date())
+    text = (cfg.vault_root / one).read_text()
+    assert stats.moved == 1 and "**B**" in text.split("## Added to library")[0]

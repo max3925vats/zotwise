@@ -22,7 +22,7 @@ NO_ENRICH = p("no_enrich", "bool", "Use only what is stored; no OpenAlex lookups
 
 _RUN = Action(
     name="discovery.run", group="discovery", kind="write", words=("discovery", "run"), locks="both",
-    model_task="triage", long=True, network=True, paid="config",
+    model_task="triage", cap_at_start=False, long=True, network=True, paid="config",
     params=(FEEDS, SINCE, WORKERS, FIVE_HOUR, WEEKLY),
     line="The discovery run now: fetch, score, triage and write the note",
     help="Fetches the week's candidates from every feed, scores them against your library, triages the best in "

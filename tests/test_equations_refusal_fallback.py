@@ -226,3 +226,19 @@ def test_the_cap_stops_a_fallback_batch_before_submitting(env, monkeypatch):
     assert code == EXIT_OK, text
     assert [len(b) for b in client.messages.batches.created] == [2]
     assert "0 fit, 1 wait for the next run" in text
+
+
+def test_a_papers_outcome_comes_from_any_of_its_equations_that_has_one():
+    from types import SimpleNamespace
+
+    from zotwise.equations.due import Due, Equation
+    from zotwise.equations.fallback import _sorted
+
+    def due(position: int) -> Due:
+        return Due(Equation("AAAA0001", position, f"Eq. {position}", True, EXTRACTED_AT, 3), Path("a.pdf"))
+
+    # The first equation's page failed to render, so only the second was sent, and it was refused.
+    group = [due(1), due(2)]
+    fb = SimpleNamespace(outcomes={"AAAA0001#2": "refused"}, totals=SimpleNamespace(stopped=None))
+    result = _sorted(fb, [group])
+    assert result.refused == [group] and result.ok == [] and result.failed == []

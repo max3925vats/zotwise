@@ -133,3 +133,26 @@ def test_labels_sync_stops_when_zotero_does_not_answer(tmp_path, monkeypatch):
     # "Zotero did not answer" (2).
     assert command.discovery_main(["labels", "sync"], out) == 1
     assert "zotero_api" in out.getvalue()
+
+
+def test_a_save_only_into_a_reference_collection_clears_an_unsaved_negative_and_adds_no_positive(tmp_path):
+    from zotwise.discovery.reference import REFERENCE
+    conn = store(config(tmp_path))
+    cid = add(conn, "Kept for reference", doi="10.9/ref")
+    tick = add(conn, "Ticked no, then kept", doi="10.9/tick")
+    show(conn, cid, days_ago=35)
+    show(conn, tick, days_ago=35)
+    sync_labels(conn, [], NOW - timedelta(days=1))
+    conn.execute("UPDATE labels SET weight = 1.0, source = 'tick' WHERE cand_id = ?", (tick,))
+    conn.commit()
+    assert labels(conn)[cid] == ("neg", 0.5, "unsaved")
+    saved = [{**item("Kept for reference", doi="10.9/ref"), REFERENCE: True},
+             {**item("Ticked no, then kept", doi="10.9/tick"), REFERENCE: True}]
+    stats = sync_labels(conn, saved, NOW)
+    got = labels(conn)
+    assert cid not in got                                   # neutral: the save is not a positive, nor unsaved
+    assert got[tick] == ("neg", 1.0, "tick")                # a calibration tick is his own answer and stays
+    assert stats.new_positive == [] and stats.cleared == 1
+    # Moved out of the Reference collection (from Pending Imports to a theme): now a positive.
+    stats = sync_labels(conn, [item("Kept for reference", doi="10.9/ref")], NOW + timedelta(days=1))
+    assert labels(conn)[cid] == ("pos", 1.0, "zotero_save")

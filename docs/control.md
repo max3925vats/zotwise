@@ -88,6 +88,10 @@ uv run zotwise control start ingest --param limit=5 --yes    # runs it, as a job
 uv run zotwise control jobs
 ```
 
+A parameter that takes several values takes `--param` once per value. Keys and ids may also come in one value,
+separated by spaces or commas; concept names, which hold both, are one per line and never split on a space or a
+comma (`--param "concepts=protein A chromatography" --param "concepts=ion exchange"`).
+
 The markers in the actions list say what each action does: `chat` (a chat may run it), `long` (started from the app or a terminal, it runs as a job; a chat's dry run of it runs to its end instead),
 `model` (it starts model sessions), `network` (it sends requests to outside services), `paid` (it can send paid
 API requests: always, on the Batch API route, or where config.toml routes it), `write` (it changes stores, records
@@ -97,12 +101,16 @@ or notes) and `destructive` (it is hard to take back, such as re-extractions, me
 
 A start is refused, with one plain line saying why, when:
 
+- the action is parked: the PaperQA2 benchmark (`ask.bench.index`, `ask.bench.run`) cannot be started from a chat,
+  the app or the terminal while its model cannot run PaperQA2's agent; its dry runs still work;
 - a chat asks for anything other than a read-only action or a dry run;
 - the action would use the Batch API or another paid service and you did not allow it (`--allow-batch` in the
   terminal; the app asks for a dollar limit). Without that permission, model work is forced onto your subscription,
   whatever the route settings say;
 - a lock the action needs is held, naming what holds it;
-- the usage caps of its task are reached (see [usage caps](how-it-works/automation.md#usage-caps-and-waits));
+- the usage caps of its task are reached (see [usage caps](how-it-works/automation.md#usage-caps-and-waits)). The
+  discovery run (`discovery.run`, `discovery_run.now`) is the exception: it is not refused at the triage caps,
+  because fetching and scoring use no model; its triage stops at the cap and names it;
 - a model action asks for more than the `[control]` limits allow: `max_papers`, `max_concepts`, `max_equations` and
   `max_candidates` (see [Configuration](configuration.md#control-limits)).
 

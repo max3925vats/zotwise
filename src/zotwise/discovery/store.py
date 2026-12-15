@@ -49,6 +49,9 @@ Schema 14 makes due once more the papers judged `not` under paper-triage 0.3.0 t
 identifier though they had one other than a DOI: their rows move to `triage_superseded`, once.
 Schema 15 deletes, once, the hold, Zotero add and explore membership rows that merges made before they moved with a
 merge left pointing at a merged-away candidate.
+Schema 16 recomputes, once, `is_preprint` on candidates with a 10.1101 DOI (worktypes.py): a preprint when the stored
+type is posted-content or preprint, or the DOI has bioRxiv's own shape; a Cold Spring Harbor journal DOI is not. A
+flag never set stays unset unless the paper is a preprint.
 """
 
 import json
@@ -66,7 +69,7 @@ from ..render.zotero_meta import normalize_for_compare
 from .merge import drop_left_behind, merge_candidates
 
 STORE_NAME = "discovery.sqlite"
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 # The backlog match runs beside the scheduled runs, so two
 # processes may write at once. A writer waits up to this long for the other's lock instead of failing.
 BUSY_TIMEOUT_S = 60.0
@@ -562,6 +565,29 @@ def _to_v15(conn: sqlite3.Connection) -> None:
               "memberships)")
 
 
+def _to_v16(conn: sqlite3.Connection) -> None:
+    """Schema 16: the 10.1101 preprint flags under the rule that reads bioRxiv's DOI shape when no Crossref type is
+    known, once, and say how many changed."""
+    changed = recompute_rxiv_flags(conn)
+    if changed:
+        _tell(f"Discovery store: {changed} preprint flags of 10.1101 papers recomputed")
+
+
+def recompute_rxiv_flags(conn: sqlite3.Connection) -> int:
+    """Sets `is_preprint` on every 10.1101 candidate from its stored type and DOI shape; returns how many changed.
+    No commit."""
+    from .worktypes import rxiv_shaped
+    updates = []
+    for r in conn.execute("SELECT cand_id, doi, work_type, is_preprint FROM candidates WHERE doi LIKE '10.1101/%'"):
+        new = int(rxiv_shaped(r["doi"]) or (r["work_type"] or "").lower() in ("posted-content", "preprint"))
+        if r["is_preprint"] is None and not new:
+            continue                    # never flagged and not a preprint: nothing to correct
+        if r["is_preprint"] != new:
+            updates.append((new, int(r["cand_id"])))
+    conn.executemany("UPDATE candidates SET is_preprint = ? WHERE cand_id = ?", updates)
+    return len(updates)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -599,7 +625,7 @@ def state_value(conn: sqlite3.Connection, key: str) -> Optional[str]:
 
 # user_version a step upgrades from -> the step. A new store skips them all (nothing to upgrade).
 MIGRATIONS = {1: _to_v2, 2: _to_v3, 3: _to_v4, 4: _to_v5, 5: _to_v6, 6: _to_v7, 7: _to_v8, 8: _to_v9, 9: _to_v10,
-              10: _to_v11, 11: _to_v12, 12: _to_v13, 13: _to_v14, 14: _to_v15}
+              10: _to_v11, 11: _to_v12, 12: _to_v13, 13: _to_v14, 14: _to_v15, 15: _to_v16}
 
 
 def open_store(path: Path) -> sqlite3.Connection:

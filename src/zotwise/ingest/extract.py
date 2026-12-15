@@ -310,6 +310,10 @@ def classify(key: str, model: str, json_path: Path, log_text: str, out: Outcome,
     nothing; `settle` does that once the outcome is known. `mode` is the input mode; `attached` the
     page count of ingest's `mixed` excerpt (0 when the session has the whole PDF); `schema` the
     `source.schema_version` `finish` will write, so the schema check reads the same version."""
+    if out.exit_code == STOPPED_EXIT:
+        # No session ran: the run was stopping when this worker reached it. Nothing about the paper, so uncounted.
+        out.outcome, out.reason = SKIPPED, "the run was stopping; no session started"
+        return
     t = read_transcript(log_text)
     if mode == MIXED:
         out.pdf_pages_read = pages_read(t, key, attached or out.pages)
@@ -443,8 +447,9 @@ def extract_session(c: Candidate, ctx: Context) -> Tuple[Outcome, Pending]:
     try:
         tmp.mkdir(parents=True, exist_ok=True)
         if final.exists():
-            # Eligibility moved invalid JSONs and rerun moved the old one; anything left is never overwritten.
-            out.reason = f"{final} already exists"
+            # Eligibility moved invalid JSONs and rerun moved the old one; anything left is never overwritten. That
+            # says nothing about the paper, so it is skipped (uncounted toward a hold), not failed.
+            out.outcome, out.reason = SKIPPED, f"{final} already exists"
             return out, pending
         pdf = _prepare(c, tmp, out)
         if pdf is None:

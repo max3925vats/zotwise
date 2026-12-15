@@ -1,11 +1,12 @@
 """The merges files in <data_dir>/: concepts_merges.yaml (decisions pass A
 applies), merges_review.yaml (pending), merges_rejected.yaml and merges_reverted.yaml.
 
-Appending keeps every existing byte; removing entries goes through ruamel's round-trip mode, so comments
-and the other entries stay as written.
+Appending keeps every existing byte (unless the result would not read back, when the file is written whole);
+removing entries goes through ruamel's round-trip mode, so comments and the other entries stay as written.
 """
 
 import io
+import logging
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Sequence
 
@@ -13,6 +14,8 @@ from ruamel.yaml import YAML
 
 from ..config import Config
 from .deciders import OWNER
+
+logger = logging.getLogger(__name__)
 
 REVIEW_FILE, REJECTED_FILE, REVERTED_FILE = "merges_review.yaml", "merges_rejected.yaml", "merges_reverted.yaml"
 # Keys a pending entry carries besides its merges-file keys; they are dropped when it is accepted.
@@ -79,18 +82,31 @@ def _dump(entries: Sequence[Dict[str, Any]]) -> str:
 
 def append_entries(path: Path, entries: Sequence[Dict[str, Any]]) -> None:
     """Add entries at the end, every existing byte kept. A file holding no entries (absent, empty, `[]`)
-    is written fresh."""
+    is written fresh. When the appended text would not read back as the old entries then the new ones (a
+    hand-written file in flow style, say), the file is written whole instead, its comments lost but every entry
+    kept."""
     if not entries:
         return
-    read_entries(path)   # never append to a file that does not parse
+    existing = read_entries(path)   # never append to a file that does not parse
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    if not read_entries(path) and text.strip() in ("", "[]"):
+    if not existing and text.strip() in ("", "[]"):
         text = ""
     elif text and not text.endswith("\n"):
         text += "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text + ("\n" if text else "") + _dump(entries), encoding="utf-8")
+    added = _dump(entries)
+    tmp.write_text(text + ("\n" if text else "") + added, encoding="utf-8")
+    # Compared as read back, so values the dump turns into plain YAML (tuples become lists) still match.
+    want = existing + (YAML(typ="safe", pure=True).load(added) or [])
+    try:
+        appended_ok = read_entries(tmp) == want
+    except StoreError:
+        appended_ok = False
+    if not appended_ok:
+        logger.warning("%s: adding entries at the end would not read back; the file is written whole, without "
+                       "its comments", path.name)
+        tmp.write_text(_dump(want), encoding="utf-8")
     tmp.replace(path)
 
 

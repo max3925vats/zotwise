@@ -46,6 +46,12 @@ class Action:
     tail_params: Tuple[Param, ...] = ()
     locks: str = "none"
     model_task: Optional[str] = None      # the [usage] task whose caps a start checks; None for no model work
+    # False for a run whose model step comes after work that needs no model (fetching and scoring): it is not
+    # refused at its task's cap, since that work still runs and the model step stops at the cap and names it.
+    cap_at_start: bool = True
+    # Why the action cannot be started at all for now (the PaperQA2 benchmark, whose model cannot run its agent);
+    # "" when it can. Every caller is refused with this line; its dry run still works.
+    parked: str = ""
     long: bool = False
     paid: str = ""
     network: bool = False                 # talks to a service beyond localhost
@@ -99,7 +105,7 @@ class Action:
                 "warning": self.warning, "params": [q.describe() for q in self.all_params()],
                 "locks": self.locks, "model_work": self.model_task is not None, "model_task": self.model_task,
                 "long": self.long, "route": self.route, "paid": self.paid, "network": self.network,
-                "chat": self.chat, "dry_run": self.dry, "one_of": list(self.one_of),
+                "chat": self.chat, "dry_run": self.dry, "one_of": list(self.one_of), "parked": self.parked,
                 "command": self.command_line()}
 
     def command_line(self) -> str:
@@ -130,7 +136,8 @@ def dry(action: Action, name: str = "", flag: str = "--dry-run", long: bool = Fa
                     "nothing.")
     return replace(action, name=name or f"{action.name}.dry_run", line=f"{action.line} (dry run)",
                    help=f"{action.help} {text}", kind="read", fixed=(*action.fixed, flag), params=loose,
-                   tail_params=loose_tail, locks="none", model_task=None, long=long, paid="", warning="")
+                   tail_params=loose_tail, locks="none", model_task=None, long=long, paid="", warning="",
+                   parked="")
 
 
 def default_prefix() -> List[str]:

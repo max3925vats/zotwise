@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
 from ..console import cut
-from .labels import POS
+from .labels import POS, SAVE
 from .note import write_atomic
 
 ADDED_HEADING = "## Added to library"
@@ -112,10 +112,11 @@ def move_items(text: str, saves: List[Tuple[str, date]]) -> Tuple[str, List[str]
 
 
 def _due(conn: sqlite3.Connection) -> Dict[str, List[sqlite3.Row]]:
-    """Note file -> its shown rows of saved papers not yet moved."""
+    """Note file -> its shown rows of saved papers not yet moved. Only a Zotero save counts: a calibration tick
+    says he would read it, not that it is in the library."""
     rows = conn.execute("SELECT s.rowid, s.cand_id, s.doi, s.note_file FROM shown s JOIN labels l USING (cand_id) "
-                        "WHERE l.label = ? AND s.moved IS NULL AND s.doi IS NOT NULL AND s.note_file IS NOT NULL",
-                        (POS,)).fetchall()
+                        "WHERE l.label = ? AND l.source = ? AND s.moved IS NULL AND s.doi IS NOT NULL "
+                        "AND s.note_file IS NOT NULL", (POS, SAVE)).fetchall()
     out: Dict[str, List[sqlite3.Row]] = {}
     for r in rows:
         out.setdefault(r["note_file"], []).append(r)

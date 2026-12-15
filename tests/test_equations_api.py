@@ -129,6 +129,19 @@ def test_the_fallback_sends_what_a_usage_limit_left(env):
     assert len(read_current(cfg.equations_path).rows) == 3
 
 
+def test_a_usage_fallback_adds_its_requests_to_the_sessions_counts(env, monkeypatch):
+    cfg, skill = env
+    monkeypatch.setattr(inputs_mod, "MAX_PAGES", 1)
+    cfg = cfg.__class__(**{**cfg.__dict__, "equations_fallback": "batch_api"})
+    client = FakeSkillClient(make, cfg.equations_model)
+    fake = FakeTranscribe(modes=["ok", "limit"], data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, _api(client), fake)
+    assert code == EXIT_OK, text
+    line = _line(cfg)
+    # The session stored before the limit and every request after it both count, and never more ok than run.
+    assert line["batches_ok"] == 1 + len(client.sent()) <= line["batches"]
+
+
 def test_a_usage_cap_never_falls_back_to_the_batch_api(env):
     from test_usage_caps_runs import usage_log
     cfg, skill = env

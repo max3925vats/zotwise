@@ -66,6 +66,15 @@ class Plan:
     no_pdf: List[Equation] = field(default_factory=list)
     stored: List[Equation] = field(default_factory=list)
     held: List[Due] = field(default_factory=list)       # due, but refused on the run's model before
+    # Why every equation counts as having no PDF this run (the Zotero snapshot is missing); empty otherwise.
+    no_snapshot: str = ""
+
+
+def no_snapshot_line(p: Plan) -> List[str]:
+    """The line saying why nothing has a PDF this run, when the Zotero snapshot is missing."""
+    if not p.no_snapshot:
+        return []
+    return [f"No Zotero snapshot, so every equation counts as having no PDF until it is back ({p.no_snapshot})"]
 
 
 def page_image(item_key: str, page: int) -> str:
@@ -100,12 +109,19 @@ def record_nulls(key: str, record: Dict) -> List[Equation]:
 
 def corpus_records(cfg: Config, keys: Sequence[str] = ()) -> Dict[str, Dict]:
     """item key -> newest record, only `keys` when given. Raises DueError naming a key not in the corpus."""
+    return _records(cfg, keys)[0]
+
+
+def _records(cfg: Config, keys: Sequence[str] = ()) -> Tuple[Dict[str, Dict], str]:
+    """(item key -> newest record, why there is no Zotero snapshot or "")."""
     # Only papers in the corpus: a held-out paper's current PDF is not the one its equations were read from.
-    # Without a Zotero snapshot there is nothing to judge eligibility by, and no PDF to read either: every
-    # newest JSON, as before, and each is then counted as having no PDF.
+    # Without a Zotero snapshot there is nothing to judge eligibility by: every newest JSON, as before, and the
+    # caller counts each as having no PDF, since a held-out paper's PDF would otherwise be read.
+    no_snapshot = ""
     try:
         paths = {p.stem: p for p in corpus_paths(cfg)}
-    except RenderError:
+    except RenderError as exc:
+        no_snapshot = str(exc)
         paths = {p.stem: p for p in newest_per_key(cfg.out_dir)}
     missing = [k for k in keys if k not in paths]
     if missing:
@@ -116,7 +132,7 @@ def corpus_records(cfg: Config, keys: Sequence[str] = ()) -> Dict[str, Dict]:
             out[key] = json.loads(paths[key].read_bytes())
         except (OSError, ValueError) as exc:
             raise DueError(f"{paths[key].name} cannot be read as JSON: {exc}") from None
-    return out
+    return out, no_snapshot
 
 
 def attachments(state_path: Path) -> Dict[str, str]:
@@ -150,12 +166,12 @@ def pdf_for(storage: Path, attachment_key: Optional[str]) -> Optional[Path]:
 def plan(cfg: Config, model: str, keys: Sequence[str] = (), redo: bool = False,
          current: Optional[Current] = None) -> Plan:
     """Every null equation sorted into due, held, stored, no page and no PDF, items in key order."""
-    records = corpus_records(cfg, keys)
+    records, no_snapshot = _records(cfg, keys)
     current = current if current is not None else read_current(cfg.equations_path)
     marked = {(m.item_key, m.position, m.extracted_at) for m in read_refused(cfg.equations_path) if m.model == model}
     atts, storage = attachments(cfg.state_path), storage_dir(cfg)
     pdfs: Dict[str, Optional[Path]] = {}
-    out = Plan()
+    out = Plan(no_snapshot=no_snapshot)
     for key, record in records.items():
         for eq in record_nulls(key, record):
             out.nulls.append(eq)
@@ -163,7 +179,8 @@ def plan(cfg: Config, model: str, keys: Sequence[str] = (), redo: bool = False,
                 out.no_page.append(eq)
                 continue
             if key not in pdfs:
-                pdfs[key] = pdf_for(storage, atts.get(key))
+                # No snapshot: no PDF for anyone this run; the equations come due again once it is back.
+                pdfs[key] = None if no_snapshot else pdf_for(storage, atts.get(key))
             pdf = pdfs[key]
             if pdf is None:
                 out.no_pdf.append(eq)

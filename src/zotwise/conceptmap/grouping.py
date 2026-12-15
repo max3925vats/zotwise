@@ -144,14 +144,16 @@ def group_id(members: Sequence[str], inputs: MapInputs, used: Set[str]) -> str:
 
 def place_sparse(inputs: MapInputs, members: Dict[str, List[str]]) -> Dict[str, List[str]]:
     """Group id -> the sparse hubs (below `min_papers`) placed in it: each goes to the group whose hubs share the
-    most papers with it (ties to the first group in map order); a sparse hub sharing none is left out of the map."""
+    most papers with it (ties to the first group in map order); a sparse hub sharing none is left out of the map,
+    and one already among `members` is left where it is."""
     by_hub: Dict[str, List[Tuple[str, str]]] = {}
     for gid, keys in members.items():
         for k in keys:
             by_hub.setdefault(k, []).append((gid, k))
     order = list(members)
     shared_with: Dict[str, Dict[str, int]] = {}
-    sparse = {k for k, h in inputs.hubs.items() if h.papers < inputs.min_papers}
+    # A sparse hub already a member somewhere (pinned there) stays where it was put, so it is not placed again.
+    sparse = {k for k, h in inputs.hubs.items() if h.papers < inputs.min_papers and k not in by_hub}
     for (a, b), n in inputs.shared.items():
         for s, other in ((a, b), (b, a)):
             if s in sparse and other in by_hub:

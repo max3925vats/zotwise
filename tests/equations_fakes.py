@@ -1,8 +1,8 @@
 """A fake equations fill session, a fake page renderer and a small corpus for the equations tests. No test runs
 claude or pdftoppm.
 
-The corpus is written directly: extraction JSONs under data/out/0.6.0/, the items' attachment keys in
-state.sqlite, and one PDF file per attachment folder in a fake Zotero storage.
+The corpus is written directly: extraction JSONs under data/out/0.6.0/ with their items in the Zotero snapshot,
+the items' attachment keys in state.sqlite, and one PDF file per attachment folder in a fake Zotero storage.
 """
 
 import io
@@ -16,6 +16,7 @@ from ruamel.yaml import YAML
 from zotwise.config import Config
 from zotwise.ingest import state as st
 
+from conftest import zotero_item
 from ingest_fakes import AUTH_EXPIRED, MODEL, assistant, config, result
 
 EXTRACTED_AT = "2026-11-01T10:00:00Z"
@@ -31,11 +32,24 @@ def equation(label: Optional[str], expression: Optional[str] = None, page: Optio
 
 def write_record(cfg: Config, key: str, eqs: List[Dict[str, Any]], extracted_at: str = EXTRACTED_AT,
                  version: str = "0.6.0") -> Path:
+    """The extraction JSON, and the item in the Zotero snapshot with a PDF, so it is in the corpus."""
     folder = cfg.out_dir / version
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{key}.json"
     path.write_text(json.dumps({"source": {"item_key": key, "extracted_at": extracted_at}, "key_equations": eqs}))
+    snapshot(cfg, key)
     return path
+
+
+def snapshot(cfg: Config, *keys: str) -> None:
+    """Add these items to the Zotero snapshot (inventory.json), each with one existing PDF."""
+    path = cfg.zotero_out_dir / "inventory.json"
+    data = json.loads(path.read_text()) if path.exists() else {"collections": [], "items": []}
+    have = {i["item_key"] for i in data["items"]}
+    data["items"] += [zotero_item(k, f"Paper {k}", [("A", "Author")], 2020, attachment_key=f"A{k}")
+                      for k in keys if k not in have]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
 
 
 def add_item(cfg: Config, key: str, pdfs: int = 1) -> None:

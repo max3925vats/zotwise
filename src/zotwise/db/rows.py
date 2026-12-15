@@ -40,12 +40,18 @@ def _dicts(record: Dict[str, Any], field: str) -> List[Dict[str, Any]]:
     return [x for x in _items(record, field) if isinstance(x, dict)]
 
 
+def _mapping(record: Dict[str, Any], field: str) -> Dict[str, Any]:
+    # An object field that holds anything else (a string source, a list quality) reads as empty.
+    got = record.get(field)
+    return got if isinstance(got, dict) else {}
+
+
 def _paper(key: str, folder: str, record: Dict[str, Any], snapshot: Snapshot,
            notenames: Dict[str, str], paper_dir: PurePosixPath = PAPER_DIR) -> Tuple[Any, ...]:
-    source = record.get("source") or {}
-    quality = record.get("quality") or {}
+    source = _mapping(record, "source")
+    quality = _mapping(record, "quality")
     bib = paper_view(key, record, snapshot).bib
-    item_type = (snapshot.get(key) or {}).get("item_type") or (record.get("bib") or {}).get("item_type")
+    item_type = (snapshot.get(key) or {}).get("item_type") or _mapping(record, "bib").get("item_type")
     note = f"{paper_dir}/{notenames[key]}.md" if key in notenames else None
     prose = [value(record.get(c)) for f in PROSE_FIELDS for c in (f, f"{f}_conf")]
     # value() everywhere: one malformed field must not fail the build for the whole library.
@@ -115,17 +121,17 @@ def _key_citations(key: str, record: Dict[str, Any], view: Optional[RefsView]) -
 
 
 def _issues(key: str, record: Dict[str, Any]) -> List[Tuple[Any, ...]]:
-    quality = record.get("quality") or {}
+    quality = _mapping(record, "quality")
     out: List[Tuple[Any, ...]] = []
-    for x in quality.get("source_issues") or []:
+    for x in _items(quality, "source_issues"):
         if isinstance(x, dict):
             out.append((key, "source_issue", value(x.get("what")), value(x.get("where")), value(x.get("reason")),
                         value(x.get("ruled_out"))))
-    for x in quality.get("unextractable") or []:
+    for x in _items(quality, "unextractable"):
         if isinstance(x, dict):
             out.append((key, "unextractable", value(x.get("what")), value(x.get("where")), value(x.get("reason")),
                         None))
-    for x in quality.get("flag_reasons") or []:
+    for x in _items(quality, "flag_reasons"):
         out.append((key, "flag_reason", value(x), None, None, None))
     return out
 

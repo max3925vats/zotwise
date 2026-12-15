@@ -24,6 +24,14 @@ def test_append_to_an_absent_or_empty_file_writes_it_fresh(tmp_path: Path):
     assert read_entries(path) == read_entries(path2) == [{"relate": ["a", "b"]}]
 
 
+def test_append_to_a_flow_style_file_rewrites_it_whole_rather_than_break_it(tmp_path: Path):
+    path = tmp_path / "concepts_merges.yaml"
+    path.write_text("[{relate: [a, b], decided_by: owner}]\n")
+    append_entries(path, [{"relate": ["c", "d"]}])
+    assert read_entries(path) == [{"relate": ["a", "b"], "decided_by": "owner"}, {"relate": ["c", "d"]}]
+    assert not (tmp_path / "concepts_merges.yaml.tmp").exists()
+
+
 def test_remove_keeps_comments_and_the_other_entries(tmp_path: Path):
     path = tmp_path / "concepts_merges.yaml"
     path.write_text(HAND + "- relate: [c, d]\n  decided_by: pass2-r\n")

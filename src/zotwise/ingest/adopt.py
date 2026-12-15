@@ -10,7 +10,7 @@ the next ingest or `zotwise all` renders.
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, TextIO, Tuple, cast
+from typing import AbstractSet, Any, Dict, List, Optional, Sequence, TextIO, Tuple, cast
 
 from ..console import say
 from ..config import Config
@@ -19,6 +19,7 @@ from ..lock import LIBRARY, LockHeld, locks
 from ..exit_codes import EXIT_LOCK
 from ..render.errors import RenderError
 from ..render.zotero_meta import load_snapshot
+from . import api_route
 from . import state as st
 from .extract import OK, utc_iso, utc_stamp
 from .queue import read_record
@@ -72,8 +73,12 @@ def _latest_lines(root: Path, arm: str) -> Dict[Tuple[str, int], Dict[str, Any]]
     return latest
 
 
-def refusal(pick: Pick, version: str, pinned_hash: str, out_dir: Path, snapshot: Dict[str, Any]) -> Optional[str]:
-    """Why this pick cannot be adopted, or None. The checks run in a fixed order and the first that fails is named."""
+def refusal(pick: Pick, version: str, pinned_hash: str, out_dir: Path, snapshot: Dict[str, Any],
+            in_batch: AbstractSet[str] = frozenset()) -> Optional[str]:
+    """Why this pick cannot be adopted, or None. The checks run in a fixed order and the first that fails is named.
+    `in_batch`: papers in an open ingest Batch API batch, whose reply would later be stored as their extraction."""
+    if pick.key in in_batch:
+        return "in an open ingest Batch API batch; adopt it once that batch is collected"
     line = pick.line
     if line is None:
         return "no manifest line for this run"
@@ -111,25 +116,34 @@ def _adopt_one(conn, cfg: Config, pick: Pick, version: str, run_id: str, origin:
     line = pick.line or {}
     dest = cfg.out_dir / version / f"{pick.key}.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    # "xb": byte for byte, and never over a file that appeared since the check.
+    # "xb": byte for byte, and never over a file that appeared since the check. A failure here made nothing.
     with dest.open("xb") as fh:
         fh.write(pick.source.read_bytes())
-    extracted_at = _extracted_at(pick)
-    reason = f"adopted from {origin}/{pick.source.name}"
-    st.record_extraction(conn, {
-        "run_id": run_id, "item_key": pick.key, "skill_version": version, "json_path": str(dest),
-        "model_requested": line.get("model_requested"), "effort": line.get("effort"),
-        "models_served": line.get("models_served") or [], "model_mismatch": 0,
-        "sha256_zotero": line.get("sha256_zotero"), "sha256_read": line.get("sha256_read"),
-        "extracted_at": extracted_at, "outcome": OK, "reason": reason})
-    # State first, then the log line, as ingest records a paper.
-    append_log(cfg.data_dir / "run_log.jsonl", {
-        "type": "paper", "ts": utc_iso(), "run_id": run_id, "skill_version": version,
-        "model_requested": line.get("model_requested"), "effort": line.get("effort"), "item_key": pick.key,
-        "outcome": ADOPTED, "reason": reason, "served": line.get("models_served") or [],
-        "sha256_zotero": line.get("sha256_zotero"), "sha256_read": line.get("sha256_read"),
-        "extracted_at": extracted_at, "json_path": str(dest), "pages": line.get("pages"),
-        "experiment_run_id": line.get("run_id")})
+    try:
+        extracted_at = _extracted_at(pick)
+        reason = f"adopted from {origin}/{pick.source.name}"
+        st.record_extraction(conn, {
+            "run_id": run_id, "item_key": pick.key, "skill_version": version, "json_path": str(dest),
+            "model_requested": line.get("model_requested"), "effort": line.get("effort"),
+            "models_served": line.get("models_served") or [], "model_mismatch": 0,
+            "sha256_zotero": line.get("sha256_zotero"), "sha256_read": line.get("sha256_read"),
+            "extracted_at": extracted_at, "outcome": OK, "reason": reason}, commit=False)
+        # State first, then the log line, as ingest records a paper; the row is committed only once the line is
+        # written, so a failure leaves neither the row nor the copy.
+        append_log(cfg.data_dir / "run_log.jsonl", {
+            "type": "paper", "ts": utc_iso(), "run_id": run_id, "skill_version": version,
+            "model_requested": line.get("model_requested"), "effort": line.get("effort"), "item_key": pick.key,
+            "outcome": ADOPTED, "reason": reason, "served": line.get("models_served") or [],
+            "sha256_zotero": line.get("sha256_zotero"), "sha256_read": line.get("sha256_read"),
+            "extracted_at": extracted_at, "json_path": str(dest), "pages": line.get("pages"),
+            "experiment_run_id": line.get("run_id")})
+        conn.commit()
+    except BaseException:
+        # The copy above made this file (it never overwrites), so removing it cannot lose anyone else's JSON; left
+        # in place, it would be a current-version JSON with no extractions row behind it.
+        conn.rollback()
+        dest.unlink(missing_ok=True)
+        raise
     return dest
 
 
@@ -156,17 +170,26 @@ def run_adopt(cfg: Config, experiment: str, arm: str, pairs: Sequence[str], out:
             # Checked under the lock, so no ingest can write a current-version JSON between check and copy.
             latest = _latest_lines(root, arm)
             picks = [Pick(k, n, root / arm / f"{k}.{n}.json", latest.get((k, n))) for k, n in wanted]
+            in_batch = api_route.open_keys(cfg.data_dir)
             refused = [(p, why) for p in picks
-                       if (why := refusal(p, version, pinned_hash, out_dir, snapshot)) is not None]
+                       if (why := refusal(p, version, pinned_hash, out_dir, snapshot, in_batch)) is not None]
             if refused:
                 for p, why in refused:
                     say(f"refused {p.key}={p.repeat}: {why}", out)
                 say(f"Nothing adopted ({len(refused)} of {len(picks)} refused).", out)
                 return 1
             conn = st.connect(cfg.data_dir / "state.sqlite")
+            done = 0
             try:
                 for p in picks:
-                    dest = _adopt_one(conn, cfg, p, version, run_id, f"{experiment}/{arm}")
+                    try:
+                        dest = _adopt_one(conn, cfg, p, version, run_id, f"{experiment}/{arm}")
+                    except BaseException:
+                        # The pairs before this one stay adopted (each is whole: JSON, row and log line).
+                        say(f"Stopped at {p.key}={p.repeat}: {done} of {len(picks)} pairs adopted; nothing of "
+                            "that pair was kept.", out)
+                        raise
+                    done += 1
                     say(f"adopted {p.key}={p.repeat} -> {dest.parent.name}/{dest.name}", out)
             finally:
                 conn.close()

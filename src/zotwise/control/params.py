@@ -122,12 +122,15 @@ def _number(p: Param, value: Any) -> float:
 
 
 def coerce(p: Param, value: Any) -> Any:
-    """The checked value: a list for a `many` parameter (a comma or space separated string is split), else one."""
+    """The checked value: a list for a `many` parameter, else one. A string of keys or ids is split on spaces and
+    commas; a string of free text (concept names, which hold both) only on new lines, one value per line."""
     if not p.many:
         return _one(p, value)
     items: Sequence[Any]
-    if isinstance(value, str):
-        items = [v for v in re.split(r"[\s,]+", value) if v] if p.kind not in ("text", "path") else [value]
+    if isinstance(value, str) and p.kind in ("text", "path"):
+        items = [v.strip() for v in value.splitlines() if v.strip()]
+    elif isinstance(value, str):
+        items = [v for v in re.split(r"[\s,]+", value) if v]
     elif isinstance(value, (list, tuple)):
         items = value
     else:

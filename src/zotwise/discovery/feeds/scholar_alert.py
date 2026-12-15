@@ -6,8 +6,10 @@ OpenAlex or Crossref record; an unmatched one (or one matching could not reach y
 candidate with the snippet as stand-in abstract (`alert_snippet`). The sighting detail is the message's
 `msg_uid`, so the same paper in two alerts is one candidate with two sightings.
 
-Listings from messages up to LATE_DAYS before the window that were matched after their run (matching stopped
-on a budget or a block) and are not linked to a candidate yet are added too, so a late match is not lost. Older
+Every listing sighted is linked to its candidate after the run stores the records, a title-only one too (by its
+title key). Listings from messages up to LATE_DAYS before the window that were matched after their run (matching
+stopped on a budget or a block) are added too when they are not linked yet, or are linked to a candidate with no
+DOI while the match has one: the sighting again gives that candidate its DOI, so a late match is not lost. Older
 messages (a backlog cached with `alerts fetch --since`) are never matched or sighted here: they belong to the
 backlog, which keeps its ranked order instead of skipping the bar.
 
@@ -19,7 +21,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Iterable, List, Optional, Tuple
 
 from ...config import account_tag
 from ..alerts.confidence import tiers_text
@@ -61,6 +63,7 @@ class AlertStats:
     ignored: int = 0
     notes: List[str] = field(default_factory=list)
     tiers: Counter = field(default_factory=Counter)     # this window's listings per confidence tier
+    sighted: List[Tuple[str, int]] = field(default_factory=list)    # (msg_uid, idx) of every listing sighted
 
     def line(self) -> str:
         return (f"Scholar Alerts: {self.messages} messages ({self.unparsed} unparsed), {self.listings} listings, "
@@ -89,7 +92,9 @@ def _rows(conn: sqlite3.Connection, tag: str, window: Window) -> List[sqlite3.Ro
         "SELECT l.*, m.msg_uid AS message FROM alert_listings l JOIN alert_messages m USING (msg_uid) "
         "WHERE m.account = ? AND m.status = 'parsed' AND ("
         "(substr(m.alert_date, 1, 10) BETWEEN ? AND ?) "
-        "OR (substr(m.alert_date, 1, 10) BETWEEN ? AND ? AND l.cand_id IS NULL AND l.match IS NOT NULL)) "
+        "OR (substr(m.alert_date, 1, 10) BETWEEN ? AND ? AND l.match IS NOT NULL AND (l.cand_id IS NULL "
+        "OR (l.doi IS NOT NULL AND EXISTS (SELECT 1 FROM candidates c WHERE c.cand_id = l.cand_id "
+        "AND c.doi IS NULL))))) "
         "ORDER BY m.alert_date, l.msg_uid, l.idx",
         (tag, window.start.isoformat(), window.end.isoformat(), _floor(window).isoformat(),
          (window.start - timedelta(days=1)).isoformat())).fetchall()
@@ -128,14 +133,21 @@ def scholar_alert_feed(window: Window, clients: Clients, conn: sqlite3.Connectio
             stats.unmatched += 1
         # Appended past FeedResult.add's DOI dedup: one sighting per alert message.
         result.records.append((listing_candidate(row), row["message"]))
+        stats.sighted.append((row["msg_uid"], int(row["idx"])))
 
 
-def link_listings(conn: sqlite3.Connection) -> int:
+def link_listings(conn: sqlite3.Connection, sighted: Iterable[Tuple[str, int]] = ()) -> int:
     """Every listing with `cand_id` NULL and `match` set (never `ignored`) gets the candidate with its DOI, else
-    its title key."""
+    its title key; so does every listing in `sighted` that matching has not reached (`match` NULL), since its
+    title-only candidate was just stored. A listing linked to a candidate with no DOI whose match now has one is
+    pointed at the candidate holding that DOI, when there is one."""
     linked = 0
-    for row in conn.execute("SELECT * FROM alert_listings WHERE cand_id IS NULL AND match IS NOT NULL "
-                            "AND match != ?", (IGNORED,)).fetchall():
+    rows = conn.execute("SELECT * FROM alert_listings WHERE cand_id IS NULL AND match IS NOT NULL "
+                        "AND match != ?", (IGNORED,)).fetchall()
+    for uid, idx in sighted:
+        rows += conn.execute("SELECT * FROM alert_listings WHERE msg_uid = ? AND idx = ? AND cand_id IS NULL "
+                             "AND match IS NULL", (uid, idx)).fetchall()
+    for row in rows:
         hit = None
         if row["doi"]:
             hit = conn.execute("SELECT cand_id FROM candidates WHERE doi = ?", (row["doi"],)).fetchone()
@@ -147,5 +159,12 @@ def link_listings(conn: sqlite3.Connection) -> int:
             conn.execute("UPDATE alert_listings SET cand_id = ? WHERE msg_uid = ? AND idx = ?",
                          (int(hit[0]), row["msg_uid"], row["idx"]))
             linked += 1
+    # A late match whose DOI went to another candidate (its record's title key differs from the alert's).
+    for row in conn.execute("SELECT l.msg_uid, l.idx, d.cand_id AS to_id FROM alert_listings l "
+                            "JOIN candidates c ON c.cand_id = l.cand_id JOIN candidates d ON d.doi = l.doi "
+                            "WHERE l.doi IS NOT NULL AND c.doi IS NULL AND d.cand_id != l.cand_id").fetchall():
+        conn.execute("UPDATE alert_listings SET cand_id = ? WHERE msg_uid = ? AND idx = ?",
+                     (int(row["to_id"]), row["msg_uid"], row["idx"]))
+        linked += 1
     conn.commit()
     return linked

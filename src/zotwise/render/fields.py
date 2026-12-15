@@ -189,7 +189,7 @@ def check_item_shapes(record: Dict[str, Any], citekey: str) -> None:
 
     Raises:
         RenderError: A 0.5.1+ record with a non-string item in a string array,
-            or a key_parameters item that is not an object.
+            a key_parameters item that is not an object, or an equation label that is not a string.
     """
     legacy = is_legacy(record)
     problems: List[str] = []
@@ -206,6 +206,12 @@ def check_item_shapes(record: Dict[str, Any], citekey: str) -> None:
                 problems.append(f"{field}: {len(bad)} item(s) not {{name, used_as}}, required from 0.6.0")
         elif [x for x in items if not isinstance(x, str)]:
             problems.append(f"{field}: {len([x for x in items if not isinstance(x, str)])} non-string item(s)")
+    # A label is the printed text or null; a bare number (3 for "(3)") is refused, so ingest sends it back.
+    equations = record.get("key_equations") or []
+    labels = [x.get("label") for x in equations if isinstance(x, dict)] if isinstance(equations, list) else []
+    numbered = [x for x in labels if x is not None and not isinstance(x, str)]
+    if numbered:
+        problems.append(f"key_equations: {len(numbered)} label(s) not a string")
     params = record.get("key_parameters") or []
     strings = sum(isinstance(x, str) for x in params)
     objects = [x for x in params if isinstance(x, dict)]

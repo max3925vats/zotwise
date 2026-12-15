@@ -623,3 +623,13 @@ def test_authorize_asks_the_configured_port():
         return 200, {}, json.dumps({"key": "K", "remember": False})
     assert run_authorize(send, lambda *a, **k: None, "http://localhost:23120/api/users/0") == 1
     assert urls and all(u.startswith("http://localhost:23120/api/") for u in urls)
+
+
+def test_the_crossref_lookup_quotes_the_doi_but_keeps_its_slash():
+    from zotwise.discovery.adds.item import crossref_extra
+    cr = FakeCrossref()
+    crossref_extra(cr, "10.1002/(sici)1097-0258(19980430)17:8<857::aid-sim777>3.0.co;2-e")
+    assert cr.asked == ["https://api.crossref.org/works/10.1002/%28sici%291097-0258%2819980430%2917%3A8%3C857%3A%3A"
+                        "aid-sim777%3E3.0.co%3B2-e"]
+    crossref_extra(cr, "10.9/a#b?c")
+    assert cr.asked[-1] == "https://api.crossref.org/works/10.9/a%23b%3Fc"

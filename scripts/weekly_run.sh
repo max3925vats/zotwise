@@ -336,11 +336,14 @@ fi
 
 # Steps 3 and 4 run only when due, and are skipped when the weekly cap is already reached.
 # $5 the step's route: a step on batch_api reads no subscription usage (as auto_run.sh); its dollar cap applies.
-gate() {   # $1 the gate's count, $2 its read error, $3 what none means, $4 the step (its weekly cap); sets GATE_WHY
-  GATE_WHY=""
+# A gate that cannot be read (a bug in its planner) records its step as stopped, so the run fails and the note
+# names the error instead of the step being skipped quietly every week; it does not set MODEL_STOP, so the
+# other steps still run.
+gate() {   # $1 the gate's count, $2 its read error, $3 what none means, $4 the step (its weekly cap); sets GATE_WHY, GATE_STATUS
+  GATE_WHY="" GATE_STATUS=skipped
   if [[ $MODEL_STOP -eq 1 ]] && ! [[ "${5:-subscription}" == batch_api && $HARD_STOP -eq 0 ]]; then
     GATE_WHY="$(skip_reason)"; return; fi
-  if [[ -n "$2" ]]; then GATE_WHY="cannot tell whether it is due: $2"; return; fi
+  if [[ -n "$2" ]]; then GATE_WHY="cannot tell whether it is due: $2" GATE_STATUS=stopped; return; fi
   if [[ "$1" -eq 0 ]]; then GATE_WHY="$3"; return; fi
   [[ "${5:-subscription}" == batch_api ]] && return
   U_weekly_cap=0 U_message=""
@@ -357,7 +360,7 @@ if [[ -z "$GATE_WHY" ]]; then
   GATE_WHY="$CW_WHY"
 fi
 if [[ -n "$GATE_WHY" ]]; then
-  record consolidate skipped "$GATE_WHY"
+  record consolidate "$GATE_STATUS" "$GATE_WHY"
 else
   say "consolidate: $G_consolidate_new new concept names; running zotwise consolidate"
   set +e
@@ -375,7 +378,7 @@ fi
 
 gate "$G_summaries_due" "$G_summaries_due_error" "nothing due" summaries "$S_summary_route"
 if [[ -n "$GATE_WHY" ]]; then
-  record summaries skipped "$GATE_WHY"
+  record summaries "$GATE_STATUS" "$GATE_WHY"
 else
   FROM="$(auto_lines)"
   set +e
@@ -391,7 +394,7 @@ fi
 # Step 5: fill null equations from page images when any is due.
 gate "$G_equations_due" "$G_equations_due_error" "nothing due" equations "$S_equations_route"
 if [[ -n "$GATE_WHY" ]]; then
-  record equations skipped "$GATE_WHY"
+  record equations "$GATE_STATUS" "$GATE_WHY"
 else
   FROM="$(auto_lines)"
   set +e

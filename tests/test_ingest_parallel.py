@@ -2,6 +2,7 @@
 
 import io
 import json
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 from zotwise import sessions
 from zotwise.ingest import extract as extract_mod
 from zotwise.ingest.driver import Options, run_ingest
-from zotwise.ingest.extract import FAILED, OK
+from zotwise.ingest.extract import FAILED, OK, SKIPPED
 from zotwise.ingest.protected import forget_writes
 from zotwise.refs.run import Clients
 from zotwise.session_tmp import session_tmp
@@ -138,15 +139,25 @@ def test_a_usage_limit_lets_running_sessions_finish_and_leaves_its_paper_queued(
     assert {ln["item_key"] for ln in _log(cfg) if ln["type"] == "paper"} >= {"K1", "K2", "K4"}
 
 
-def test_a_session_writing_out_stops_the_running_ones_and_fails_them_all(env):
+def test_a_session_writing_out_stops_the_running_ones_and_skips_them(env):
+    # The papers running beside the change are stopped for something that says nothing about them: skipped, with
+    # the reason kept, so they count toward no failure hold. The session that first saw the change fails.
     tmp, z, cfg = env
     _items(z, ["K1", "K2", "K3"])
     fake = Sleepy({"K3": "escape"}, seconds={"K3": 0.01, "K2": 0.3, "K1": 0.3})
     code, text = _run(env, fake, workers=3)
     assert code == 1
     papers = {ln["item_key"]: ln for ln in _log(cfg) if ln["type"] == "paper"}
-    assert set(papers) == {"K1", "K2", "K3"} and all(p["outcome"] == FAILED for p in papers.values())
-    assert "protected path changed" in papers["K3"]["reason"]
+    assert set(papers) == {"K1", "K2", "K3"}
+    assert papers["K3"]["outcome"] == FAILED and "protected path changed" in papers["K3"]["reason"]
+    for key in ("K1", "K2"):
+        assert papers[key]["outcome"] == SKIPPED and "first seen in K3's session" in papers[key]["reason"]
+    conn = sqlite3.connect(cfg.data_dir / "state.sqlite")
+    try:
+        counted = {k for (k,) in conn.execute("SELECT item_key FROM failures")}
+    finally:
+        conn.close()
+    assert counted == {"K3"}
     run = _log(cfg)[-1]
     assert "cannot be pinned to one session" in run["stopped"] and "K1" in run["stopped"]
     assert not (cfg.data_dir / "out" / CURRENT / "K1.json").exists()

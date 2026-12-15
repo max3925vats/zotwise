@@ -167,3 +167,11 @@ def test_a_run_that_gives_way_between_chunks_exits_0(pulled, monkeypatch):  # no
     code, text = _run(monkeypatch, fake)
     assert code == 0 and len(fake.spends) == 1, text
     assert "Stopped: inside the weekly run's window" in text
+
+
+@pytest.mark.parametrize("limit", ["0", "-1"])
+def test_an_explore_triage_limit_below_one_is_refused(pulled, monkeypatch, limit):  # noqa: F811
+    fake = FakeTriage([])
+    code, text = _run(monkeypatch, fake, "--limit", limit)
+    assert code == 2 and "--limit must be at least 1" in text
+    assert fake.spends == []

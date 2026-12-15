@@ -74,14 +74,16 @@ _EVAL = Action(
     line="Ask the evaluation questions headless",
     help="Asks each evaluation question in its own model session with the ask tools, and saves the answers "
          "under the run's name for grading. Takes a few minutes per question; a name is never overwritten.")
+# The PaperQA2 benchmark is parked: no caller may start it until its model can run PaperQA2's agent again.
+_PARKED = "its model rejects the forced tool choice PaperQA2's agent needs; the dry run still works"
 _BENCH_INDEX = Action(
     name="ask.bench.index", group="experiments", kind="write", words=("ask", "bench", "paperqa", "index"),
-    locks="library", long=True, line="Index the PDFs for the PaperQA2 benchmark",
+    locks="library", long=True, parked=_PARKED, line="Index the PDFs for the PaperQA2 benchmark",
     help="Reads every extracted paper's PDF into the benchmark's local index (no model calls). Takes up to an "
          "hour. The benchmark is parked for now: its model cannot run PaperQA2's agent.")
 _BENCH_RUN = Action(
     name="ask.bench.run", group="experiments", kind="write", words=("ask", "bench", "paperqa", "run"),
-    long=True, network=True, paid="always",
+    long=True, network=True, paid="always", parked=_PARKED,
     params=(NAME, ONLY, MODEL, p("summary_model", "model", "The summary model.", "--summary-model"),
             p("effort", "text", "The effort.", "--effort"),
             p("fallback_model", "model_effort", "MODEL[:EFFORT], or none.", "--fallback-model"), QUESTIONS,

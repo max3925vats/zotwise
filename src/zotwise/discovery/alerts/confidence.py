@@ -4,9 +4,10 @@
 - Title agreement, 0 to 1: both titles case-folded and ASCII-folded, punctuation dropped, compared over the
   shorter one's length, so a title Scholar cut off (at about 120 characters, with or without an ellipsis) still
   agrees with the full one. An alert title wholly contained in the record's title agrees (1.0).
-- First author: the record's first author's surname (any word of it, folded) is a word of the alert's author line.
-  Scholar often writes a name given-name last ("M Łukasz"), so the first author's given name as a whole word counts
-  too. Unknown when either side has no name; otherwise confirmed or not.
+- First author: the record's first author's surname (any word of it, folded) is a word of the alert's first
+  author, the first name on the line; a name further along the line is a co-author and confirms nothing. Scholar
+  often writes a name given-name last ("M Łukasz"), so the record's first given name as a whole word counts too.
+  Unknown when either side has no name; otherwise confirmed or not.
 - Year: the record's year is within -1 to +3 of the alert line's year. Unknown passes.
 
 Tiers:
@@ -78,7 +79,7 @@ def _words(text: Optional[str]) -> Set[str]:
 def first_author(author_line: Optional[str], cand: Candidate) -> str:
     """CONFIRMED, CONTRADICTED or UNKNOWN (module notes)."""
     authors = split_author_line(author_line or "").authors
-    line = _words(" ".join(authors))
+    line = _words(authors[0]) if authors else set()
     first = cand.authors[0] if cand.authors else {}
     surname = _words(first.get("family"))
     if not line or not surname:

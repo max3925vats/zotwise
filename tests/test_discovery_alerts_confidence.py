@@ -160,3 +160,29 @@ def test_the_confidence_command(tmp_path, monkeypatch):
     conn = open_store(store_path(cfg.data_dir))
     assert conn.execute("SELECT COUNT(*) FROM alert_listings WHERE confidence IS NOT NULL").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM alert_listings WHERE match = 'unmatched'").fetchone()[0] == 0
+
+
+def test_only_the_alerts_first_author_confirms():
+    rec = _rec(LONG, family="Holloway", given="Jane")
+    assert first_author("J Holloway, A Smith - Journal of Chromatography A, 2026", rec) == CONFIRMED
+    # Holloway is on the line, but as the second author: the record's first author is not the alert's.
+    assert first_author("A Smith, J Holloway - Journal of Chromatography A, 2026", rec) == CONTRADICTED
+    # The given name counts only against the alert's first author too.
+    rec = _rec(LONG, family="Michalski", given="Łukasz")
+    assert first_author("P Nowak, M Łukasz - Journal of Chromatography A, 2026", rec) == CONTRADICTED
+
+
+def test_fill_rerates_a_stored_match_by_the_first_author_alone_and_unmatches_none(tmp_path):
+    conn = open_store(store_path(tmp_path))
+    conn.execute("INSERT INTO alert_messages (msg_uid, account, alert_date, status) VALUES ('m1', 'a', '2026-11-20', "
+                 "'parsed')")
+    rec = _rec("Cell line development for bispecific antibodies", doi="10.1/second")
+    conn.execute("INSERT INTO alert_listings (msg_uid, idx, alert_date, raw_title, raw_authors_venue, match, doi, "
+                 "record, match_note, confidence) VALUES ('m1', 0, '2026-11-20', ?, ?, 'crossref', ?, ?, "
+                 "'title rank 2', 'low')",
+                 ("Protein A resin lifetime in continuous capture", "P Nowak, J Holloway - Biotechnol Prog, 2026",
+                  rec.doi, candidate_json(rec)))
+    conn.commit()
+    fill(conn, write=True)
+    row = conn.execute("SELECT match, doi, confidence FROM alert_listings").fetchone()
+    assert tuple(row) == ("crossref", "10.1/second", SUSPECT)       # flagged, still matched

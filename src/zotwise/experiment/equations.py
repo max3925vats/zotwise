@@ -135,11 +135,12 @@ def _api_arm(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort
         waiting = BatchStore(root, f"equations-{arm}").pending_ids()
         reqs = [r for r in arms.requests("equations", units, skill, model, effort, opts.repeats,
                                          '/transcribe-equations "inputs" out="equations.yaml"', 4000,
-                                         lambda n: (folder / f"equations.{n}.yaml").exists())
+                                         arms.kept(folder, "equations"))
                 if r.custom_id not in waiting]
         say(f"Experiment {root.name}, arm {arm} (Batch API): model {model}, effort {effort}, prompt "
             f"{arms.system_hash('equations', skill)[:8]}; {len(units)} papers, {opts.repeats} repeats", out)
-        code = arms.run_arm("equations", root, arm, reqs, api, opts.dry_run, held, parse_output, _dump, "paper", out)
+        code = arms.run_arm("equations", root, arm, reqs, api, opts.dry_run, held, parse_output, _dump, "paper", out,
+                            len(units), opts.repeats)
         if not opts.dry_run and any(folder.glob("equations.*.yaml")):
             write_report(root, opts.reference.expanduser() if opts.reference else None)
             say(f"Report: {root / REPORT}", out)

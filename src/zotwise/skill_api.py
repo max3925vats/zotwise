@@ -12,10 +12,14 @@ the session would have written, and it goes through the kind's own checks, class
 
 import base64
 import hashlib
+import io
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+from pypdf import PdfReader
 
 from .batch_api import get
 from .consolidate.session import FAILED, OK, REFUSED, SessionResult
@@ -23,6 +27,8 @@ from .discovery.triage.batch import message_usage
 from .discovery.triage.prices import CACHE_WRITE_MULTIPLIER_1H, cost
 from .experiment.api_request import skill_body
 from .experiment.docling import estimate_tokens
+
+logger = logging.getLogger(__name__)
 
 MAX_TOKENS = 64000
 MAX_REQUEST_BYTES = 30 * 1024 * 1024       # the API's limit is 32 MB
@@ -77,11 +83,13 @@ def params(model: str, effort: str, system: List[Dict[str, Any]], content: List[
 
 @dataclass(frozen=True)
 class Size:
-    """No network: text at characters / 4, an image or a PDF page at a fixed figure; no cache hits."""
+    """No network: text at characters / 4, an image or a PDF page at a fixed figure; no cache hits. `uncounted`
+    names the PDFs whose pages could not be counted, so they are not in `input_tokens`."""
 
     system_tokens: int
     input_tokens: int
     request_bytes: int
+    uncounted: Tuple[str, ...] = ()
 
     def usd(self, model: str, output: int) -> float:
         usage = {"input_tokens": self.input_tokens, "cache_creation_input_tokens": self.system_tokens,
@@ -99,17 +107,53 @@ class Size:
         return None
 
 
-def size(system: List[Dict[str, Any]], content: List[Dict[str, Any]], pdf_pages: int = 0) -> Size:
+_HEADER = re.compile(r"^File (.+) \(the document below\):$")
+
+
+def pdf_pages(data: bytes) -> Optional[int]:
+    """Pages of a PDF's bytes, or None when they cannot be read or counted."""
+    try:
+        return len(PdfReader(io.BytesIO(data)).pages) or None
+    # A parser on arbitrary bytes can raise almost anything; any failure here only means "not counted".
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _pdf_pages(data: str) -> Optional[int]:
+    """Pages of a base64 document block's PDF, or None when it cannot be read or counted."""
+    try:
+        raw = base64.standard_b64decode(data)
+    except ValueError:
+        return None
+    return pdf_pages(raw)
+
+
+def size(system: List[Dict[str, Any]], content: List[Dict[str, Any]], pdf_pages: Optional[int] = None) -> Size:
+    """`pdf_pages`: the pages of every PDF in `content`, when the caller knows them. Without it each document block
+    is counted from its own bytes, so a PDF is never priced or measured as nothing; one that cannot be counted is
+    left out of the tokens and named, in `uncounted` and in a warning."""
     tokens, nbytes = 0, sum(len(b["text"]) for b in system)
+    counted, uncounted, name = 0, [], "a PDF"
     for b in content:
         if b["type"] == "text":
             tokens += estimate_tokens(len(b["text"]))
             nbytes += len(b["text"])
-        else:
-            tokens += IMAGE_TOKENS if b["type"] == "image" else 0
-            nbytes += len(b["source"]["data"])
-    tokens += pdf_pages * PDF_PAGE_TOKENS
-    return Size(estimate_tokens(sum(len(b["text"]) for b in system)), tokens, nbytes)
+            header = _HEADER.match(b["text"])
+            name = header.group(1) if header else "a PDF"
+            continue
+        nbytes += len(b["source"]["data"])
+        if b["type"] == "image":
+            tokens += IMAGE_TOKENS
+        elif b["type"] == "document" and pdf_pages is None:
+            pages = _pdf_pages(b["source"]["data"])
+            if pages is None:
+                uncounted.append(name)
+            else:
+                counted += pages
+    tokens += (counted if pdf_pages is None else pdf_pages) * PDF_PAGE_TOKENS
+    for left in uncounted:
+        logger.warning("%s: pages could not be counted, so it is left out of the size and cost estimate", left)
+    return Size(estimate_tokens(sum(len(b["text"]) for b in system)), tokens, nbytes, tuple(uncounted))
 
 
 _FENCE = re.compile(r"^```[^\n]*\n(.*?)^```[ \t]*$", re.S | re.M)
@@ -162,4 +206,4 @@ def classify(message: Optional[Any], error: Optional[str], model: str) -> Sessio
 
 
 __all__ = ["CONTEXT_TOKENS", "MAX_TOKENS", "Size", "classify", "content_blocks", "fenced_blocks", "params",
-           "preamble", "prompt_hash", "size", "system_blocks"]
+           "pdf_pages", "preamble", "prompt_hash", "size", "system_blocks"]

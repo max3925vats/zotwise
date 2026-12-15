@@ -149,3 +149,18 @@ def test_ignored_listings_never_become_candidates(tmp_path):
            "run-1", datetime(2026, 11, 20, tzinfo=timezone.utc))
     assert link_listings(conn) == 0
     assert conn.execute("SELECT cand_id FROM alert_listings").fetchone()[0] is None
+
+
+def test_only_title_search_outcomes_are_copied_to_a_later_listing(tmp_path):
+    from zotwise.discovery.alerts.matching import earlier_titles, row_title_id
+    conn = _store(tmp_path, [("Refused once", "B Holloway - J, 2026", "https://example.org/a"),
+                             ("Searched once", "B Holloway - J, 2026", "https://example.org/b"),
+                             ("Doubted once", "B Holloway - J, 2026", "https://example.org/c"),
+                             ("Errored once", "B Holloway - J, 2026", "https://example.org/d")])
+    for title, note in (("Refused once", "lookup refused: HTTP 403"), ("Searched once", "no title match"),
+                        ("Doubted once", "doubtful match: 10.9/x"), ("Errored once", "error: KeyError")):
+        conn.execute("UPDATE alert_listings SET match = 'unmatched', match_note = ? WHERE raw_title = ?", (note, title))
+    conn.commit()
+    got = earlier_titles(conn)
+    rows = _rows(conn)
+    assert set(got) == {row_title_id(rows["Searched once"]), row_title_id(rows["Doubted once"])}

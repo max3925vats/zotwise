@@ -6,8 +6,9 @@ those writes is recorded (`protected.writing`), so it never fails another paper'
 queue; paper lines print as papers finish; the report lists papers in queue order.
 
 Stops: a usage limit, a login failure or three consecutive failures (in finish order) start nothing new and let the
-running sessions finish; a protected-path change also stops the running sessions, and every paper whose session was
-running then fails with that reason (the change cannot be pinned to one session). A usage threshold reached before a
+running sessions finish; a protected-path change also stops the running sessions: the paper whose session saw it
+first fails, and every other paper whose session was running then is skipped with that reason, uncounted (the change
+cannot be pinned to one session, so it says nothing about them). A usage threshold reached before a
 start ends the run like a usage limit (exit 3); the papers not started stay queued, never counted.
 
 A paper's refusal fallback session (`fallback.IngestFallback`) joins the same pool as a new item once its
@@ -71,9 +72,12 @@ def extract_parallel(conn: Any, queue: List[Candidate], ctx: Context, report: Ru
         def done(c: Candidate, result: Tuple[Outcome, Pending]) -> Optional[Stop]:
             o, pending = result
             state["running"].discard(c.item_key)
-            if state["changed"] is not None and not o.protected_changed:
+            if state["changed"] is not None and c.item_key != state["changed"][0]:
+                # Stopped, or caught in the change, for something another session beside it saw first: nothing
+                # about this paper, so it is skipped (uncounted toward a hold) with the reason kept for the report.
+                # Its own watch may have seen the same change; that cannot be pinned to it either.
                 first, paths = state["changed"]
-                o.outcome = FAILED
+                o.outcome = SKIPPED
                 o.reason = (f"{CHANGED} during this paper's session too ({shown(paths)}, first seen in {first}'s "
                             f"session): it cannot be pinned to one session")
                 pending.settle = False      # nothing from a stopped session is kept
@@ -149,5 +153,6 @@ def _stop(o: Outcome, state: Dict[str, Any], stop_after: int) -> Optional[Stop]:
 def _stopped_line(reason: str, state: Dict[str, Any]) -> str:
     seen: List[str] = state.get("pinned_to") or []
     if len(seen) > 1:
-        return f"{reason}; sessions running then, all failed (cannot be pinned to one session): {', '.join(seen)}"
+        return (f"{reason}; sessions running then (cannot be pinned to one session): {seen[0]} failed, skipped "
+                f"{', '.join(seen[1:])}")
     return reason

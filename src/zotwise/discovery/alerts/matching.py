@@ -102,13 +102,24 @@ def listing_sink(conn: sqlite3.Connection) -> Sink:
     return write
 
 
+TITLE_SEARCH_NOTES = ("title rank ", "no title match", DOUBTFUL)
+
+
+def _from_title_search(note: Optional[str]) -> bool:
+    return (note or "").startswith(TITLE_SEARCH_NOTES)
+
+
 def earlier_titles(conn: sqlite3.Connection, table: str = "alert_listings") -> Dict[str, Resolution]:
-    """Title id -> a title search outcome the resolver stored in an earlier run (match_note set)."""
+    """Title id -> a title search outcome the resolver stored in an earlier run. Only a note the title search
+    wrote counts (`title rank N`, `no title match`, `doubtful match`): a refused or failed link lookup says nothing
+    about the title, and copying it would leave every later listing of that title unmatched unasked."""
     out: Dict[str, Resolution] = {}
     sql = (f"SELECT r.*, l.raw_title, l.raw_authors_venue FROM {table} r JOIN alert_listings l USING (msg_uid, idx) "
            "WHERE r.match IN (?, ?) AND r.match_note IS NOT NULL ORDER BY msg_uid, idx") if table != "alert_listings" \
         else "SELECT * FROM alert_listings WHERE match IN (?, ?) AND match_note IS NOT NULL ORDER BY msg_uid, idx"
     for r in conn.execute(sql, (CROSSREF, UNMATCHED)):
+        if not _from_title_search(r["match_note"]):
+            continue
         cand = candidate_from_json(r["record"]) if r["record"] else None
         out.setdefault(row_title_id(r), Resolution(r["match"], cand, r["match_note"] or "", r["resolved_from"],
                                                    r["match_score"]))

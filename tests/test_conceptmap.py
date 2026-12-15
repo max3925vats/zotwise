@@ -85,6 +85,31 @@ def test_a_hand_rename_makes_the_group_the_users(inputs, tmp_path):
     assert gid not in {g.id for g in due(loaded, rename_machine=True)}
 
 
+def test_a_hand_redescription_makes_the_group_the_users(inputs, tmp_path):
+    path = tmp_path / "concept_map.yaml"
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    gid = cmap.groups[0].id
+    named = replace(cmap, groups=(replace(cmap.groups[0], name="Old name", area="other",
+                                          description="Old words."), *cmap.groups[1:]))
+    store.save(path, named)
+    path.write_text(path.read_text().replace("description: Old words.", "description: My own words."))
+    loaded = store.load(path)
+    assert loaded.group(gid).decided_by == USER
+    assert gid not in {g.id for g in due(loaded, rename_machine=True)}
+
+
+def test_a_sidecar_without_descriptions_does_not_flip_on_the_description(inputs, tmp_path):
+    path = tmp_path / "concept_map.yaml"
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    gid = cmap.groups[0].id
+    named = replace(cmap, groups=(replace(cmap.groups[0], name="Old name", area="other",
+                                          description="Some words."), *cmap.groups[1:]))
+    store.save(path, named)
+    side = store.sidecar(path)
+    side.write_text(json.dumps({k: v[:2] for k, v in json.loads(side.read_text()).items()}))
+    assert store.load(path).group(gid).decided_by != USER
+
+
 def test_merge_into_folds_a_group_and_retires_its_id(inputs, tmp_path):
     path = tmp_path / "concept_map.yaml"
     cmap = fold_in(None, group_hubs(inputs), inputs)[0]
@@ -194,6 +219,19 @@ def test_sparse_hubs_go_to_the_group_sharing_most_papers(inputs):
     home = _groups_by_member(cmap)
     assert "sparse resin thing" in placed[home["resin"]]
     assert "sparse water thing" in placed[home["water model"]]
+
+
+def test_a_pinned_sparse_hub_is_shown_in_its_group_only(inputs):
+    cmap = fold_in(None, group_hubs(inputs), inputs)[0]
+    water = _groups_by_member(cmap)["water model"]
+    resin = _groups_by_member(cmap)["resin"]
+    pinned = replace(cmap, groups=tuple(replace(g, pinned=("sparse resin thing",)) if g.id == water else g
+                                        for g in cmap.groups))
+    v = view(pinned, inputs, MAP_DIR)
+    assert "sparse resin thing" in v.members[water]
+    # Pinned, it is not placed again where its shared papers would put it.
+    assert "sparse resin thing" not in v.sparse[resin]
+    assert hub_map_lines(v)["sparse resin thing"].count("[[Literature/Connections/Map/") == 2
 
 
 def _reply(groups, **over):

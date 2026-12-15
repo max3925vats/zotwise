@@ -214,3 +214,48 @@ def test_cli_routes_adopt(env, monkeypatch):
     out = io.StringIO()
     assert command.ingest_main(["adopt", "--experiment", EXP, "--arm", ARM, "KA=1"], out) == 0
     assert (cfg.out_dir / CURRENT / "KA.json").exists()
+
+
+def test_refuses_a_paper_in_an_open_ingest_batch(env):
+    # A batch reply arriving later would write that paper's JSON again, so the adopted run would be lost or clash.
+    z, cfg = env
+    from zotwise.batch_api import BatchStore, Request
+    BatchStore(cfg.data_dir, "ingest").record("msgbatch_open", [Request("KA", {}, 0.1, 0.2, {"key": "KA"})])
+    _refused(cfg, ["KB=1", "KA=1"], "refused KA=1: in an open ingest Batch API batch")
+
+
+def test_a_failure_partway_removes_the_json_it_made_and_says_how_many_were_adopted(env, monkeypatch):
+    z, cfg = env
+    from zotwise.ingest import adopt as adopt_mod
+    real = adopt_mod.st.record_extraction
+
+    def fail_on_kb(conn, row, **kw):
+        if row["item_key"] == "KB":
+            raise sqlite3.OperationalError("disk I/O error")
+        return real(conn, row, **kw)
+
+    monkeypatch.setattr(adopt_mod.st, "record_extraction", fail_on_kb)
+    out = io.StringIO()
+    with pytest.raises(sqlite3.OperationalError):
+        run_adopt(cfg, EXP, ARM, ["KA=1", "KB=2"], out)
+    text = out.getvalue()
+    assert (cfg.out_dir / CURRENT / "KA.json").exists()          # adopted before the failure, with its row
+    assert not (cfg.out_dir / CURRENT / "KB.json").exists()      # the copy this pair made is gone
+    assert "1 of 2 pairs adopted" in text and "KB=2" in text
+    assert [r["item_key"] for r in _rows(cfg) if r["reason"] and r["reason"].startswith("adopted")] == ["KA"]
+
+
+def test_a_failure_never_removes_a_json_it_did_not_make(env, monkeypatch):
+    z, cfg = env
+    from zotwise.ingest import adopt as adopt_mod
+    dest = cfg.out_dir / CURRENT / "KA.json"
+
+    def appeared(conn, cfg_, pick, version, run_id, origin):
+        dest.write_text("written by someone else\n")     # appeared between the check and the copy
+        return real(conn, cfg_, pick, version, run_id, origin)
+
+    real = adopt_mod._adopt_one
+    monkeypatch.setattr(adopt_mod, "_adopt_one", appeared)
+    with pytest.raises(FileExistsError):
+        run_adopt(cfg, EXP, ARM, ["KA=1"], io.StringIO())
+    assert dest.read_text() == "written by someone else\n"

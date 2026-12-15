@@ -54,10 +54,13 @@ def group_title(g: Group, inputs: MapInputs, members: Sequence[str]) -> str:
 
 
 def view(cmap: ConceptMap, inputs: MapInputs, map_dir: PurePosixPath) -> MapView:
-    """The rendered map: members limited to hubs the corpus still has, sparse hubs placed, filenames unique."""
+    """The rendered map: members limited to hubs the corpus still has, sparse hubs placed, filenames unique.
+    A pinned hub stays a member while the corpus has it, however few papers it has."""
     main = set(inputs.main_keys())
+    pinned = {g.id: set(g.pinned) for g in cmap.groups}
     v = MapView(cmap, inputs, map_dir)
-    v.members = {gid: [k for k in keys if k in main] for gid, keys in cmap.members().items()}
+    v.members = {gid: [k for k in keys if k in main or (k in pinned.get(gid, set()) and k in inputs.hubs)]
+                 for gid, keys in cmap.members().items()}
     v.sparse = place_sparse(inputs, v.members)
     placed = {k for keys in v.members.values() for k in keys}
     v.unplaced = sorted(main - placed, key=lambda k: (-inputs.hubs[k].papers, k))

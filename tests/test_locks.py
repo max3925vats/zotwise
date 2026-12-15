@@ -176,3 +176,61 @@ def test_a_lock_taken_during_the_wait_is_waited_for_then_given_up(tmp_path):
         held.wait_unlocked(60, sleep=meanwhile, wait=0, poll=1, lock_sleep=lambda s: None)
     assert not held.held
     other[0].__exit__(None, None, None)
+
+
+# An empty lock file: a process stopped between creating the lock and writing its id. Nothing can tell whose it was,
+# so it would block every writer for good; once it is old enough that no live run is still writing its id, it is
+# treated as a stale lock.
+
+def _empty_lock(tmp_path, age_seconds: float):
+    path = tmp_path / LIBRARY_LOCK
+    path.write_text("")
+    then = time.time() - age_seconds
+    os.utime(path, (then, then))
+    return path
+
+
+def test_an_old_empty_lock_is_cleared_as_a_stale_one(tmp_path):
+    path = _empty_lock(tmp_path, 120)
+    said = []
+    with locks(tmp_path, (LIBRARY,), "test run", said.append):
+        assert path.read_text().startswith(f"pid {os.getpid()} test run")
+    assert any("stale" in m for m in said) and not path.exists()
+
+
+def test_a_fresh_empty_lock_is_still_held(tmp_path):
+    # A run that has just created the file may be about to write its id.
+    path = _empty_lock(tmp_path, 1)
+    with pytest.raises(LockHeld, match="an empty lock file"):
+        with locks(tmp_path, (LIBRARY,), "test run", lambda m: None):
+            pass
+    assert path.read_text() == ""
+    assert lock_mod.held_by(path) == "an empty lock file"
+
+
+def test_held_by_reads_an_old_empty_lock_as_free(tmp_path):
+    path = _empty_lock(tmp_path, 120)
+    assert lock_mod.held_by(path) is None
+    assert path.exists()                     # left for the next run that takes the lock
+
+
+def test_a_run_that_fails_to_write_its_id_removes_its_empty_lock(tmp_path, monkeypatch):
+    real_write = os.write
+
+    def disk_full(fd, data):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(lock_mod.os, "write", disk_full)
+    with pytest.raises(OSError):
+        with locks(tmp_path, (LIBRARY,), "test run", lambda m: None):
+            pass
+    monkeypatch.setattr(lock_mod.os, "write", real_write)
+    assert not (tmp_path / LIBRARY_LOCK).exists()
+
+
+def test_a_lock_not_its_own_is_never_removed_on_the_way_out(tmp_path):
+    path = tmp_path / LIBRARY_LOCK
+    with locks(tmp_path, (LIBRARY,), "test run", lambda m: None):
+        os.link(path, tmp_path / "kept")     # keeps the inode in use, so the new file cannot reuse its number
+        path.unlink()
+        path.write_text("")                  # another process's, just created
+    assert path.exists()

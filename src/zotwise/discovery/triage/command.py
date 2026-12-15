@@ -35,7 +35,7 @@ from ..store import open_store, open_store_readonly, store_path
 from .apikey import KeyFailure, check_not_expired
 from .batch import ApiUnavailable, BatchRoute, default_client
 from .context import Context, TriageError, load_context
-from .run import EXIT_STOP, TriageOptions, report_lines, triage
+from .run import EXIT_STOP, TriageOptions, below_one, report_lines, triage
 from .monitor import KINDS, above_shares
 from .sample import ensure_sample, load
 from .store import ensure_tables
@@ -130,7 +130,7 @@ def triage_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.
                    skill_dir: Path = TRIAGE_SKILL_DIR) -> int:
     if args.batch is None:
         args.batch = DEFAULT_BATCH
-    if args.batch < 1 or (args.limit is not None and args.limit < 1):
+    if below_one(args.batch, args.limit):
         alert("--batch and --limit must be at least 1", out)
         return 2
 
@@ -363,6 +363,9 @@ def trial_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.N
                   skill_dir: Path = TRIAGE_SKILL_DIR, today: Optional[date] = None) -> int:
     if args.batch is None:
         args.batch = DEFAULT_BATCH
+    if below_one(args.batch, getattr(args, "limit", None)):
+        alert("--batch and --limit must be at least 1", out)
+        return 2
     skill_dir = getattr(args, "skill_dir", None) or skill_dir
     if getattr(args, "from_ticks", False):
         return _from_ticks(cfg, args, out)

@@ -1,7 +1,11 @@
 """When the learned fit runs, whether it qualifies, and when it becomes the score in use.
 
 - A run fit (kind `run`) needs 100 positives and 100 negatives counted by weight (a calibration tick weighs 1,
-  an unsaved negative 0.5); `discovery fit` (kind `manual`) previews from 20 of each and never counts.
+  an unsaved negative 0.5); `discovery fit` (kind `manual`) previews from 20 of each and never counts. A
+  preview (below the run line, or without enrichment) writes nothing: no `fits` row and no learned bar, so a
+  look at the labels never leaves a bar behind.
+- Every stored fit has its own id: a rerun on the same day with the same labels gets a numbered one, so its
+  row never replaces another fit's, the one in use above all.
 - A run fit qualifies when its out-of-fold recall is at least 0.95, its share of last week's candidates above
   its bar is below the cold share, and that share is within a factor of two of the previous run fit's (no check
   without one, or when the previous share was 0).
@@ -110,6 +114,7 @@ class FitOutcome:
     active: bool = False
     error: Optional[str] = None
     bar: Optional[Bar] = None        # the learned bar row of this fit
+    preview: bool = False            # a manual fit that writes nothing
 
     @property
     def fitted(self) -> bool:
@@ -133,6 +138,26 @@ def _shadow_json(out: FitOutcome) -> str:
     return json.dumps(numbers, sort_keys=True)
 
 
+def is_preview(kind: str, elig: Eligibility, enriched: bool) -> bool:
+    """A manual fit below the run line, or without enrichment (its features differ from a real fit's), only
+    reports."""
+    return kind == MANUAL and (not enriched or not elig.ok(RUN_MIN))
+
+
+def _own_id(conn: sqlite3.Connection, wanted: str) -> str:
+    """`wanted`, or `wanted-2`, `-3` and so on when a fit or a bar already has it: the same day and labels give
+    the same hash, and a replaced row would drop the fit in use and its bar."""
+    taken = {str(r[0]) for r in conn.execute(
+        "SELECT fit_id FROM fits WHERE fit_id = ? OR fit_id LIKE ? UNION "
+        "SELECT model_version FROM bars WHERE model_version = ? OR model_version LIKE ?",
+        (wanted, wanted + "-%", wanted, wanted + "-%"))}
+    n, candidate = 1, wanted
+    while candidate in taken:
+        n += 1
+        candidate = f"{wanted}-{n}"
+    return candidate
+
+
 def _store(conn: sqlite3.Connection, out: FitOutcome, base: Bar, run_id: Optional[str], now: datetime) -> None:
     assert out.result is not None and out.training is not None and out.fit_id is not None
     p = out.result.primary
@@ -140,7 +165,7 @@ def _store(conn: sqlite3.Connection, out: FitOutcome, base: Bar, run_id: Optiona
     pos_w, neg_w = out.training.weights()
     stamp = now.isoformat()
     conn.execute(
-        "INSERT OR REPLACE INTO fits (fit_id, kind, run_id, base_version, fitted_at, pos_weight, neg_weight, n_pos, "
+        "INSERT INTO fits (fit_id, kind, run_id, base_version, fitted_at, pos_weight, neg_weight, n_pos, "
         "n_neg, n_unknown_cites, features, c, model, model_kind, bar, oof_recall, oof_recall_title_only, "
         "oof_log_loss, week_run_id, week_candidates, share_learned, share_cold, week_kept, shadow, qualifies, "
         "reason, active_from) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -157,7 +182,8 @@ def fit_and_decide(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[s
                    now: datetime, factory: Optional[EmbedderFactory], base: Bar, kind: str = RUN,
                    run_id: Optional[str] = None) -> FitOutcome:
     """Fits when the labels allow, stores the fit (its `fits` row and learned bar) and decides whether it becomes
-    the score in use. Below the minimum nothing is fitted or stored; the outcome says what is missing."""
+    the score in use. Below the minimum nothing is fitted or stored; the outcome says what is missing. A preview
+    is fitted and reported but not stored."""
     elig = eligibility(conn)
     minimum = RUN_MIN if kind == RUN else PREVIEW_MIN
     out = FitOutcome(kind, elig, minimum)
@@ -174,7 +200,9 @@ def fit_and_decide(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[s
         return out
     p = out.result.primary
     # A manual fit has its own id, so it never replaces the run fit of the same day and labels.
-    out.fit_id = fit_id(now.date(), ts, base.model_version, p.kind) + ("-m" if kind == MANUAL else "")
+    out.preview = is_preview(kind, elig, client is not None)
+    wanted = fit_id(now.date(), ts, base.model_version, p.kind) + ("-m" if kind == MANUAL else "")
+    out.fit_id = wanted if out.preview else _own_id(conn, wanted)
     out.week = last_week(cfg, conn, items, base, factory)
     out.kept, out.kept_shadow = _kept(p, out.week), _kept(out.result.shadow, out.week)
     out.share_learned, out.share_shadow = out.week.share(out.kept), out.week.share(out.kept_shadow)
@@ -184,6 +212,8 @@ def fit_and_decide(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[s
     out.active = becomes_active(conn, cfg, kind, out.qualifies, previous)
     if kind == RUN and not out.qualifies and learned_in_use(conn, cfg) is not None:
         out.reason = f"{out.reason}; the previous learned model stays in use"
+    if out.preview:
+        return out
     out.bar = insert_learned(conn, out.fit_id, p.bar, base, now)
     _store(conn, out, base, run_id, now)
     return out
