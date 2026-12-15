@@ -155,6 +155,8 @@ def place_sparse(inputs: MapInputs, members: Dict[str, List[str]]) -> Dict[str, 
         for k in keys:
             by_hub.setdefault(k, []).append((gid, k))
     order = list(members)
+    # Position of each group, looked up once: the tie break below runs for every group of every sparse hub.
+    position = {gid: i for i, gid in enumerate(order)}
     shared_with: Dict[str, Dict[str, int]] = {}
     # A sparse hub already a member somewhere (pinned there) stays where it was put, so it is not placed again.
     sparse = {k for k, h in inputs.hubs.items() if h.papers < inputs.min_papers and k not in by_hub}
@@ -167,7 +169,7 @@ def place_sparse(inputs: MapInputs, members: Dict[str, List[str]]) -> Dict[str, 
     out: Dict[str, List[str]] = {gid: [] for gid in members}
     for s in sorted(shared_with):
         tally = shared_with[s]
-        best = max(order, key=lambda gid: (tally.get(gid, 0), -order.index(gid)))
+        best = max(order, key=lambda gid: (tally.get(gid, 0), -position[gid]))
         if tally.get(best, 0) > 0:
             out[best].append(s)
     return out

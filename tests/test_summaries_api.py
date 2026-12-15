@@ -164,6 +164,22 @@ def test_dry_run_prices_one_request_per_concept(env):
     assert code == EXIT_OK and "Route: batch_api;" in text and "(one per concept)" in text
 
 
+def test_the_dry_run_prices_with_the_given_skill(env, monkeypatch):
+    from zotwise.summaries import api_route
+    cfg, z, skill = env
+    seen = []
+    real = api_route.requests_for
+
+    def spy(items, tmp_root, model, effort, skill_dir, *rest, **kw):
+        seen.append(skill_dir)
+        return real(items, tmp_root, model, effort, skill_dir, *rest, **kw)
+
+    monkeypatch.setattr(api_route, "requests_for", spy)
+    code, text = _run(cfg, skill, None, dry_run=True, route="batch_api")
+    assert code == EXIT_OK, text
+    assert seen == [skill]
+
+
 def test_the_fallback_collects_an_open_batch_instead_of_dropping_it(env):
     # Review of h59: a batch left open by an earlier Batch API run is stored by a later run's fallback.
     cfg, z, skill = env

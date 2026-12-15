@@ -5,7 +5,6 @@ with fewer papers) is reported as it stands.
 """
 
 import itertools
-import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, TextIO
 
@@ -14,6 +13,7 @@ from ..console import say
 from ..config import Config
 from ..related.profile import corpus_profiles
 from ..render.corpus import newest_per_key
+from ..render.errors import RenderError
 from ..render.zotero_meta import Snapshot, load_snapshot
 from . import alternatives
 from .embed import Loader, ModelResult, cached_candidate, embedding_results
@@ -211,8 +211,12 @@ def run_report(cfg: Config, name: str, out: TextIO, loader: Loader = cached_cand
     if not manifest:
         say(f"No experiment {name!r} yet ({root} has no manifest).", out)
         return 1
-    snapshot: Snapshot = load_snapshot(cfg.zotero_out_dir / "inventory.json")
-    corpus = corpus_profiles(newest_per_key(cfg.out_dir), snapshot)
+    try:
+        snapshot: Snapshot = load_snapshot(cfg.zotero_out_dir / "inventory.json")
+        corpus = corpus_profiles(newest_per_key(cfg.out_dir), snapshot)
+    except (RenderError, OSError, ValueError) as exc:
+        say(f"{exc}; nothing written", out)
+        return 1
     results = embedding_results(runs, corpus, snapshot, root, cfg.hf_token, loader) if runs else []
     path: Path = root / REPORT
     path.write_text(render_report(name, runs, arms, outcomes, manifest, results), encoding="utf-8")
@@ -222,9 +226,7 @@ def run_report(cfg: Config, name: str, out: TextIO, loader: Loader = cached_cand
             say(f"Embeddings: skipped {r.model} ({r.skipped})", out)
     if alternatives.wanted(arms):
         # More than one input mode, or an API arm.
-        inventory = json.loads((cfg.zotero_out_dir / "inventory.json").read_text(encoding="utf-8"))
-        items = {i["item_key"]: i for i in inventory["items"]}
-        alt, spot = alternatives.render(cfg, name, runs, list(arms), manifest, items, thresholds(cfg))
+        alt, spot = alternatives.render(cfg, name, runs, list(arms), manifest, snapshot, thresholds(cfg))
         for file, text in ((ALTERNATIVES, alt), (SPOT_CHECK, spot)):
             (root / file).write_text(text, encoding="utf-8")
             say(f"Wrote {root / file}", out)

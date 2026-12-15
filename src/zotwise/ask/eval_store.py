@@ -25,7 +25,7 @@ class RunFiles:
     meta: Dict[str, Any]
     _order: List[int] = field(default_factory=list)
 
-    def answer(self, qid: int, a: Answer, extractor_log: Path) -> None:
+    def answer(self, qid: int, extractor_log: Path) -> None:
         """`<id>.md`: the answer as the session gave it, when it gave one."""
         text = extractor_log.read_text(encoding="utf-8", errors="replace") if extractor_log.exists() else ""
         reply = read_stream(text).answer

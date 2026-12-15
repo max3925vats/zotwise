@@ -219,3 +219,20 @@ def test_ticked_without_calls_runs_nothing(env):
     fake = Rule(opus_not_on_even)
     code, text = _trial(cfg, skill_dir, "--ticked", "--configs", TWO, extractor=fake, today=LATER)
     assert code == 1 and "no calls ticked" in text and fake.calls == []
+
+
+def test_a_rebuild_stopped_halfway_leaves_the_old_table_whole(tmp_path, monkeypatch):
+    # The rebuild renames, recreates, copies and drops; stopped between those steps it must keep nothing of itself.
+    from zotwise.discovery.triage import store as triage_store
+    conn = sqlite3.connect(tmp_path / "store.sqlite")
+    conn.executescript(OLD_TABLES)
+
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(triage_store, "_add_columns", stop)
+    with pytest.raises(KeyboardInterrupt):
+        triage_store._key_skill_version(conn, "trial_verdicts")
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "trial_verdicts_before_skill" not in names
+    assert conn.execute("SELECT verdict FROM trial_verdicts").fetchall() == [("close",)]
+    assert "skill_version" not in {r[1] for r in conn.execute("PRAGMA table_info(trial_verdicts)")}

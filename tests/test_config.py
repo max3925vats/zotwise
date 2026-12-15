@@ -110,6 +110,14 @@ def test_bad_summaries_settings_are_config_errors(tmp_path, line, match):
         load_config(_write(tmp_path, f'vault_root = "v"\ndata_dir = "d"\n{line}\n'))
 
 
+@pytest.mark.parametrize("value", ['""', '"   "'])
+def test_an_empty_model_is_refused_at_load(tmp_path, value):
+    # Left out, ingest refuses later with its own message; set but empty is a typo caught here.
+    with pytest.raises(ConfigError, match="model must be a non-empty string"):
+        load_config(_write(tmp_path, f'vault_root = "v"\ndata_dir = "d"\nmodel = {value}\n'))
+    assert load_config(_write(tmp_path, 'vault_root = "v"\ndata_dir = "d"\n')).model is None
+
+
 def test_discovery_feeds_and_overlap(tmp_path):
     base = 'vault_root = "v"\ndata_dir = "d"\n'
     cfg = load_config(_write(tmp_path, base))
@@ -193,12 +201,15 @@ def test_the_known_bad_list_is_optional_and_checked(tmp_path):
         load_config(_write(tmp_path, base + 'check_known_bad = "TEST0001"\n'))
 
 
-def test_the_retired_consolidate_route_keys_load_with_one_warning(tmp_path, caplog):
-    """Consolidate runs on the subscription only; an old config.toml still loads."""
-    with caplog.at_level("WARNING"):
-        cfg = load_config(_write(tmp_path, 'vault_root = "v"\ndata_dir = "d"\nconsolidate_route = "batch_api"\n'
-                                           'consolidate_fallback = "none"\n'))
-    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+def test_the_retired_consolidate_route_keys_load_with_one_warning(tmp_path, capsys, monkeypatch):
+    """Consolidate runs on the subscription only; an old config.toml still loads. The warning goes to stderr
+    whatever --verbose says, once per process, as every other old key's does, so it is seen and moved."""
+    import zotwise.config as config_mod
+    monkeypatch.setattr(config_mod, "_WARNED", set())
+    text = 'vault_root = "v"\ndata_dir = "d"\nconsolidate_route = "batch_api"\nconsolidate_fallback = "none"\n'
+    cfg = load_config(_write(tmp_path, text))
+    load_config(_write(tmp_path, text))
+    warnings = [x for x in capsys.readouterr().err.splitlines() if x.startswith("warning: ")]
     assert len(warnings) == 1 and "consolidate_route and consolidate_fallback ignored" in warnings[0]
     assert "subscription only" in warnings[0] and not hasattr(cfg, "consolidate_route")
 

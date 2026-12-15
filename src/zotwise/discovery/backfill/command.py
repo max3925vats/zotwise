@@ -42,7 +42,7 @@ BudgetLine = Callable[[], str]
 
 def _budget_line(cfg: Config) -> str:
     from ..command import budget_line      # the weekly run's line; imported late (command imports this module)
-    return budget_line(cfg.openalex_api_key)
+    return budget_line(cfg)
 
 
 def _harvest(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],

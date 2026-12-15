@@ -133,7 +133,7 @@ def build_training(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[s
         w=np.array([float(r["l_weight"] if r["l_weight"] is not None else POS_WEIGHT) for r in have]),
         sources=[str(r["l_source"]) for r in have], title_only=np.array([bool(r["title_only"]) for r in have]),
         base=feats, vecs=vecs, dup=dup, means=base.means,
-        n_unknown_cites=sum(1 for r in rows if r["library_cites"] is None),
+        n_unknown_cites=sum(1 for r in have if r["library_cites"] is None),     # over the rows the fit uses
         not_embedded=len(rows) - len(have), enrich=stats, notes=notes)
 
 

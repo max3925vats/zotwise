@@ -216,8 +216,8 @@ def library_matrices(cfg: Config, items: Sequence[Dict[str, Any]]) -> LibraryVec
 
 def library_shas(cfg: Config, texts: Sequence[PaperText]) -> Optional[Tuple[List[str], List[str]]]:
     """(title and abstract, title only) cache keys of the library texts already embedded, the keys the next
-    scoring's library vectors carry (`library_matrices`), read without loading a vector; None while no model is
-    set."""
+    scoring's library vectors carry (`library_matrices`), read without loading a vector; None while
+    embedding_model or embedding_revision is not set."""
     if not cfg.embedding_model or not cfg.embedding_revision:
         return None
     conn = cache.open_readonly(cfg.embeddings_path)
@@ -232,7 +232,8 @@ def library_shas(cfg: Config, texts: Sequence[PaperText]) -> Optional[Tuple[List
 
 
 def vector_counts(cfg: Config, texts: Sequence[PaperText]) -> Optional[Dict[str, int]]:
-    """How many texts of each kind are cached for the configured model; None while no model is set."""
+    """How many texts of each kind are cached for the configured model; None while embedding_model or
+    embedding_revision is not set."""
     if not cfg.embedding_model or not cfg.embedding_revision:
         return None
     conn = cache.open_readonly(cfg.embeddings_path)

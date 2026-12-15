@@ -15,7 +15,7 @@ from ..ingest.collections import in_scope, resolve as resolve_collections
 from ..ingest.input_modes import PDF
 from ..ingest.queue import Candidate, file_pdfs, read_record
 from ..ingest.skill import SKILL_DIR, SkillError, skill_name, skill_version
-from .docling import NO_MARKDOWN, Markdown, find_markdown
+from .docling import NO_MARKDOWN, Markdown, find_markdown, usable_marker
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 MANIFEST = "manifest.jsonl"
@@ -31,6 +31,19 @@ def check_name(name: str) -> str:
     if not NAME_RE.match(name):
         raise PlanError(f"experiment name {name!r}: letters, digits, '.', '_' and '-' only, not starting with '.'")
     return name
+
+
+def numbered(folder: Path, pattern: str) -> List[Tuple[int, Path]]:
+    """(number, path) of every `pattern` match in the folder whose `*` part is a whole number, in number order:
+    the repeat files (`proposals.*.yaml`) and the batch folders (`batch-*`). Anything else that matches, a
+    `proposals.old.yaml` or a `batch-x` left by hand, is not one of them and is passed over."""
+    head, _, tail = pattern.partition("*")
+    out = []
+    for path in folder.glob(pattern):
+        middle = path.name[len(head):len(path.name) - len(tail)]
+        if middle.isascii() and middle.isdigit():
+            out.append((int(middle), path))
+    return sorted(out)
 
 
 def skill_hash(folder: Path) -> str:
@@ -121,6 +134,7 @@ def papers(items: Sequence[Dict[str, Any]], collections: List[Dict[str, Any]], k
     chosen: List[Candidate] = []
     left: Dict[str, str] = {}
     found: Dict[str, Markdown] = {}
+    marker = usable_marker(marker) if markdown else ""
     for key in wanted:
         item = by_key.get(key)
         if item is None:

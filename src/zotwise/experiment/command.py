@@ -9,10 +9,10 @@
     zotwise experiment consolidate --name NAME --dry-run   (one Batch API request's size; runs nothing)
     zotwise experiment consolidate --name NAME --report-only
     zotwise experiment summaries --name NAME --concepts NAME ... [--repeats N] [--skill-dir PATH] [--model M]
-                                  [--effort L]
+                                  [--effort L] [--route subscription|batch_api] [--dry-run]
     zotwise experiment summaries --name NAME --report-only
     zotwise experiment equations --name NAME --keys KEY ... [--repeats N] [--skill-dir PATH] [--model M]
-                                  [--effort L] [--reference FILE]
+                                  [--effort L] [--reference FILE] [--route subscription|batch_api] [--dry-run]
 """
 
 import argparse
@@ -124,14 +124,20 @@ def _route_arguments(parser: argparse.ArgumentParser) -> None:
                         help="batch_api: an api- arm on the Batch API (costs money; try --dry-run first)")
     parser.add_argument("--usd-total", type=float, help="batch_api: spend at most this, when below api_usd_cap_per_run")
     add_poll_option(parser)
-    parser.add_argument("--dry-run", action="store_true", help="batch_api: price the requests; send nothing")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the plan and the sessions a run would start (batch_api: price the requests); "
+                             "start and send nothing, write nothing")
 
 
 def _route_checks(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if args.dry_run and args.route != "batch_api":
-        parser.error("--dry-run goes with --route batch_api")
     if args.usd_total is not None and (args.route != "batch_api" or args.usd_total < 0):
         parser.error("--usd-total goes with --route batch_api and must be at least 0")
+
+
+def _built(cfg: Config, name: str, inputs: str) -> bool:
+    """Inputs count as built once due.json is there, as the runners test: it is written last, so a folder
+    without it is a build cut short, which the run rebuilds from the names given now."""
+    return (cfg.data_dir / "experiments" / name / inputs / "due.json").is_file()
 
 
 def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Config, out: TextIO) -> int:
@@ -152,7 +158,7 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Co
             return summaries_report_only(cfg, args.name, out)
         if args.repeats < 1:
             parser.error("--repeats must be at least 1")
-        if not args.concepts and not (cfg.data_dir / "experiments" / args.name / "summaries-inputs").is_dir():
+        if not args.concepts and not _built(cfg, args.name, "summaries-inputs"):
             parser.error("--concepts is needed for a new experiment")
         _route_checks(parser, args)
         return run_summaries_experiment(cfg, SummariesOptions(args.name, tuple(args.concepts), args.repeats,
@@ -161,7 +167,7 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: Co
     if args.action == "equations":
         if args.repeats < 1:
             parser.error("--repeats must be at least 1")
-        if not args.keys and not (cfg.data_dir / "experiments" / args.name / "equations-inputs").is_dir():
+        if not args.keys and not _built(cfg, args.name, "equations-inputs"):
             parser.error("--keys is needed for a new experiment")
         _route_checks(parser, args)
         return run_equations_experiment(cfg, EquationsOptions(args.name, tuple(args.keys), args.repeats, args.model,

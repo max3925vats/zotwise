@@ -124,32 +124,51 @@ def _add_columns(conn: sqlite3.Connection, table: str, cols: Mapping[str, str]) 
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
 
 
-def _key_skill_version(conn: sqlite3.Connection, table: str) -> None:
-    """Moves a trial table made before skill versions into the current layout: the version joins the primary
-    key (SQLite cannot change a key in place), and every existing row gets FIRST_TRIAL_SKILL."""
+def _create_tables(conn: sqlite3.Connection) -> None:
+    """TABLES one statement at a time with `execute`: `executescript` commits first, which would end the
+    transaction a rebuild runs in."""
+    statement = ""
+    for line in TABLES.splitlines(keepends=True):
+        statement += line
+        # A comment may hold a semicolon, so a statement ends where SQLite says it is complete.
+        if sqlite3.complete_statement(statement):
+            conn.execute(statement)
+            statement = ""
+
+
+def _rekey(conn: sqlite3.Connection, table: str, column: str, value: str) -> None:
+    """Moves a trial table made before `column` joined its primary key into the current layout (SQLite cannot
+    change a key in place), every existing row getting `value`. Rename, recreate, copy and drop run in one
+    explicit transaction, so a stop between them leaves the old table as it was."""
     have = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
-    if not have or "skill_version" in have:
+    if not have or column in have:
         return
-    conn.execute(f"ALTER TABLE {table} RENAME TO {table}_before_skill")
-    conn.executescript(TABLES)
-    _add_columns(conn, table, TRIAL_VERDICTS_ADDED if table == "trial_verdicts" else TRIAL_USAGE_ADDED)
-    cols = ", ".join(have)
-    conn.execute(f"INSERT INTO {table} ({cols}, skill_version) SELECT {cols}, ? FROM {table}_before_skill",
-                 (FIRST_TRIAL_SKILL,))
-    conn.execute(f"DROP TABLE {table}_before_skill")
+    if conn.in_transaction:
+        conn.commit()
+    old = f"{table}_before_{'skill' if column == 'skill_version' else column}"
+    conn.execute("BEGIN")
+    try:
+        conn.execute(f"ALTER TABLE {table} RENAME TO {old}")
+        _create_tables(conn)
+        _add_columns(conn, table, TRIAL_VERDICTS_ADDED if table == "trial_verdicts" else TRIAL_USAGE_ADDED)
+        cols = ", ".join(have)
+        conn.execute(f"INSERT INTO {table} ({cols}, {column}) SELECT {cols}, ? FROM {old}", (value,))
+        conn.execute(f"DROP TABLE {old}")
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+
+
+def _key_skill_version(conn: sqlite3.Connection, table: str) -> None:
+    """A trial table made before skill versions: the version joins the primary key, FIRST_TRIAL_SKILL for every
+    existing row."""
+    _rekey(conn, table, "skill_version", FIRST_TRIAL_SKILL)
 
 
 def _key_variant(conn: sqlite3.Connection, table: str) -> None:
     """As _key_skill_version, for the trial arm: `variant` joins the primary key, '' for every existing row."""
-    have = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
-    if not have or "variant" in have:
-        return
-    conn.execute(f"ALTER TABLE {table} RENAME TO {table}_before_variant")
-    conn.executescript(TABLES)
-    _add_columns(conn, table, TRIAL_VERDICTS_ADDED if table == "trial_verdicts" else TRIAL_USAGE_ADDED)
-    cols = ", ".join(have)
-    conn.execute(f"INSERT INTO {table} ({cols}, variant) SELECT {cols}, '' FROM {table}_before_variant")
-    conn.execute(f"DROP TABLE {table}_before_variant")
+    _rekey(conn, table, "variant", "")
 
 
 def ensure_tables(conn: sqlite3.Connection) -> None:

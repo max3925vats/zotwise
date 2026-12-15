@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from ..model_stores import READ_TIMEOUT, mark_route
+
 TRANSCRIBED, AMBIGUOUS, NOT_ON_PAGE, UNREADABLE = "transcribed", "ambiguous", "not_on_page", "unreadable"
 STATUSES = (TRANSCRIBED, AMBIGUOUS, NOT_ON_PAGE, UNREADABLE)
 HIGH, MEDIUM, LOW = "high", "medium", "low"
@@ -127,7 +129,7 @@ def read_current(path: Path) -> Current:
     current = Current()
     if not path.exists():
         return current
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=READ_TIMEOUT)
     conn.row_factory = sqlite3.Row
     try:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'fills'").fetchone() is None:
@@ -190,7 +192,7 @@ def read_refused(path: Path) -> List[Refused]:
     """Every refused mark; an absent store has none. Opened read-only, like read_current."""
     if not path.exists():
         return []
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=READ_TIMEOUT)
     try:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'refused'").fetchone() is None:
             return []
@@ -215,10 +217,3 @@ def clear_refused(conn: sqlite3.Connection, ids: Iterable[EqId]) -> None:
     """A stored answer clears the equation's marks, on every model, as for summaries. The caller
     commits."""
     conn.executemany("DELETE FROM refused WHERE item_key = ? AND position = ?", list(ids))
-
-
-def mark_route(conn: sqlite3.Connection, table: str, route: str) -> None:
-    """The route of the row just inserted, in a `route` column added the first time one is written."""
-    if "route" not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN route TEXT")
-    conn.execute(f"UPDATE {table} SET route = ? WHERE rowid = last_insert_rowid()", (route,))

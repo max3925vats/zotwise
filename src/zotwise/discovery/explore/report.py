@@ -8,9 +8,11 @@ import json
 import sqlite3
 from typing import Dict, List, Optional
 
+from ...config import Config
 from ..labels import READ_LIKE_SQL
 from .note import _counts, note_path
 from .tables import ExploreRun, all_runs, get_run
+from .triage import still_to_triage
 
 
 def _per_seed(conn: sqlite3.Connection, name: str, version: Optional[str]) -> Dict[str, Dict[str, int]]:
@@ -26,47 +28,49 @@ def _per_seed(conn: sqlite3.Connection, name: str, version: Optional[str]) -> Di
             for r in rows}
 
 
-def run_line(conn: sqlite3.Connection, run: ExploreRun, version: Optional[str]) -> str:
+# "Still to triage" everywhere is what `explore triage` would take now (the run's note counts it the same way): a
+# paper above the bar that is in the library, cut, in a batch still out or failed twice is not waiting.
+
+def run_line(cfg: Config, conn: sqlite3.Connection, run: ExploreRun, version: Optional[str]) -> str:
     c = _counts(conn, run.name, version)
-    left = max(0, c["above"] - c["above_triaged"])
+    left = still_to_triage(cfg, conn, run.name, version)
     return (f"{run.name}: {run.target_words}; {run.created_at[:10]}; papers {c['papers']:,}, above the bar "
             f"{c['above']:,}, triaged {c['triaged']:,}, read {c['read']:,}, still to triage {left:,}")
 
 
-def list_lines(conn: sqlite3.Connection, version: Optional[str]) -> List[str]:
+def list_lines(cfg: Config, conn: sqlite3.Connection, version: Optional[str]) -> List[str]:
     runs = all_runs(conn)
     if not runs:
         return ["No explore runs yet: `zotwise discovery explore --collection NAME --estimate` to start one"]
-    return [f"Explore runs ({len(runs)}):"] + [f"  {run_line(conn, r, version)}" for r in runs]
+    return [f"Explore runs ({len(runs)}):"] + [f"  {run_line(cfg, conn, r, version)}" for r in runs]
 
 
-def runs_summary(conn: sqlite3.Connection, version: Optional[str]) -> List[Dict[str, object]]:
+def runs_summary(cfg: Config, conn: sqlite3.Connection, version: Optional[str]) -> List[Dict[str, object]]:
     """Each run's counts and note, for the control status (the app lists them)."""
     out: List[Dict[str, object]] = []
     for run in all_runs(conn):
         c = _counts(conn, run.name, version)
         out.append({"name": run.name, "target": run.target_words, "created": run.created_at[:10],
                     "papers": c["papers"], "above_bar": c["above"], "triaged": c["triaged"], "read": c["read"],
-                    "to_triage": max(0, c["above"] - c["above_triaged"]), "note": run.note_file})
+                    "to_triage": still_to_triage(cfg, conn, run.name, version), "note": run.note_file})
     return out
 
 
-def waiting_line(conn: sqlite3.Connection, version: Optional[str]) -> Optional[str]:
+def waiting_line(cfg: Config, conn: sqlite3.Connection, version: Optional[str]) -> Optional[str]:
     """For `discovery status`: explore runs with papers still to triage."""
     waiting = []
     for run in all_runs(conn):
-        c = _counts(conn, run.name, version)
-        left = max(0, c["above"] - c["above_triaged"])
+        left = still_to_triage(cfg, conn, run.name, version)
         if left:
             waiting.append(f"{run.name} ({left:,})")
     return ("Explore runs waiting for triage: " + ", ".join(waiting)) if waiting else None
 
 
-def show_lines(conn: sqlite3.Connection, cfg_note: str, name: str, version: Optional[str]) -> List[str]:
+def show_lines(cfg: Config, conn: sqlite3.Connection, cfg_note: str, name: str, version: Optional[str]) -> List[str]:
     run = get_run(conn, name)
     if run is None:
         return []
-    lines = [run_line(conn, run, version), f"  note: {cfg_note}"]
+    lines = [run_line(cfg, conn, run, version), f"  note: {cfg_note}"]
     if run.options:
         lines.append("  options: " + ", ".join(f"{k} {v}" for k, v in sorted(run.options.items())))
     per = _per_seed(conn, name, version)

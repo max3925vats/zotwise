@@ -40,3 +40,25 @@ def test_a_subscription_only_run_takes_the_subscription_whatever_config_says(bat
     assert au.route_from(["ingest"], "run", batch_config) == "subscription"
     assert au.route_from(["summaries"], "summaries", batch_config) == "subscription"
     assert au.route_from(["ingest", "--route", "batch_api"], "run", batch_config) == "subscription"
+
+
+@pytest.mark.parametrize("only", [False, True])
+def test_a_typed_route_that_is_not_a_route_is_refused(batch_config, monkeypatch, only):
+    # Checked whether or not the run is held to the subscription, so a typo never passes as a route.
+    for name in env_names("ZOTWISE_SUBSCRIPTION_ONLY"):
+        monkeypatch.delenv(name, raising=False)
+    if only:
+        monkeypatch.setenv("ZOTWISE_SUBSCRIPTION_ONLY", "1")
+    au = _auto_usage()
+    for argv in (["ingest", "--route", "batch"], ["ingest", "--route=subs"], ["ingest", "-rbatchapi"]):
+        with pytest.raises(ValueError, match="subscription or batch_api"):
+            au.route_from(argv, "run", batch_config)
+
+
+def test_the_route_command_exits_2_on_a_route_that_is_not_one(batch_config, monkeypatch, capsys, tmp_path):
+    for name in env_names("ZOTWISE_SUBSCRIPTION_ONLY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AUTO_RUN_CONFIG", str(batch_config))
+    au = _auto_usage()
+    assert au.main(["--data-dir", str(tmp_path), "route", "ingest", "--route", "batch"]) == 2
+    assert "batch" in capsys.readouterr().err

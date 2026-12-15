@@ -127,6 +127,9 @@ def _naming_ready(cfg: Config, args: object, out: TextIO) -> bool:
 
 def _run(cfg: Config, args: object, out: TextIO, extractor: Extractor) -> int:
     action = getattr(args, "action")
+    if action == "regroup":
+        # `--reject` only drops the proposal files, so it must not need the corpus database.
+        return _regroup(cfg, args, out)
     inputs = corpus_inputs(cfg)
     if action == "build":
         dry = getattr(args, "dry_run")
@@ -148,8 +151,10 @@ def _run(cfg: Config, args: object, out: TextIO, extractor: Extractor) -> int:
                 cmap = named
         elif todo:
             say(f"{len(todo)} groups left unnamed: `zotwise map name` names them.", out)
+        # The result line is the last one --quiet keeps, so it comes once the notes are written.
+        notes_code = render_map_notes(cfg, cmap, inputs, out)
         result(result_line(f"{len(cmap.groups)} groups, {len(cmap.unplaced)} unplaced", cfg.data_dir), out)
-        return render_map_notes(cfg, cmap, inputs, out) or code
+        return notes_code or code
     if action == "name":
         if not _naming_ready(cfg, args, out):
             return 1
@@ -163,14 +168,10 @@ def _run(cfg: Config, args: object, out: TextIO, extractor: Extractor) -> int:
             return try_names(cfg, inputs, n, out, _options(cfg, args), extractor, MAP_SKILL_DIR)
         return name_and_save(cfg, inputs, out, _options(cfg, args), extractor, MAP_SKILL_DIR,
                              rename_machine=getattr(args, "machine"))
-    if action == "place":
-        return place(cfg, inputs, out, dry_run=getattr(args, "dry_run"))
-    return _regroup(cfg, args, inputs, out)
+    return place(cfg, inputs, out, dry_run=getattr(args, "dry_run"))
 
 
-def _regroup(cfg: Config, args: object, inputs: object, out: TextIO) -> int:
-    from .inputs import MapInputs
-    assert isinstance(inputs, MapInputs)
+def _regroup(cfg: Config, args: object, out: TextIO) -> int:
     old = load(cfg.map_path)
     if old is None:
         alert("No map yet: run `zotwise map build` first.", out)
@@ -180,17 +181,19 @@ def _regroup(cfg: Config, args: object, inputs: object, out: TextIO) -> int:
         result(result_line(f"proposal dropped ({', '.join(gone) or 'there was none'}); map unchanged",
                            cfg.data_dir), out)
         return 0
+    inputs = corpus_inputs(cfg)
     if getattr(args, "accept"):
         new, changes = rg.accept(old, inputs, cfg.map_proposal_path)
         save(cfg.map_path, new)
         rg.clear(cfg.map_proposal_path)
         c = rg.counts(changes)
-        result(result_line(f"regroup accepted: {c['new']} new groups, {c['retired']} retired, {c['moves']} hubs "
-                           f"moved", cfg.data_dir), out)
         unnamed = len(due(new))
         if unnamed:
             say(f"{unnamed} groups have no name yet: `zotwise map name` names them.", out)
-        return render_map_notes(cfg, new, inputs, out)
+        notes_code = render_map_notes(cfg, new, inputs, out)
+        result(result_line(f"regroup accepted: {c['new']} new groups, {c['retired']} retired, {c['moves']} hubs "
+                           f"moved", cfg.data_dir), out)
+        return notes_code
     _, changes = rg.propose(old, inputs, cfg.map_proposal_path)
     c = rg.counts(changes)
     result(result_line(f"proposal written to {cfg.map_proposal_path}: {c['new']} new groups, {c['retired']} "

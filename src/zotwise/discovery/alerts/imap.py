@@ -196,7 +196,6 @@ class FetchResult:
 
     account: str
     mailbox: str = ""
-    uidvalidity: int = 0
     found: int = 0           # UIDs the search returned
     cached: int = 0          # already in the cache by msg_uid
     duplicates: int = 0      # copies skipped: the Message-ID is cached from any account or mailbox
@@ -334,8 +333,14 @@ def mailboxes_to_read(session: Session) -> Tuple[List[Tuple[str, bool]], List[st
 
 
 def mailbox_names(session: Session) -> List[Tuple[str, Tuple[str, ...]]]:
-    """`alerts mailboxes`: every mailbox and its flags (read-only LIST)."""
-    return list_mailboxes(_ok(session.imap.command("LIST"), session.host))
+    """`alerts mailboxes`: every mailbox and its flags (read-only LIST). A server error or a dropped connection
+    is an AlertAccessError, one line naming the host, as a fetch says it."""
+    try:
+        return list_mailboxes(_ok(session.imap.command("LIST"), session.host))
+    except imaplib.IMAP4.error:
+        raise AlertAccessError(_server_error(session.host)) from None
+    except OSError:
+        raise AlertAccessError(_unreachable(session.host)) from None
 
 
 def examine(session: Session, mailbox: str) -> int:
@@ -430,7 +435,7 @@ def fetch_session(session: Session, conn: sqlite3.Connection, data_dir: Path, si
     result.warnings.extend(warnings)
     for mailbox, default in boxes:
         result.mailbox = ", ".join(x for x in (result.mailbox, mailbox) if x)
-        result.uidvalidity = uidvalidity = examine(session, mailbox)
+        uidvalidity = examine(session, mailbox)
         uids = search_range(session, since, until)
         result.found += len(uids)
         fetch_uids(session, conn, data_dir, mailbox, default, uidvalidity, uids, now, result, max_bytes)

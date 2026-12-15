@@ -91,6 +91,13 @@ class Action:
         zotwise)."""
         if self.one_of and sum(given.get(k) not in (None, "", []) for k in self.one_of) != 1:
             raise ParamError(f"give exactly one of {', '.join(self.one_of)}")
+        # Checked against every parameter first: split into head and tail, an unknown name would be refused
+        # against the tail alone and the message would leave out the head's names.
+        known = {q.name for q in self.all_params()}
+        unknown = sorted(set(given) - known)
+        if unknown:
+            raise ParamError(f"unknown parameter(s) {', '.join(unknown)}; this action takes "
+                             f"{', '.join(sorted(known)) or 'none'}")
         head_given = {k: v for k, v in given.items() if k in {q.name for q in self.params}}
         tail_given = {k: v for k, v in given.items() if k not in head_given}
         head, checked = build_args(self.params, head_given, caps)

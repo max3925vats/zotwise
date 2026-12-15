@@ -26,8 +26,8 @@ from ..console import Console, item, progress
 from ..sessions import STOP_ALL, STOP_STARTING, Stop, run_pool
 from . import summary
 from .fallback import IngestFallback
-from .extract import FAILED, OK, REFUSED, SKIPPED, USAGE_LIMIT, WRONG_PDF, AUTH, Context, Outcome, Pending, \
-    complete, extract_session
+from .extract import FAILED, MODEL_MISMATCH, OK, REFUSED, SKIPPED, USAGE_LIMIT, WRONG_PDF, AUTH, Context, Outcome, \
+    Pending, complete, extract_session
 from .protected import CHANGED, shown, writing
 from .queue import Candidate
 from .report import RunReport
@@ -36,7 +36,7 @@ from .transcript import login_stop
 logger = logging.getLogger(__name__)
 
 Supersede = Callable[[Path, str], Optional[Path]]
-Restore = Callable[[Path, Path, str, Optional[Outcome], bool], bool]
+Restore = Callable[[Optional[Path], Path, str, Optional[Outcome], bool], bool]
 Record = Callable[[Any, Context, RunReport, Outcome], None]
 
 
@@ -84,9 +84,9 @@ def extract_parallel(conn: Any, queue: List[Candidate], ctx: Context, report: Ru
             with writing(*written):
                 complete(o, pending)
                 moved = superseded.pop(c.item_key, None)
-                if moved is not None:
+                if c.item_key in rerun and (moved is not None or o.outcome == MODEL_MISMATCH):
                     stays = o.outcome == OK or restore(moved, out_dir, c.item_key, o, c.item_key in pdf_changed)
-                    if stays:
+                    if stays and moved is not None:
                         report.superseded.append(f"{c.item_key} -> {moved.parent.name}/{moved.name}")
                 report.outcomes.append(o)
                 item(summary.paper_line(o, c.title, con.paint), problem=o.outcome != OK)

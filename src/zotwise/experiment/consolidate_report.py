@@ -25,6 +25,7 @@ from ..consolidate.session import OK, PROPOSALS
 from ..ingest.tools import CONSOLIDATE_TOOLS, transcript_warning
 from ..ingest.transcript import read_transcript
 from ..render.concepts import normalize
+from .plan import numbered
 
 MANIFEST = "consolidate_manifest.jsonl"
 REPORT = "consolidate_report.md"
@@ -35,19 +36,15 @@ Pair = Tuple[str, str]                 # absorb and relate: sorted; broader: (na
 Decision = Tuple[str, Pair]            # (verb, pair)
 
 
-def _repeat_of(path: Path) -> int:
-    return int(path.name.split(".")[1])
-
-
 def read_repeats(folder: Path) -> Tuple[Dict[int, List[Dict[str, Any]]], Dict[int, str]]:
     """(entries per repeat, why per repeat whose file does not parse)."""
     got: Dict[int, List[Dict[str, Any]]] = {}
     bad: Dict[int, str] = {}
-    for path in sorted(folder.glob("proposals.*.yaml"), key=_repeat_of):
+    for n, path in numbered(folder, "proposals.*.yaml"):
         try:
-            got[_repeat_of(path)] = [e for e in parse_proposals(path.read_text(encoding="utf-8")) if isinstance(e, dict)]
+            got[n] = [e for e in parse_proposals(path.read_text(encoding="utf-8")) if isinstance(e, dict)]
         except ProposalsUnreadable as exc:
-            bad[_repeat_of(path)] = str(exc)
+            bad[n] = str(exc)
     return got, bad
 
 
@@ -201,7 +198,7 @@ def arm_report(folder: Path, name: Callable[[str], str]) -> List[str]:
 
 def write_report(root: Path) -> str:
     """The report over every arm folder holding proposals, written to <root>/consolidate_report.md."""
-    arms = sorted(p for p in root.iterdir() if p.is_dir() and any(p.glob("proposals.*.yaml")))
+    arms = sorted(p for p in root.iterdir() if p.is_dir() and numbered(p, "proposals.*.yaml"))
     name, used = _namer(root)
     lines = [f"# Consolidate experiment {root.name}", "", used, ""]
     for folder in arms:

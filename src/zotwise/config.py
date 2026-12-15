@@ -21,7 +21,7 @@ from .control.settings import ControlCaps, ControlError, parse_control
 from .discovery_schedule import DiscoveryRun, DiscoveryRunError, parse_discovery_run
 from .weekly_settings import WeeklyRun, WeeklyRunError, parse_weekly_run
 from .usage_caps import UsageError, UsageTable, parse_usage
-from .run_keys import KEYS as RUN_KEYS, RunKeyError, model_efforts, refusal_lists, run_keys
+from .run_keys import KEYS as RUN_KEYS, RunKeyError, model_efforts, refusal_lists, retired_warning, run_keys
 from . import run_keys as rk
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -805,6 +805,9 @@ def config_from_text(text: str, path: Path = CONFIG_PATH) -> Config:
                 "embedding_revision", "openalex_api_key", "s2_api_key"):
         if key in raw and not isinstance(raw[key], str):
             raise ConfigError(f"{path}: {key} must be a string")
+    # Left out, ingest says the model is unset when it starts; set but empty is refused here, at load.
+    if "model" in raw and not raw["model"].strip():
+        raise ConfigError(f"{path}: model must be a non-empty string (the extraction model, e.g. claude-opus-5-5)")
     priority = raw.get("priority_collections", [])
     if not isinstance(priority, list) or not all(isinstance(x, str) for x in priority):
         raise ConfigError(f"{path}: priority_collections must be a list of collection names")
@@ -931,6 +934,8 @@ def _refusals(raw: Dict[str, Any], path: Path, model: Optional[str], s: Dict[str
 
 
 def _runs(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
+    if (retired := retired_warning(raw, path)) is not None:
+        _warn_once((retired,))
     try:
         return run_keys(raw, path)
     except RunKeyError as exc:

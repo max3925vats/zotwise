@@ -299,10 +299,10 @@ def _read_only(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> 
         version = active_model(conn, cfg)
         v = version.model_version if version else None
         if args.what == "list":
-            for line in list_lines(conn, v):
+            for line in list_lines(cfg, conn, v):
                 say(line, out)
             return 0
-        lines = show_lines(conn, note_path(cfg, args.explore_name or "")[1], args.explore_name or "", v)
+        lines = show_lines(cfg, conn, note_path(cfg, args.explore_name or "")[1], args.explore_name or "", v)
         if not lines:
             alert(f"discovery explore show: no explore run named {args.explore_name!r} (`explore list`)", out)
             return 2

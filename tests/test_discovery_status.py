@@ -65,7 +65,7 @@ def test_status_counts_vectors_and_candidates(tmp_path, monkeypatch):
 
 def test_status_without_a_model(tmp_path, monkeypatch):
     cfg = dataclasses.replace(_cfg(tmp_path), embedding_model=None)
-    assert "Vectors cached: none (no embedding_model configured)" in _run(cfg, monkeypatch)
+    assert "Vectors cached: none (embedding_model or embedding_revision not set)" in _run(cfg, monkeypatch)
 
 
 def test_status_shows_the_budget_the_last_run_saved(tmp_path, monkeypatch):
@@ -287,3 +287,23 @@ def test_the_model_heading_names_a_learned_bar_in_use(tmp_path):
     assert lines[model] == f"Learned model fit-1 (in use, on the cold model {ours}): bar 0.7000"
     assert lines[model + 1] == "  candidates scored 1, above the bar 0, unscored 0"
     assert not any(ln.startswith("Cold model ") for ln in lines)
+
+
+def test_status_without_a_model_revision(tmp_path, monkeypatch):
+    # A model with no revision cannot be read from the cache either; the line names both keys.
+    cfg = dataclasses.replace(_cfg(tmp_path), embedding_revision=None)
+    assert "Vectors cached: none (embedding_model or embedding_revision not set)" in _run(cfg, monkeypatch)
+
+
+def test_the_run_budget_line_reads_like_the_status_one(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from zotwise.discovery.budget_file import save
+    from zotwise.net.hosts import Budget
+    cfg = dataclasses.replace(_cfg(tmp_path), openalex_api_key="KEY")
+    live = Budget()
+    monkeypatch.setattr("zotwise.discovery.budget_file.host", lambda name: type("H", (), {"budget": live})())
+    # No call in this process yet: the reading the last run saved today, not "unknown".
+    save(cfg.data_dir, Budget(limit=10000.0, remaining=9881.0), datetime.now(timezone.utc))
+    assert command.budget_line(cfg).startswith("OpenAlex budget left today: 9,881 of 10,000 (as of ")
+    live.limit, live.remaining = 100000.0, 99000.0
+    assert command.budget_line(cfg) == "OpenAlex budget left today: 99,000 of 100,000"

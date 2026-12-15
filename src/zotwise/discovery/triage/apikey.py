@@ -44,7 +44,7 @@ def keychain_key(runner: Callable[..., Any] = subprocess.run) -> str:
             done = runner(["security", "find-generic-password", "-s", service, "-w"], capture_output=True,
                           text=True, check=False)
         except OSError:
-            raise KeyFailure(MISSING) from None
+            continue        # an error on one name must not hide a key stored under the next
         key = (done.stdout or "").strip()
         if done.returncode == 0 and key:
             if service != KEYCHAIN_SERVICE:

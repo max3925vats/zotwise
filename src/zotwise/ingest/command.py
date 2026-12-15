@@ -84,6 +84,8 @@ def _status(cfg: Config, out: TextIO) -> int:
                             f"{', extracted' if r['extracted'] else ''} ({r['last_reason']})" for r in s["refused"]])
     show("Held after refusals", [f"{k} (on {', '.join(m)})" for k, m in s["refusal_held"]])
     show("Model mismatches", [f"{k} served by {', '.join(m) or 'nothing reported'}" for k, m in s["model_mismatches"]])
+    show("Last rerun ended in a model mismatch (skipped by --older-only and --extracted-with)",
+         [f"{k} served by {', '.join(m) or 'nothing reported'}" for k, m in s["rerun_mismatches"]])
     show("PDFs changed since extraction", s["pdf_changed"])
     show("Metadata mismatches", [f"{k} ({', '.join(f)})" for k, f in s["metadata_mismatches"]])
     show("Items no longer in Zotero", s["not_in_zotero"])
@@ -274,10 +276,12 @@ def _rerun(cfg: Config, argv: List[str], out: TextIO, parse_only: bool = False) 
     parser.add_argument("--older-only", action="store_true",
                         help="only papers whose newest JSON is at an older skill version; with no keys, all of "
                              "them. A listed key never extracted is refused and named: extract it with "
-                             "`ingest --items`")
+                             "`ingest --items`. A paper whose last rerun ended in a model mismatch is skipped "
+                             "(`ingest status` lists them); `ingest rerun KEY` still runs it")
     parser.add_argument("--extracted-with", metavar="MODEL",
                         help="every extracted paper whose note records MODEL, re-extracted with this run's model; "
-                             "papers held for refusals on this run's model are skipped and listed")
+                             "papers held for refusals on this run's model, or whose last rerun ended in a model "
+                             "mismatch, are skipped and listed")
     parser.add_argument("--limit", type=int,
                         help="with --older-only or --extracted-with: papers to extract this run (default all)")
     parser.add_argument("--dry-run", action="store_true",

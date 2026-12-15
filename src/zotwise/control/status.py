@@ -54,7 +54,10 @@ def locks(cfg: Config) -> Dict[str, Any]:
 
 
 def jobs(cfg: Config) -> List[Dict[str, Any]]:
-    return [j.describe() for j in records.list_jobs(cfg.data_dir, 50) if j.running]
+    # describe() works out the state once; filtering on `running` first would ask `ps` twice per live job, on
+    # every 30-second refresh of the app.
+    described = (j.describe() for j in records.list_jobs(cfg.data_dir, 50))
+    return [d for d in described if d["state"] == "running"]
 
 
 def _block(lines: List[str], start_marker: str) -> List[str]:
@@ -279,7 +282,6 @@ def _waiting(cfg: Config, extracted: set, held: set) -> Optional[int]:
     """The papers the next ingest would queue, decided by the queue's own rule on the last saved inventory (item
     types or the extract tag, one stored PDF, no shared PDF, not extracted at any skill version, not held), within
     scope_collections. It is only as fresh as that inventory, which every ingest and `zotero inventory` rewrite."""
-    import json
     from ..ingest import state as st
     from ..ingest.collections import CollectionError, in_scope, resolve
     from ..ingest.queue import decide, extracted_elsewhere, shared_hashes
@@ -388,7 +390,7 @@ def _explore_runs(cfg: Config, conn: Any) -> List[Dict[str, Any]]:
     if not has_tables(conn):
         return []
     bar = active_model(conn, cfg)
-    runs = runs_summary(conn, bar.model_version if bar else None)
+    runs = runs_summary(cfg, conn, bar.model_version if bar else None)
     for r in runs:
         r["note"] = str(cfg.vault_root / str(r["note"])) if r["note"] else None
     return runs
@@ -407,7 +409,6 @@ def _reference_papers(cfg: Config) -> Optional[int]:
     snapshot cannot say."""
     if not cfg.discovery_reference_collections:
         return None
-    import json
     from ..discovery.reference import CollectionError, reference_keys
     try:
         inv = json.loads((cfg.zotero_out_dir / "inventory.json").read_text(encoding="utf-8"))
@@ -479,6 +480,15 @@ def _next(weekday: str, hhmm: str, now: datetime) -> str:
     return at.isoformat(timespec="minutes")
 
 
+def _next_or_none(weekday: str, hhmm: str, now: datetime) -> Optional[str]:
+    """The next start, or None when the day or time cannot be read (a hand-edited config), so the other
+    schedules still show."""
+    try:
+        return _next(weekday, hhmm, now)
+    except ValueError:
+        return None
+
+
 def schedules(cfg: Config) -> Dict[str, Any]:
     now = datetime.now().astimezone()
     out: Dict[str, Any] = {}
@@ -490,9 +500,9 @@ def schedules(cfg: Config) -> Dict[str, Any]:
         # launchd starts an agent at the time it was installed with, which may differ from the config until it
         # is installed again; the next run comes from that time. An uninstalled agent has no next run.
         at = installed_when(plist) if installed else None
-        start_day, start_time = (at or when).split(" ")
+        start_day, _, start_time = (at or when).partition(" ")
         out[name] = {"installed": installed, "when": when, "source": source, "installed_when": at,
-                     "next": _next(start_day, start_time, now) if installed else None,
+                     "next": _next_or_none(start_day, start_time, now) if installed else None,
                      "fix": None if installed and (at is None or at == when) else install}
     out[NIGHTLY[0]] = nightly_schedule(cfg, now)
     return out

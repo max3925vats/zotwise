@@ -15,7 +15,7 @@ from ..experiment.plan import skill_hash
 from .bars import active_model
 from .cuts import alerts_feed_on, excluded
 from .lookback import held_above_bar, held_count
-from .store import backlog_only as not_weekly_sighted
+from .store import not_weekly_sighted
 from .store import explore_only as explore_sighted
 from .triage.inputs import due_rows, prompt_hash
 from .triage.store import in_pending

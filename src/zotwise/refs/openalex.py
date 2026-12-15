@@ -46,13 +46,13 @@ def _bare_doi(doi: Optional[str]) -> Optional[str]:
 def due_reason(item: Dict[str, Any], row: Optional[sqlite3.Row], now: datetime,
                days: int = REFETCH_DAYS) -> Optional[str]:
     """Why an item with a DOI is due for a fetch, or None. A known work cached without the
-    retraction flag (fetched before the flag was read) is due once, to fill the flag in."""
+    retraction flag (fetched before the flag was read) is due once, to fill the flag in. A Zotero version
+    change alone (a tag or note edit) is not a reason: the reference list hangs on the DOI, and the 180-day
+    refetch catches OpenAlex's own updates."""
     if row is None:
         return "new"
     if row["doi"] != item["doi"]:
         return "doi_changed"
-    if row["zotero_version"] != item.get("version"):
-        return "version_changed"
     if age_days(row["fetched_at"], now) >= days:
         return f"{days}_days"
     # A read-only cache from before the column has no such key; that counts as unknown too.
@@ -80,8 +80,8 @@ def due_by_reason(items: List[Dict[str, Any]], conn: Optional[sqlite3.Connection
 
 def due_items(items: List[Dict[str, Any]], conn: Optional[sqlite3.Connection], now: datetime,
               days: int = REFETCH_DAYS) -> List[Dict[str, Any]]:
-    """Items with a DOI never fetched, whose DOI or Zotero version changed, fetched 180+ days ago,
-    or cached without the retraction flag."""
+    """Items with a DOI never fetched, whose DOI changed, fetched 180+ days ago, or cached without the
+    retraction flag."""
     return [item for item, _ in due_by_reason(items, conn, now, days)]
 
 

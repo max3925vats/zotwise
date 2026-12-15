@@ -155,11 +155,17 @@ def storage_dir(cfg: Config) -> Path:
 
 
 def pdf_for(storage: Path, attachment_key: Optional[str]) -> Optional[Path]:
-    """The one PDF in the attachment's folder; None with none or several (counted as "no PDF")."""
+    """The one PDF in the attachment's folder; None with none, several or an unreadable folder (counted as
+    "no PDF")."""
     if not attachment_key:
         return None
     folder = storage / attachment_key
-    pdfs = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".pdf"] if folder.is_dir() else []
+    try:
+        pdfs = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".pdf"] if folder.is_dir() else []
+    except OSError:
+        # A folder that cannot be listed (permissions, a storage volume gone) is a paper without a PDF this run,
+        # not a crash of the whole status or run.
+        return None
     return pdfs[0] if len(pdfs) == 1 else None
 
 

@@ -196,3 +196,17 @@ def test_arm_d_stops_when_the_file_changes_partway(env, tmp_path):
     assert trial_command(cfg, [], _args(skill_dir=skill, variant="D", batch=2), out, fake) == 1
     assert len(fake.calls) == 1 and "changed during the run" in out.getvalue()
     assert '"exit_reason": "stopped"' in out.getvalue()
+
+
+def test_left_through_the_command_keeps_no_run_log(env, monkeypatch):
+    # `--left` reads only (the unattended script's check calls it), so it writes no log under data/logs.
+    from zotwise.discovery import command
+    cfg, _, skill = env
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}')
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    out = io.StringIO()
+    code = command.discovery_main(["triage-trial", "--variant", "B", "--left", "--sample", SAMPLE,
+                                   "--skill-dir", str(skill)], out)
+    assert code == 0 and "0 of 8 judged, 8 left" in out.getvalue()
+    assert not (cfg.data_dir / "logs" / "runs").exists() and "Log: " not in out.getvalue()

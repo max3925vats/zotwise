@@ -51,18 +51,16 @@ def merges_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     except ConfigError as exc:
         logger.error("%s", exc)
         return 1
-    try:
-        if args.action == "review":
+    if args.action == "review":
+        # Only reading the pending list can fail here; the changing actions are guarded below, under the lock.
+        try:
             return review(cfg, out)
-        act: Callable[[], int] = {
-            "accept": lambda: accept(cfg, args.ids, out), "reject": lambda: reject(cfg, args.ids, out),
-            "revert": lambda: revert(cfg, args.run_id, out)}[args.action]
-    except LockHeld as exc:
-        out.write(f"{exc}\n")
-        return EXIT_LOCK
-    except StoreError as exc:
-        out.write(f"{exc}\n")
-        return 1
+        except StoreError as exc:
+            alert(str(exc), out)
+            return 1
+    act: Callable[[], int] = {
+        "accept": lambda: accept(cfg, args.ids, out), "reject": lambda: reject(cfg, args.ids, out),
+        "revert": lambda: revert(cfg, args.run_id, out)}[args.action]
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     # A change to a merges file is a run, with its full log.
     with run_console(cfg.data_dir, run_id_for(f"merges-{args.action}"), out):

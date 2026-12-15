@@ -9,6 +9,7 @@ the page-marker count of the docling page-marker hook (`docling_page_marker`).
 """
 
 import io
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,8 @@ from typing import Any, Dict, Optional
 from pypdf import PdfReader
 
 from ..zotero.files import FILE_MODES
+
+logger = logging.getLogger(__name__)
 
 MARKDOWN_TYPE = "text/markdown"
 NO_MARKDOWN = "no docling Markdown in Zotero"
@@ -58,6 +61,19 @@ def frontmatter_key(text: str) -> Optional[str]:
         return None
     m = _KEY.search(text[3:end])
     return m.group(1) if m else None
+
+
+def usable_marker(marker: str) -> str:
+    """The configured page-marker pattern, or "" (no markers counted) with a warning when it does not compile:
+    a typo in config.toml costs the marker count, not the plan or the run."""
+    if not marker:
+        return ""
+    try:
+        re.compile(marker)
+    except re.error as exc:
+        logger.warning("docling_page_marker is not a valid pattern (%s); going on without page markers", exc)
+        return ""
+    return marker
 
 
 def find_markdown(item: Dict[str, Any], marker: str = "") -> Optional[Markdown]:

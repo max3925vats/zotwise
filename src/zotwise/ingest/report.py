@@ -124,6 +124,9 @@ class RunReport:
                 "model_requested": model or self.model, "effort": effort or self.effort, **asdict(o)}
 
     def run_line(self, started: str, ended: str) -> Dict[str, Any]:
+        """The run's line in run_log.jsonl. `outcome` is `interrupted`, `error` or `completed`; a run a stop rule
+        ended (a usage limit, failures in a row, a changed out/) is `completed` with `stopped` set to why, so a
+        reader that needs to know filters on `stopped`."""
         counts = Counter(o.outcome for o in self.outcomes)
         outcome = "interrupted" if self.interrupted else "error" if self.error else "completed"
         return {"type": "run", "run_id": self.run_id, "started": started, "ended": ended, "outcome": outcome,

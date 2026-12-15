@@ -2,7 +2,7 @@
 
 At most 10 topic IDs per request: more than 10 values on topic IDs drops OpenAlex to 1 request per second.
 The topic list itself is topics.ensure_topic_list's. The sighting detail is the work's highest scored topic
-among the batch's. With the `primary_topic` cut on the filter is on `primary_topic.id` and the
+among the batch's, empty when none of its listed topics is. With the `primary_topic` cut on the filter is on `primary_topic.id` and the
 detail is the work's primary topic.
 """
 
@@ -16,6 +16,7 @@ from .common import Clients, FeedResult, Window, batches, openalex_dates, openal
 
 NAME = "topic"
 IDS_PER_REQUEST = 10
+NO_TOPIC = ""      # sighting detail of a work none of whose listed topics is in its batch
 
 
 def topic_feed(window: Window, clients: Clients, topic_ids: Sequence[str], result: FeedResult,
@@ -33,4 +34,6 @@ def topic_feed(window: Window, clients: Clients, topic_ids: Sequence[str], resul
                 result.add(cand, cand.primary_topic)
                 continue
             ours = [s for s in (short_openalex_id(t.get("id")) for t in work.get("topics") or []) if s in ids]
-            result.add(cand, ours[0] if ours else ids[0])
+            # OpenAlex lists only a work's top topics, so a work can come back on a batch topic it does not
+            # list; then the sighting names no topic rather than one the paper does not have.
+            result.add(cand, ours[0] if ours else NO_TOPIC)

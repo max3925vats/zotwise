@@ -120,3 +120,11 @@ def test_proposals_come_first_in_the_report(tmp_path, monkeypatch):
     assert lines[3].startswith("  drop europepmc query a: shown 300")
     assert not any("\u2014" in ln for ln in lines)
     assert pruning.proposal_count(open_store(store_path(cfg.data_dir))) == 2
+
+
+def test_a_topic_sighting_that_names_no_topic_counts_for_the_feed_only(tmp_path):
+    conn = open_store(store_path(tmp_path))
+    _runs(conn)
+    _add(conn, 1, [("topic", "", "week-1")])
+    got = _yields(conn)
+    assert ("feed", "topic") in got and ("topic", "") not in got

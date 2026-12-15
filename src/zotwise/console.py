@@ -56,14 +56,6 @@ def take_flags(argv: List[str]) -> Optional[List[str]]:
     return rest
 
 
-def take_verbose(argv: List[str]) -> List[str]:
-    """--verbose alone, for a caller that never takes --quiet."""
-    rest, verbose, _ = split_flags(argv)
-    if verbose:
-        _verbose.set(True)
-    return rest
-
-
 def is_verbose() -> bool:
     return _verbose.get()
 

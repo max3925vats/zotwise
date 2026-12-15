@@ -104,7 +104,7 @@ def test_macos_bash_3_2_runs_it_with_no_arguments(fake):
     out, _ = proc.communicate(timeout=120)
     assert proc.returncode == 0, out
     assert "unbound variable" not in out and "done: the pass is complete after 1 run(s)" in out
-    for args in (["--check"], ["-q", "--check"], ["-v", "--wait-minutes", "0", "--days", "1"]):
+    for args in (["--check"], ["-q", "--check"], ["-v", "--wait-minutes", "1", "--days", "1"]):
         (fake["dir"] / "codes").write_text("0\n")
         proc = REAL_POPEN(["/bin/bash", str(SCRIPT), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True)
@@ -136,3 +136,34 @@ def test_a_pass_that_gave_way_exits_0_and_is_run_again_not_taken_as_complete(fak
     assert r["code"] == 0, r["out"]
     assert r["calls"] == ["discovery alerts rematch"] * 2 and len(r["sleeps"]) == 1
     assert "gave way to a scheduled run" in r["out"] and "done: the pass is complete after 2 run(s)" in r["out"]
+
+
+def test_a_wait_of_zero_minutes_is_refused(fake):
+    # No wait between stopped passes would hammer the services a stopped pass just backed off from.
+    r = _run(fake, "--wait-minutes", "0")
+    assert r["code"] == 2 and "--wait-minutes needs a whole number of minutes, at least 1" in r["out"]
+    assert r["calls"] == []
+
+
+def test_check_goes_on_when_the_status_cannot_be_read(fake):
+    # No discovery store yet: the status line fails, and the check still says what would run.
+    (fake["dir"].parent / "bin" / "zotwise").write_text('#!/usr/bin/env bash\necho "$*" >> "$FAKE_DIR/calls"\n'
+                                                        'echo "no discovery store" >&2\nexit 1\n')
+    r = _run(fake, "--check")
+    assert r["code"] == 0 and "no discovery store" in r["out"] and "would run:" in r["out"]
+
+
+def test_the_caffeinated_restart_runs_the_script_through_bash(fake):
+    # Through bash, so a copy without the executable bit (a fresh checkout, a zip) still restarts.
+    env = {k: v for k, v in fake["env"].items() if k != "REMATCH_RUN_CAFFEINATED"}
+    bin_dir = fake["dir"].parent / "bin"
+    (bin_dir / "uname").write_text("#!/bin/sh\necho Darwin\n")
+    (bin_dir / "caffeinate").write_text('#!/usr/bin/env bash\necho "$*" >> "$FAKE_DIR/caffeinate"\n'
+                                        '[[ "$1" == "-i" ]] && shift\nexec "$@"\n')
+    for name in ("uname", "caffeinate"):
+        (bin_dir / name).chmod(0o755)
+    (fake["dir"] / "codes").write_text("0\n")
+    proc = REAL_POPEN(["bash", str(SCRIPT)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    out, _ = proc.communicate(timeout=120)
+    assert proc.returncode == 0, out
+    assert (fake["dir"] / "caffeinate").read_text().split()[:3] == ["-i", "bash", str(SCRIPT)]

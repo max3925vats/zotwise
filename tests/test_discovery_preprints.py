@@ -286,11 +286,11 @@ def test_the_command_status_and_dry_run_send_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(pc, "version_in_use", lambda cfg, conn: V)
     monkeypatch.setattr(pc, "say", lambda line, out=None: lines.append(line))
     monkeypatch.setattr(pc, "finder_for", lambda cfg: pytest.fail("no network"))
-    args = SimpleNamespace(what="published", limit=None, rematch_status=True, dry_run=False, run_id="r")
+    args = SimpleNamespace(what="published", limit=None, preprints_status=True, dry_run=False, run_id="r")
     assert pc.preprints_command(cfg, [], args, None, lambda: "budget") == 0
     assert lines[0] == "preprints: 0 of 1 looked up (0.0%)"
     lines.clear()
-    dry = SimpleNamespace(**{**vars(args), "rematch_status": False, "dry_run": True})
+    dry = SimpleNamespace(**{**vars(args), "preprints_status": False, "dry_run": True})
     assert pc.preprints_command(cfg, [], dry, None, lambda: "budget") == 0
     assert lines[0].startswith("discovery preprints published (dry run): 1 preprints above the bar or in the "
                                "library never looked up")
@@ -379,3 +379,22 @@ def test_the_run_step_rechecks_only_on_sunday_and_not_after_a_stop(tmp_path, mon
     counts = {}
     lines = command._preprint_step(cfg, conn, [], "run-3", NOW, frozenset(), True, counts, V)
     assert lines[-1] == "Preprint recheck skipped: the lookup above stopped early" and "recheck" not in counts
+
+
+def test_preprints_status_has_its_own_flag():
+    # `preprints published --status` and `alerts rematch --status` are two commands' own flags; neither is read
+    # through the other's.
+    from zotwise.discovery.args import parse
+    pre = parse(["preprints", "published", "--status"])
+    assert pre.preprints_status is True and pre.rematch_status is False
+    rem = parse(["alerts", "rematch", "--status"])
+    assert rem.rematch_status is True and rem.preprints_status is False
+
+
+def test_the_rematch_flag_does_not_ask_for_the_preprints_status(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(pc, "_status", lambda cfg, out: pytest.fail("not the status"))
+    monkeypatch.setattr(pc, "_dry_run", lambda cfg, args, out: 0)
+    args = SimpleNamespace(what="published", limit=None, rematch_status=True, preprints_status=False,
+                           dry_run=True, run_id="r")
+    assert pc.preprints_command(cfg, [], args, None, lambda: "budget") == 0

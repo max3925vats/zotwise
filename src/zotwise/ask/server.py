@@ -185,7 +185,8 @@ def build_server(cfg: Config) -> MCPServer:
 
     @server.tool(annotations=_READ)
     def related(item_key: str) -> Dict[str, Any]:
-        """A paper's related papers (up to 10) and why each qualified: content similarity, shared references."""
+        """A paper's related papers (up to the configured cap, default 5) and why each qualified: content
+        similarity, shared references."""
         return call(cfg, "related", lambda c, item_key: library.related(c, item_key), item_key=item_key)
 
     @server.tool(annotations=_READ)

@@ -290,3 +290,12 @@ def test_a_moved_or_retired_setup_key_says_so(script: str) -> None:
     row = _config_row(script)
     assert 'k.kind === "moved"' in row and "k.moved_to" in row and 'k.kind === "retired"' in row
     assert "retired and ignored" in row
+
+
+def test_the_actions_fixture_is_the_catalogue_as_control_actions_json_prints_it() -> None:
+    # The rendered-page tests read this file as the app's action list; a stale copy tests an app against help
+    # and keys the catalogue no longer has. Regenerate with `zotwise control actions --json`.
+    from zotwise.control.actions import actions, groups
+    expected = json.loads(json.dumps({"schema": 1, "groups": [g.__dict__ for g in groups()],
+                                      "actions": [a.describe() for a in actions()]}, default=str))
+    assert json.loads((FIXTURES / "actions.json").read_text(encoding="utf-8")) == expected

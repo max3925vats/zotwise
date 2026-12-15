@@ -54,7 +54,8 @@ class Labelled:
     rule2_rejects: Optional[bool]
     msg_uid: str = ""
     idx: int = 0
-    source: str = ""            # the file it came from: weights are per file and stratum
+    source: str = ""            # the file's full path: weights are per file and stratum, and two folders can
+    # each hold a sample of the same name
     rescored_rejects: Optional[bool] = None     # under `--rule N`, from the store
 
 
@@ -99,7 +100,7 @@ def read_labelled(path: Path) -> List[Labelled]:
             two = (r.get("decision_rule2") or "").strip()
             rows.append(Labelled(line, key, r["stratum"], int(size) if size else None, label in CORRECT_LABELS,
                                  r["decision_now"] == "reject", (two == "reject") if two else None,
-                                 r["msg_uid"], int(r["idx"]), path.name))
+                                 r["msg_uid"], int(r["idx"]), str(path)))
     if bad:
         raise LabelError(f"{path.name}: labels must be correct, wrong or same_work; " + "; ".join(bad))
     return rows

@@ -164,3 +164,16 @@ def test_only_title_search_outcomes_are_copied_to_a_later_listing(tmp_path):
     got = earlier_titles(conn)
     rows = _rows(conn)
     assert set(got) == {row_title_id(rows["Searched once"]), row_title_id(rows["Doubted once"])}
+
+
+def test_the_left_count_is_over_the_listings_this_pass_takes(tmp_path):
+    # A weekly pass for one account and a first date says how many of its own listings are left, not the backlog's.
+    conn = _store(tmp_path, [(f"Paper {i}", "A One - 2020", None) for i in range(3)], uid="w")
+    for i, (date, account) in enumerate((("2026-11-20", "w"), ("2026-11-20", "b"), ("2021-06-01", "w"))):
+        conn.execute("UPDATE alert_listings SET alert_date = ?, msg_uid = ? WHERE raw_title = ?",
+                     (date, f"{account}-{i}", f"Paper {i}"))
+        conn.execute("INSERT INTO alert_messages (msg_uid, account) VALUES (?, ?)", (f"{account}-{i}", account))
+    conn.commit()
+    from datetime import date as day
+    report = match_listings(conn, FakeCrossref(), FakeOpenAlex(), account="w", since=day(2026, 11, 1))
+    assert report.listings == 1 and report.left == 0      # the other account's and the older one are not this pass's

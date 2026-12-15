@@ -36,15 +36,26 @@ logger = logging.getLogger(__name__)
 
 
 def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, str],
-                 snapshot: Snapshot) -> Dict[str, List[PaperRow]]:
+                 snapshot: Snapshot, skipped: Optional[Dict[str, str]] = None) -> Dict[str, List[PaperRow]]:
     """Canonical name -> carrying papers, resolved with pass B's own resolver.
+
+    `skipped` given: a JSON that will not parse is left out and recorded there (file name -> why), as pass A
+    leaves it out of the index; otherwise it raises.
 
     Raises:
         RenderError: On any raw concept that does not resolve, or a JSON with no note name
-            (either way the index is older than the JSONs).
+            (either way the index is older than the JSONs), or a JSON that will not parse unless skipped.
     """
     rows: Dict[str, List[PaperRow]] = defaultdict(list)
     unresolved: List[str] = []
+    if skipped is not None:
+        # Pass A gave an unreadable JSON no note name, so only those need reading here; a named one that
+        # broke since pass A is caught as it is read below.
+        for path in [p for p in paths if p.stem not in notenames]:
+            why = _unreadable(path)
+            if why is not None:
+                skipped[path.name] = why
+        paths = [p for p in paths if p.name not in skipped]
     unnamed = [p.stem for p in paths if p.stem not in notenames]
     if unnamed:
         raise RenderError(f"pass C: {len(unnamed)} JSON(s) not in notenames.yaml, run pass A: {', '.join(unnamed[:10])}")
@@ -57,7 +68,13 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
             logger.warning("pass C: %s disappeared while being read; skipped", path.name)
             continue
         except ValueError as exc:   # JSONDecodeError and UnicodeDecodeError are both ValueErrors
-            raise RenderError(f"pass C: {path.name} is not readable JSON: {exc}") from exc
+            if skipped is None:
+                raise RenderError(f"pass C: {path.name} is not readable JSON: {exc}") from exc
+            skipped[path.name] = f"cannot be read as JSON: {exc}"
+            continue
+        if not isinstance(record, dict) and skipped is not None:
+            skipped[path.name] = "not a JSON object"
+            continue
         concepts = record.get("concepts") or {}
         buckets: Dict[str, List[str]] = {}
         phrases: Dict[str, List[str]] = {}
@@ -86,6 +103,17 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
         raise RenderError(f"pass C: {len(unresolved)} raw concept(s) not in concepts.yaml, run pass A: "
                           + "; ".join(unresolved[:10]))
     return rows
+
+
+def _unreadable(path: Path) -> Optional[str]:
+    """Why a JSON cannot be read as a JSON object, or None when it can (or is gone, which the read skips)."""
+    try:
+        record = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        return f"cannot be read as JSON: {exc}"
+    return None if isinstance(record, dict) else "not a JSON object"
 
 
 def _is_0_6_0(record: Dict[str, Any]) -> bool:
@@ -324,7 +352,10 @@ def pass_c(corpus: Corpus, vault: Path, entries: List[Dict[str, Any]], notenames
     line in the concept map (none without a map)."""
     check_paths(vault, layout)
     index = ConceptIndex(entries, layout)
-    rows = collect_rows(as_paths(corpus), index, notenames, snapshot or {})
+    skipped: Dict[str, str] = {}
+    rows = collect_rows(as_paths(corpus), index, notenames, snapshot or {}, skipped)
+    for name, why in sorted(skipped.items()):
+        logger.error("pass C: skipped %s: %s", name, why)
     check_counts(entries, rows)
     stems = file_stems(entries, index)
     report = HubReport(total=len(entries))

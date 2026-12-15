@@ -50,6 +50,8 @@ SCHEDULED=""
 for arg in "$@"; do
   take_output_flag "$arg" && continue
   [[ $arg == --scheduled ]] && { SCHEDULED=1; continue; }
+  # Help wins wherever it is typed, a mode before it included.
+  case "$arg" in -h|--help) usage; exit 0 ;; esac
   [[ -z "$MODE" ]] || { usage >&2; exit 2; }
   case "$arg" in
     --dry-run|-n) MODE=dry ;;
@@ -59,7 +61,6 @@ for arg in "$@"; do
     --uninstall) MODE=uninstall ;;
     --install-nightly) MODE=install_nightly ;;
     --uninstall-nightly) MODE=uninstall_nightly ;;
-    -h|--help) usage; exit 0 ;;
     *) echo "discovery_run.sh: unknown option $arg$(did_you_mean "$arg" --dry-run --collect-only --nightly --install --uninstall --install-nightly --uninstall-nightly --scheduled --quiet --verbose --help)" >&2
        exit 2 ;;
   esac
@@ -72,7 +73,7 @@ check_output_flags
 # macOS: keep the Mac from idle sleep for the whole run, the lock wait included.
 if [[ $MODE == now && -z "${DISCOVERY_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
   export DISCOVERY_RUN_CAFFEINATED=1
-  exec caffeinate -i "$0" "$@"
+  exec caffeinate -i bash "$0" "$@"
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -224,7 +225,7 @@ if [[ $MODE == dry ]]; then
   # A dry run reports the login check and goes on, so the rest of the preview is still shown.
   [[ -n "$PRE_WHY" ]] && say "claude login check: $PRE_WHY; the real run would stop here"
   # The check only probes Zotero: it opens nothing, as weekly_run.sh's dry run does.
-  zotero_up || say "Zotero's local API does not answer; the real run would open Zotero and wait up to 2 minutes"
+  zotero_up || say "Zotero's local API does not answer; the real run would open Zotero and wait up to $ZOTERO_WAIT seconds"
   PRE_WHY=""
 elif [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
   PRE_WHY="$ZOTERO_WHY"

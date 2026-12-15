@@ -78,7 +78,7 @@ def run_consolidate_experiment(cfg: Config, opts: ConsolidateOptions, extractor:
     model, effort = opts.model or cfg.consolidate_model, opts.effort or cfg.consolidate_effort
     root = cfg.data_dir / "experiments" / name
     if opts.dry_run:
-        return _measure(cfg, root, model, effort, skill, out)
+        return _measure(cfg, root, model, effort, skill, out, opts.repeats)
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     try:
         with locks(cfg.data_dir, (LIBRARY,), f"experiment consolidate {name}", lambda m: say(f"{m}", out)):
@@ -88,9 +88,10 @@ def run_consolidate_experiment(cfg: Config, opts: ConsolidateOptions, extractor:
         return EXIT_LOCK
 
 
-def _measure(cfg: Config, root: Path, model: str, effort: str, skill: Path, out: TextIO) -> int:
+def _measure(cfg: Config, root: Path, model: str, effort: str, skill: Path, out: TextIO, repeats: int = 1) -> int:
     """What one Batch API request over the experiment's inputs (or this run's, built in a temporary
-    folder) would hold and cost. Consolidate has no Batch API arm; nothing is sent or written."""
+    folder) would hold and cost, and the sessions a run of `repeats` would start. Consolidate has no Batch API
+    arm; nothing is sent, started or written."""
     from dataclasses import replace as _replace
     from ..consolidate.request_size import measure
     import tempfile
@@ -106,13 +107,18 @@ def _measure(cfg: Config, root: Path, model: str, effort: str, skill: Path, out:
         except (InputError, StoreError) as exc:
             say(f"{exc}; nothing written", out)
             return 1
+    folder = root / arm_name(model, effort, skill)
+    todo = [n for n in range(1, repeats + 1) if not (folder / f"proposals.{n}.yaml").exists()]
+    say(f"Would start {len(todo)} sessions" + (f": repeat {', '.join(map(str, todo))}" if todo else "")
+        + (f"; {repeats - len(todo)} repeat(s) already kept, not run again" if len(todo) < repeats else ""), out)
     say("DRY RUN: no session run, nothing sent, nothing written.", out)
     return 0
 
 
 def report_only(cfg: Config, name: str, out: Optional[TextIO] = None) -> int:
-    """Rebuild the agreement report from the saved proposals and transcripts; no session, no lock
-    (it writes only consolidate_report.md, as `experiment report` writes report.md)."""
+    """Rebuild the agreement report from the saved proposals and transcripts; no session. Under the library
+    lock, as a run writes the same consolidate_report.md and proposals: a rebuild while a run goes on would read
+    a half-written repeat or be overwritten by the run's own report."""
     out = out or sys.stdout
     try:
         check_name(name)
@@ -123,7 +129,12 @@ def report_only(cfg: Config, name: str, out: Optional[TextIO] = None) -> int:
     if not root.is_dir() or not any(root.glob("*/proposals.*.yaml")):
         say(f"No consolidate proposals in {root}; nothing written", out)
         return 1
-    show_report(root, write_report(root), out)
+    try:
+        with locks(cfg.data_dir, (LIBRARY,), f"experiment consolidate {name} report", lambda m: say(f"{m}", out)):
+            show_report(root, write_report(root), out)
+    except LockHeld as exc:
+        say(f"{exc}", out)
+        return EXIT_LOCK
     return 0
 
 

@@ -90,8 +90,7 @@ def test_unreadable_merges_file_is_a_render_error(tmp_path):
         load_merges(path)
 
 
-def test_unreadable_corpus_json_is_a_render_error_naming_it(tmp_path):
+def test_unreadable_corpus_json_is_skipped_and_named_by_pass_a(tmp_path):
     corpus = _corpus(tmp_path, {"KAAA": _rec("aaa", 2000)})
     (corpus / "KBAD.json").write_text("{cut")
-    with pytest.raises(RenderError, match="KBAD.json"):
-        pass_a(corpus, tmp_path / "index", None, {})
+    assert "KBAD.json" in pass_a(corpus, tmp_path / "index", None, {})

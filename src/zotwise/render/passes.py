@@ -96,7 +96,17 @@ def pass_a(corpus: Corpus, index_dir: Path, merges_path: Optional[Path] = None,
     snapshot = snapshot or {}
     by_key = {p.stem: p for p in as_paths(corpus)}
     # The stem is the item key. Paper order fixes first_seen and the canonical tie-break.
-    records: List[Tuple[str, dict]] = [(k, _read_json(by_key[k])) for k in paper_order(list(by_key), snapshot)]
+    records: List[Tuple[str, dict]] = []
+    # One file that will not parse fails alone: left out of the index (so it gets no note name and no concept
+    # entries) and named, instead of stopping the pass for the whole library.
+    unreadable: Dict[str, str] = {}
+    for key in paper_order(list(by_key), snapshot):
+        record, why = _read_json(by_key[key])
+        if record is None:
+            unreadable[by_key[key].name] = why
+            logger.error("pass A: skipped %s: %s", by_key[key].name, why)
+            continue
+        records.append((key, record))
     names = note_names([_name_input(paper_view(key, rec, snapshot)) for key, rec in records])
     merges = load_merges(merges_path) if merges_path is not None else []
     entries = build_entries([(k, r) for k, r in records if k not in held_out])
@@ -131,19 +141,21 @@ def pass_a(corpus: Corpus, index_dir: Path, merges_path: Optional[Path] = None,
         writer.writerow(HEADER)
         writer.writerows(review)
     line = f"{len(rows)} concepts, {len(names)} note names, {len(merges)} merge entries, {len(review)} review pairs"
+    if unreadable:
+        line += f", {len(unreadable)} unreadable skipped ({', '.join(sorted(unreadable))})"
     logger.info("pass A: %s", line)
     return line
 
 
-def _read_json(path: Path) -> dict:
-    """A corpus JSON as a mapping; anything else stops the pass naming the file."""
+def _read_json(path: Path) -> Tuple[Optional[dict], str]:
+    """A corpus JSON as a mapping, or None and why it cannot be one."""
     try:
         record = json.loads(path.read_bytes())
     except (OSError, ValueError) as exc:
-        raise RenderError(f"pass A: {path.name} cannot be read as JSON: {exc}") from None
+        return None, f"cannot be read as JSON: {exc}"
     if not isinstance(record, dict):
-        raise RenderError(f"pass A: {path.name} is not a JSON object")
-    return record
+        return None, "not a JSON object"
+    return record, ""
 
 
 _PARSED: Dict[str, Tuple[str, Any]] = {}   # resolved path -> (sha256 of the bytes, parsed content)

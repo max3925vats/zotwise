@@ -297,7 +297,7 @@ def _run(cfg: Config, opts: Options, p: Plan, target: Path, out: TextIO, extract
 
     def done(q: Question, a: Answer) -> Optional[sessions.Stop]:
         answers[q.id] = a
-        files.answer(q.id, a, extractor_log=target / f"{q.id}.jsonl")
+        files.answer(q.id, extractor_log=target / f"{q.id}.jsonl")
         bar.advance()
         item(f"Q{q.id}: {a.outcome}" + (f" ({a.reason})" if a.reason else "")
              + ("" if a.skill_used or a.outcome != OK else "; skill not used"), out,

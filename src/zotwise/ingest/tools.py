@@ -145,8 +145,9 @@ def writes_outside(t: Transcript, folder: Path) -> List[str]:
         if path is not None and not path.is_absolute():
             path = folder / path
         if path is None or not path.resolve().is_relative_to(root):
-            if given not in outside:
-                outside.append(given or "(no path)")
+            label = given or "(no path)"
+            if label not in outside:
+                outside.append(label)
     return outside
 
 

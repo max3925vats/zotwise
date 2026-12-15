@@ -174,6 +174,14 @@ def test_unknown_name_suggests_close_matches():
         resolve(["Chromatografy"], TREE)
 
 
+def test_a_collection_whose_own_name_holds_a_slash_can_be_chosen():
+    tree = TREE + [{"key": "UFDF", "name": "UF/DF", "parent_key": "FILT"}]
+    assert resolve(["UF/DF"], tree) == {"UFDF"}
+    assert resolve(["Filtration/UF/DF"], tree) == {"UFDF"}
+    # A name that is no collection's own is still read as a path.
+    assert resolve(["Chromatography/Multimodal"], tree) == {"MMC", "MMCSUB"}
+
+
 def _library(z):
     _tree(z)
     z.item("KIN", added="2025-01-01", collections=("MMCSUB",))

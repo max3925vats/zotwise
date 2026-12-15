@@ -124,12 +124,14 @@ def _supersede(out_dir: Path, key: str) -> Optional[Path]:
     return set_aside(path, "_superseded", sha[:8] if sha else "no-pdf-sha256")
 
 
-def _restore(superseded: Path, out_dir: Path, key: str, o: Optional[Outcome], pdf_changed: bool = False) -> bool:
+def _restore(superseded: Optional[Path], out_dir: Path, key: str, o: Optional[Outcome],
+             pdf_changed: bool = False) -> bool:
     """A rerun that did not end ok puts the superseded JSON back. A new JSON kept
-    for a model mismatch steps aside to _invalid/ first, so the previous record stays the corpus's. Not when
-    the paper was queued because its PDF changed: the old JSON was read from another PDF (putting it back
-    would queue the paper again on every run), so it stays in _superseded/ and the mismatched new one is kept,
-    as a first extraction's would be. Returns whether the old JSON stayed superseded."""
+    for a model mismatch steps aside to _invalid/ first, so the previous record stays the corpus's, also when
+    there was nothing to supersede (`superseded` None: the paper's newest JSON is at an older skill version and
+    stays where it is). Not when the paper was queued because its PDF changed: the old JSON was read from another
+    PDF (putting it back would queue the paper again on every run), so it stays aside and the mismatched new one is
+    kept, as a first extraction's would be. Returns whether the old JSON stayed superseded."""
     path = out_dir / f"{key}.json"
     if pdf_changed and path.exists() and o is not None and o.outcome == MODEL_MISMATCH:
         return True
@@ -137,7 +139,7 @@ def _restore(superseded: Path, out_dir: Path, key: str, o: Optional[Outcome], pd
         moved = set_aside(path, "_invalid", utc_stamp())
         o.json_path = str(moved)
         o.reason = f"{o.reason}; rerun kept the previous JSON, this one moved to _invalid/{moved.name}"
-    if not path.exists():
+    if superseded is not None and not path.exists():
         superseded.rename(path)
     return False
 
@@ -391,6 +393,8 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
     # model keeps refusing is not retried again and again.
     blocked = sel.rerun_blocks(decided, failure_held, holds, report.model if opts.extracted_with else None) \
         if opts.rerun or opts.older_only or opts.extracted_with else {}
+    if opts.older_only or opts.extracted_with:
+        blocked = {**sel.mismatch_blocks(decided, set(st.rerun_mismatches(conn))), **blocked}
     skipped_blocked: Dict[str, str] = {}
     if opts.extracted_with:
         # Computed for a dry run too, as --older-only is.
@@ -717,11 +721,15 @@ def _extract_all(conn, queue: List[Candidate], ctx: Context, report: RunReport, 
 def _extract_paper(conn, c: Candidate, ctx: Context, report: RunReport, con: Console, rerun: Optional[set],
                    out_dir: Path, pdf_changed: Optional[set] = None) -> Optional[str]:
     """One paper: extract, record, print its line. Returns why the run stops after it, or None."""
-    superseded = _supersede(out_dir, c.item_key) if c.item_key in (rerun or set()) else None
+    is_rerun = c.item_key in (rerun or set())
+    superseded = _supersede(out_dir, c.item_key) if is_rerun else None
     o: Optional[Outcome] = None
     try:
         o = extract_one(c, ctx)
     finally:
+        if superseded is None and is_rerun and o is not None and o.outcome == MODEL_MISMATCH:
+            # Nothing was set aside (the newest JSON is at an older skill version), yet the mismatch steps aside.
+            _restore(None, out_dir, c.item_key, o, c.item_key in (pdf_changed or set()))
         if superseded is not None:
             stays = o is not None and o.outcome == OK
             if not stays:

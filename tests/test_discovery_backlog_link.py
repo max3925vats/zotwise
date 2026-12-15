@@ -8,7 +8,7 @@ import pytest
 
 from zotwise.config import Config
 from zotwise.discovery.backlog.match import link_lines, link_step, match_step
-from zotwise.discovery.store import backlog_only, open_store, store_path
+from zotwise.discovery.store import not_weekly_sighted, open_store, store_path
 from zotwise.net import crossref_client, openalex_client, reset_hosts
 
 from discovery_fakes import KEY, MAILTO, FakeWeb, crossref_page, openalex_page
@@ -72,7 +72,7 @@ def test_link_sights_once_merges_across_accounts_and_is_idempotent(tmp_path):
     assert details == ["a-7-1", "b-7-1"]
     lone = conn.execute("SELECT * FROM candidates WHERE title = 'An unmatched title'").fetchone()
     assert lone["title_only"] == 1 and lone["abstract_source"] == "alert_snippet"
-    assert backlog_only(conn) == {int(shared[0][0]), int(lone["cand_id"])}
+    assert not_weekly_sighted(conn) == {int(shared[0][0]), int(lone["cand_id"])}
     # The weekly candidate's message is not re-sighted under the backlog run.
     assert conn.execute("SELECT COUNT(*) FROM sightings WHERE cand_id = 900").fetchone()[0] == 1
     run = conn.execute("SELECT kind, outcome FROM runs WHERE run_id = ?", (first.run_id,)).fetchone()

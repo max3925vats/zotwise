@@ -104,6 +104,13 @@ def open_window(conn: sqlite3.Connection, lo: str, hi: str, now: datetime, sourc
                                 (lo, hi, source)).fetchone())
 
 
+def find_window(conn: sqlite3.Connection, lo: str, hi: str, source: str = ALERTS) -> Optional[Window]:
+    """The window's row for this source, or None before its first run; creates nothing."""
+    row = conn.execute("SELECT * FROM backlog_windows WHERE date_from = ? AND date_to = ? AND source = ?",
+                       (lo, hi, source)).fetchone()
+    return None if row is None else _window(row)
+
+
 def windows(conn: sqlite3.Connection, source: Optional[str] = None) -> List[Window]:
     """Every window, or those of one source, oldest first."""
     if source is None or not _has_source(conn):
@@ -281,5 +288,5 @@ def set_state(conn: sqlite3.Connection, key: str, value: Any) -> None:
 
 
 __all__ = ["ALERTS", "BACKFILL", "CHECK", "CHECKING", "DONE", "OPEN", "RANKED", "STOPPED", "Batch", "Window", "WindowError", "batches",
-           "finish_batch", "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
+           "find_window", "finish_batch", "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
            "ranked_history", "ranked_version", "save_window", "spend", "still_to_triage", "verdict_counts", "windows"]

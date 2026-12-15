@@ -36,13 +36,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/output_flags.sh"
 MODE=""
 for arg in "$@"; do
   take_output_flag "$arg" && continue
+  # Help wins wherever it is typed, a mode before it included.
+  case "$arg" in -h|--help) usage; exit 0 ;; esac
   [[ -z "$MODE" ]] || { usage >&2; exit 2; }
   case "$arg" in
     --now) MODE=now ;;
     --dry-run|-n) MODE=dry ;;
     --install) MODE=install ;;
     --uninstall) MODE=uninstall ;;
-    -h|--help) usage; exit 0 ;;
     *) echo "weekly_run.sh: unknown option $arg$(did_you_mean "$arg" --now --dry-run --install --uninstall --quiet --verbose --help)" >&2
        exit 2 ;;
   esac
@@ -54,7 +55,7 @@ check_output_flags
 # macOS: keep the Mac from idle sleep for the whole run, waits included (as auto_run.sh does).
 if [[ $MODE == now && -z "${WEEKLY_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
   export WEEKLY_RUN_CAFFEINATED=1 AUTO_RUN_CAFFEINATED=1
-  exec caffeinate -i "$0" "$@"
+  exec caffeinate -i bash "$0" "$@"
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -219,7 +220,7 @@ consolidate_usage() {
 S_extract_route="${S_extract_route:-subscription}" S_summary_route="${S_summary_route:-subscription}"
 S_equations_route="${S_equations_route:-subscription}"
 
-# zotero_up, claude_check and zotero_ensure (Zotero opened once, up to 2 minutes), shared with discovery_run.sh.
+# zotero_up, claude_check and zotero_ensure (Zotero opened once, up to ZOTERO_WAIT seconds), shared with discovery_run.sh.
 # shellcheck source=scripts/preconditions.sh
 source "$REPO/scripts/preconditions.sh"
 
@@ -243,7 +244,7 @@ if [[ $MODE == dry ]]; then
   fi
   echo "library lock:  $L_state${L_holder:+ ($L_holder)}$([[ $L_state == held ]] && echo "; would wait up to 2 h")"
   if WHY="$(claude_check)"; then echo "claude:        logged in"; else echo "claude:        $WHY; would stop"; fi
-  if zotero_up; then echo "Zotero:        up"; else echo "Zotero:        not answering; would open Zotero and wait up to 2 minutes"; fi
+  if zotero_up; then echo "Zotero:        up"; else echo "Zotero:        not answering; would open Zotero and wait up to $ZOTERO_WAIT seconds"; fi
   echo "add ticked:    would run zotwise discovery add-ticked (papers ticked in the Discovery notes go to Zotero)"
   caps_for "$S_extract_route" ingest
   echo "ingest:        would run auto_run.sh ${CAPS[*]} --total $S_max_papers ingest (route $S_extract_route)"

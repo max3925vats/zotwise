@@ -7,7 +7,7 @@
 import logging
 import sqlite3
 import sys
-from typing import Any, Dict, List, Optional, TextIO
+from typing import List, Optional, TextIO, Tuple
 
 from ..cli_args import no_options, subcommand
 from ..console import alert, progress, run_console, run_id_for, say, verbose_now
@@ -15,24 +15,26 @@ from ..config import Config, ConfigError, load_config
 from ..eligibility import split
 from ..lock import LIBRARY, LockHeld, locks
 from ..exit_codes import EXIT_LOCK
-from ..refs.graph import load_view
+from ..refs.graph import RefsView, load_view
 from ..render.corpus import newest_per_key
 from ..render.errors import RenderError
-from ..render.zotero_meta import load_snapshot
+from ..render.zotero_meta import Snapshot, load_snapshot
 from .build import build_database
 from .schema import COLUMNS, SCHEMA_VERSION
 
 logger = logging.getLogger(__name__)
 
 
-def _inventory(cfg: Config) -> Dict[str, Any]:
-    """The snapshot as inventory.json shapes it; load_snapshot does the checks."""
-    return {"items": list(load_snapshot(cfg.zotero_out_dir / "inventory.json").values())}
-
-
-def current_fingerprint(cfg: Config) -> str:
+def current_fingerprint(cfg: Config, loaded: Optional[Tuple[Snapshot, Optional[RefsView]]] = None) -> str:
+    """The corpus fingerprint now. A caller that has already loaded the snapshot and the reference view (None
+    before any resolution) passes them, since each load reads a whole store; otherwise they are loaded here
+    (load_snapshot does the checks)."""
     from ..ingest.render_step import fingerprint_for   # ingest imports db; imported here to keep db standalone
-    return fingerprint_for(cfg, _inventory(cfg), load_view(cfg.state_path, cfg.refs_dir))
+    if loaded is None:
+        loaded = (load_snapshot(cfg.zotero_out_dir / "inventory.json"), load_view(cfg.state_path, cfg.refs_dir))
+    snapshot, view = loaded
+    # The snapshot as inventory.json shapes it.
+    return fingerprint_for(cfg, {"items": list(snapshot.values())}, view)
 
 
 def run_build(cfg: Config, out: TextIO) -> int:
@@ -45,7 +47,7 @@ def run_build(cfg: Config, out: TextIO) -> int:
                 snapshot = load_snapshot(cfg.zotero_out_dir / "inventory.json")
                 view = load_view(cfg.state_path, cfg.refs_dir)
                 corpus, held = split(newest_per_key(cfg.out_dir), snapshot, cfg.state_path)
-                result = build_database(cfg, snapshot, corpus, cfg.index_dir, view, current_fingerprint(cfg), held)
+                result = build_database(cfg, snapshot, corpus, cfg.index_dir, view, current_fingerprint(cfg, (snapshot, view)), held)
         except LockHeld as exc:
             alert(str(exc), out)
             return EXIT_LOCK

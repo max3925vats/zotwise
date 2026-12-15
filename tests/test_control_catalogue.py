@@ -282,3 +282,12 @@ def test_naming_the_concept_map_has_a_dry_run_a_chat_may_start() -> None:
     twin = find("map.name.dry_run")
     assert twin.dry and twin.chat
     assert {q.name for q in twin.all_params()} >= {"machine", "try_n"}
+
+
+def test_an_unknown_parameter_names_every_parameter_of_the_action() -> None:
+    # An action with options before and after its command words lists both, not only the ones after.
+    action = find("auto_run.ingest")
+    with pytest.raises(ParamError, match="unknown parameter") as err:
+        action.argv({"total": 2, "bogus": 1}, {k: 10 ** 6 for k in CAPS}, prefix=["zotwise"])
+    text = str(err.value)
+    assert "bogus" in text and "total" in text and "route" in text

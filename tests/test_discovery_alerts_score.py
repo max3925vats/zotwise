@@ -208,3 +208,14 @@ def test_a_file_without_stratum_size_weighs_1_a_row_in_the_combined_line(tmp_pat
 def test_sample_score_parses_files_and_has_no_rule_option():
     args = _parse(["alerts", "sample-score", "a.tsv", "b.tsv"])
     assert args.files == ["a.tsv", "b.tsv"] and not hasattr(args, "rule")
+
+
+def test_two_samples_with_one_name_in_two_folders_keep_their_own_weights(tmp_path):
+    from zotwise.discovery.alerts.score import _weights
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    small = _write(tmp_path / "a" / "s.tsv", NEW, _rows("flip", 100, 10, "wrong", "accept", "reject"))
+    big = _write(tmp_path / "b" / "s.tsv", NEW, _rows("flip", 1000, 10, "wrong", "accept", "reject"))
+    rows = read_labelled(small) + read_labelled(big)
+    weights = _weights(rows)
+    assert sorted(weights.values()) == [10.0, 100.0]

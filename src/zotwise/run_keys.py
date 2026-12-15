@@ -4,11 +4,8 @@ Parsed here and merged into `Config` by `config.load_config`, so config.py keeps
 optional; the defaults are one subscription session at a time.
 """
 
-import logging
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
-
-logger = logging.getLogger(__name__)
 
 
 ROUTES = ("subscription", "batch_api")
@@ -107,12 +104,16 @@ def refusal_lists(raw: Dict[str, Any], path: Path, efforts: Tuple[str, ...],
     return out
 
 
+def retired_warning(raw: Dict[str, Any], path: Path) -> Optional[str]:
+    """The warning for retired keys still in config.toml (they load and are ignored), or None."""
+    retired = [k for k in RETIRED_KEYS if k in raw]
+    if not retired:
+        return None
+    return f"{path}: {' and '.join(retired)} ignored: consolidate runs on the subscription only"
+
+
 def run_keys(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
     """The Runs keys as Config fields, each checked (the refusal lists apart: `refusal_lists`)."""
-    retired = [k for k in RETIRED_KEYS if k in raw]
-    if retired:
-        logger.warning("%s: %s ignored: consolidate runs on the subscription only", path,
-                       " and ".join(retired))
     out: Dict[str, Any] = {k: _choice(raw, k, path, ROUTES, "subscription") for k in ROUTE_KEYS}
     out.update({k: _choice(raw, k, path, FALLBACKS, "none") for k in FALLBACK_KEYS})
     out["session_workers"] = _workers(raw, path)

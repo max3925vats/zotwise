@@ -297,7 +297,7 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
     else:
         rows = list(rows)
     t.due = len(rows)
-    rows = rows[:opts.limit] if opts.limit else rows
+    rows = rows[:opts.limit] if opts.limit is not None else rows      # 0 is a limit too; only None is none
     head = (f"Triage: {t.due} due" + (f", this run takes {len(rows)} (--limit)" if len(rows) < t.due else "")
             + f"; skill {ctx.skill_version}, prompt {ctx.phash}; hubs {len(ctx.hubs)}")
     if opts.head_as_item:

@@ -351,7 +351,8 @@ def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
         auto = None
     weekly_note.mark_hand_runs(week, run_lines, started, None if auto is None else weekly_note.batch_spans(auto))
     ref = refused(cfg, week.summaries_run_ids)
-    links = weekly_note.note_names(cfg.vault_root / cfg.layout.paper_dir, week.ok)
+    links = weekly_note.note_names(cfg.vault_root / cfg.layout.paper_dir, week.ok, cfg.corpus_db_path,
+                                   cfg.vault_root)
     before = {"five": _float(state.get("usage_before_five")), "weekly": _float(state.get("usage_before_weekly")),
               "at": state.get("usage_before_at", "")}
     u = usage(cfg.data_dir, caps_for(cfg, "ingest").weekly_max, now)

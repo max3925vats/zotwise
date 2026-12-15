@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -28,7 +29,7 @@ from ..experiment.plan import skill_hash
 from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, configured_when, installed_daily,
                              installed_when, nightly_state)
 from ..legacy_names import OLD_AGENT_LABELS, keychain_services, resave_line
-from ..lock import LEGACY_LOCK, LOCK_FILES
+from ..lock import EMPTY_STALE_SECONDS, LEGACY_LOCK, LOCK_FILES
 from ..logs.inventory import any_unslimmed, size_text, total_size
 from .pins import PINNED_HASHES
 
@@ -240,10 +241,17 @@ def zotero(cfg: Config, p: Probes, offline: bool) -> Check:
                  "open -a Zotero")
 
 
+def _older_than(path: Path, seconds: float) -> bool:
+    try:
+        return time.time() - path.stat().st_mtime > seconds
+    except FileNotFoundError:
+        return False
+
+
 def stale_locks(data_dir: Path, p: Probes) -> List[Check]:
     """A lock left by a dead process warns; a lock held by a live one is fine but named with its holder, so an ok
     line is never read as "no lock held" while a run holds one. A file without a process id counts as held, as
-    the next writer treats it."""
+    the next writer treats it, until it is older than a minute: then the next writer clears it."""
     out = []
     for name in (*LOCK_FILES.values(), LEGACY_LOCK):
         path = data_dir / name
@@ -255,6 +263,10 @@ def stale_locks(data_dir: Path, p: Probes) -> List[Check]:
         if match and not p.alive(int(match.group(1))):
             out.append(Check(WARN, "locks", f"{name} is left by a process that is gone; the next command that "
                                             f"takes it removes it (for example `zotwise db build`)"))
+        elif not text.strip() and _older_than(path, EMPTY_STALE_SECONDS):
+            # No run is still about to write its id into it, so the next writer treats it as stale and clears it.
+            out.append(Check(WARN, "locks", f"{name} is an empty lock file older than a minute; the next command "
+                                            f"that takes it clears it (for example `zotwise db build`)"))
         else:
             out.append(Check(OK, "locks", f"{name} held by {text.strip() or 'an empty lock file'}"))
     return out or [Check(OK, "locks", "none held, none left by a dead process")]

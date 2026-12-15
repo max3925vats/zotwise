@@ -194,3 +194,31 @@ def test_a_page_that_failed_is_not_sent_again_on_the_usage_fallback(env):
     assert sum(1 for c in renderer.calls if c[1] == 4) == 1          # rendered once, not again on the fallback
     line = _line(cfg)
     assert len(line["page_failed"]) == 1 and line["fell_back"] == 2
+
+
+def test_the_batch_dry_run_prices_without_rendering_a_page(env, monkeypatch):
+    from zotwise.equations import run as run_mod
+
+    def no_render(*args, **kwargs):
+        raise AssertionError("the dry run rendered a page")
+
+    monkeypatch.setattr(run_mod, "pdftoppm_renderer", lambda *a, **k: no_render)
+    cfg, skill = env
+    code, text = _run(cfg, skill, None, dry_run=True, route="batch_api")
+    assert code == EXIT_OK, text
+    assert "Route: batch_api; 2 requests (one per paper)" in text
+
+
+def test_the_dry_estimate_is_never_below_what_the_run_prices(env, tmp_path):
+    from types import SimpleNamespace
+    from zotwise.equations import api_route
+    from zotwise.equations.due import plan
+    cfg, skill = env
+    groups, _ = api_route.pieces(plan(cfg, cfg.equations_model).due)
+    runner = SimpleNamespace(cfg=cfg, skill_dir=skill, render=FakeRenderer(), run_id="r",
+                             totals=SimpleNamespace(page_failed=[]))
+    real, _ = api_route.requests_for(runner, groups, tmp_path / "real")
+    dry, left = api_route.estimated_requests(cfg, groups, skill)
+    assert not left and [r.custom_id for r in dry] == [r.custom_id for r in real]
+    for d, r in zip(dry, real):
+        assert d.expected_usd >= r.expected_usd and d.ceiling_usd >= r.ceiling_usd

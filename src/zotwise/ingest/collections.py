@@ -49,6 +49,11 @@ def _subtree(key: str, kids: Dict[str, List[str]]) -> Set[str]:
     return out
 
 
+def _joined(path: str) -> str:
+    """A path with the spaces around each separator dropped, for comparing."""
+    return SEP.join(part.strip() for part in path.split(SEP))
+
+
 def resolve(names: Sequence[str], collections: List[Dict[str, Any]]) -> Set[str]:
     """Every collection key the names cover, sub-collections included.
 
@@ -60,8 +65,13 @@ def resolve(names: Sequence[str], collections: List[Dict[str, Any]]) -> Set[str]
     kids = _children(tree)
     keys: Set[str] = set()
     for name in names:
-        wanted = tuple(p.strip() for p in name.strip().strip(SEP).split(SEP))
-        hits = sorted((k for k, p in paths.items() if p[-len(wanted):] == wanted), key=lambda k: paths[k])
+        # A collection's own name may hold the separator ("UF/DF"), so the whole name is tried as a bare name
+        # first, then as a path, which a parent's name joined to it on the separator can be.
+        hits = sorted((k for k, p in paths.items() if p[-1].strip() == name.strip()), key=lambda k: paths[k])
+        if not hits:
+            wanted = _joined(name.strip().strip(SEP))
+            hits = sorted((k for k, p in paths.items() if any(_joined(SEP.join(p[i:])) == wanted
+                                                                for i in range(len(p)))), key=lambda k: paths[k])
         if len(hits) > 1:
             shown = "; ".join(SEP.join(paths[k]) for k in hits)
             raise CollectionError(f"collection {name!r} is ambiguous, it names {len(hits)} collections: {shown}. "

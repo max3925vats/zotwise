@@ -197,7 +197,8 @@ def check_run(cfg: Config, items: Sequence[Dict[str, Any]], feeds: Sequence[str]
         rep.line(FAIL, "watchlists", str(exc))
     _keys(cfg, feeds, probes, rep)
     _locks(cfg, rep)
-    rep.line(OK if probes.zotero_up() else FAIL, "zotero", "the local API answers" if probes.zotero_up()
+    up = probes.zotero_up()      # asked once: Zotero can open or close between two asks
+    rep.line(OK if up else FAIL, "zotero", "the local API answers" if up
              else "the local API does not answer: open Zotero (the real run opens it and waits)")
     pick = pick_recent(items, now.date())
     refs, total = reference_counts(items)

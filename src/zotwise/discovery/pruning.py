@@ -88,7 +88,9 @@ def units_by_candidate(conn: sqlite3.Connection, shown: Set[int]) -> Dict[int, S
             continue
         source = queries.get(str(detail), "unknown alert") if feed == "scholar_alert" else str(detail)
         out[cid].add((FEED, str(feed)))
-        if feed not in FEED_ONLY:
+        # A sighting with no detail (a topic-feed work none of whose topics was in its batch) has no source to
+        # drop; it counts for its feed only.
+        if feed not in FEED_ONLY and detail:
             out[cid].add((str(feed), source))
     return out
 

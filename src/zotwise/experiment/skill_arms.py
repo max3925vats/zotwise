@@ -14,12 +14,13 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 
-from ..batch_api import ApiRun, Request, fit
+from ..batch_api import ApiRun, BatchStore, Request, fit
 from ..console import examples, item, say
 from ..ingest.extract import utc_iso, utc_stamp
 from ..lock import Held
 from ..skill_api import MAX_TOKENS, content_blocks, params, prompt_hash, size, system_blocks
 from ..skill_batch import plan_line, send_and_collect
+from .plan import numbered
 
 ROUTE = "batch_api"
 PREFIX = "api-"
@@ -35,7 +36,7 @@ def arm_name(session_arm: str) -> str:
 def summaries_units(inputs: Path) -> List[Tuple[str, Callable[[Path], None]]]:
     """(concept key, writer of its batch-of-one folder) for every concept of every frozen batch, in batch order."""
     out: List[Tuple[str, Callable[[Path], None]]] = []
-    for batch in sorted(inputs.glob("batch-*"), key=lambda p: int(p.name.split("-")[1])):
+    for _, batch in numbered(inputs, "batch-*"):
         header, *rows = (batch / "concepts.tsv").read_text(encoding="utf-8").splitlines()
         for row in rows:
             cells = row.split("\t")
@@ -57,7 +58,7 @@ def _summaries_writer(batch: Path, header: str, row: str, packet: str) -> Callab
 def equations_units(inputs: Path) -> List[Tuple[str, Callable[[Path], None]]]:
     """(item key, writer of its batch-of-one folder) per paper of every frozen session folder."""
     out: List[Tuple[str, Callable[[Path], None]]] = []
-    for batch in sorted(inputs.glob("batch-*"), key=lambda p: int(p.name.split("-")[1])):
+    for _, batch in numbered(inputs, "batch-*"):
         by_key: Dict[str, List[str]] = {}
         for line in (batch / "equations.tsv").read_text(encoding="utf-8").splitlines():
             by_key.setdefault(line.split("\t")[0].split("#")[0], []).append(line)
@@ -134,6 +135,7 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
     if rnd.stopped:
         say(f"Stopped: {rnd.stopped}", out)
         return 1
+    source = _source_batches(BatchStore(root, f"{kind}-{arm}"))
     for reply, res in rnd.replies:
         n, i = int(reply.meta["repeat"]), int(reply.meta["index"])
         if res.outcome == "ok":
@@ -148,7 +150,7 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
         item(f"{res.outcome:<14} repeat {n} {reply.meta['unit']}" + (f"  ({res.reason})" if res.reason else ""), out,
              problem=res.outcome != "ok")
         row = {"ts": utc_iso(), "run_id": run_id, "arm": arm, "repeat": n, "unit": reply.meta["unit"],
-               "route": ROUTE, "batch_id": rnd.submitted, "model_requested": reply.meta["model"],
+               "route": ROUTE, "batch_id": source.get(reply.custom_id, rnd.submitted), "model_requested": reply.meta["model"],
                "effort": reply.meta["effort"], "models_served": res.served, "outcome": res.outcome,
                "reason": res.reason, "seconds": None, **(res.usage or {})}
         with (root / f"{kind}_manifest.jsonl").open("a", encoding="utf-8") as fh:
@@ -159,6 +161,14 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
     if rnd.still_open:
         say(f"Still open, collected by the next run: {examples(rnd.still_open)}", out)
     return 0
+
+
+def _source_batches(store: BatchStore) -> Dict[str, str]:
+    """custom id -> the batch it was sent in, over the batches still open: the ones just collected (closed only
+    after their replies are kept) and any submitted now. A reply collected from a batch an earlier run submitted
+    is recorded under that batch, not this run's. A custom id is in one open batch at most, since no request
+    is sent while its id waits in an open one."""
+    return {cid: b["batch_id"] for b in store.pending() for cid in b.get("items", {})}
 
 
 def _assemble(folder: Path, kind: str, n: int, units: int, parse: Callable[[str], List[Any]],

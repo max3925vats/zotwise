@@ -6,7 +6,7 @@ import json
 from zotwise.discovery import note
 from zotwise.discovery import prefilter as pf
 from zotwise.discovery.run import BACKFILL, BACKLOG
-from zotwise.discovery.store import Candidate, backlog_only, not_weekly, open_store, store_path, unsighted, upsert
+from zotwise.discovery.store import Candidate, not_weekly_sighted, not_weekly, open_store, store_path, unsighted, upsert
 from zotwise.discovery.triage import inputs
 from zotwise.discovery.triage.store import ensure_tables, Provenance, Verdict, write_verdicts
 
@@ -39,7 +39,7 @@ def test_backlog_only_and_unsighted_sets(tmp_path):
     _run_row(conn, "backfill-1", BACKFILL)
     e = upsert(conn, Candidate("Lost its only sighting", doi="10.1/e"), "scholar_alert", "m9", "weekly-1", NOW)
     conn.execute("DELETE FROM sightings WHERE cand_id = ?", (e,))
-    assert backlog_only(conn) == {a, b}
+    assert not_weekly_sighted(conn) == {a, b}
     assert unsighted(conn) == {e}
     assert not_weekly(conn) == {a, b, e} and c not in not_weekly(conn) and d not in not_weekly(conn)
 
@@ -99,11 +99,11 @@ def test_weekly_scoring_skips_backlog_candidates_and_backlog_rank_scores_only_th
     assert stats.scored == 1 and back in stats.excluded
     assert {int(r[0]) for r in conn.execute("SELECT cand_id FROM scores")} == {weekly}
     bar = stats.bar.model_version
-    ranked = pf.score_candidates(cfg, conn, LIBRARY, None, NOW, FakeFactory(), only=backlog_only(conn))
+    ranked = pf.score_candidates(cfg, conn, LIBRARY, None, NOW, FakeFactory(), only=not_weekly_sighted(conn))
     assert ranked.scored == 1 and ranked.bar.model_version == bar and not ranked.bar_computed
     assert {int(r[0]) for r in conn.execute("SELECT cand_id FROM scores")} == {weekly, back}
     # Rerun: nothing new to score either way.
-    assert pf.score_candidates(cfg, conn, LIBRARY, None, NOW, FakeFactory(), only=backlog_only(conn)).scored == 0
+    assert pf.score_candidates(cfg, conn, LIBRARY, None, NOW, FakeFactory(), only=not_weekly_sighted(conn)).scored == 0
     assert pf.score_candidates(cfg, conn, LIBRARY, None, NOW, FakeFactory()).scored == 0
 
 

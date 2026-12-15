@@ -275,7 +275,10 @@ def dump(cmap: ConceptMap) -> str:
 
 def save(path: Path, cmap: ConceptMap) -> bool:
     """Write the map (and the sidecar of what was written for each machine group) when it changed; True if it did.
-    The text is loaded back before it replaces the file, so a writer bug never leaves a file that fails to load."""
+    The text is loaded back before it replaces the file, so a writer bug never leaves a file that fails to load.
+    `merge_into` is a hand edit that `load` folds in; the file never stores it, so a map still carrying it is
+    saved without it."""
+    cmap = replace(cmap, groups=tuple(replace(g, merge_into="") if g.merge_into else g for g in cmap.groups))
     text = dump(cmap)
     if parse(text, path) != replace(cmap, hubs={k: v for k, v in cmap.hubs.items() if v},
                                     unplaced=tuple(sorted(cmap.unplaced)), retired=tuple(sorted(cmap.retired))):

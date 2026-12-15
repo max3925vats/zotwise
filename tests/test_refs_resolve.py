@@ -84,18 +84,21 @@ def test_partial_coverage_unknown_doi_and_empty_list_cached_without_list(env):
                    "not_fetched": 0, "flag_known": 2}
 
 
-def test_openalex_refetch_on_version_change_or_after_180_days_only(env):
+def test_openalex_refetch_on_doi_change_or_after_180_days_only(env):
     cfg, out = env
     items = [_item("A", "10.1/a"), _item("B", "10.1/b")]
-    oa = FakeOpenAlex({"10.1/a": ("WA", []), "10.1/b": ("WB", [])})
+    oa = FakeOpenAlex({"10.1/a": ("WA", []), "10.1/b": ("WB", []), "10.1/a2": ("WA2", [])})
     clients = Clients(FakeCrossref(), oa)
     resolve(cfg, items, [], clients, now=T0)
     resolve(cfg, items, [], clients, now=T0 + timedelta(days=179))
     assert len(oa.calls) == 1
+    # A Zotero edit that leaves the DOI alone (a tag, a note) bumps the version but fetches nothing.
     resolve(cfg, [_item("A", "10.1/a", version=2), items[1]], [], clients, now=T0 + timedelta(days=179))
-    assert oa.calls[-1]["filter"] == "doi:10.1/a"
+    assert len(oa.calls) == 1
+    resolve(cfg, [_item("A", "10.1/a2", version=3), items[1]], [], clients, now=T0 + timedelta(days=179))
+    assert oa.calls[-1]["filter"] == "doi:10.1/a2"
     resolve(cfg, items, [], clients, now=T0 + timedelta(days=181))
-    assert oa.calls[-1]["filter"] == "doi:10.1/a|10.1/b"
+    assert "10.1/b" in oa.calls[-1]["filter"]
 
 
 def test_openalex_failed_fetch_not_cached_and_retried(env):

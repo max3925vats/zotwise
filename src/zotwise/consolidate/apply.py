@@ -92,12 +92,22 @@ def accept(cfg: Config, ids: Sequence[str], out: TextIO) -> int:
     return 1 if unknown or len(moved) < len(picked) else 0
 
 
+def _unstamped(entry: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in entry.items() if k != "rejected_at"}
+
+
 def reject(cfg: Config, ids: Sequence[str], out: TextIO) -> int:
+    """Each chosen entry moves into merges_rejected.yaml with the time it was rejected."""
     pending, picked, unknown = _pick(cfg, ids, out)
-    append_entries(rejected_path(cfg), [{**pending[i], "rejected_at": utc_iso()} for i in picked])
+    # An earlier reject that wrote the rejected file and stopped before taking the entry off the pending list
+    # is finished here, without writing it twice; the stamp differs between runs, so it is left out of the match.
+    done = [_unstamped(e) for e in read_entries(rejected_path(cfg))]
+    fresh = [i for i in picked if _unstamped(pending[i]) not in done]
+    append_entries(rejected_path(cfg), [{**pending[i], "rejected_at": utc_iso()} for i in fresh])
     remove_entries(review_path(cfg), picked)
     for i in picked:
-        say(f"Rejected {pending[i].get('id')}: {describe(pending[i])}", out)
+        again = "" if i in fresh else " (already in the rejected file)"
+        say(f"Rejected {pending[i].get('id')}: {describe(pending[i])}{again}", out)
     return 1 if unknown else 0
 
 

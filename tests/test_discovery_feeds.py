@@ -133,6 +133,24 @@ def test_author_batches_fifty_ids_and_queries_every_profile(monkeypatch):
     assert sorted(i for s in sent for i in s) == sorted(i for a in authors for i in a.openalex_ids)
 
 
+def test_a_topic_sighting_never_names_a_topic_the_work_lacks(monkeypatch):
+    # OpenAlex lists only a work's top topics, so a work can come back on a batch topic it does not list.
+    web = FakeWeb({"api.openalex.org": lambda path, params: openalex_page(
+        [openalex_work("W1", "10.2/a", topics=("T999",))])})
+    result = FeedResult("topic")
+    topic_feed(WINDOW, _clients(monkeypatch, web), ["T1", "T2"], result)
+    assert [d for _, d in result.records] == [""]
+
+
+def test_an_author_sighting_names_a_followed_author_not_a_raw_id(monkeypatch):
+    # The work's authorships can miss the followed profile (a merged or changed ID); the detail stays a name.
+    web = FakeWeb({"api.openalex.org": lambda path, params: openalex_page(
+        [openalex_work("W1", "10.2/a", author_id="A999", author="Somebody Else")])})
+    result = FeedResult("author")
+    author_feed(WINDOW, _clients(monkeypatch, web), [Author("Gianna Varetto", ("A7",), "Sam")], result)
+    assert [d for _, d in result.records] == ["Gianna Varetto"]
+
+
 # Europe PMC and preprints
 
 def test_europepmc_pages_by_cursor_mark_and_limits_the_window(monkeypatch):

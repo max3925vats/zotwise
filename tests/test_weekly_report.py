@@ -176,6 +176,55 @@ def test_note_names_from_frontmatter(tmp_path):
     assert wn.note_names(tmp_path, ["AAAA1111", "CCCC3333"]) == {"AAAA1111": "Smith 2020 Resin"}
 
 
+
+def _corpus(path: Path, rows) -> Path:
+    import sqlite3
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE papers (item_key TEXT PRIMARY KEY, note_path TEXT)")
+    con.executemany("INSERT INTO papers VALUES (?, ?)", rows)
+    con.commit()
+    con.close()
+    return path
+
+
+def test_note_names_come_from_the_corpus_database_without_walking_the_notes(tmp_path, monkeypatch):
+    vault = tmp_path / "vault"
+    papers = vault / "Literature" / "Extractions"
+    papers.mkdir(parents=True)
+    (papers / "Smith 2020 Resin.md").write_text("---\nzotero_key: AAAA1111\n---\n")
+    db = _corpus(tmp_path / "corpus.sqlite", [("AAAA1111", "Literature/Extractions/Smith 2020 Resin.md")])
+
+    def no_walk(self, pattern):
+        raise AssertionError("walked the notes")
+    monkeypatch.setattr(Path, "rglob", no_walk)
+    assert wn.note_names(papers, ["AAAA1111"], db, vault) == {"AAAA1111": "Smith 2020 Resin"}
+
+
+def test_note_names_walk_the_notes_for_keys_the_database_lacks_or_names_wrongly(tmp_path):
+    # A paper ingested since the last build, or a note renamed since, is found by its frontmatter.
+    vault = tmp_path / "vault"
+    papers = vault / "Literature" / "Extractions"
+    papers.mkdir(parents=True)
+    (papers / "Smith 2020 Resin.md").write_text("---\nzotero_key: AAAA1111\n---\n")
+    (papers / "Jones 2021 New.md").write_text("---\nzotero_key: BBBB2222\n---\n")
+    (papers / "Lee 2019 Renamed.md").write_text("---\nzotero_key: CCCC3333\n---\n")
+    db = _corpus(tmp_path / "corpus.sqlite", [("AAAA1111", "Literature/Extractions/Smith 2020 Resin.md"),
+                                              ("CCCC3333", "Literature/Extractions/Lee 2019 Old.md")])
+    assert wn.note_names(papers, ["AAAA1111", "BBBB2222", "CCCC3333"], db, vault) == {
+        "AAAA1111": "Smith 2020 Resin", "BBBB2222": "Jones 2021 New", "CCCC3333": "Lee 2019 Renamed"}
+
+
+@pytest.mark.parametrize("db_text", [None, "not a database"])
+def test_note_names_walk_the_notes_when_the_database_is_missing_or_unreadable(tmp_path, db_text):
+    papers = tmp_path / "vault" / "Literature" / "Extractions"
+    papers.mkdir(parents=True)
+    (papers / "Smith 2020 Resin.md").write_text("---\nzotero_key: AAAA1111\n---\n")
+    db = tmp_path / "corpus.sqlite"
+    if db_text is not None:
+        db.write_text(db_text)
+    assert wn.note_names(papers, ["AAAA1111"], db, tmp_path / "vault") == {"AAAA1111": "Smith 2020 Resin"}
+
+
 STEPS_OK = {n: {"status": "ok", "why": ""} for n in wn.STEPS}
 
 

@@ -327,7 +327,7 @@ def test_resolve_strings_stops_on_a_block_and_caches_nothing(tmp_path):
             self.calls.append(url)
             raise Blocked("HTTP 403 from crossref")
 
-    conn = open_cache(tmp_path / "cr.sqlite", CROSSREF_SCHEMA)
+    conn = open_cache(tmp_path / "cr.sqlite", CROSSREF_SCHEMA, "strings")
     fake = BlockedCrossref()
     stats = cr_mod.resolve_strings(fake, ["A, B. (2020) x.", "C, D. (2021) y."], conn, T0)
     assert stats.stopped and "403" in stats.stopped and len(fake.calls) == 1
@@ -340,7 +340,7 @@ def test_fetch_lists_stops_when_the_budget_runs_low(tmp_path):
         def get(self, url, params):
             raise BudgetExhausted("OpenAlex daily budget below 10%", "3600")
 
-    conn = open_cache(tmp_path / "oa.sqlite", OPENALEX_SCHEMA)
+    conn = open_cache(tmp_path / "oa.sqlite", OPENALEX_SCHEMA, "works")
     due = [{"item_key": f"K{i}", "doi": f"10.1/{i}", "version": 1} for i in range(120)]
     stats = oa_mod.fetch_lists(Spent(), due, conn, T0)
     assert stats.stopped and "budget" in stats.stopped and stats.fetched == 0
@@ -371,7 +371,7 @@ def test_fetch_lists_concurrent_equals_sequential(tmp_path):
     due = [{"item_key": f"K{i:03d}", "doi": f"10.1/{i}", "version": 1} for i in range(230)]
     out = []
     for name, client in (("seq", FakeOpenAlex(works)), ("par", _Threaded(FakeOpenAlex(works), 4))):
-        conn = open_cache(tmp_path / f"{name}.sqlite", OPENALEX_SCHEMA)
+        conn = open_cache(tmp_path / f"{name}.sqlite", OPENALEX_SCHEMA, "works")
         stats = oa_mod.fetch_lists(client, due, conn, T0)
         out.append((stats, _dump(conn, "works", "item_key, doi, work_id, referenced_works, has_list, is_retracted")))
     assert out[0] == out[1] and out[0][0].fetched == 230
@@ -391,7 +391,7 @@ def test_resolve_strings_concurrent_equals_sequential(tmp_path):
 
     out = []
     for name, client in (("seq", fake()), ("par", _Threaded(fake(), 3))):
-        conn = open_cache(tmp_path / f"{name}.sqlite", CROSSREF_SCHEMA)
+        conn = open_cache(tmp_path / f"{name}.sqlite", CROSSREF_SCHEMA, "strings")
         stats = cr_mod.resolve_strings(client, strings, conn, T0)
         out.append((stats, _dump(conn, "strings", "ref_hash, status, doi, rule, reason, checks, cr_doi")))
     assert out[0] == out[1] and out[0][0].matched >= 30

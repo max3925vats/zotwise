@@ -403,3 +403,17 @@ def test_an_empty_arxiv_contact_is_a_warning_and_the_address_is_never_shown(tmp_
     found = run_checks(True, probes(tmp_path), write_config(tmp_path, f'arxiv_mailto = "{ADDRESS}"\n'), root)
     arxiv = by_name(found, "arxiv contact")
     assert [x.status for x in arxiv] == [c.OK] and ADDRESS not in arxiv[0].line()
+
+
+def test_an_old_empty_lock_is_named_as_cleared_by_the_next_run_not_held(tmp_path):
+    cfg = load_config(write_config(tmp_path))
+    lock = cfg.data_dir / "library.lock"
+    lock.write_text("")
+    # A fresh empty file may be a run about to write its id, so it still counts as held.
+    assert [x.detail for x in c.stale_locks(cfg.data_dir, probes(tmp_path))] == ["library.lock held by an empty "
+                                                                                 "lock file"]
+    old = lock.stat().st_mtime - 120
+    os.utime(lock, (old, old))
+    found = c.stale_locks(cfg.data_dir, probes(tmp_path))
+    assert [x.status for x in found] == [c.WARN]
+    assert "held" not in found[0].detail and "next" in found[0].detail and "empty" in found[0].detail

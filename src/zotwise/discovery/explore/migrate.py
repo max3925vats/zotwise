@@ -9,7 +9,8 @@ order, the first that fits deciding:
 4. a classic's citers are dropped (its similar papers stay): a seed with more citers than `explore_classics_line`
    over the last two years, the window the look-back asked and explore uses, by OpenAlex's count (one request per
    seed the first three rules leave, as explore's estimate sends). A seed without an OpenAlex ID is counted by its
-   citation sightings in the store instead, which can only be lower (the types cut dropped some). `--dry-run`
+   citation sightings in the store instead, of citers published in the same window, which can only be lower (the
+   types cut dropped some). `--dry-run`
    sends nothing and counts every seed by the store, so it may find fewer classics than the migration will.
 A citing work that named none of its seeds (`unattributed`) has no seed and is dropped too. Dropped papers keep
 their rows, marked with the rule: nothing is deleted, and they stay held out of the weekly run. Nothing is triaged.
@@ -88,16 +89,21 @@ class Plan:
 
 def plan(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], classics_line: int,
          collection_names: Optional[Dict[str, str]] = None,
-         count: Optional[Callable[[str], Optional[int]]] = None) -> Plan:
+         count: Optional[Callable[[str], Optional[int]]] = None, now: Optional[datetime] = None) -> Plan:
     """What the migration would write, from the held papers' seed sightings and the inventory. `count`: a seed
-    DOI's citers in the window from OpenAlex, None when it cannot be counted (the store's count is used)."""
+    DOI's citers in the window from OpenAlex, None when it cannot be counted (the store's count is used). The
+    store's count takes only citers published in the same two-year window (`now` back), so it never exceeds the
+    count it stands in for: a citer with only a year counts from 1 January, one with no date not at all."""
     names = collection_names or {}
     by_doi = {d: i for i in items if (d := normalize_doi(i.get("doi")))}
     held = {int(r[0]) for r in conn.execute("SELECT cand_id FROM held_for_explore")}
     out = Plan(held=len(held))
     sightings = conn.execute("SELECT cand_id, feed, detail FROM sightings WHERE feed IN ('citation', 's2_similar') "
                              "AND cand_id IN (SELECT cand_id FROM held_for_explore)").fetchall()
-    citers = Counter(str(r[0]) for r in conn.execute("SELECT detail FROM sightings WHERE feed = 'citation'"))
+    since = window_start((now or datetime.now(timezone.utc)).date(), 2).isoformat()
+    citers = Counter(str(r[0]) for r in conn.execute(
+        "SELECT g.detail FROM sightings g JOIN candidates c USING (cand_id) WHERE g.feed = 'citation' "
+        "AND COALESCE(c.pub_date, CASE WHEN c.year IS NOT NULL THEN c.year || '-01-01' END) >= ?", (since,)))
     for cand_id, feed, detail in sightings:
         seed = str(detail)
         if seed == UNATTRIBUTED:
@@ -186,7 +192,7 @@ def migrate_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse
             say("No store yet: nothing to migrate", out)
             return 0
         try:
-            p = plan(conn, items, cfg.explore_classics_line, names)
+            p = plan(conn, items, cfg.explore_classics_line, names, now=now)
         finally:
             conn.close()
         for line in lines(p):
@@ -200,7 +206,7 @@ def migrate_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse
             try:
                 ensure(conn)
                 p = plan(conn, items, cfg.explore_classics_line, names,
-                         counter(conn, openalex_client(cfg.openalex_api_key), now))
+                         counter(conn, openalex_client(cfg.openalex_api_key), now), now)
                 apply(conn, p, now)
             finally:
                 conn.close()

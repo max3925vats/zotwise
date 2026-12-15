@@ -354,3 +354,18 @@ def test_a_batch_api_run_says_its_configured_wait(env):
     client = FakeClient(polls_before_end=0)
     code, text = _triage(replace(cfg, api_batch_max_wait_hours=6.0), skill_dir, route="batch_api", client=client)
     assert "for up to 6 hours" in text and "24 hours" not in text, text
+
+
+def test_a_limit_of_zero_triages_nothing(env):
+    # Zero is a limit like any other; only None means no limit.
+    from zotwise.discovery.triage.command import triage_step
+    from zotwise.discovery.triage.run import TriageOptions
+    cfg, skill_dir = env
+    add_candidates(cfg, 5)
+    fake = FakeTriage()
+    conn = open_store(store_path(cfg.data_dir))
+    try:
+        triage_step(cfg, conn, [], "run1", TriageOptions(limit=0), io.StringIO(), fake, None, skill_dir)
+    finally:
+        conn.close()
+    assert fake.batches == [] and _rows(cfg) == []

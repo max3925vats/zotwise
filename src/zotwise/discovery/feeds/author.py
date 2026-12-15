@@ -29,4 +29,6 @@ def author_feed(window: Window, clients: Clients, authors: Sequence[Author], res
         for work in openalex_pages(clients.openalex, result, f"{OPENALEX_API}/works", params):
             followed = [owner[s] for s in (short_openalex_id((a.get("author") or {}).get("id"))
                                            for a in work.get("authorships") or []) if s in ids]
-            result.add(from_openalex(work), followed[0] if followed else ids[0])
+            # A work whose authorships miss the followed profile (a merged or changed ID) is still named by a
+            # followed author of this request, never by a raw OpenAlex ID.
+            result.add(from_openalex(work), followed[0] if followed else owner[ids[0]])

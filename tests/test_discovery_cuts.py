@@ -322,3 +322,10 @@ def test_status_counts_candidates_retired_by_topic_exclude(tmp_path):
     lines = status.cut_lines(conn, on)
     assert "  removed (not scored or triaged): retired 9; 9 in all" in lines
     assert "  retired because their topics are in topic_exclude (T1): 4" in lines
+
+
+def test_a_topic_sighting_that_names_no_topic_is_followed_while_the_feed_is():
+    # Such a sighting came from the topic list in use; it is never retired as an unfollowed topic.
+    from zotwise.discovery.cuts import Followed
+    followed = Followed(frozenset(), frozenset(), frozenset(), frozenset({"T1"}))
+    assert followed.follows("topic", "") and not followed.follows("topic", "T2")

@@ -16,16 +16,24 @@ from typing import Any, Dict, List, Sequence, Set, Tuple
 
 from ..batch_api import ApiRun, BatchStore, Request
 from ..console import alert, say
-from ..skill_api import MAX_TOKENS, content_blocks, params, prompt_hash, size, system_blocks
+from ..skill_api import MAX_TOKENS, Size, content_blocks, params, prompt_hash, size, system_blocks
 from ..skill_batch import ROUTE, send_and_collect
 from .checks import OutputUnreadable, check, parse_output
-from .due import Due
-from .inputs import Written, batches, write_batch
+from .due import Due, pages_of
+from .inputs import PAGES, TSV, Written, batches, tsv_line, write_batch
 from .session import FAILED, OK, OUTPUT, SKILL_NAME
 from ..session_tmp import session_tmp
 
 KIND = "equations"
 EXPECTED_OUTPUT_PER_EQUATION = 400
+# The dry run prices each page image without rendering it, so it takes the most one image can cost: the API scales
+# any larger image down to 4784 visual tokens (models with high-resolution vision; others cap lower). A 150 dpi letter
+# page (1275 x 1650 px) costs about 2714, so the estimate stays above what a page really costs.
+PAGE_IMAGE_TOKENS = 4784
+# Base64 bytes of one rendered page, for the request size check only: a dense text page at 150 dpi renders to about
+# 570 kB of PNG, 760 kB in base64. A request holds at most 12 pages, so this never reaches the 30 MB request limit and
+# never drops a request from the estimate that the run would send.
+PAGE_IMAGE_B64_BYTES = 1_000_000
 
 
 def open_ids(data_dir: Path) -> Set[str]:
@@ -74,11 +82,45 @@ def requests_for(runner: Any, groups: Sequence[List[Due]], tmp_root: Path) -> Tu
         if why is not None:
             left[cid] = why
             continue
-        out.append(Request(cid, params(cfg.equations_model, cfg.equations_effort, system, content),
-                           sz.usd(cfg.equations_model, EXPECTED_OUTPUT_PER_EQUATION * len(written.given)),
-                           sz.usd(cfg.equations_model, MAX_TOKENS),
-                           {"ids": [d.eq.id for d in written.given], "item_key": key, "model": cfg.equations_model,
-                            "effort": cfg.equations_effort, "label": f"{runner.run_id}-{cid}", "output": OUTPUT}))
+        out.append(_request(cfg, runner.run_id, cid, written.given, system, content, sz))
+    return out, left
+
+
+def _request(cfg: Any, run_id: str, cid: str, given: Sequence[Due], system: List[Dict[str, Any]],
+             content: List[Dict[str, Any]], sz: Size) -> Request:
+    return Request(cid, params(cfg.equations_model, cfg.equations_effort, system, content),
+                   sz.usd(cfg.equations_model, EXPECTED_OUTPUT_PER_EQUATION * len(given)),
+                   sz.usd(cfg.equations_model, MAX_TOKENS),
+                   {"ids": [d.eq.id for d in given], "item_key": given[0].eq.item_key, "model": cfg.equations_model,
+                    "effort": cfg.equations_effort, "label": f"{run_id}-{cid}", "output": OUTPUT})
+
+
+def estimated_requests(cfg: Any, groups: Sequence[List[Due]], skill_dir: Path) -> Tuple[List[Request], Dict[str, str]]:
+    """The requests a run would send, priced from each piece's page count with no page rendered: every page counted
+    as rendering (a run leaves out the equations of a page that fails) and at PAGE_IMAGE_TOKENS, so each estimate is
+    at or above the run's. The image blocks are left out of the parameters; nothing is sent from them."""
+    system = system_blocks(KIND, skill_dir)
+    out: List[Request] = []
+    left: Dict[str, str] = {}
+    seen: Dict[str, int] = {}
+    for group in groups:
+        key = group[0].eq.item_key
+        seen[key] = seen.get(key, 0) + 1
+        cid = f"{key}_{seen[key]}"
+        pages = pages_of(group)
+        # The text blocks a run's request holds, as content_blocks writes them, without the images.
+        content = [{"type": "text", "text": f"File inputs/{TSV}:\n\n" + "".join(tsv_line(d) + "\n" for d in group)},
+                   *({"type": "text", "text": f"File inputs/{PAGES}/{k}_p{n}.png (the image below):"}
+                     for k, n in pages),
+                   {"type": "text", "text": f'/{SKILL_NAME} "inputs" out="{OUTPUT}"'}]
+        text = size(system, content)
+        sz = Size(text.system_tokens, text.input_tokens + len(pages) * PAGE_IMAGE_TOKENS,
+                  text.request_bytes + len(pages) * PAGE_IMAGE_B64_BYTES)
+        why = sz.too_large()
+        if why is not None:
+            left[cid] = why
+            continue
+        out.append(_request(cfg, "plan", cid, group, system, content, sz))
     return out, left
 
 
@@ -128,8 +170,6 @@ def run_api(runner: Any, run: Sequence[Due], resumable: Sequence[Due], api: ApiR
         # with that model and effort.
         runner.settle(i, done, _reply_prov(runner.prov, reply.meta))
     rnd.close()
-    if totals.stopped and totals.stopped.startswith("3 consecutive"):
-        totals.stopped = None
 
 
 def _reply_prov(prov: Any, meta: Dict[str, Any]) -> Any:
@@ -138,17 +178,12 @@ def _reply_prov(prov: Any, meta: Dict[str, Any]) -> Any:
     return prov if (model, effort) == (prov.model, prov.effort) else replace(prov, model=model, effort=effort)
 
 
-def dry_plan(cfg: Any, run: Sequence[Due], render: Any, skill_dir: Path, usd_total: Any) -> List[str]:
-    """The plan only, for --dry-run: pages rendered into a temporary folder, requests priced, nothing sent."""
-    import tempfile
-    from types import SimpleNamespace
+def dry_plan(cfg: Any, run: Sequence[Due], skill_dir: Path, usd_total: Any) -> List[str]:
+    """The plan only, for --dry-run: requests priced from their page counts, no page rendered, nothing sent."""
     from ..batch_api import api_run, fit, with_total
     from ..skill_batch import plan_line
     groups, split = pieces(run)
-    runner = SimpleNamespace(cfg=cfg, skill_dir=skill_dir, render=render, run_id="plan",
-                             totals=SimpleNamespace(page_failed=[]))
-    with tempfile.TemporaryDirectory(prefix="zotwise-equations-plan-") as tmp:
-        requests, left = requests_for(runner, groups, Path(tmp))
+    requests, left = estimated_requests(cfg, groups, skill_dir)
     cap = with_total(api_run(cfg, usd_total), usd_total).cap
     fits, _ = fit(requests, cap)
     lines = [plan_line(requests, fits, cap, "paper"), *(f"  split {x}" for x in split)]
@@ -157,4 +192,4 @@ def dry_plan(cfg: Any, run: Sequence[Due], render: Any, skill_dir: Path, usd_tot
     return lines
 
 
-__all__ = ["KIND", "dry_plan", "open_ids", "pieces", "run_api"]
+__all__ = ["KIND", "dry_plan", "estimated_requests", "open_ids", "pieces", "run_api"]

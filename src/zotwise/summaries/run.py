@@ -190,7 +190,7 @@ def run_summaries(cfg: Config, opts: SummaryOptions, extractor: Extractor = run_
     sessions.configure(sessions.settings_for(cfg, "summaries", opts.workers, opts.five_hour_max, opts.weekly_max))
     if opts.dry_run:
         with run_console(cfg.data_dir, run_id_for("summaries-dry-run"), out, verbose=verbose):
-            return _dry_run(run_cfg, opts, out, overrides)
+            return _dry_run(run_cfg, opts, out, overrides, skill_dir)
     missing = skill_missing(skill_dir)
     if missing:
         out.write(missing + "\n")
@@ -212,7 +212,8 @@ def run_summaries(cfg: Config, opts: SummaryOptions, extractor: Extractor = run_
             return EXIT_LOCK
 
 
-def _dry_run(cfg: Config, opts: SummaryOptions, out: TextIO, overrides: Sequence[str] = ()) -> int:
+def _dry_run(cfg: Config, opts: SummaryOptions, out: TextIO, overrides: Sequence[str] = (),
+             skill_dir: Path = SUMMARIES_SKILL_DIR) -> int:
     try:
         lib, stored, due, moves, held, direct, _ = _plan(cfg, opts)
     except (LibraryError, DueError) as exc:
@@ -247,7 +248,7 @@ def _dry_run(cfg: Config, opts: SummaryOptions, out: TextIO, overrides: Sequence
         # The plan only; requests built in a temporary folder and priced, nothing sent.
         with tempfile.TemporaryDirectory(prefix="zotwise-summaries-plan-") as tmp:
             requests, left = summaries_api.requests_for(built, Path(tmp), cfg.summary_model, cfg.summary_effort,
-                                                        SUMMARIES_SKILL_DIR, "plan")
+                                                        skill_dir, "plan")
         cap = with_total(api_run(cfg, opts.usd_total), opts.usd_total).cap
         fits, _ = fit(requests, cap)
         say(plan_line(requests, fits, cap, "concept"), out)

@@ -205,3 +205,14 @@ def test_a_schedule_reports_its_source_and_the_time_it_was_installed_with(cfg: C
     assert value["when"] == "Sunday 06:00" and value["source"] == "weekly run"
     assert value["installed_when"] == "Saturday 06:00" and "T06:00" in value["next"]
     assert value["fix"] == "scripts/discovery_run.sh --install"
+
+
+def test_a_schedule_time_without_a_space_gives_no_next_run(cfg: Config, tmp_path: Path,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    agents = tmp_path / "home" / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    (agents / "com.zotwise.discovery.plist").write_bytes(b"not a plist")
+    monkeypatch.setattr(status, "configured_when", lambda _cfg, _name: "Sunday")
+    value = status.schedules(cfg)["sunday"]
+    assert value["installed"] and value["next"] is None and value["when"] == "Sunday"

@@ -142,8 +142,9 @@ def _attempt(client: JsonClient, text: str) -> Union[Dict[str, Any], NetworkErro
 def resolve_strings(client: JsonClient, strings: List[str], conn: sqlite3.Connection, now: datetime) -> ResolveStats:
     """Resolve each string; lookups run concurrently up to the client's in-flight cap, and rows are
     stored one by one in string order on this thread, so the cache is what a sequential run would leave.
-    Only outages (transport, 429, 5xx) count toward the stop; a Crossref block (403) stops at once; any
-    other failure is noted so the string waits for the end of the next run's queue."""
+    Only outages (transport, 429, 5xx) in a row count toward the stop, and any answer in between resets the
+    count; a Crossref block (403) stops at once; any other failure is noted so the string waits for the end
+    of the next run's queue."""
     stats = ResolveStats()
     consecutive = 0
     results = Prefetch(lambda t: _attempt(client, t), strings, workers_of(client))
@@ -159,6 +160,8 @@ def resolve_strings(client: JsonClient, strings: List[str], conn: sqlite3.Connec
             stats.failed += 1
             logger.warning("refs-crossref failed, left uncached: %s", exc)
             if not exc.outage:
+                # Crossref answered, so the outages either side of this one are not back to back.
+                consecutive = 0
                 _mark_failed(conn, text, str(exc), now)
                 continue
             consecutive += 1

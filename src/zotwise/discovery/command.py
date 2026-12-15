@@ -47,7 +47,6 @@ from ..console import alert, is_verbose, run_console, run_id_for, say
 from ..ingest.extract import Extractor, run_claude
 from ..lock import BOTH, DISCOVERY, LOCK_WAIT_SECONDS, Held, LockHeld, held_by, lock_path, locks, run_locked, wanted_by
 from ..exit_codes import EXIT_LOCK
-from ..net.hosts import OPENALEX_WITH_KEY, host
 from ..net.services import arxiv_client, crossref_client, europepmc_client, openalex_client, s2_client
 from ..related.embeddings import EmbedderFactory
 from .alerts.command import REFRESH_FIXTURES
@@ -74,6 +73,7 @@ from .feeds import AlertSource, Clients
 from .library_oa import abstracts_due, ids_due, lookup
 from .reference import CollectionError, from_inventory
 from .budget_file import keep_saved
+from .budget_file import status_line as budget_status_line
 from .lists import ListError, lists_dir, load_lists
 from .plan import plan
 from .check import Probes, check_run, pubmed_client, window_reader
@@ -101,14 +101,10 @@ from .vectors import embed_library, library_matrices
 logger = logging.getLogger(__name__)
 
 
-def budget_line(api_key: Optional[str]) -> str:
-    """OpenAlex's budget is known only from a response in this process, so a status run never knows it."""
-    if not api_key:
-        return "OpenAlex budget left today: unknown (no openalex_api_key in config.toml; add one)"
-    budget = host(OPENALEX_WITH_KEY).budget
-    if budget.remaining is None or not budget.limit:
-        return "OpenAlex budget left today: unknown until a call is made"
-    return f"OpenAlex budget left today: {budget.remaining:g} of {budget.limit:g}"
+def budget_line(cfg: Config) -> str:
+    """The OpenAlex budget line: this process's own reading once it has called OpenAlex, else the reading a
+    run saved today, worded as `discovery status` words it."""
+    return budget_status_line(cfg.data_dir, cfg.openalex_api_key)
 
 
 def _library_abstracts(cfg: Config, items: Sequence[Dict[str, Any]], out: Optional[TextIO]) -> int:
@@ -130,7 +126,7 @@ def _library_abstracts(cfg: Config, items: Sequence[Dict[str, Any]], out: Option
     say(f"  library OpenAlex IDs stored: {stored_ids}", out)
     if stats.stopped:
         alert(f"Stopped: {stats.stopped}" + ("; run again after the reset" if stats.budget_stop else ""), out)
-    say(budget_line(cfg.openalex_api_key), out)
+    say(budget_line(cfg), out)
     return 0 if not stats.stopped and not stats.failed else 1
 
 
@@ -172,7 +168,7 @@ def _score(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespac
     finally:
         conn.close()
     if not args.no_enrich:
-        say(budget_line(cfg.openalex_api_key), out)
+        say(budget_line(cfg), out)
     return 1 if stats.enrich is not None and stats.enrich.stopped else 0
 
 
@@ -221,7 +217,7 @@ def _refresh(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> in
     say(summary_line(stats, args.refresh), out)
     if stats.stopped:
         alert(f"Stopped: {stats.stopped}" + ("; run again after the reset" if stats.budget_stop else ""), out)
-    say(budget_line(cfg.openalex_api_key), out)
+    say(budget_line(cfg), out)
     return 0 if not stats.stopped and not stats.failed else 1
 
 
@@ -250,7 +246,7 @@ def _topics(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespa
     finally:
         conn.close()
     if args.recompute:
-        say(budget_line(cfg.openalex_api_key), out)
+        say(budget_line(cfg), out)
     return code
 
 
@@ -313,7 +309,7 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
 
         if args.collect_only:
             code = dry_run(conn, clients, lists, feeds, items, window, args.run_id, now,
-                           lambda: budget_line(cfg.openalex_api_key), out, scorer, cfg.discovery_cuts,
+                           lambda: budget_line(cfg), out, scorer, cfg.discovery_cuts,
                            exclude=frozenset(cfg.topic_exclude), alerts=_alert_source(cfg),
                            s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg), bulk=bulk,
                            since_given=args.since is not None)
@@ -322,7 +318,7 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
             return code
         before = sunday.before_feeds(cfg, conn, items, now, out)
         code = dry_run(conn, clients, lists, feeds, items, window, args.run_id, now,
-                       lambda: budget_line(cfg.openalex_api_key), out, scorer, cfg.discovery_cuts, kind=RUN,
+                       lambda: budget_line(cfg), out, scorer, cfg.discovery_cuts, kind=RUN,
                        exclude=frozenset(cfg.topic_exclude), alerts=_alert_source(cfg),
                        s2_key=bool(cfg.s2_api_key), seed=_seed_feeds(cfg), bulk=bulk,
                            since_given=args.since is not None)
@@ -504,7 +500,7 @@ def _explore(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namesp
              factory: Optional[EmbedderFactory], extractor: Extractor, client_factory: Optional[Any]) -> int:
     """`discovery explore ...`: list and show read only and keep no run log; the others log like any run."""
     from .explore.command import explore_command      # imported late: explore imports from this package
-    budget = lambda: budget_line(cfg.openalex_api_key)      # noqa: E731
+    budget = lambda: budget_line(cfg)      # noqa: E731
     if args.what in ("list", "show") or (args.what == "migrate" and args.dry_run):
         return explore_command(cfg, items, args, out or sys.stdout, factory, budget, extractor, client_factory)
     args.run_id = run_id_for(f"discovery-explore{'-' + args.what if args.what else ''}")
@@ -621,6 +617,9 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
         return _explore(cfg, items, args, out, factory, extractor, client_factory)
     if args.action == "run" and args.dry_run:
         return _check(cfg, items, args, out or sys.stdout)
+    if args.action == "triage-trial" and args.variant and args.left:
+        # Reads only, as `backlog status` does (the unattended script's check calls it): no run log.
+        return trial_command(cfg, items, args, out or sys.stdout, extractor, client_factory)
     name = "discovery-" + ("plan" if args.action == "run" and args.plan else
                            "collect" if args.action == "run" and args.collect_only else args.action)
     args.run_id = run_id_for(name)
@@ -636,7 +635,7 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
             elif args.action == "topics":
                 code = _topics_list(cfg, con.out)
             elif args.action == "preprints":
-                code = preprints_command(cfg, items, args, con.out, lambda: budget_line(cfg.openalex_api_key))
+                code = preprints_command(cfg, items, args, con.out, lambda: budget_line(cfg))
             elif args.action == "triage":
                 code = triage_command(cfg, items, args, con.out, extractor, client_factory)
             elif args.action == "labels" and args.what != "sync":
@@ -648,7 +647,7 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
                 client = None if args.no_enrich else openalex_client(cfg.openalex_api_key)
                 code = fit_command(cfg, items, client, args.run_id, con.out, factory)
                 if client is not None:
-                    say(budget_line(cfg.openalex_api_key), con.out)
+                    say(budget_line(cfg), con.out)
             elif args.action == "triage-trial":
                 code = trial_command(cfg, items, args, con.out, extractor, client_factory)
             elif args.action == "run" and not (args.collect_only or args.plan):

@@ -18,7 +18,7 @@ import signal
 import subprocess
 import threading
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Generic, List, Optional, Sequence, TypeVar
 
@@ -294,7 +294,3 @@ def _parallel(queue: Sequence[T], work: Callable[[T], R], done: Callable[[T, R],
             raise
     result.not_started = list(queue[nxt:])
     return result
-
-
-def with_workers(settings: Settings, workers: Optional[int]) -> Settings:
-    return settings if workers is None else replace(settings, workers=max(1, workers))

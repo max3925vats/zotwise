@@ -19,6 +19,7 @@ requests, so they are run by hand.
 
 import argparse
 import json
+import re
 import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -159,6 +160,18 @@ def _header(ctx: Context, members: Sequence[Any], fresh: bool, ticked: bool = Fa
                 for (k, name), (scored, above) in zip(KINDS, (shares[0], shares[1]))) + "."]
 
 
+_PERCENT = re.compile(r"\((\d+(?:\.\d+)?)%\)")
+
+
+def best_first(rows: Sequence[str]) -> List[str]:
+    """The agreement table's rows, the highest "Same verdict" percentage first; a row with none ("-") last. The
+    cell reads "k (p%)", so sorting it as text would put 9 (90%) above 10 (95%)."""
+    def agreement(row: str) -> float:
+        found = _PERCENT.search(row.split("|")[3])
+        return float(found.group(1)) if found else -1.0
+    return sorted(rows, key=agreement, reverse=True)
+
+
 def _score(cfg: Config, args: argparse.Namespace, out: Optional[TextIO], skill_dir: Path) -> int:
     # Read-only: scoring reads the store and the note, so it neither creates the store nor any table in it.
     conn = open_store_readonly(store_path(cfg.data_dir))
@@ -189,7 +202,7 @@ def _score(cfg: Config, args: argparse.Namespace, out: Optional[TextIO], skill_d
             say(line, out)
     else:
         # The first line counts the calls; each configuration's agreement is one table row, the best first.
-        rows = sorted(table[3:], key=lambda r: r.split("|")[3].strip(), reverse=True)
+        rows = best_first(table[3:])
         say(f"{table[0]}; {len(rows)} configurations", out)
         if calls:
             for line in cut([f"  {r.strip('| ').split(' | ')[0]}: same verdict "
@@ -371,6 +384,13 @@ def trial_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.N
         return _from_ticks(cfg, args, out)
     if getattr(args, "score_ticks", False):
         return _score_ticks(cfg, args, out, today)
+    if getattr(args, "variant", None):
+        # A variant arm is its own command: --score and --ticked belong to the configuration trial, and taking
+        # one of them silently would run something other than what was asked.
+        for flag in ("score", "ticked"):
+            if getattr(args, flag, False):
+                alert(f"--variant and --{flag} do not go together", out)
+                return 2
     if getattr(args, "variant", None) and getattr(args, "left", False):
         return _left(cfg, args, out, skill_dir)
     if getattr(args, "variant", None):

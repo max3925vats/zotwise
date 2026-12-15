@@ -79,7 +79,8 @@ def keep_saved(data_dir: Path) -> None:
 
 
 def status_line(data_dir: Path, api_key: Optional[str], now: Optional[datetime] = None) -> str:
-    """The budget left today, from this process when it has called OpenAlex, else from the saved reading."""
+    """The budget left today, from this process when it has called OpenAlex (a run), else from the reading a run
+    saved today (`discovery status`, which calls nothing)."""
     if not api_key:
         return "OpenAlex budget left today: unknown (no openalex_api_key in config.toml; add one)"
     now = now or datetime.now(timezone.utc)

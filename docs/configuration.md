@@ -106,7 +106,7 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 | `openalex_api_key` | Secret; sent only to OpenAlex, as a header. Without it OpenAlex runs slowly on a small daily budget |
 | `s2_api_key` | Secret; sent only to Semantic Scholar. Without it the shared pool can throttle |
 | `hf_token` | Secret; used only for the one-time embedding model download |
-| `openalex_refetch_days`, `crossref_retry_days` | 180 and 90: when references are looked up again |
+| `openalex_refetch_days`, `crossref_retry_days` | 180 and 90: when references are looked up again (OpenAlex also when an item's DOI changes; other Zotero edits do not refetch) |
 | `unmatched_signal_share`, `unmatched_signal_min` | 0.4 and 5: the misread-bibliography signal |
 
 The Anthropic API key (for the Batch API routes) and any Scholar Alerts app passwords are never in this file: they go

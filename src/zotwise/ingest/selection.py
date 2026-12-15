@@ -9,6 +9,7 @@ from .queue import EXTRACTED, Candidate, order, read_record
 
 FAILURE_HOLD = "held after failures"
 NEVER_EXTRACTED = "never extracted; use `ingest --items`"
+RERUN_MISMATCH = "last rerun ended in a model mismatch"
 
 
 def refusal_hold(model: str) -> str:
@@ -45,6 +46,13 @@ def rerun_blocks(decided: Dict[str, Candidate], failure_held: Set[str], holds: D
         elif run_model is not None and run_model in holds.get(key, []):
             out[key] = refusal_hold(run_model)
     return out
+
+
+def mismatch_blocks(decided: Dict[str, Candidate], mismatched: Set[str]) -> Dict[str, str]:
+    """Extracted papers `--older-only` and `--extracted-with` leave out because their last rerun ended in a model
+    mismatch: the earlier JSON stayed the newest, so the same selection would pick them on every run. `ingest rerun
+    KEY` still runs one by name."""
+    return {k: RERUN_MISMATCH for k in mismatched if k in decided and decided[k].reason == EXTRACTED}
 
 
 def never_extracted(rerun: List[str], decided: Dict[str, Candidate]) -> Dict[str, str]:

@@ -147,7 +147,6 @@ def keys_hash(title_abstract_shas: Iterable[str], title_only_shas: Iterable[str]
     return hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:8]
 
 
-def cold_version(day: date, digest: str, means_digest: Optional[str] = None) -> str:
-    """`cold-<date>-<hash>`; with the `centered` cut on, `-c<hash of the means>` follows."""
-    base = f"cold-{day.isoformat()}-{digest}"
-    return base if means_digest is None else f"{base}-c{means_digest}"
+def cold_version(day: date, digest: str) -> str:
+    """`cold-<date>-<hash>`; a centered bar adds `-c<hash of the means>` to it where the bar is computed."""
+    return f"cold-{day.isoformat()}-{digest}"

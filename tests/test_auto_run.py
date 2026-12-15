@@ -576,6 +576,8 @@ def test_check_accepts_extracted_with(fake):
     (["--", "ingest", "--check"], "zotwise refuses these arguments: zotwise ingest: error: unrecognized "
                                   "arguments: --check"),
     (["ingest", "--bogus"], "unrecognized arguments: --bogus"),
+    # A route that is not one is refused even where the parser let it through.
+    (["--", "ingest", "--route", "batch"], "--route must be subscription or batch_api"),
 ])
 def test_bad_arguments_are_refused_before_anything_runs(fake, args, says):
     _start(fake, five=0.1, week=0.3)

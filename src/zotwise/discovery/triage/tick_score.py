@@ -1,7 +1,8 @@
 """`triage-trial --sample NAME --score-ticks`: each arm's verdicts on a sample drawn from ticks, scored against the
 ticks; reads the store only.
 
-Arm A is today's triage (skill 0.2.1, from `triage`): close counts as read, adjacent and not as not. Every arm run
+Arm A is the 0.2.1 baseline (the newest verdicts of skill 0.2.1 from `triage`, fixed at that version whatever
+the pinned skill is now): close counts as read, adjacent and not as not. Every arm run
 with `--variant` is scored as it stands. A paper weighs its stratum's population over the number drawn from it,
 so the shares estimate what the arm would do over everything triage judged:
 
@@ -23,7 +24,7 @@ from .tick_sample import TickMember
 
 KEPT_MIN = 0.90
 NOISE_MAX = 1 / 3
-TODAY_SKILL = "0.2.1"
+BASELINE_SKILL = "0.2.1"      # arm A's skill: a fixed baseline, not whatever triage runs today
 READ = {"close": True, "adjacent": False, "not": False, "read": True}
 
 
@@ -48,10 +49,10 @@ class ArmScore:
 
 
 def arm_a(conn: sqlite3.Connection, ids: Sequence[int]) -> Dict[int, Optional[bool]]:
-    """Today's triage, the newest 0.2.1 verdict per paper."""
+    """The 0.2.1 baseline: the newest 0.2.1 verdict per paper."""
     got: Dict[int, Tuple[str, str]] = {}
     for cid, verdict, time in conn.execute("SELECT cand_id, verdict, time FROM triage WHERE skill_version = ?",
-                                           (TODAY_SKILL,)):
+                                           (BASELINE_SKILL,)):
         if int(cid) in ids and (int(cid) not in got or str(time) > got[int(cid)][1]):
             got[int(cid)] = (verdict, str(time))
     return {c: READ.get(v) for c, (v, _) in got.items()}
@@ -94,7 +95,7 @@ def score(name: str, calls: Dict[int, Optional[bool]], members: Sequence[TickMem
 
 def scores(conn: sqlite3.Connection, sample: str, members: Sequence[TickMember]) -> List[ArmScore]:
     ids = {m.cand_id for m in members}
-    out = [score(f"A ({TODAY_SKILL}, today's triage)", arm_a(conn, list(ids)), members)]
+    out = [score(f"A ({BASELINE_SKILL} baseline)", arm_a(conn, list(ids)), members)]
     out += [score(name, calls, members) for name, calls in arms_tried(conn, sample).items()]
     return out
 

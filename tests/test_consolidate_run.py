@@ -333,6 +333,21 @@ def test_accept_after_an_interrupted_accept_finishes_it(env):
     assert read_entries(cfg.merges_path) == merges          # not written twice
 
 
+def test_reject_after_an_interrupted_reject_finishes_it(env):
+    cfg, z, skill = env
+    _run(cfg, skill)
+    run_id = read_entries(cfg.merges_path)[0]["decided_by"].removeprefix("pass2-")
+    entry = next(e for e in read_entries(review_path(cfg)) if e["id"] == f"{run_id}-2")
+    # A reject stopped between writing merges_rejected.yaml and the pending list: the entry is in both.
+    append_entries(rejected_path(cfg), [{**entry, "rejected_at": "2026-12-01T00:00:00+00:00"}])
+    rejected = read_entries(rejected_path(cfg))
+    out = io.StringIO()
+    assert reject(cfg, [f"{run_id}-2"], out) == 0, out.getvalue()
+    assert "already in the rejected file" in out.getvalue()
+    assert [p["id"] for p in read_entries(review_path(cfg))] == [f"{run_id}-1"]
+    assert read_entries(rejected_path(cfg)) == rejected          # not written twice
+
+
 def test_last_run_is_recorded_in_state(env):
     cfg, z, skill = env
     _run(cfg, skill)

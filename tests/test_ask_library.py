@@ -88,6 +88,36 @@ def test_search_on_a_build_without_concept_fts_says_so(cfg):
     assert {h["kind"] for h in out["hits"]} == {"paper"} and "not in this database build" in out["notes"][0]
 
 
+def test_search_on_a_build_without_fts_says_so(cfg):
+    conn = sqlite3.connect(cfg.corpus_db_path)
+    conn.execute("DROP TABLE fts")
+    conn.commit()
+    conn.close()
+    out = library.search(cfg, "hydrophobic", "all")
+    assert {h["kind"] for h in out["hits"]} == {"concept"}
+    assert any("paper text" in n and "not in this database build" in n for n in out["notes"])
+
+
+def test_search_retries_only_on_fts_query_errors(monkeypatch):
+    # A fault that is not about the query text (a locked or damaged database) must surface as it is: retrying
+    # with the words quoted cannot help and would only hide the cause.
+    class Conn:
+        calls = 0
+
+        def execute(self, sql, params):
+            Conn.calls += 1
+            raise sqlite3.OperationalError("database is locked")
+
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        library._match(Conn(), "SELECT 1", "hydrophobic", 5)  # type: ignore[arg-type]
+    assert Conn.calls == 1
+
+
+@pytest.mark.parametrize("text", ['"abc', "a AND", "foo:bar", "*a", "c++", "it's"])
+def test_search_text_fts_rejects_falls_back_without_error(cfg, text):
+    library.search(cfg, text, "papers")
+
+
 @pytest.mark.parametrize("text, scope", [("", "all"), ("x", "everything")])
 def test_search_refusals(cfg, text, scope):
     with pytest.raises(Refusal):

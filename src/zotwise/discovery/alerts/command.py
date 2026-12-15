@@ -401,7 +401,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                              "link, raw alert title, action, reason; action keep, unmatched, doi:<DOI> or "
                              "title:<title>), then write the report and review sheet again")
     parser.add_argument("--status", dest="rematch_status", action="store_true",
-                        help="alerts rematch, preprints published: how far the pass is, read-only")
+                        help="alerts rematch: how far the pass is, read-only")
     parser.add_argument("--exclude", nargs="+", metavar="FILE",
                         help="alerts match-sample: earlier sample files whose rows are never drawn")
     parser.add_argument("--out", metavar="NAME", help=f"alerts match-sample: file name in discovery/ [{SAMPLE_FILE}]")

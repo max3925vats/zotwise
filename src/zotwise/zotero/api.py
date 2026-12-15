@@ -26,7 +26,8 @@ class ZoteroUnreachable(Exception):
 
 class InventoryUnstable(ZoteroUnreachable):
     """The library changed during the read, or a count disagreed with Total-Results, on the read and
-    on its one retry. A ZoteroUnreachable, so it takes the same path: exit 2, no inventory written."""
+    on its one retry. A ZoteroUnreachable, so it takes the same path (no inventory written), but the commands exit
+    1 for it, since Zotero answered; only a Zotero that does not answer is exit 2."""
 
 
 def http_fetch(url: str) -> Tuple[Mapping[str, str], Any]:

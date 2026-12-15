@@ -838,14 +838,19 @@ def mark_in_library(conn: sqlite3.Connection, items: Iterable[Dict[str, Any]], c
     titles = {normalize_doi(i.get("doi")): i.get("title") for i in items if normalize_doi(i.get("doi"))}
     marked = 0
     updates = []
-    for row in conn.execute("SELECT cand_id, doi, title_key, preprint_doi FROM candidates").fetchall():
+    for row in conn.execute("SELECT cand_id, doi, title_key, preprint_doi, in_library, library_has_preprint, "
+                            "library_preprint_title FROM candidates").fetchall():
         hit = bool(row["doi"] and row["doi"] in dois) or (row["title_key"] is not None and row["title_key"] in keys)
         # The library holds the preprint, not this published version: in the library all the same (not triaged
         # again), flagged so the notes say to swap the Zotero item by hand.
         has_preprint = not hit and bool(row["preprint_doi"] and row["preprint_doi"] in dois)
         title = titles.get(row["preprint_doi"]) if has_preprint else None
-        updates.append((int(hit or has_preprint), int(has_preprint), title, row["cand_id"]))
         marked += hit or has_preprint
+        new = (int(hit or has_preprint), int(has_preprint), title)
+        # Most rows keep their state from one call to the next; writing only the changed ones keeps a sync over
+        # tens of thousands of candidates from rewriting every row.
+        if new != (row["in_library"], row["library_has_preprint"], row["library_preprint_title"]):
+            updates.append((*new, row["cand_id"]))
     conn.executemany("UPDATE candidates SET in_library = ?, library_has_preprint = ?, library_preprint_title = ? "
                      "WHERE cand_id = ?", updates)
     if commit:
@@ -873,7 +878,7 @@ def library_openalex_ids(conn: Optional[sqlite3.Connection], items: Iterable[Dic
     return {r[1] for r in rows if r[0] in dois}
 
 
-def backlog_only(conn: sqlite3.Connection) -> Set[int]:
+def not_weekly_sighted(conn: sqlite3.Connection) -> Set[int]:
     """Candidates with at least one sighting, every one of them from a backlog, backfill or explore run."""
     rows = conn.execute("SELECT g.cand_id FROM sightings g LEFT JOIN runs r ON r.run_id = g.run_id GROUP BY g.cand_id "
                         "HAVING SUM(COALESCE(r.kind, '') NOT IN " + _NOT_WEEKLY_KINDS + ") = 0")
@@ -892,7 +897,7 @@ def backfill_only(conn: sqlite3.Connection) -> Set[int]:
     """Backlog-only candidates with at least one sighting from a backfill run."""
     rows = conn.execute("SELECT DISTINCT g.cand_id FROM sightings g JOIN runs r ON r.run_id = g.run_id "
                         "WHERE r.kind = 'backfill'")
-    return {int(r[0]) for r in rows} & backlog_only(conn)
+    return {int(r[0]) for r in rows} & not_weekly_sighted(conn)
 
 
 def alert_backlog_only(conn: sqlite3.Connection) -> Set[int]:
@@ -901,7 +906,7 @@ def alert_backlog_only(conn: sqlite3.Connection) -> Set[int]:
     both is in both sets; whichever triage reaches it first judges it."""
     rows = conn.execute("SELECT DISTINCT g.cand_id FROM sightings g JOIN runs r ON r.run_id = g.run_id "
                         "WHERE r.kind = 'backlog' AND g.feed = 'scholar_alert'")
-    return {int(r[0]) for r in rows} & backlog_only(conn)
+    return {int(r[0]) for r in rows} & not_weekly_sighted(conn)
 
 
 def unsighted(conn: sqlite3.Connection) -> Set[int]:
@@ -914,7 +919,7 @@ def unsighted(conn: sqlite3.Connection) -> Set[int]:
 
 def not_weekly(conn: sqlite3.Connection) -> Set[int]:
     """What the weekly run leaves alone: backlog-only and unsighted candidates."""
-    return backlog_only(conn) | unsighted(conn)
+    return not_weekly_sighted(conn) | unsighted(conn)
 
 
 def store_path(data_dir: Path) -> Path:

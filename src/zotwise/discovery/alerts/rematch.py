@@ -248,9 +248,14 @@ def _changed_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
 
 
 def _judged(conn: sqlite3.Connection, cid: int) -> bool:
-    """Triaged, shown or labelled, or in a Batch API request still out (its verdict would come back to nothing)."""
-    return any(conn.execute(f"SELECT 1 FROM {t} WHERE cand_id = ? LIMIT 1", (cid,)).fetchone()
-               for t in ("triage", "shown", "labels")) or cid in pending_batch_ids(conn)
+    """Triaged, shown or labelled, or in a Batch API request still out (its verdict would come back to nothing).
+    A store from before one of these tables existed has nothing judged in it."""
+    for table in ("triage", "shown", "labels"):
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone() is None:
+            continue
+        if conn.execute(f"SELECT 1 FROM {table} WHERE cand_id = ? LIMIT 1", (cid,)).fetchone():
+            return True
+    return cid in pending_batch_ids(conn)
 
 
 def pending_batch_ids(conn: sqlite3.Connection) -> set:

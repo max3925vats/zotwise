@@ -88,10 +88,14 @@ def resolve(cfg: Config, items: List[Dict[str, Any]], paths: Sequence[Path], cli
     cites = corpus_cites(paths)
     # Imported here: the ingest package imports this module, so a top-level import would be circular.
     from ..ingest import state as st
-    oa = open_cache(cfg.refs_dir / OPENALEX_NAME, OPENALEX_SCHEMA)
-    cr = open_cache(cfg.refs_dir / CROSSREF_NAME, CROSSREF_SCHEMA)
-    state = st.connect(cfg.state_path)
+    oa: Optional[sqlite3.Connection] = None
+    cr: Optional[sqlite3.Connection] = None
+    state: Optional[sqlite3.Connection] = None
     try:
+        # Opened inside the try, so a store that fails to open still closes the ones opened before it.
+        oa = open_cache(cfg.refs_dir / OPENALEX_NAME, OPENALEX_SCHEMA, "works")
+        cr = open_cache(cfg.refs_dir / CROSSREF_NAME, CROSSREF_SCHEMA, "strings")
+        state = st.connect(cfg.state_path)
         due = due_items(items, oa, now, cfg.openalex_refetch_days)
         summary.openalex_due = len(due)
         summary.openalex = fetch_lists(clients.openalex, due[:limit] if limit else due, oa, now)
@@ -105,7 +109,8 @@ def resolve(cfg: Config, items: List[Dict[str, Any]], paths: Sequence[Path], cli
         summary.edges_changed = write_rows(state, rows, now)
     finally:
         for conn in (oa, cr, state):
-            conn.close()
+            if conn is not None:
+                conn.close()
     return summary
 
 

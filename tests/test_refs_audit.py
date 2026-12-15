@@ -86,7 +86,7 @@ def _matched_under_rule_2(cfg, out: Path) -> FakeCrossref:
                           "resin model", "25", "1157-1174"),
             PRE: message("10.5555/pre", "Tarvo", 2021, "Preprint of a method")}
     _paper(out, "P1", (LI, "background"), (GOOD, "method_borrowed"), (PRE, "background"))
-    conn = open_cache(cfg.refs_dir / CROSSREF_NAME, CROSSREF_SCHEMA)
+    conn = open_cache(cfg.refs_dir / CROSSREF_NAME, CROSSREF_SCHEMA, "strings")
     for text, hit in hits.items():
         _store(conn, {**_row(text, MATCHED, BIBLIOGRAPHIC, work_from_message(hit), None, {}),
                       "rule_version": 2, "cr_type": None}, T0)

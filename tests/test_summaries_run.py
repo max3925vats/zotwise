@@ -425,6 +425,18 @@ def test_retry_command_quotes_names_for_the_shell():
     assert '  retry with another model: uv run zotwise summaries --concepts "plain" --model MODEL' in lines
 
 
+def test_the_retry_model_is_the_first_refusal_fallback_model_when_one_is_set():
+    from zotwise.summaries.refused import retry_model, status_lines
+    from zotwise.summaries.store import Refused
+    marks = [Refused("a", "claude-opus-5-5", "plain", "r", "2026-11-18T00:00:00+00:00"),
+             Refused("b", "claude-sonnet-5-5", "other", "r", "2026-11-18T00:00:00+00:00")]
+    model = retry_model((("claude-sonnet-5-5", "high"), ("claude-opus-5", "high")))
+    lines = status_lines(marks, model)
+    assert '  retry: uv run zotwise summaries --concepts "plain" --model claude-sonnet-5-5' in lines
+    assert '  retry with another model: uv run zotwise summaries --concepts "other" --model MODEL' in lines
+    assert retry_model(()) == "claude-opus-5"
+
+
 
 def test_a_json_moved_away_while_the_library_is_read_is_skipped(env, monkeypatch, caplog):
     from zotwise.summaries import library as library_mod

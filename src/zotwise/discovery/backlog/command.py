@@ -43,8 +43,8 @@ from .notes import write_backlog_notes
 from .rank import rank, rank_lines
 from .triage import DEFAULT_BATCH as TRIAGE_BATCH
 from .triage import BACKFILL_RESULT_PREFIX, RESULT_PREFIX, BacklogOptions, Outcome, Runner
-from .windows import (ALERTS, BACKFILL, WindowError, batches, normalize, open_window, ranked_version, spend,
-                      windows)
+from .windows import (ALERTS, BACKFILL, OPEN, Window, WindowError, batches, find_window, normalize, open_window,
+                      ranked_version, spend, windows)
 
 WHATS = ("harvest", "match", "link", "rank", "triage", "calibrate", "notes", "status")
 _MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -214,14 +214,20 @@ def _triage_args(cfg: Config, args: argparse.Namespace, source: str = ALERTS) ->
 def _triage_window(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
                    opts: BacklogOptions, out: Optional[TextIO], deps: Deps, source: str = ALERTS) -> int:
     now = datetime.now(timezone.utc)
-    w = open_window(conn, *normalize(args.date_from, args.date_to), now, source)
+    lo, hi = normalize(args.date_from, args.date_to)
+    # The context first: a run that cannot start leaves no new window behind. Membership, and so the version
+    # the window was ranked under, needs only its dates and source, not its row.
+    known = find_window(conn, lo, hi, source)
     try:
         # The version the window was ranked under, so a cold refit since does not leave it with nothing scored.
-        ctx = load_context(cfg, conn, items, TRIAGE_SKILL_DIR, version=ranked_version(conn, w))
+        ctx = load_context(cfg, conn, items, TRIAGE_SKILL_DIR,
+                           version=ranked_version(conn, known or Window(0, lo, hi, OPEN, source=source)))
     except TriageError as exc:
         alert(str(exc), out)
-        say(Outcome(w, opts.route, exit_reason="error", code=1).result_line(), out)
+        say(Outcome(known, opts.route, exit_reason="error", code=1).result_line() if known is not None
+            else _error_line(source, opts.route), out)
         return 1
+    w = open_window(conn, lo, hi, now, source)
     say(f"discovery {w.command} triage: window {w.label} ({w.status})"
         + (" with --fallback batch_api" if opts.fallback else "") + f", batches of {opts.batch}"
         + (f", at most {opts.limit} this run" if opts.limit else "") + "\n"

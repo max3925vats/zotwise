@@ -21,17 +21,20 @@ database, render) follows under it. A batch still open is collected by the next 
 every run meanwhile, on both routes (`in a submitted batch`).
 """
 
+import io
 import json
 import logging
 import shutil
-import tempfile
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from pypdf import PdfReader
+
 from ..batch_api import ApiRun, BatchStore, Reply, Request, api_run, collect, fit, minutes, wait_all, with_total
 from ..batch_intent import UNRECONCILED
+from ..checks.pages import PdfUnavailable, pdf_bytes
 from ..config import Config
 from ..console import Console, examples, item
 from ..discovery.triage.apikey import KeyFailure
@@ -41,7 +44,7 @@ from ..experiment.api_request import MAX_PAGES, MAX_REQUEST_BYTES, Paper, api_ar
     system_blocks
 from ..lock import LOCK_WAIT_SECONDS, Held
 from . import summary
-from .extract import FAILED, GATE_HOLDS, OK, SKIPPED, WRONG_PDF, Context, Outcome, _keep_previous_log, _prepare, utc_iso
+from .extract import FAILED, GATE_HOLDS, MODEL_MISMATCH, OK, SKIPPED, WRONG_PDF, Context, Outcome, _keep_previous_log, _prepare, utc_iso
 from .input_items import prepare, schema_for
 from .input_modes import MD, MIXED, PDF
 from .protected import writing
@@ -56,6 +59,9 @@ KIND = "ingest"
 ROUTE = "batch_api"
 IN_BATCH = "in a submitted batch"
 NO_COVERAGE = "not checked: the Batch API route has no Read tool"
+# A dry run that cannot count a PDF's pages prices it from its size at this many bytes a page. Papers in the
+# library take about 7 KB a page at the least (110 KB is typical), so the guess stays above the real count.
+BYTES_PER_PAGE_FLOOR = 4000
 
 
 def open_keys(data_dir: Path) -> Set[str]:
@@ -149,13 +155,25 @@ def plan_lines(built: Built, fits: List[Request], cap: float) -> List[str]:
 
 
 def dry_plan(cfg: Config, queue: List[Candidate], ctx: Context, usd_total: Optional[float]) -> List[str]:
-    """The plan only, for --dry-run: requests built in a temporary folder outside data/, nothing sent or written.
-    `ctx.gate` is the run's attachment gate, so a paper the real run would hold is neither counted nor priced."""
-    with tempfile.TemporaryDirectory(prefix="zotwise-api-plan-") as tmp:
-        built = build(cfg, queue, ctx, Path(tmp), set(), set())
+    """The plan only, for --dry-run: nothing copied, sent or written. Each paper is priced at or above what the
+    real run will price it (`_dry_one`). `ctx.gate` is the run's attachment gate, so a paper the real run would hold
+    is neither counted nor priced."""
+    known = known_pages(cfg.data_dir)
+    built = Built()
+    for c in queue:
+        got = _dry_one(cfg, c, ctx, known)
+        if isinstance(got, Request):
+            built.requests.append(got)
+        elif isinstance(got, Outcome):
+            built.outcomes.append(got)
+        else:
+            built.left[c.item_key] = got
     cap = api_run(cfg, usd_total).cap
     fits, _ = fit(built.requests, cap)
     lines = plan_lines(built, fits, cap)
+    guessed = [r.custom_id for r in built.requests if r.meta.get("pages_from_size")]
+    if guessed:
+        lines.append(f"  pages from the file size (pypdf could not count them), priced high: {examples(guessed)}")
     if built.outcomes:
         lines.append("  not sent: " + examples([f"{o.item_key} ({o.reason})" for o in built.outcomes]))
     pending = BatchStore(cfg.data_dir, KIND).pending()
@@ -164,9 +182,96 @@ def dry_plan(cfg: Config, queue: List[Candidate], ctx: Context, usd_total: Optio
     return lines
 
 
+def known_pages(data_dir: Path) -> Dict[str, int]:
+    """Page counts the run log already holds, by the hash of the bytes the session read, so a changed PDF is
+    counted again. The highest count seen for a hash, so the price never drops below a real count."""
+    out: Dict[str, int] = {}
+    try:
+        text = (data_dir / "run_log.jsonl").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    for raw in text.splitlines():
+        if '"pages"' not in raw:
+            continue
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(line, dict):
+            continue
+        pages, sha = line.get("pages"), line.get("sha256_read")
+        if isinstance(pages, int) and pages > 0 and isinstance(sha, str) and sha:
+            out[sha] = max(pages, out.get(sha, 0))
+    return out
+
+
+def _count(data: bytes) -> Optional[int]:
+    """Pages of the bytes a session would read, or None when pypdf cannot count them."""
+    try:
+        n = len(PdfReader(io.BytesIO(data)).pages)
+    # A parser on arbitrary bytes can raise almost anything; any failure here only means "not counted".
+    except Exception:  # noqa: BLE001
+        return None
+    return n or None
+
+
+def _dry_one(cfg: Config, c: Candidate, ctx: Context, known: Dict[str, int]) -> Any:
+    """A request priced for the plan, an Outcome for a paper the real run would not send, or why it is too large.
+
+    Nothing is copied or repaired on disk. The pages come from the run log when it counted these bytes before,
+    else from the Zotero file read in place (repaired in memory when MIME-wrapped, as a session's copy would be),
+    else from the file size. The price is the highest of the inputs the real run could end up sending: the
+    configured Markdown input, and the whole PDF it falls back to (no Markdown, or a `mixed` page choice it
+    rejects), the Markdown counted at a character a byte. So the plan never prices below the real run."""
+    o = Outcome(item_key=c.item_key, outcome=FAILED)
+    pages = known.get(c.sha256_read or "")
+    from_size = False
+    if pages is None:
+        try:
+            data = pdf_bytes(c.pdf_path or "")
+        except PdfUnavailable as exc:
+            o.outcome, o.reason = SKIPPED, str(exc)
+            return o
+        pages = _count(data)
+        if pages is None:
+            pages, from_size = min(-(-len(data) // BYTES_PER_PAGE_FLOOR), MAX_PAGES), True
+    # The gate reads the Zotero file in place; a MIME-wrapped one is only readable once repaired, so it is
+    # counted and priced rather than guessed held.
+    if ctx.gate is not None and c.pdf_path and not c.mime_wrapped:
+        result = ctx.gate(c.item_key, Path(c.pdf_path))
+        if result is not None and result[0] == GATE_HOLDS:
+            o.outcome, o.reason = WRONG_PDF, f"attachment gate: title score {result[1]} on PDF pp. 1-2"
+            return o
+    md_chars: Optional[int] = None
+    md_path = (ctx.md_paths or {}).get(c.item_key) if ctx.input_mode in (MD, MIXED) else None
+    if md_path:
+        try:
+            md_chars = Path(md_path).stat().st_size
+        except OSError:
+            md_chars = None
+    if md_chars is None and pages > MAX_PAGES:
+        return f"{pages} pages, over {MAX_PAGES} for one request"
+    paper = Paper(key=c.item_key, title=c.title, pdf=b"", sha256_read=c.sha256_read or "", pages=pages)
+    variants = [(PDF, SKILL_DIR, paper)]
+    mode = PDF
+    if md_chars is not None:
+        mode = ctx.input_mode
+        # Every page attached is the most a `mixed` choice can send.
+        variants.append((mode, ctx.skill_dir or SKILL_DIR, replace(
+            paper, markdown="x" * md_chars, attached=tuple(range(1, pages + 1)) if mode == MIXED else ())))
+    # Here, not at the top: experiment.api imports the ingest driver, which imports this module.
+    from ..experiment.api import production_output
+    output = production_output(cfg, c.item_key)
+    expected = ceiling = 0.0
+    for m, skill, p in variants:
+        est = estimate(m, system_blocks(api_arm(ctx.model, ctx.effort, skill, m), m), p, output)
+        expected, ceiling = max(expected, est.usd(ctx.model, True)), max(ceiling, est.ceiling(ctx.model, True))
+    return Request(c.item_key, {}, expected, ceiling, {"mode": mode, "pages_from_size": from_size})
+
+
 Record = Callable[[Any, Context, RunReport, Outcome], None]
 Supersede = Callable[[Path, str], Optional[Path]]
-Restore = Callable[[Path, Path, str, Optional[Outcome], bool], bool]
+Restore = Callable[[Optional[Path], Path, str, Optional[Outcome], bool], bool]
 
 
 def extract_api(conn: Any, queue: List[Candidate], ctx: Context, report: RunReport, con: Console, cfg: Config,
@@ -275,9 +380,9 @@ def _write(cfg: Config, ctx: Context, conn: Any, report: RunReport, con: Console
                                True, meta.get("pages_attached") or (), meta.get("schema"), _amend(meta))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-            if moved is not None:
+            if meta.get("rerun") and (moved is not None or o.outcome == MODEL_MISMATCH):
                 stays = o.outcome == "ok" or restore(moved, out_dir, key, o, bool(meta.get("pdf_changed")))
-                if stays:
+                if stays and moved is not None:
                     report.superseded.append(f"{key} -> {moved.parent.name}/{moved.name}")
     o.seconds = round(time.monotonic() - started, 1)
     cost = (o.usage or {}).get("total_cost_usd")

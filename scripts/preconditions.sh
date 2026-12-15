@@ -1,7 +1,7 @@
 # Preconditions shared by scripts/weekly_run.sh and scripts/discovery_run.sh.
 # Sourced, never run. The sourcing script sets ZOTERO_URL and defines say().
 
-ZOTERO_WAIT=${ZOTERO_WAIT:-120}       # wait up to 2 minutes for Zotero after opening it
+ZOTERO_WAIT=${ZOTERO_WAIT:-120}       # seconds to wait for Zotero after opening it
 ZOTERO_POLL=${ZOTERO_POLL:-10}
 
 zotero_up() {
@@ -26,12 +26,12 @@ claude_check() {
 zotero_ensure() {
   ZOTERO_WHY=""
   zotero_up && return 0
-  say "Zotero's local API does not answer; opening Zotero and waiting up to 2 minutes"
+  say "Zotero's local API does not answer; opening Zotero and waiting up to $ZOTERO_WAIT seconds"
   open -a Zotero >/dev/null 2>&1 || true
   local waited=0
   until zotero_up; do
     if [[ $waited -ge $ZOTERO_WAIT ]]; then
-      ZOTERO_WHY="Zotero not running (its local API did not answer 2 minutes after opening it)"
+      ZOTERO_WHY="Zotero not running (its local API did not answer $ZOTERO_WAIT seconds after opening it)"
       return 1
     fi
     sleep "$ZOTERO_POLL"

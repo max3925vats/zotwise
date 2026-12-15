@@ -255,7 +255,7 @@ def test_compare_marks_cited_and_citing_papers(env, monkeypatch):
 
 def _openalex_list(cfg, key, work_id, refs):
     from zotwise.refs.cache import OPENALEX_NAME, OPENALEX_SCHEMA, open_cache
-    conn = open_cache(cfg.refs_dir / OPENALEX_NAME, OPENALEX_SCHEMA)
+    conn = open_cache(cfg.refs_dir / OPENALEX_NAME, OPENALEX_SCHEMA, "works")
     conn.execute("INSERT OR REPLACE INTO works (item_key, work_id, referenced_works, has_list, fetched_at) "
                  "VALUES (?, ?, ?, 1, ?)", (key, work_id, json.dumps(refs), "2099-01-01T00:00:00+00:00"))
     conn.commit()

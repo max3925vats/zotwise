@@ -104,9 +104,14 @@ def check_reply(text: str, sent: Sequence[Group], areas: Set[str], unplaced: Seq
         raise MapError("names.json must be an object with a groups list")
     want = [g.id for g in sent]
     got: Dict[str, Tuple[str, str, str]] = {}
+    keys = ("id", "name", "description", "area")
     for row in data["groups"]:
-        if not isinstance(row, dict) or set(row) - {"id", "name", "description", "area"}:
+        if not isinstance(row, dict) or set(row) - set(keys):
             raise MapError(f"names.json: a group entry must have exactly id, name, description, area: {row!r}"[:300])
+        # A missing key would otherwise surface later as an empty name or an unknown area, hiding the real cause.
+        lacking = [k for k in keys if k not in row]
+        if lacking:
+            raise MapError(f"names.json: group {row.get('id')!r}: missing {', '.join(lacking)}")
         gid = row.get("id")
         if gid not in want:
             raise MapError(f"names.json: group {gid!r} was not sent")

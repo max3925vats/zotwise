@@ -194,7 +194,7 @@ def preprints_command(cfg: Config, items: Sequence[Dict[str, Any]], args: Any, o
     if args.limit is not None and args.limit < 1:
         alert(f"{NAME}: --limit must be at least 1", out)
         return 2
-    if getattr(args, "rematch_status", False):
+    if getattr(args, "preprints_status", False):
         return _status(cfg, out)
     if args.dry_run:
         return _dry_run(cfg, args, out)

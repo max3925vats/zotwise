@@ -19,11 +19,15 @@ SEARCH_MAX_HITS = 30
 # document lengths and term statistics), so one merged cut could drop a kind wholesale. Each kind gets its own share.
 SEARCH_SHARE_PAPERS = 20
 SEARCH_SHARE_CONCEPTS = 10
+# A guard on the read only: `db build` already keeps at most `related_max` (default 5) rows per paper.
 RELATED_MAX = 10
 LINEAGE_MAX = 50
 SCOPES = ("papers", "concepts", "all")
 DIRECTIONS = ("cites", "cited_by")
 _WORD = re.compile(r"\w+", re.UNICODE)
+# What FTS5 says about query text it cannot read: bad syntax, an open quote, a `word:` read as a column filter,
+# a leading `*`. Any other OperationalError (a missing table, a locked database) is not about the text.
+_FTS_QUERY_ERRORS = ("fts5:", "unterminated string", "no such column", "unknown special query")
 
 
 def _match(conn: sqlite3.Connection, sql: str, text: str, limit: int) -> List[sqlite3.Row]:
@@ -32,7 +36,9 @@ def _match(conn: sqlite3.Connection, sql: str, text: str, limit: int) -> List[sq
     `limit`, so the caller knows whether it cut."""
     try:
         return conn.execute(sql, (text, limit + 1)).fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as e:
+        if not str(e).startswith(_FTS_QUERY_ERRORS):
+            raise
         words = _WORD.findall(text)
         if not words:
             return []
@@ -50,7 +56,9 @@ def search(cfg: Config, text: str, scope: str = "all") -> Dict[str, Any]:
     concepts: List[Dict[str, Any]] = []
     notes: List[str] = []
     with corpus(cfg) as conn:
-        if scope in ("papers", "all"):
+        if scope in ("papers", "all") and not has_table(conn, "fts"):
+            notes.append("paper text search is not in this database build yet (rebuild with `zotwise db build`)")
+        elif scope in ("papers", "all"):
             for r in _match(conn, "SELECT f.item_key, f.field, snippet(fts, 2, '[', ']', '...', 16) AS snippet, "
                                   "bm25(fts) AS score, p.title, p.year FROM fts f JOIN papers p USING (item_key) "
                                   "WHERE fts MATCH ? ORDER BY score LIMIT ?", text, paper_max):
@@ -185,7 +193,7 @@ def related(cfg: Config, key: str) -> Dict[str, Any]:
                         "similarity": r["similarity"], "shared_refs": r["shared_refs"], "coupling": r["coupling"],
                         "shared_concepts": [names.get(k, k) for k in json.loads(r["shared_concepts"] or "[]")]})
     return {"item_key": key, "related": out,
-            "note": "content: in the top 10 by embedding similarity and above the threshold; coupling: enough "
+            "note": f"content: in the top {cfg.related_top_content} by embedding similarity and above the threshold; coupling: enough "
                     "shared references in the OpenAlex lists. Papers it cites or that "
                     "cite it are left out here; see citing_lineage."}
 

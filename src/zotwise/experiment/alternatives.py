@@ -17,7 +17,7 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..checks.pages import PdfText, PdfUnavailable, item_text
-from ..checks.quotes import (FOUND, NOT_FOUND, NOT_VERIFIABLE, NUMBER_MISMATCH, PAGE_OUT_OF_RANGE,
+from ..checks.quotes import (FOUND, NO_PAGE, NOT_FOUND, NOT_VERIFIABLE, NUMBER_MISMATCH, PAGE_OUT_OF_RANGE,
                              cites_excerpt_positions, map_record_pages)
 from ..checks.rows import FIELDS, PARAMETERS, RESULTS, Thresholds, check_result_row, dict_items, whole_pdf
 from ..checks.numbers import check_parameter_value
@@ -47,6 +47,11 @@ def wanted(arms: Dict[str, Arm]) -> bool:
     """The report is written when the manifest has more than one input mode or an API arm."""
     modes = {a.input for a in arms.values()}
     return len(modes) > 1 or any(m.startswith("api") for m in modes)
+
+
+def first_repeats(runs: Runs) -> Dict[Tuple[str, str], int]:
+    """(arm, key) -> the first repeat with an ok record: the run every table of the report describes."""
+    return {(a, k): min(reps) for a, papers in runs.items() for k, reps in papers.items()}
 
 
 def first_runs(runs: Runs) -> Records:
@@ -82,12 +87,15 @@ def map_excerpt_records(records: Records, rows: Dict[Tuple[str, str], Dict[str, 
             records[arm][key] = map_record_pages(rec, pages)[0]
 
 
-def latest_lines(manifest: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Dict[str, Any]]:
-    """(arm, key) -> the latest manifest line of repeat 1."""
+def latest_lines(manifest: List[Dict[str, Any]],
+                 picked: Dict[Tuple[str, str], int]) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """(arm, key) -> the latest manifest line of the repeat `picked` names (the one whose record the tables use),
+    or of repeat 1 for a paper with no ok run, so a failed repeat 1 never stands beside repeat 2's counts."""
     out: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for row in manifest:
-        if int(row.get("repeat") or 1) == 1:
-            out[(row["arm"], row["item_key"])] = row
+        at = (row["arm"], row["item_key"])
+        if int(row.get("repeat") or 1) == picked.get(at, 1):
+            out[at] = row
     return out
 
 
@@ -126,13 +134,14 @@ def usage_section(arms: List[str], keys: List[str], rows: Dict[Tuple[str, str], 
     lines += ["Summed over the papers each arm ran:", ""]
     totals = []
     base_in = base_cost = None
+    base_n = 0
     for a in arms:
         got = [rows[(a, k)] for k in keys if (a, k) in rows]
         tin = sum(_total_input(r) or 0 for r in got)
         cost = sum(_num(r.get("cost_usd")) or 0 for r in got)
         out = sum(_num(r.get("output_tokens")) or 0 for r in got)
         if a == PRODUCTION:
-            base_in, base_cost = tin, cost
+            base_in, base_cost, base_n = tin, cost, len(got)
         totals.append((a, len(got), tin, out, cost))
     body = [[a, str(n), _cell(tin), _cell(out), _cell(cost, 2)] for a, n, tin, out, cost in totals]
     lines += _table(["arm", "papers", "input tokens", "output tokens", "cost USD"], body)
@@ -141,7 +150,7 @@ def usage_section(arms: List[str], keys: List[str], rows: Dict[Tuple[str, str], 
     for a, n, tin, _, cost in totals:
         if a != PRODUCTION and base_in and base_cost:
             lines.append(f"- `{a}`: input {tin / base_in:.2f} x production's, cost {cost / base_cost:.2f} x "
-                         f"production's (over all papers each ran; production over {totals[0][1]})")
+                         f"production's (over all papers each ran; production over {base_n})")
     return lines + [""]
 
 
@@ -164,6 +173,10 @@ def check_record(record: Dict[str, Any], pdf: PdfText, t: Thresholds) -> Dict[st
                                      else None, len(pdf.pages))
         checked = check_result_row({**row, "evidence_location": location}, pdf, t)
         name = checked[0] if checked is not None else "no check applies"
+        # Every row citing no page is given the whole PDF, so `no_page` comes only from a PDF with no pages to
+        # give: nothing can be searched, which is not verifiable.
+        if name == NO_PAGE:
+            name = NOT_VERIFIABLE
         out[RESULTS][name] = out[RESULTS].get(name, 0) + 1
         if whole:
             out[RESULTS]["whole PDF"] = out[RESULTS].get("whole PDF", 0) + 1
@@ -213,7 +226,7 @@ def checks_section(cfg: Config, snapshot_items: Dict[str, Dict[str, Any]], arms:
 def _check_cells(c: Dict[str, int], whole: bool) -> List[str]:
     """`whole` marks the results cells. A result row whose cited pages are all past the PDF's end (a page
     the row names that the PDF lacks; a row naming none is searched over the whole PDF instead, so `no_page`
-    never arises here) gets its own column and stays out of the share found; parameters are searched over the
+    never arises here, and a PDF with no pages makes it not_verifiable) gets its own column and stays out of the share found; parameters are searched over the
     whole PDF, so neither applies to them."""
     judged = c.get(FOUND, 0) + c.get(NUMBER_MISMATCH, 0) + c.get(NOT_FOUND, 0)
     cells = [str(c.get(o, 0)) for o in CHECK_OUTCOMES]
@@ -328,7 +341,7 @@ def render(cfg: Config, name: str, runs: Runs, arm_names: Sequence[str], manifes
     prod_records, prod_usage = production(cfg, keys)
     records[PRODUCTION] = prod_records
     arms = [PRODUCTION, *sorted(arm_names)]
-    rows = latest_lines(manifest)
+    rows = latest_lines(manifest, first_repeats(runs))
     rows.update({(PRODUCTION, k): u for k, u in prod_usage.items()})
     map_excerpt_records(records, rows)
     pages: Dict[str, Optional[int]] = {}
@@ -339,7 +352,8 @@ def render(cfg: Config, name: str, runs: Runs, arm_names: Sequence[str], manifes
     lines = [f"# Extraction alternatives, experiment {name}", "",
              f"{len(keys)} papers, {len(arms)} arms. `{PRODUCTION}` is the existing record of each paper "
              f"(out/{skill_version()}/) and its session's transcript; it was not re-run. One run per arm per paper "
-             "(repeat 1). No judgement here; spot_check.md is the side-by-side for grading.", "",
+             "(the first repeat that ran ok, else repeat 1). No judgement here; spot_check.md is the side-by-side "
+             "for grading.", "",
              "Arms: " + ", ".join(f"`{a}`" for a in arms), ""]
     lines += usage_section(arms, keys, rows) + counts_section(arms, keys, records)
     lines += checks_section(cfg, items, arms, keys, records, t) + agreement_section(arms, keys, records)

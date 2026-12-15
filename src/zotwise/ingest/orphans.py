@@ -51,11 +51,14 @@ def _parse(stamp: Optional[str]) -> Optional[datetime]:
 
 
 def _later_outcomes(conn: Optional[sqlite3.Connection], key: str, after: datetime) -> List[str]:
-    """Outcomes of this key's extractions recorded after `after`, any skill version."""
+    """Outcomes of this key's extractions recorded after `after`, any skill version. `extracted_at` is in whole
+    seconds and `after` (a ctime) is not, so both are compared at one-second resolution and the same second counts
+    as later: a rerun that started in the second its JSON went aside is after it."""
     if conn is None:
         return []
+    second = after.replace(microsecond=0)
     rows = conn.execute("SELECT outcome, extracted_at FROM extractions WHERE item_key = ?", (key,)).fetchall()
-    return [r[0] for r in rows if (t := _parse(r[1])) is not None and t > after]
+    return [r[0] for r in rows if (t := _parse(r[1])) is not None and t.replace(microsecond=0) >= second]
 
 
 def _by_key(folder: Path) -> Dict[str, List[Path]]:

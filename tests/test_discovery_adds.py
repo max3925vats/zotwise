@@ -541,6 +541,28 @@ def test_add_ticked_list_counts_asks_and_skips_papers_in_zotero(tmp_path, monkey
     assert "Ticked papers: 1 added to Zotero, 1 already in Zotero" in out.getvalue()
 
 
+def test_add_ticked_list_with_nothing_to_add_asks_nothing(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    from zotwise.discovery.ticks import TABLE as TICK_TABLES
+    conn.executescript(TICK_TABLES)
+    there = add(conn, "Have it", doi="10.9/h")
+    conn.execute("INSERT INTO reading_ticks (cand_id, list, read, imported_at) VALUES (?, 'close-2026-12', 1, 't')",
+                 (there,))
+    conn.commit()
+    conn.close()
+    cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
+    have = [{"item_key": "H1", "doi": "10.9/h", "title": "Have it"}]
+    (cfg.zotero_out_dir / "inventory.json").write_text(json.dumps({"items": have, "collections": []}))
+    zot = FakeZotero(answering=False)          # never asked: nothing to add
+    asked = []
+    deps = Deps(send=zot, runner=_keychain, crossref=FakeCrossref(), today=lambda: TODAY,
+                ask=lambda q: asked.append(q) or True)
+    code, text = _main(cfg, monkeypatch, ["add-ticked", "--list", "close-2026-12"], deps)
+    assert code == 0 and not asked and zot.created == []
+    assert "1 already in Zotero" in text and "Nothing to add" in text
+
+
 def _unstable(monkeypatch, cfg, tmp_path):
     """A config that reads Zotero, whose library moves under every read."""
     from dataclasses import replace

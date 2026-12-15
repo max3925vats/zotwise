@@ -88,7 +88,8 @@ def build_control_server(cfg: Config) -> MCPServer:
 
     @server.tool(annotations=_READ)
     def jobs(limit: int = 20) -> Dict[str, Any]:
-        """The control jobs started from the app, newest first, with their state and exit code."""
+        """Every control job, newest first, with its state and exit code: those started from the app or a terminal
+        with `control start`, running or ended."""
         return _call(lambda: {"schema": 1, "jobs": jobs_mod.jobs(cfg, max(1, min(limit, 200)))}, "jobs")
 
     @server.tool(annotations=_READ)

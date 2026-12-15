@@ -5,9 +5,9 @@
 
 Commands marked **model** start Claude Code sessions on your subscription (or, on the `batch_api` route, API
 requests that cost money); **paid** ones send Anthropic API requests that cost money. Almost every one of them has
-a dry run (`-n`) that shows what it would do and starts nothing. Only the `experiment summaries` and
-`experiment equations` arms on the subscription have none and refuse `-n` rather than run for real (their dry run is
-on the `batch_api` route). `map name -n` lists the groups a naming run would send and starts no model (its
+a dry run (`-n`) that shows what it would do and starts nothing. On the subscription, `experiment summaries -n` and
+`experiment equations -n` list the inputs and the sessions a run would start, and `experiment consolidate -n`
+prints one Batch API request's size and the sessions a run would start. `map name -n` lists the groups a naming run would send and starts no model (its
 `--try N` is a smaller real run: model sessions that name the first N groups into a check file and change nothing
 else), and `ingest rerun KEY -n` lists what would be rerun, with the cost line on the `batch_api` route, and writes
 nothing.
@@ -46,10 +46,10 @@ One meaning everywhere, in `zotwise` and the scripts:
 |---|---|---|
 | `zotwise ingest` | Extract the papers due, then references, embeddings and render | **model** |
 | `zotwise ingest -n` | The queue and the holds | |
-| `zotwise ingest status` | Skill versions, failures, refusals, holds, model and metadata mismatches | |
+| `zotwise ingest status` | Skill versions, failures, refusals, holds, model and metadata mismatches, and papers whose last rerun ended in a model mismatch | |
 | `zotwise ingest release KEY` | Clear a false wrong-PDF hold for the paper's current PDF | |
 | `zotwise ingest --refused` | Try refused papers again: on the model `-m` names, else the first of `extract_refusal_models` when that list is set, else the configured model | **model** |
-| `zotwise ingest rerun` | Extract papers again, for example `--extracted-with MODEL`; `rerun KEY -n` lists what would be rerun and writes nothing; `--older-only` names and refuses a listed key that was never extracted (use `ingest --items` for those) | **model** |
+| `zotwise ingest rerun` | Extract papers again, for example `--extracted-with MODEL`; `rerun KEY -n` lists what would be rerun and writes nothing; `--older-only` names and refuses a listed key that was never extracted (use `ingest --items` for those); `--older-only` and `--extracted-with` skip a paper whose last rerun ended in a model mismatch (its earlier JSON stays the newest, the mismatch goes to `_invalid/`), while `rerun KEY` still runs it | **model** |
 | `zotwise all` | Index, embeddings (downloads the model once), corpus database, notes, concept pages and the concept map from the newest record per paper | |
 | `zotwise index`, `render`, `hubs` | One rendering pass alone, under the library lock; `hubs -n` shows what would change and takes no lock | |
 | `zotwise all VERSION --vault DIR --index-dir DIR` | A comparison render of one extraction version; with a version, `all`, `render` and `hubs` are refused unless both folders are given and differ from the configured vault and index; `index VERSION` needs `--index-dir` other than the configured index | |
@@ -72,7 +72,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise merges accept ID ...`, `reject ID ...` | Decide pending merges | |
 | `zotwise merges revert RUN_ID` | Take one run's merges back out | |
 | `zotwise summaries` | Concept summaries and explainers that are due | **model** |
-| `zotwise summaries status` | Coverage and what is due: the same concepts a run would send, with those marked refused and those in an open Batch API batch on lines of their own | |
+| `zotwise summaries status` | Coverage and what is due: the same concepts a run would send, with those marked refused and those in an open Batch API batch on lines of their own, with a retry command on the first `summary_refusal_models` model | |
 | `zotwise equations fill` | Transcribe empty equations from page images | **model** |
 | `zotwise equations status` | Empty equations and stored answers; what is due leaves out equations in an open Batch API batch, which have a line of their own | |
 | `zotwise map build` | Group the hubs into the [concept map](how-it-works/concept-map.md), name the groups, write the notes (`--no-name`; `--dry-run` writes nothing and takes no lock) | **model** |
@@ -104,7 +104,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; its footer describes the papers it lists, and it is recorded as the last discovery run's note; no network, no model; `-n` lists what it would write | |
 | `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
 | `zotwise discovery add-ticked` | Add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed); a paper the store knows by no DOI, arXiv ID, PMID, PMC ID or ISBN is skipped and its line marked `no identifier, not added`; `-n` lists them and writes nothing | |
-| `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many and asks first (`--yes` does not ask) | |
+| `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many and asks first (`--yes` does not ask); says "Nothing to add" and asks nothing when every ticked paper is already in Zotero | |
 | `zotwise discovery explore (--collection NAME \| --recent DAYS)` | An [explore run](how-it-works/explore.md): the estimate, then the pull, score and note (network); `--estimate` stops after the estimate (it still asks OpenAlex and stores the seeds' OpenAlex IDs; `-n` writes nothing), `--yes` goes past `explore_max_papers`; `--name`, `--years`, `--all-citers`, `--no-citers` | |
 | `zotwise discovery explore list` / `show NAME` | The explore runs; one run seed by seed | |
 | `zotwise discovery explore triage NAME` | Triage an explore run's papers above the bar, highest first; `--limit`, `--route`, `--usd-cap` (this run's Batch API cap, over `api_usd_cap_per_run`), `--usd-total` (lowers it) | **model** |

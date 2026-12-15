@@ -41,7 +41,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --check) CHECK=1; shift ;;
     --days) [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || refuse "--days needs a whole number of days"; DAYS="$2"; shift 2 ;;
-    --wait-minutes) [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]] || refuse "--wait-minutes needs a whole number"
+    --wait-minutes) [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || refuse "--wait-minutes needs a whole number of minutes, at least 1"
       WAIT_MINUTES="$2"; shift 2 ;;
     -q|--quiet|-v|--verbose) take_output_flag "$1"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -54,7 +54,7 @@ check_output_flags
 # macOS: keep the Mac from idle sleep for the whole pass, the waits included.
 if [[ $CHECK -eq 0 && -z "${REMATCH_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
   export REMATCH_RUN_CAFFEINATED=1
-  exec caffeinate -i "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+  exec caffeinate -i bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -81,7 +81,8 @@ say() {
 }
 
 if [[ $CHECK -eq 1 ]]; then
-  "${ZOTWISE[@]}" discovery alerts rematch --status
+  # No discovery store yet makes the status fail; the check still says what would run.
+  "${ZOTWISE[@]}" discovery alerts rematch --status || true
   echo "would run: ${ZOTWISE[*]} discovery alerts rematch${OUT_FLAG[*]:+ ${OUT_FLAG[*]}} until complete, waiting $WAIT_MINUTES min" \
        "after a stopped pass, for at most $DAYS days; log $LOG_DIR/rematch-<stamp>.log"
   exit 0

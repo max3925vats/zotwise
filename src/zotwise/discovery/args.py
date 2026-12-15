@@ -84,7 +84,7 @@ ACTIONS: Dict[str, tuple] = {
     "fit": ("a manual learned fit and its report", None, ("no_enrich",), ["discovery fit --no-enrich"]),
     "feeds": ("yield per feed and source, and pruning proposals, read only", None, (), ["discovery feeds"]),
     "preprints": ("published versions of stored preprints: the one-time catch-up (network)", ("published",),
-                  ("dry_run", "limit", "rematch_status"),
+                  ("dry_run", "limit", "preprints_status"),
                   ["discovery preprints published --status", "discovery preprints published --limit 300"]),
 }
 
@@ -158,12 +158,23 @@ def _all_options() -> argparse.ArgumentParser:
     return p
 
 
+def _own_flags() -> argparse.ArgumentParser:
+    """Options that share a flag with another command's but mean something else, each under its own name so no
+    command reads another's (two in one parser would clash)."""
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--status", dest="preprints_status", action="store_true",
+                   help="preprints published: how far the catch-up is, read-only")
+    return p
+
+
 def build() -> Parser:
     every = _all_options()
-    by_dest = {a.dest: a for a in every._actions}
+    own = _own_flags()
+    by_dest = {a.dest: a for a in (*every._actions, *own._actions)}
     parser = Parser(prog="zotwise discovery", description="discovery of new papers; one subcommand per step")
     # Each action's code reads the same names as before: every option's default is the top parser's.
-    parser.set_defaults(**{a.dest: a.default for a in every._actions}, what=None, parse_only=False)
+    parser.set_defaults(**{a.dest: a.default for a in (*every._actions, *own._actions)}, what=None,
+                        parse_only=False)
     sub = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
     for name, (line, whats, dests, examples) in ACTIONS.items():
         p = sub.add_parser(name, help=line, description=line,

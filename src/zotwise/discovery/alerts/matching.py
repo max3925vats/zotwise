@@ -245,17 +245,17 @@ def match_listings(conn: sqlite3.Connection, crossref: JsonClient, openalex: Jso
     NULL, so a failed lookup is not asked again within one run. `more` gives the DataCite, Europe PMC, arXiv,
     bioRxiv and page steps their clients; without it those steps are off."""
     report = MatchReport()
-    rows = conn.execute(
-        "SELECT l.* FROM alert_listings l LEFT JOIN alert_messages m USING (msg_uid) WHERE l.match IS NULL "
-        "AND (? IS NULL OR m.account = ?) AND (? IS NULL OR substr(l.alert_date, 1, 10) >= ?) "
-        "ORDER BY l.alert_date DESC, l.msg_uid, l.idx",
-        (account, account, since and since.isoformat(), since and since.isoformat())).fetchall()
+    # One filter for the listings taken and the count left, so a weekly pass never reports the backlog as its own.
+    where = ("FROM alert_listings l LEFT JOIN alert_messages m USING (msg_uid) WHERE l.match IS NULL "
+             "AND (? IS NULL OR m.account = ?) AND (? IS NULL OR substr(l.alert_date, 1, 10) >= ?)")
+    params = (account, account, since and since.isoformat(), since and since.isoformat())
+    rows = conn.execute(f"SELECT l.* {where} ORDER BY l.alert_date DESC, l.msg_uid, l.idx", params).fetchall()
     rows = rows[offset:] if limit is None else rows[offset:offset + limit]
     report.listings = len(rows)
     if rows:
         resolver = build_resolver(crossref, openalex, rule, more)
         resolve_rows(rows, resolver, listing_sink(conn), report, earlier_titles(conn), conn.commit)
-    report.left = int(conn.execute("SELECT COUNT(*) FROM alert_listings WHERE match IS NULL").fetchone()[0])
+    report.left = int(conn.execute(f"SELECT COUNT(*) {where}", params).fetchone()[0])
     conn.commit()
     return report
 

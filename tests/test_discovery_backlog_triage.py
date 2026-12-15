@@ -331,3 +331,18 @@ def test_a_re_rank_moves_the_window_to_the_newest_version(env):
     assert [r["cand_id"] for b in fake.batches for r in b] == ids[::-1]
     conn = _store(env)
     assert {r[0] for r in conn.execute("SELECT model_version FROM backlog_batches")} == {"cold-newer-0000abcd"}
+
+
+def test_a_run_that_fails_at_once_opens_no_window(env, monkeypatch):
+    from zotwise.discovery.backlog import command as backlog_command
+    from zotwise.discovery.triage.context import TriageError
+    _seed(env, 3)
+
+    def broken(*args, **kwargs):
+        raise TriageError("no hubs to judge against")
+    monkeypatch.setattr(backlog_command, "load_context", broken)
+    code, text, res = _run(["--route", "subscription", "--from", "2026-03-01", "--to", "2026-03-31"])
+    assert code == 1 and "no hubs to judge against" in text
+    assert res["exit_reason"] == "error" and res["window_id"] is None
+    conn = _store(env)
+    assert conn.execute("SELECT COUNT(*) FROM backlog_windows").fetchone()[0] == 0

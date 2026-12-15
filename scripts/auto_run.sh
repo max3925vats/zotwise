@@ -157,7 +157,7 @@ done
 # macOS: keep the Mac from idle sleep for the whole run (a closed lid still sleeps it).
 if [[ $CHECK -eq 0 && -z "${AUTO_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
   export AUTO_RUN_CAFFEINATED=1
-  exec caffeinate -i "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+  exec caffeinate -i bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -258,7 +258,8 @@ THRESH=(--five-hour-max "$FIVE_MAX" --weekly-max "$WEEKLY_MAX")
 WORKERS="$("${HELPER[@]}" workers "${LV[@]}")"
 WORKERS="${WORKERS#workers=}"
 # The route: the zotwise arguments' --route, else the command's config key.
-ROUTE="$("${HELPER[@]}" route --kind "$([[ $SUMMARIES -eq 1 ]] && echo "$KIND" || echo run)" "${LV[@]}")"
+ROUTE="$("${HELPER[@]}" route --kind "$([[ $SUMMARIES -eq 1 ]] && echo "$KIND" || echo run)" "${LV[@]}")" \
+  || refuse "--route must be subscription or batch_api"
 ROUTE="${ROUTE#route=}"
 # The command's refusal fallback list (off by default), said by --check.
 FALLBACK="$("${HELPER[@]}" fallback "${LV[@]}")"

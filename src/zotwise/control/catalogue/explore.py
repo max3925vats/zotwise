@@ -26,14 +26,19 @@ OPTIONS = (p("run_name", "text", "The run's name (default: the collection or day
            p("all_citers", "bool", "Pull the classics' citers too.", "--all-citers"),
            p("no_citers", "bool", "Similar papers only.", "--no-citers"))
 
+# The start and its Pull anyway differ only in the middle sentence, so each help is put together from the shared
+# parts rather than one edited out of the other.
+_PULL_WHAT = ("Prints the estimate, then pulls every seed's citers from OpenAlex and its similar papers from Semantic "
+              "Scholar and PubMed, scores them as the weekly run scores its papers and writes the run's note. No "
+              "model work. ")
+_PULL_TIME = "Uses the network, from minutes to an hour or two; a stopped pull continues where it stopped."
+
 _START = Action(
     name="explore.start", group="explore", kind="write", words=WORDS, locks="both", long=True, network=True,
     one_of=("collection", "recent"), params=(*TARGET, *OPTIONS),
     line="Pull and score an explore run",
-    help="Prints the estimate, then pulls every seed's citers from OpenAlex and its similar papers from Semantic "
-         "Scholar and PubMed, scores them as the weekly run scores its papers and writes the run's note. No model "
-         "work. Stops without pulling when the estimate is over explore_max_papers; Pull anyway starts it all the "
-         "same. Uses the network, from minutes to an hour or two; a stopped pull continues where it stopped.",
+    help=_PULL_WHAT + "Stops without pulling when the estimate is over explore_max_papers; Pull anyway starts it all "
+                      "the same. " + _PULL_TIME,
     cli=WORDS)
 
 # A write: the seeds' OpenAlex IDs and the explore tables it fills stay, so the pull need not ask again.
@@ -64,9 +69,7 @@ EXPLORE: List[Action] = [
     Action(name="explore.start.yes", group="explore", kind="write", words=WORDS, fixed=("--yes",),
            locks="both", long=True, network=True, one_of=("collection", "recent"), params=(*TARGET, *OPTIONS),
            cli=WORDS, line="Pull anyway (over explore_max_papers)",
-           help=_START.help.replace("Stops without pulling when the estimate is over explore_max_papers; Pull "
-                                    "anyway starts it all the same. ", "Pulls even when the estimate is over "
-                                                                       "explore_max_papers. "),
+           help=_PULL_WHAT + "Pulls even when the estimate is over explore_max_papers. " + _PULL_TIME,
            warning="Over explore_max_papers: read the estimate's trims first."),
     Action(name="explore.list", group="explore", kind="read", words=(*WORDS, "list"), line="Explore runs",
            help="Every explore run: its target, papers, above the bar, triaged, read and still to triage. Reads "

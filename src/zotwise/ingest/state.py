@@ -1,7 +1,9 @@
 """State database <data_dir>/state.sqlite: items, extractions, failures, refusals and holds.
 
-Derived and droppable: everything here can be recomputed from the inventory, out/ and
-the run log, so the schema is created on open and never migrated in place.
+Not droppable: failure counts, refusals and holds, the attachment gate's holds and releases, and what each
+extraction was requested with and served (the models, the hashes of the PDF it read) are recorded only here. The
+items table is refreshed from each inventory. The schema is created on open; columns added since are added by
+`migrate`.
 """
 
 import json
@@ -374,6 +376,19 @@ def latest_extractions(conn: sqlite3.Connection) -> Dict[str, sqlite3.Row]:
     return {r["item_key"]: r for r in rows}
 
 
+def _set_aside(row: sqlite3.Row) -> bool:
+    """A model-mismatch row whose JSON a rerun moved to _invalid/: the paper's earlier JSON stayed its newest."""
+    return bool(row["model_mismatch"]) and "/_invalid/" in (row["json_path"] or "")
+
+
+def rerun_mismatches(conn: Optional[sqlite3.Connection]) -> Dict[str, List[str]]:
+    """Papers whose last rerun ended in a model mismatch (moved to _invalid/), with the models served. Their newest
+    JSON is still the one the rerun meant to replace, so a selection by that JSON would pick them again and again."""
+    if conn is None or not _has_table(conn, "extractions"):
+        return {}
+    return {k: json.loads(r["models_served"] or "[]") for k, r in latest_extractions(conn).items() if _set_aside(r)}
+
+
 def pdf_changed(conn: sqlite3.Connection) -> List[str]:
     """Items whose current Zotero file differs from the one hashed at extraction."""
     latest = latest_extractions(conn)
@@ -405,8 +420,10 @@ def status(conn: sqlite3.Connection, version: str, extracted: Optional[Set[str]]
                        "WHERE count > 0 AND skill_version = ? ORDER BY item_key, model", (version,))],
         # (key, models held on), papers not extracted only.
         "refusal_held": [(k, m) for k, m in refusal_holds(conn, version).items() if k not in done],
+        # A mismatch a rerun set aside is not the paper's JSON: listed apart, as the rerun selections skip it.
         "model_mismatches": sorted((k, json.loads(r["models_served"] or "[]")) for k, r in latest.items()
-                                   if r["model_mismatch"]),
+                                   if r["model_mismatch"] and not _set_aside(r)),
+        "rerun_mismatches": sorted(rerun_mismatches(conn).items()),
         "pdf_changed": pdf_changed(conn),
         "metadata_mismatches": [(r["item_key"], json.loads(r["metadata_mismatch"])) for r in q(
             "SELECT item_key, metadata_mismatch FROM items WHERE metadata_mismatch IS NOT NULL "

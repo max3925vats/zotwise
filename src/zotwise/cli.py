@@ -11,6 +11,7 @@ go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/
     zotwise all    0.4.4 --vault compare/0.4.4 --index-dir compare/0.4.4/.index
                                                 # comparison render: a version needs both other folders
     zotwise zotero inventory                   # read Zotero, refresh the snapshot <data_dir>/zotero/inventory.json
+    zotwise zotero authorize                   # ask Zotero for a local API key (discovery adds ticked papers)
     zotwise migrate-keys 0.5.2 [--dry-run]     # one-time: stems to Zotero item keys
     zotwise ingest [--limit N] [--items KEY ...] [--collection C ...] [--model M] [--effort L] [--dry-run]
     zotwise ingest status | clear-hold KEY ... | release KEY ... | rerun KEY ... | adopt --experiment N --arm A KEY=REPEAT ...
@@ -200,7 +201,7 @@ def _dispatch(argv: List[str]) -> int:
                         help="the index files' folder [<data_dir>/index]; a version render or index needs another one")
     args = parser.parse_args(argv)
     if args.command == "zotero" and args.dry_run:
-        parser.error("--dry-run applies to `hubs` and `migrate-keys` only; `zotero inventory` has none")
+        parser.error("--dry-run applies to `hubs` and `migrate-keys` only; `zotero` has no --dry-run")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
     try:
         cfg = load_config()

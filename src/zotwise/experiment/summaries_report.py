@@ -18,12 +18,9 @@ from ..summaries.checks import (EXPLAINER_KEYS, SUMMARY_KEYS, OutputUnreadable, 
                                 cited_keys, length_warning, parse_output, words)
 from ..summaries.session import SUMMARIES_TOOLS
 from .metrics import jaccard
+from .plan import numbered
 
 INPUTS, DUE, MANIFEST, REPORT = "summaries-inputs", "due.json", "summaries_manifest.jsonl", "summaries_report.md"
-
-
-def _repeat_of(path: Path) -> int:
-    return int(path.name.split(".")[1])
 
 
 def _cell(text: Any) -> str:
@@ -66,17 +63,17 @@ def arm_section(folder: Path, due: Dict[str, Any]) -> List[str]:
     corpus = set(due["corpus_keys"])
     repeats: Dict[int, Dict[str, Dict[str, Any]]] = {}
     unreadable: Dict[int, str] = {}
-    for path in sorted(folder.glob("summaries.*.yaml"), key=_repeat_of):
+    for n, path in numbered(folder, "summaries.*.yaml"):
         try:
             entries = parse_output(path.read_text(encoding="utf-8"))
         except OutputUnreadable as exc:
-            unreadable[_repeat_of(path)] = str(exc)
+            unreadable[n] = str(exc)
             continue
         found: Dict[str, Dict[str, Any]] = {}
         for e in entries:
             if isinstance(e, dict) and isinstance(e.get("concept_key"), str):
                 found.setdefault(e["concept_key"], e)
-        repeats[_repeat_of(path)] = found
+        repeats[n] = found
     lines = [f"## Arm {folder.name}", "", f"Repeats: {len(repeats)}" +
              (f"; unreadable: {', '.join(f'{n} ({why})' for n, why in unreadable.items())}" if unreadable else ""), "",
              "| Concept | Papers | Tier | Repeat | Summary | Words | Explainer | Kind | Words | Cited |",
@@ -128,7 +125,7 @@ def write_report(root: Path) -> str:
     due = json.loads((root / INPUTS / DUE).read_text(encoding="utf-8"))
     lines = [f"# Summaries experiment {root.name}", "",
              f"{len(due['concepts'])} concepts in {due['batches']} batch(es); inputs in {root / INPUTS}.", ""]
-    for folder in sorted(p for p in root.iterdir() if p.is_dir() and any(p.glob("summaries.*.yaml"))):
+    for folder in sorted(p for p in root.iterdir() if p.is_dir() and numbered(p, "summaries.*.yaml")):
         lines += arm_section(folder, due)
     text = "\n".join(lines).rstrip() + "\n"
     (root / REPORT).write_text(text, encoding="utf-8")

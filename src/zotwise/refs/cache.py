@@ -52,12 +52,18 @@ CROSSREF_ADDED = {"cr_article": "TEXT", "rule_version": "INTEGER", "cr_type": "T
 OPENALEX_ADDED = {"is_retracted": "INTEGER"}
 
 
-def open_cache(path: Path, schema: str) -> sqlite3.Connection:
+# The columns added later, per main table: `works` in the OpenAlex cache, `strings` in the Crossref cache.
+ADDED_COLUMNS = {"works": OPENALEX_ADDED, "strings": CROSSREF_ADDED}
+
+
+def open_cache(path: Path, schema: str, table: str) -> sqlite3.Connection:
+    """Open (creating when missing) a cache with `schema`, adding to `table`, its main table (`works` or
+    `strings`), the columns that came after it was first created."""
+    added = ADDED_COLUMNS[table]
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(schema)
-    table, added = ("strings", CROSSREF_ADDED) if schema is CROSSREF_SCHEMA else ("works", OPENALEX_ADDED)
     have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
     for col, kind in added.items():
         if col not in have:

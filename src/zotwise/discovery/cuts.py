@@ -77,7 +77,8 @@ class Followed:
         if feed == "europepmc":
             return detail in self.queries
         if feed == "topic":
-            return self.topics is None or detail in self.topics
+            # An empty detail: none of the work's listed topics was in its batch, so no topic to retire it by.
+            return self.topics is None or not detail or detail in self.topics
         if feed == "scholar_alert":
             return self.alerts_on
         return True

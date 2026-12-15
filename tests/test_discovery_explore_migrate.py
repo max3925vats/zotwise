@@ -16,7 +16,8 @@ ITEMS = [{"item_key": "J", "doi": "10.1/journal", "title": "A journal seed", "it
 
 
 def _held(conn, n, feed, seed):
-    cid = upsert(conn, Candidate(f"Paper {n}", doi=f"10.9/{n}", authors=({"family": "Lee"},)), feed, seed, "w1", NOW)
+    cid = upsert(conn, Candidate(f"Paper {n}", doi=f"10.9/{n}", authors=({"family": "Lee"},), pub_date="2026-01-10"),
+                 feed, seed, "w1", NOW)
     conn.execute("INSERT OR IGNORE INTO held_for_explore (cand_id, reason, held_at) VALUES (?, 'lookback', 't')",
                  (cid,))
     return cid
@@ -35,7 +36,8 @@ def _store(tmp_path):
     # Paper 5 also came from the journal seed: a kept row keeps it whatever the other row's rule.
     upsert(conn, Candidate("Paper 5", doi="10.9/5"), "citation", "10.1/journal", "w1", NOW)
     for i in range(3):          # three more citers of the classic, not held, push it over a line of 3
-        upsert(conn, Candidate(f"Other {i}", doi=f"10.8/{i}"), "citation", "10.1/classic", "w0", NOW)
+        upsert(conn, Candidate(f"Other {i}", doi=f"10.8/{i}", pub_date="2026-06-01"), "citation", "10.1/classic",
+               "w0", NOW)
     conn.commit()
     return conn, ids
 
@@ -66,3 +68,12 @@ def test_openalex_counts_decide_classics_when_given(tmp_path):
     p = plan(conn, ITEMS, 3, count=lambda doi: 10 if doi == "10.1/journal" else None)
     assert {s.doi for s in p.seeds.values() if s.classic} == {"10.1/journal", "10.1/classic"}
     assert p.seeds["10.1/journal"].counted_by == "OpenAlex"
+
+
+def test_the_store_counts_only_citers_published_in_the_two_year_window(tmp_path):
+    # The store's count stands in for OpenAlex's two-year count, so it must never exceed it.
+    conn, _ = _store(tmp_path)
+    conn.execute("UPDATE candidates SET pub_date = '2020-03-01' WHERE doi IN ('10.8/0', '10.8/1')")
+    conn.commit()
+    p = plan(conn, ITEMS, 3, now=NOW)
+    assert p.seeds["10.1/classic"].citers == 2 and not p.seeds["10.1/classic"].classic

@@ -152,7 +152,8 @@ def run_experiment(cfg: Config, opts: RunOptions, extractor: Extractor = run_cla
         if sessions.current().workers > 1:
             say("The manifest records the workers, as seconds are not comparable across worker counts", out)
         say("DRY RUN: nothing written.", out)
-        return 0
+        # An empty plan is the same answer with or without -n, so a check before a run sees what the run would.
+        return 0 if chosen else 1
     if not chosen:
         return 1
     if extractor is run_claude and shutil.which("claude") is None:

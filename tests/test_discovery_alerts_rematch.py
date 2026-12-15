@@ -326,3 +326,14 @@ def test_a_control_character_in_a_link_leaves_the_sheet_readable(tmp_path):
         rels = z.read("xl/worksheets/_rels/sheet1.xml.rels").decode("utf-8")
     xml.dom.minidom.parseString(rels)            # raises on a character XML 1.0 refuses
     assert 'Target="https://example.org/ab"' in rels
+
+
+def test_apply_on_a_store_without_the_triage_shown_or_labels_table(tmp_path):
+    # A store from before triage ran has none of these tables; nothing in them means nothing was judged.
+    conn, review_id, _ = _store(tmp_path)
+    run_pass(conn, *_clients(), TitleRule(), None, tmp_path)
+    for table in ("triage", "shown", "labels"):
+        conn.execute(f"DROP TABLE IF EXISTS {table}")
+    conn.commit()
+    report = apply(conn, [], NOW)
+    assert report.deleted == [review_id] and not report.kept

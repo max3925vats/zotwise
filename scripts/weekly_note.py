@@ -2,15 +2,18 @@
 
 Everything here is built from what this run left on disk: the lines of `run_log.jsonl` started at or after the
 run's start, the step results scripts/weekly_run.sh recorded (read from auto_run.log and exit codes by
-scripts/weekly_report.py), and the vault's paper notes for wikilinks. Never from a command's terminal output.
+scripts/weekly_report.py), and the paper note names for wikilinks (from corpus.sqlite, else the notes). Never
+from a command's terminal output.
 """
 
 import json
 import re
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 # Adding the ticked papers comes first after the preconditions, so this week's ingest sees them. It never stops
 # the run: when it fails its status is `failed` and the ticks wait for the next run.
@@ -229,9 +232,19 @@ def fallback_lines(w: Week, step: str) -> List[str]:
             for m, n in w.fallback.get(step, {}).items()]
 
 
-def note_names(paper_dir: Path, keys: Sequence[str]) -> Dict[str, str]:
-    """Item key -> paper note name (file stem), read from each note's `zotero_key` frontmatter line."""
-    wanted, found = set(keys), {}
+def note_names(paper_dir: Path, keys: Sequence[str], corpus_db: Optional[Path] = None,
+               vault_root: Optional[Path] = None) -> Dict[str, str]:
+    """Item key -> paper note name (file stem). Read from the corpus database's `note_path` when it names a note
+    that is still there, since walking every note in a large vault is slow; any key it lacks (a paper ingested
+    since the last build, a note renamed since, no database at all) is found by each note's `zotero_key`
+    frontmatter line."""
+    wanted = set(keys)
+    found: Dict[str, str] = {}
+    if not wanted:
+        return found
+    if corpus_db is not None and vault_root is not None:
+        found.update(_names_from_corpus(corpus_db, vault_root, wanted))
+    wanted -= set(found)
     if not wanted or not paper_dir.is_dir():
         return found
     for note in paper_dir.rglob("*.md"):
@@ -244,6 +257,21 @@ def note_names(paper_dir: Path, keys: Sequence[str]) -> Dict[str, str]:
         if match and match.group(1) in wanted:
             found.setdefault(match.group(1), note.stem)
     return found
+
+
+def _names_from_corpus(corpus_db: Path, vault_root: Path, wanted: Set[str]) -> Dict[str, str]:
+    """The keys' note names from corpus.sqlite, opened read-only; none when it is missing or cannot be read."""
+    if not corpus_db.is_file():
+        return {}
+    marks = ",".join("?" * len(wanted))
+    try:
+        with closing(sqlite3.connect(f"{corpus_db.resolve().as_uri()}?mode=ro", uri=True)) as con:
+            rows = con.execute(f"SELECT item_key, note_path FROM papers WHERE item_key IN ({marks})",
+                               sorted(wanted)).fetchall()
+    except sqlite3.Error:
+        return {}
+    return {str(key): Path(path).stem for key, path in rows
+            if isinstance(path, str) and path and (vault_root / path).is_file()}
 
 
 def _listed(keys: Sequence[str]) -> str:

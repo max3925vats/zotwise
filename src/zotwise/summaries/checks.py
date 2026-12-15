@@ -163,6 +163,19 @@ def headings(text: str) -> List[str]:
     return [h.strip() for h in _HEADING.findall(text)]
 
 
+_WORD = re.compile(r"\w+")
+
+
+def _named_keys(text: str, corpus_keys: Set[str]) -> List[str]:
+    """The library keys that appear in `text` as whole words, sorted. The text's words are found once and looked up
+    in the key set, rather than one search of the text per library paper; a key with a non-word character (none
+    in Zotero's alphabet) is still searched for on its own."""
+    words = set(_WORD.findall(text))
+    plain = {k for k in corpus_keys if _WORD.fullmatch(k)}
+    odd = [k for k in corpus_keys - plain if re.search(rf"\b{re.escape(k)}\b", text)]
+    return sorted((plain & words) | set(odd))
+
+
 def check_explainer(entry: Dict[str, Any], tier: str, corpus_keys: Set[str]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     # Markdown with headings: its line breaks are kept (the callout prefixes each line).
     raw = entry.get("explainer")
@@ -175,7 +188,7 @@ def check_explainer(entry: Dict[str, Any], tier: str, corpus_keys: Set[str]) -> 
         return None, f"a {tier} explainer was due, got {kind}"
     if "[@" in text:
         return None, "the explainer carries a citation marker"
-    named = sorted(k for k in corpus_keys if re.search(rf"\b{re.escape(k)}\b", text))
+    named = _named_keys(text, corpus_keys)
     if named:
         return None, f"the explainer names item key(s) {', '.join(named[:5])}"
     if kind == LONG:

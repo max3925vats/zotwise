@@ -657,3 +657,20 @@ def test_a_helper_that_prints_nothing_never_ends_the_run_without_a_notification(
     assert len(r["osascript"]) == 1, r["out"]
     if subcommand == "report":
         assert r["code"] == 1 and "the report could not be read" in r["osascript"][0]
+
+
+def test_the_zotero_wait_named_is_the_one_set(fake):
+    (fake["dir"] / "zotero_up").unlink()
+    fake["env"]["ZOTERO_WAIT"] = "30"
+    _facts(fake)
+    r = _run(fake, "--dry-run")
+    assert "would open Zotero and wait up to 30 seconds" in r["out"] and "2 minutes" not in r["out"]
+    r = _run(fake, "--now")
+    assert r["code"] == 1 and sum(int(s) for s in r["sleeps"]) == 30
+    assert "waiting up to 30 seconds" in r["log"] and "30 seconds after opening it" in r["note"]
+
+
+@pytest.mark.parametrize("args", [["--now", "-h"], ["--dry-run", "--help"], ["-h", "--now"]])
+def test_help_after_a_mode_prints_the_help(fake, args):
+    r = _run(fake, *args)
+    assert r["code"] == 0 and r["out"].startswith("Usage:") and r["calls"] == []

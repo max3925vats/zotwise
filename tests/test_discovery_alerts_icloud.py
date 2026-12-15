@@ -193,3 +193,20 @@ def test_fetch_command_uses_each_accounts_host(tmp_path, monkeypatch):
     assert code == 0 and "1 fetched (weekly)" in text and "1 fetched (backlog)" in text
     assert fakes["imap.mail.me.com"].examined == ["Scholar"]
     assert GMAIL not in text and ICLOUD not in text
+
+
+@pytest.mark.parametrize("error", [OSError("connection reset"), imaplib.IMAP4.error("server hiccup")])
+def test_mailboxes_command_says_a_server_hiccup_in_one_line(tmp_path, monkeypatch, error):
+    _cfg(tmp_path, monkeypatch)
+    fake = FakeICloud({"Scholar": {}})
+
+    def broken_list(directory, pattern):
+        raise error
+    fake.list = broken_list
+    monkeypatch.setattr(imap_mod, "_default_connect", lambda host="imap.gmail.com": fake)
+    import contextlib
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code, text = _main(["alerts", "mailboxes", "--account", "backlog"])
+    said = text + err.getvalue()
+    assert code == 1 and f"account {account_tag(ICLOUD)} (backlog): " in said and "imap.mail.me.com" in said
+    assert ICLOUD not in said and "Traceback" not in said

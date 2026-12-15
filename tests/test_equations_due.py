@@ -177,3 +177,18 @@ def test_pdftoppm_command_and_a_missing_tool_is_said(tmp_path, monkeypatch):
     monkeypatch.setattr(pages, "SEARCH_DIRS", (str(tmp_path / "nowhere"),))
     with pytest.raises(pages.ToolMissing, match="brew install poppler"):
         pages.find_pdftoppm()
+
+
+def test_an_unreadable_attachment_folder_counts_as_no_pdf(tmp_path, monkeypatch):
+    from zotwise.equations.due import pdf_for
+    folder = tmp_path / "ATT1"
+    folder.mkdir()
+    real = Path.iterdir
+
+    def refuse(self):
+        if self == folder:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    assert pdf_for(tmp_path, "ATT1") is None

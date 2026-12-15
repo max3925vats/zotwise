@@ -190,3 +190,19 @@ def test_running_control_jobs_only(cfg: Config, monkeypatch: pytest.MonkeyPatch)
     records.save_job(cfg.data_dir, {"id": "20261208T1502Z-ingest", "action": "ingest", "pid": 999999,
                                     "process_start": "never"})
     assert status.jobs(cfg) == []
+
+
+def test_one_status_read_asks_ps_once_per_job(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A job with no exit file is checked with `ps`; the app reads status every 30 seconds, so one check each.
+    from zotwise.control import records
+    calls: list = []
+
+    def fake_start(pid: int) -> str:
+        calls.append(pid)
+        return "then"
+
+    monkeypatch.setattr(records, "process_start", fake_start)
+    records.save_job(cfg.data_dir, {"id": "20261208T1502Z-ingest", "action": "ingest", "pid": 4242,
+                                    "process_start": "then"})
+    value = status.jobs(cfg)
+    assert [j["state"] for j in value] == ["running"] and calls == [4242]

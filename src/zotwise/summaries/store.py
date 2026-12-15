@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from ..model_stores import READ_TIMEOUT, mark_route
+
 SUMMARY, EXPLAINER = "summary", "explainer"
 PARTS = (SUMMARY, EXPLAINER)
 LONG, SHORT, NOT_GENERAL = "long", "short", "not_general"
@@ -125,9 +127,6 @@ def _row(r: sqlite3.Row) -> Stored:
                   explainer=r["explainer"] or "", explainer_kind=r["explainer_kind"] or "",
                   run_id=r["run_id"] or "", model=r["model"] or "", effort=r["effort"] or "",
                   skill_hash=r["skill_hash"] or "")
-
-
-READ_TIMEOUT = 60.0     # seconds a reader waits for a writer's lock on the store
 
 
 def read_current(path: Path) -> Current:
@@ -244,10 +243,3 @@ def clear_refused(conn: sqlite3.Connection, keys: Iterable[str]) -> None:
 def oldest_summary(current: Current) -> Optional[Stored]:
     rows = [r for parts in current.rows.values() for p, r in parts.items() if p == SUMMARY]
     return min(rows, key=lambda r: r.written_at) if rows else None
-
-
-def mark_route(conn: sqlite3.Connection, table: str, route: str) -> None:
-    """The route of the row just inserted, in a `route` column added the first time one is written."""
-    if "route" not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN route TEXT")
-    conn.execute(f"UPDATE {table} SET route = ? WHERE rowid = last_insert_rowid()", (route,))

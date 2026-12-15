@@ -38,7 +38,7 @@ from .checks import Checked, OutputUnreadable, check, parse_output
 from .due import Due, DueError, Plan, no_snapshot_line, pages_of, plan
 from .inputs import batches, write_batch
 from . import api_route as equations_api
-from .pages import PageRenderer, ToolMissing, pdftoppm_renderer
+from .pages import PageRenderer, ToolMissing, find_pdftoppm, pdftoppm_renderer
 from .report import report
 from .session import AUTH, EQUATIONS_SKILL_DIR, FAILED, OK, REFUSED, USAGE_LIMIT, run_session, skill_missing
 from .store import DPI, Fill, Provenance, clear_refused, connect, mark_refused, read_refused, write_fill
@@ -155,7 +155,7 @@ def run_fill(cfg: Config, opts: FillOptions, extractor: Extractor = run_claude, 
     sessions.configure(sessions.settings_for(cfg, "equations", opts.workers, opts.five_hour_max, opts.weekly_max))
     if opts.dry_run:
         with run_console(cfg.data_dir, run_id_for("equations-dry-run"), out, verbose=verbose):
-            return _dry_run(run_cfg, opts, out, overrides)
+            return _dry_run(run_cfg, opts, out, overrides, skill_dir)
     missing = skill_missing(skill_dir)
     if missing:
         out.write(missing + "\n")
@@ -182,7 +182,8 @@ def run_fill(cfg: Config, opts: FillOptions, extractor: Extractor = run_claude, 
             return EXIT_LOCK
 
 
-def _dry_run(cfg: Config, opts: FillOptions, out: TextIO, overrides: Sequence[str]) -> int:
+def _dry_run(cfg: Config, opts: FillOptions, out: TextIO, overrides: Sequence[str],
+             skill_dir: Path = EQUATIONS_SKILL_DIR) -> int:
     try:
         p = plan(cfg, cfg.equations_model, opts.keys, opts.redo)
     except DueError as exc:
@@ -212,13 +213,12 @@ def _dry_run(cfg: Config, opts: FillOptions, out: TextIO, overrides: Sequence[st
     if direct:
         say(_direct_line(direct), out)
     if run and (opts.route or cfg.equations_route) == ROUTE:
-        # The plan only; one request per paper, priced, nothing sent.
+        # The plan only; one request per paper, priced from its page count, nothing rendered or sent.
+        say("\n".join(equations_api.dry_plan(cfg, run, skill_dir, opts.usd_total)), out)
         try:
-            render = pdftoppm_renderer()
+            find_pdftoppm()
         except ToolMissing as exc:
-            say(f"Route: batch_api; cannot price the page images: {exc}", out)
-        else:
-            say("\n".join(equations_api.dry_plan(cfg, run, render, EQUATIONS_SKILL_DIR, opts.usd_total)), out)
+            say(f"A real run would stop: {exc}", out)
     if groups:
         say(f"Sessions: {len(groups)} (" + examples([f"{len(g)} equations {len(pages_of(g))} pages" for g in groups])
             + ")", out)

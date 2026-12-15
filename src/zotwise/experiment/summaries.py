@@ -115,6 +115,8 @@ def run_summaries_experiment(cfg: Config, opts: SummariesOptions, extractor: Ext
     root = cfg.data_dir / "experiments" / name
     if opts.route == arms.ROUTE:
         return _api_arm(cfg, root, opts, model, effort, skill, out, api)
+    if opts.dry_run:
+        return _plan(cfg, root, opts, model, effort, skill, out)
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     try:
         with locks(cfg.data_dir, (LIBRARY,), f"experiment summaries {name}", lambda m: say(f"{m}", out)):
@@ -150,6 +152,7 @@ def _api_arm(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort
     try:
         if opts.dry_run:
             if (root / INPUTS / DUE).is_file():
+                _kept_inputs(root / INPUTS, opts.concepts, out)
                 return body(root / INPUTS, None)
             with tempfile.TemporaryDirectory(prefix="zotwise-summaries-arm-") as tmp:
                 lines = _build_inputs(cfg, Path(tmp), opts.concepts)
@@ -160,6 +163,8 @@ def _api_arm(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort
             if not (root / INPUTS / DUE).is_file():
                 shutil.rmtree(root / INPUTS, ignore_errors=True)
                 say("Inputs built once:\n" + "\n".join(_build_inputs(cfg, root / INPUTS, opts.concepts)), out)
+            else:
+                _kept_inputs(root / INPUTS, opts.concepts, out)
             return body(root / INPUTS, held)
     except (LibraryError, DueError) as exc:
         say(f"{exc}; nothing written", out)
@@ -170,7 +175,8 @@ def _api_arm(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort
 
 
 def report_only(cfg: Config, name: str, out: Optional[TextIO] = None) -> int:
-    """Rebuild the report from the saved files; no session, no lock (it writes only summaries_report.md)."""
+    """Rebuild the report from the saved files; no session. Under the library lock, as a run writes the same
+    summaries_report.md and repeat files: a rebuild while a run goes on would read a half-written repeat."""
     out = out or sys.stdout
     try:
         check_name(name)
@@ -181,8 +187,59 @@ def report_only(cfg: Config, name: str, out: Optional[TextIO] = None) -> int:
     if not (root / INPUTS / DUE).is_file() or not any(root.glob("*/summaries.*.yaml")):
         say(f"No summaries repeats in {root}; nothing written", out)
         return 1
-    show_report(root, write_report(root), out)
+    try:
+        with locks(cfg.data_dir, (LIBRARY,), f"experiment summaries {name} report", lambda m: say(f"{m}", out)):
+            show_report(root, write_report(root), out)
+    except LockHeld as exc:
+        say(f"{exc}", out)
+        return EXIT_LOCK
     return 0
+
+
+def _plan(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: str, skill: Path,
+          out: TextIO) -> int:
+    """The session arm's dry run: the inputs (kept, or built in a temporary folder and thrown away) and the
+    sessions a run would start. No lock, no session, nothing written; `claude` need not be installed."""
+    inputs = root / INPUTS
+    try:
+        if (inputs / DUE).is_file():
+            _kept_inputs(inputs, opts.concepts, out)
+            n_batches = json.loads((inputs / DUE).read_text(encoding="utf-8"))["batches"]
+        else:
+            with tempfile.TemporaryDirectory(prefix="zotwise-summaries-plan-") as tmp:
+                lines = _build_inputs(cfg, Path(tmp), opts.concepts)
+                n_batches = json.loads((Path(tmp) / DUE).read_text(encoding="utf-8"))["batches"]
+            say("Inputs (built in a temporary folder for the plan):\n" + "\n".join(lines), out)
+    except (LibraryError, DueError) as exc:
+        say(f"{exc}; nothing written", out)
+        return 1
+    arm = arm_name(model, effort, skill)
+    say(_arm_line(root, arm, model, effort, skill, opts.repeats, n_batches), out)
+    say(sessions_line(root / arm, "summaries", opts.repeats, n_batches, "batch"), out)
+    say("DRY RUN: no session started, nothing written.", out)
+    return 0
+
+
+def sessions_line(folder: Path, kind: str, repeats: int, n_batches: int, noun: str) -> str:
+    """What a run would start: one session per input folder (`noun`, "batch" or "session") of every repeat
+    without a kept `<kind>.<n>.yaml`, as the run skips a kept repeat."""
+    todo = [n for n in range(1, repeats + 1) if not (folder / f"{kind}.{n}.yaml").exists()]
+    kept = repeats - len(todo)
+    head = f"Would start {len(todo) * n_batches} sessions"
+    if todo:
+        head += f": repeat {', '.join(map(str, todo))}, one per {noun} ({n_batches})"
+    return head + (f"; {kept} repeat(s) already kept, not run again" if kept else "")
+
+
+def _arm_line(root: Path, arm: str, model: str, effort: str, skill: Path, repeats: int, n_batches: int) -> str:
+    return (f"Experiment {root.name}, arm {arm}: model {model}, effort {effort}, skill {skill_hash(skill)[:8]} "
+            f"from {skill}; {repeats} repeats of {n_batches} batch(es)")
+
+
+def _kept_inputs(inputs: Path, concepts: Sequence[str], out: TextIO) -> None:
+    if concepts:
+        say(f"Inputs already built in {inputs}: the concepts named now are not used (the experiment keeps its own)",
+            out)
 
 
 def _run(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: str, skill: Path,
@@ -198,14 +255,13 @@ def _run(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: st
             say(f"{exc}; nothing written", out)
             return 1
         say("Inputs built once:\n" + "\n".join(lines), out)
-    elif opts.concepts:
-        say(f"Inputs already built in {inputs}: the concepts named now are not used (the experiment keeps its own)", out)
+    else:
+        _kept_inputs(inputs, opts.concepts, out)
     n_batches = json.loads((inputs / DUE).read_text(encoding="utf-8"))["batches"]
     arm = arm_name(model, effort, skill)
     folder = root / arm
     folder.mkdir(parents=True, exist_ok=True)
-    say(f"Experiment {root.name}, arm {arm}: model {model}, effort {effort}, skill {skill_hash(skill)[:8]} "
-        f"from {skill}; {opts.repeats} repeats of {n_batches} batch(es)", out)
+    say(_arm_line(root, arm, model, effort, skill, opts.repeats, n_batches), out)
     run_id = utc_stamp()
     stopped = None
     stop_code = EXIT_STOP   # what a stop exits with: 3 for a usage limit, 2 for a lost login

@@ -138,11 +138,15 @@ def add_ticked_command(cfg: Config, dry_run: bool, run_id: str, out: Optional[Te
         return 0
     if dry_run:
         # From the last snapshot: Zotero need not be open, and nothing is written.
-        return _dry(cfg, out, deps, tick_list)
+        return 0 if _dry(cfg, out, deps, tick_list) is not None else 1
     if tick_list is not None and not yes:
-        # The count first, from the last snapshot, then the question.
-        if _dry(cfg, out, deps, tick_list) != 0:
+        # The count first, from the last snapshot, then the question; none when the count has nothing to add.
+        counted = _dry(cfg, out, deps, tick_list)
+        if counted is None:
             return 1
+        if not counted.waiting:
+            say("Nothing to add", out)
+            return 0
         if not deps.ask(f'Add them to the Zotero collection "{cfg.discovery_add_collection}"? [y/N] '):
             say("Nothing added", out)
             return 0
@@ -168,15 +172,16 @@ def add_ticked_command(cfg: Config, dry_run: bool, run_id: str, out: Optional[Te
     return 1 if result.waiting and not dry_run else 0
 
 
-def _dry(cfg: Config, out: Optional[TextIO], deps: Deps, tick_list: Optional[str] = None) -> int:
+def _dry(cfg: Config, out: Optional[TextIO], deps: Deps, tick_list: Optional[str] = None) -> Optional[AddResult]:
+    """The dry run from the last snapshot; its result (`waiting`: the papers a real run would add), or None when
+    there is no readable snapshot."""
     try:
         inventory = json.loads((cfg.zotero_out_dir / "inventory.json").read_text(encoding="utf-8"))
         items = from_inventory(cfg.discovery_reference_collections, inventory)
     except (OSError, ValueError, AttributeError, CollectionError) as exc:
         alert(f"No readable Zotero snapshot (run `zotwise zotero inventory`): {exc}", out)
-        return 1
-    ticks_step(cfg, items, out, deps, dry_run=True, tick_list=tick_list)
-    return 0
+        return None
+    return ticks_step(cfg, items, out, deps, dry_run=True, tick_list=tick_list)
 
 
 __all__ = ["Deps", "add_ticked_command", "ensure_zotero", "list_ticks", "open_zotero", "ticks_step"]

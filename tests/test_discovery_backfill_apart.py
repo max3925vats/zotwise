@@ -1,12 +1,12 @@
 """Backlog and backfill stay apart: the backlog's commands count alert
 sightings from backlog runs only, so a backfill-only candidate is not ranked, calibrated, enriched or windowed
-by the backlog; the weekly exclusion (`backlog_only`) still covers both."""
+by the backlog; the weekly exclusion (`not_weekly_sighted`) still covers both."""
 
 from zotwise.discovery.alerts.matching import MatchReport
 from zotwise.discovery.backlog import calibrate, match
 from zotwise.discovery.backlog.rank import rank
 from zotwise.discovery.backlog.windows import members, open_window
-from zotwise.discovery.store import (Candidate, alert_backlog_only, backfill_only, backlog_only, not_weekly,
+from zotwise.discovery.store import (Candidate, alert_backlog_only, backfill_only, not_weekly_sighted, not_weekly,
                                       upsert)
 
 from related_fakes import FakeFactory
@@ -42,7 +42,7 @@ def _seed(conn):
 def test_the_sets(tmp_path):
     conn = _store(_cfg(tmp_path))
     alert, fill, both, weekly = _seed(conn)
-    assert backlog_only(conn) == {alert, fill, both}           # the weekly exclusion, unchanged
+    assert not_weekly_sighted(conn) == {alert, fill, both}           # the weekly exclusion, unchanged
     assert alert_backlog_only(conn) == {alert, both}
     assert backfill_only(conn) == {fill, both}
     assert weekly not in not_weekly(conn)                     # a weekly sighting keeps it weekly

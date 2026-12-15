@@ -64,7 +64,7 @@ def test_score_ticks_reads_today_and_the_arms(tmp_path, monkeypatch):
     args = argparse.Namespace(batch=None, from_ticks=False, score_ticks=True, sample="t", run_id="r")
     assert trial_command(cfg, [], args, out, today=date(2026, 12, 12)) == 0
     text = out.getvalue()
-    assert "A (0.2.1, today's triage): kept 1.000, noise 0.500" in text and "fails" in text
+    assert "A (0.2.1 baseline): kept 1.000, noise 0.500" in text and "fails" in text
     assert "B (0.3.0, m:medium): kept 1.000, noise 0.000" in text and "1 could not triage; passes" in text
     written = (cfg.data_dir / "discovery" / "redesign_test_report.md").read_text()
     assert "| B (0.3.0, m:medium) | 1.000 | 0.000 |" in written and f"c{ids[3]}" in written

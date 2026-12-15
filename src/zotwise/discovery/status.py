@@ -181,7 +181,7 @@ def explore_waiting(cfg: Config, conn: sqlite3.Connection) -> List[str]:
     from .explore.tables import has_tables
     if not has_tables(conn):
         return []
-    line = waiting_line(conn, _version_in_use(conn, cfg))
+    line = waiting_line(cfg, conn, _version_in_use(conn, cfg))
     return [line] if line else []
 
 
@@ -250,7 +250,7 @@ def _library_lines(cfg: Config, texts: Sequence[PaperText], items: Sequence[Dict
              f"  title only: {len(texts) - len(with_abstract)}"]
     counts = vector_counts(cfg, texts)
     if counts is None:
-        lines.append("Vectors cached: none (no embedding_model configured)")
+        lines.append("Vectors cached: none (embedding_model or embedding_revision not set)")
     else:
         lines.append(f"Vectors cached ({cfg.embedding_model}): title and abstract {counts['title_abstract']} of "
                      f"{len(with_abstract)}, title only {counts['title_only']} of {len(texts)}")

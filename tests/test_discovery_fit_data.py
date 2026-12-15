@@ -118,6 +118,15 @@ def test_unknown_cites_counted_and_no_enrich_makes_no_request(tmp_path, monkeypa
     assert ts.n_unknown_cites == 6 and ts.enrich is None and web.requests == []
 
 
+def test_unknown_cites_are_counted_over_the_rows_the_fit_uses(tmp_path):
+    cfg, conn, factory, bar, ids = _labelled_set(tmp_path, 3, 3)
+    # A labelled candidate with no text to embed is left out of the fit, so its citations are not the fit's.
+    cur = conn.execute("INSERT INTO candidates (title, doi, authors, in_library) VALUES (NULL, '10.7/x', '[]', 0)")
+    _label(conn, int(cur.lastrowid))
+    ts = build_training(cfg, conn, ITEMS, None, NOW, factory, bar)
+    assert ts.not_embedded == 1 and ts.n_unknown_cites == 6
+
+
 def test_enrichment_takes_labelled_library_candidates(tmp_path, monkeypatch):
     cfg, conn, factory, bar = _setup(tmp_path)
     own = _cand(conn, TEXTS[0][0], TEXTS[0][1], "10.5/lib0")

@@ -120,8 +120,6 @@ def run_api(runner: Any, items: Sequence[Built], resumable: Sequence[Built], api
                 totals.refused.append(f"concept {b.due.concept.canonical}: {res.reason}")
             runner.mark([b], prov)
     rnd.close()
-    if totals.stopped and totals.stopped.startswith("3 consecutive"):
-        totals.stopped = None
 
 
 def _reply_prov(prov: Any, meta: Dict[str, Any]) -> Any:

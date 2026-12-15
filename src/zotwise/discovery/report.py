@@ -92,7 +92,8 @@ def report_lines(conn: sqlite3.Connection, lib: LibraryVectors, bar: Bar, items:
     lines.extend(_table(_by_detail(conn, bar.model_version, None, removed, gone), {}, 12, list(removed)))
     lines.append("Topic feed, by topic:")
     lines.extend(_table(_by_detail(conn, bar.model_version, "topic", None, gone),
-                        {k: f"{k} {v}" for k, v in topic_names.items()}, 60))
+                        {"": "(none of its batch's topics listed)", **{k: f"{k} {v}" for k, v in topic_names.items()}},
+                        60))
     lines.append("Journal feed, by journal:")
     lines.extend(_table(_by_detail(conn, bar.model_version, "journal", None, gone), journal_names, 60))
     return lines

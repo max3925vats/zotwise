@@ -104,6 +104,9 @@ def _orphan(cfg, key) -> Path:
     aside = _vdir(cfg) / "_superseded" / f"{key}.deadbeef.json"
     aside.parent.mkdir(parents=True, exist_ok=True)
     _out(cfg, key).rename(aside)
+    # Its extraction was long before it went aside (a test runs both in the same second, which counts as later).
+    with _db(cfg) as conn:
+        conn.execute("UPDATE extractions SET extracted_at = '2000-01-01T00:00:00Z' WHERE item_key = ?", (key,))
     return aside
 
 
@@ -137,6 +140,19 @@ def test_the_startup_repair_leaves_a_paper_extracted_again_since(env):
     assert orphans.find(cfg.out_dir, _db(cfg)) == []
     assert orphans.repair(cfg.out_dir, cfg.data_dir / "state.sqlite", dry_run=False) == []
     assert aside.exists() and not _out(cfg, "KNEW").exists()
+
+
+def test_an_extraction_in_the_same_second_the_json_went_aside_counts_as_later(env):
+    # The rerun's extracted_at is stamped in whole seconds, the move's ctime is not: a rerun that starts in the
+    # second its JSON went aside is still after it.
+    from datetime import datetime, timezone
+    tmp, z, cfg = env
+    _extracted(env, ["KSAME"])
+    aside = _orphan(cfg, "KSAME")
+    same = datetime.fromtimestamp(aside.stat().st_ctime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with _db(cfg) as conn:
+        conn.execute("UPDATE extractions SET extracted_at = ? WHERE item_key = 'KSAME'", (same,))
+    assert orphans.find(cfg.out_dir, _db(cfg)) == []
 
 
 def test_the_startup_repair_lists_instead_of_moving_when_a_newer_json_went_to_invalid(env):

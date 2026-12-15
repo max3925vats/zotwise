@@ -331,3 +331,21 @@ def test_a_trial_limit_or_batch_below_one_is_refused_before_any_session(env, arg
     code, text = _trial(cfg, skill_dir, "--configs", THREE, *argv, extractor=fake)
     assert code == 2 and "--batch and --limit must be at least 1" in text
     assert fake.calls == []
+
+
+def test_the_short_score_table_sorts_on_the_percentage_not_the_text():
+    from zotwise.discovery.triage.command import best_first
+    rows = ["| A | 10 | 9 (90%) | x |", "| B | 100 | 10 (10%) | x |", "| C | 0 | - | x |", "| D | 20 | 19 (95%) | x |"]
+    assert [r.split("|")[1].strip() for r in best_first(rows)] == ["D", "A", "B", "C"]
+
+
+@pytest.mark.parametrize("other", ["score", "ticked"])
+def test_variant_with_score_or_ticked_is_refused(env, other):
+    cfg, skill_dir, ids = env
+    p = argparse.Namespace(configs=None, route=None, limit=None, sample="main", score=other == "score",
+                           ticked=other == "ticked", batch=25, variant="b", run_id="trial1")
+    out = io.StringIO()
+    import contextlib
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = trial_command(cfg, [], p, out, PerModel(), None, skill_dir, today=DAY)
+    assert code == 2 and f"--variant and --{other} do not go together" in out.getvalue() + err.getvalue()

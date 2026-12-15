@@ -299,3 +299,60 @@ def test_a_ctrl_c_while_polling_still_appends_the_run_line_with_the_lock_release
     # the lock was released for polling and is not waited for again.
     assert _run_line(cfg)["interrupted"] == "Ctrl-C"
     assert not lock_path(cfg.data_dir, LIBRARY).exists() or held_by(lock_path(cfg.data_dir, LIBRARY)) is None
+
+
+def _costs(text):
+    """(expected, at most) dollars from the route's plan line."""
+    import re
+    m = re.search(r"requests: expected \$([0-9.]+), at most \$([0-9.]+)", text)
+    assert m, text
+    return float(m.group(1)), float(m.group(2))
+
+
+@pytest.mark.parametrize("mode", ["pdf", "md", "mixed"])
+def test_the_dry_run_price_is_never_below_the_real_runs(env, monkeypatch, mode):
+    # The dry run prices without preparing each paper as a session would, so it must stay at or above what the
+    # real run then prices, for every input.
+    tmp, z, cfg = env
+    if mode != "pdf":
+        cfg = _with(cfg, extract_input=mode, **{f"extract_{mode}_skill_dir": _skill(tmp, f"paper-extract-{mode}")})
+    monkeypatch.setattr(input_items, "choose_pages", lambda data, a, b: PageChoice((3, 4), 4, 0, None))
+    code, dry = _ingest(cfg, z, _api(FakeClient()), route="batch_api", dry_run=True)
+    assert code == 0, dry
+    code, real = _ingest(cfg, z, _api(FakeClient()), route="batch_api")
+    assert code == 0, real
+    (dry_expected, dry_most), (real_expected, real_most) = _costs(dry), _costs(real)
+    assert dry_expected >= real_expected and dry_most >= real_most, (dry, real)
+
+
+def test_the_dry_run_copies_and_repairs_no_pdf(env, monkeypatch):
+    tmp, z, cfg = env
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the dry run prepared a paper as a session would")
+    monkeypatch.setattr(api_route, "_prepare", refuse)
+    monkeypatch.setattr(api_route, "prepare", refuse)
+    code, text = _ingest(cfg, z, _api(FakeClient()), route="batch_api", dry_run=True)
+    assert code == 0 and "Route: batch_api; 2 requests" in text, text
+    assert not (cfg.data_dir / "state.sqlite").exists()
+
+
+def test_the_dry_run_takes_a_page_count_the_run_log_already_has(env, monkeypatch):
+    from zotwise.preflight import sha256
+    tmp, z, cfg = env
+    code, before = _ingest(cfg, z, _api(FakeClient()), route="batch_api", dry_run=True, items=["K1"])
+    pdf = next(p for p in z.storage.glob("*/paper.pdf") if p.parent.name.endswith("K1"))
+    (cfg.data_dir / "run_log.jsonl").write_text(json.dumps(
+        {"item_key": "K1", "pages": 40, "sha256_read": sha256(pdf.read_bytes())}) + "\n")
+    # Known: the file is not read to count it.
+    monkeypatch.setattr(api_route, "pdf_bytes", lambda path: (_ for _ in ()).throw(AssertionError("read")))
+    code, after = _ingest(cfg, z, _api(FakeClient()), route="batch_api", dry_run=True, items=["K1"])
+    assert code == 0, after
+    assert _costs(after)[0] > _costs(before)[0]
+
+
+def test_a_pdf_that_cannot_be_counted_is_priced_from_its_file_size(env, monkeypatch):
+    tmp, z, cfg = env
+    monkeypatch.setattr(api_route, "_count", lambda data: None)
+    code, text = _ingest(cfg, z, _api(FakeClient()), route="batch_api", dry_run=True)
+    assert code == 0 and "pages from the file size" in text, text

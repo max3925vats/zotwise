@@ -36,9 +36,9 @@ from ..batch_api import ApiRun, BatchStore, api_run, with_total
 from ..logs.slim import slim_after_session
 from ..render.errors import RenderError
 from . import skill_arms as arms
-from .equations_report import DUE, INPUTS, MANIFEST, REPORT, write_report
+from .equations_report import DUE, INPUTS, MANIFEST, REPORT, UNREADABLE, write_report
 from .plan import PlanError, check_name, skill_hash
-from .summaries import _dump
+from .summaries import _dump, sessions_line
 from ..session_tmp import session_tmp
 
 
@@ -135,6 +135,8 @@ def run_equations_experiment(cfg: Config, opts: EquationsOptions, extractor: Ext
     root = cfg.data_dir / "experiments" / name
     if opts.route == arms.ROUTE:
         return _api_arm(cfg, root, opts, model, effort, skill, out, renderer, api)
+    if opts.dry_run:
+        return _plan(cfg, root, opts, model, effort, skill, out, renderer)
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     try:
         with locks(cfg.data_dir, (LIBRARY,), f"experiment equations {name}", lambda m: say(f"{m}", out)):
@@ -164,24 +166,27 @@ def _api_arm(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort
         code = arms.run_arm("equations", root, arm, reqs, api, opts.dry_run, held, parse_output, _dump, "paper", out,
                             len(units), opts.repeats)
         if not opts.dry_run and any(folder.glob("equations.*.yaml")):
-            write_report(root, opts.reference.expanduser() if opts.reference else None)
-            say(f"Report: {root / REPORT}", out)
+            _show_report(root, opts, out)
         return code
 
     try:
-        render = renderer or pdftoppm_renderer()
+        # The renderer (pdftoppm) is looked for only when inputs are to be built: kept inputs need no page drawn.
         if opts.dry_run:
             if (root / INPUTS / DUE).is_file():
+                _kept_inputs(root / INPUTS, opts.keys, out)
                 return body(root / INPUTS, None)
             with tempfile.TemporaryDirectory(prefix="zotwise-equations-arm-") as tmp:
-                lines = _build_inputs(cfg, Path(tmp), opts.keys, render)
+                lines = _build_inputs(cfg, Path(tmp), opts.keys, renderer or pdftoppm_renderer())
                 say("Inputs (built in a temporary folder for the plan):\n" + "\n".join(lines), out)
                 return body(Path(tmp), None)
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
         with Held(cfg.data_dir, (LIBRARY,), f"experiment equations {root.name}", lambda m: say(f"{m}", out)) as held:
             if not (root / INPUTS / DUE).is_file():
                 shutil.rmtree(root / INPUTS, ignore_errors=True)
-                say("Inputs built once:\n" + "\n".join(_build_inputs(cfg, root / INPUTS, opts.keys, render)), out)
+                lines = _build_inputs(cfg, root / INPUTS, opts.keys, renderer or pdftoppm_renderer())
+                say("Inputs built once:\n" + "\n".join(lines), out)
+            else:
+                _kept_inputs(root / INPUTS, opts.keys, out)
             return body(root / INPUTS, held)
     except (DueError, ToolMissing) as exc:
         say(f"{exc}; nothing written", out)
@@ -205,14 +210,13 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
             say(f"{exc}; nothing written", out)
             return 1
         say("Inputs built once:\n" + "\n".join(lines), out)
-    elif opts.keys:
-        say(f"Inputs already built in {inputs}: the keys named now are not used (the experiment keeps its own)", out)
+    else:
+        _kept_inputs(inputs, opts.keys, out)
     n_batches = json.loads((inputs / DUE).read_text(encoding="utf-8"))["batches"]
     arm = arm_name(model, effort, skill)
     folder = root / arm
     folder.mkdir(parents=True, exist_ok=True)
-    say(f"Experiment {root.name}, arm {arm}: model {model}, effort {effort}, skill {skill_hash(skill)[:8]} "
-        f"from {skill}; {opts.repeats} repeats of {n_batches} session(s)", out)
+    say(_arm_line(root, arm, model, effort, skill, opts.repeats, n_batches), out)
     run_id = utc_stamp()
     stopped = None
     stop_code = EXIT_STOP   # what a stop exits with: 3 for a usage limit, 2 for a lost login
@@ -262,9 +266,7 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
             failed.append(n)
     shutil.rmtree(session_tmp(cfg.data_dir) / "experiments" / root.name, ignore_errors=True)
     if any(root.glob("*/equations.*.yaml")):
-        text = write_report(root, opts.reference.expanduser() if opts.reference else None)
-        say("\n".join(line for line in text.splitlines() if line.startswith(("## ", "Matches"))), out)
-        say(f"Report: {root / REPORT}", out)
+        _show_report(root, opts, out)
     if stopped:
         say(f"Stopped: {stopped}. The same command resumes.", out)
         return stop_code
@@ -273,6 +275,46 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
             "the same command runs them again.", out)
         return 1
     return 0
+
+
+def _plan(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: str, skill: Path, out: TextIO,
+          renderer: Optional[PageRenderer]) -> int:
+    """The session arm's dry run: the inputs (kept, or built in a temporary folder and thrown away) and the
+    sessions a run would start. No lock, no session, nothing written; `claude` need not be installed."""
+    inputs = root / INPUTS
+    try:
+        if (inputs / DUE).is_file():
+            _kept_inputs(inputs, opts.keys, out)
+            n_batches = json.loads((inputs / DUE).read_text(encoding="utf-8"))["batches"]
+        else:
+            with tempfile.TemporaryDirectory(prefix="zotwise-equations-plan-") as tmp:
+                lines = _build_inputs(cfg, Path(tmp), opts.keys, renderer or pdftoppm_renderer())
+                n_batches = json.loads((Path(tmp) / DUE).read_text(encoding="utf-8"))["batches"]
+            say("Inputs (built in a temporary folder for the plan):\n" + "\n".join(lines), out)
+    except (DueError, ToolMissing) as exc:
+        say(f"{exc}; nothing written", out)
+        return 1
+    arm = arm_name(model, effort, skill)
+    say(_arm_line(root, arm, model, effort, skill, opts.repeats, n_batches), out)
+    say(sessions_line(root / arm, "equations", opts.repeats, n_batches, "input folder"), out)
+    say("DRY RUN: no session started, nothing written.", out)
+    return 0
+
+
+def _arm_line(root: Path, arm: str, model: str, effort: str, skill: Path, repeats: int, n_batches: int) -> str:
+    return (f"Experiment {root.name}, arm {arm}: model {model}, effort {effort}, skill {skill_hash(skill)[:8]} "
+            f"from {skill}; {repeats} repeats of {n_batches} session(s)")
+
+
+def _kept_inputs(inputs: Path, keys: Sequence[str], out: TextIO) -> None:
+    if keys:
+        say(f"Inputs already built in {inputs}: the keys named now are not used (the experiment keeps its own)", out)
+
+
+def _show_report(root: Path, opts: EquationsOptions, out: TextIO) -> None:
+    text = write_report(root, opts.reference.expanduser() if opts.reference else None)
+    say("\n".join(line for line in text.splitlines() if line.startswith(("## ", "Matches", UNREADABLE))), out)
+    say(f"Report: {root / REPORT}", out)
 
 
 def _manifest(root: Path, run_id: str, arm: str, n: int, b: int, model: str, effort: str, skill: Path,

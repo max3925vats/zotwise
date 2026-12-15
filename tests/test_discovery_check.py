@@ -72,6 +72,15 @@ def test_zotero_closed_fails_it(tmp_path, monkeypatch):
     assert code == 1 and "FAIL  zotero" in text
 
 
+def test_zotero_is_asked_once(tmp_path, monkeypatch):
+    # Zotero can open or close between two asks; one answer gives the line's mark and its words.
+    asked = []
+    probes = Probes(Answers(), Answers(), Answers(), Answers(), keychain=lambda a: True,
+                    zotero_up=lambda: asked.append(1) or not asked[1:])
+    code, text = _check(tmp_path, monkeypatch, probes)
+    assert len(asked) == 1 and "ok    zotero: the local API answers" in text
+
+
 def test_a_store_the_next_run_would_upgrade_is_said_and_the_check_stops(tmp_path, monkeypatch):
     def old_store(cfg_path):
         import sqlite3

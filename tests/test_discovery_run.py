@@ -97,7 +97,7 @@ def test_dry_run_with_one_feed_failing(tmp_path, monkeypatch, caplog):
     assert rows["total"] == ["6", "4", "4", "1", "1", "3", "-"]
     assert "Scoring skipped: embedding_model and embedding_revision must be set in config.toml" in lines
     assert any(ln.startswith("europepmc failed: HTTP 400 from https://www.ebi.ac.uk/") for ln in lines)
-    assert "OpenAlex budget left today: 99000 of 100000" in lines
+    assert "OpenAlex budget left today: 99,000 of 100,000" in lines
     # stdout ends with the log path; the feed's error is on stderr, after it here.
     assert lines[-2].startswith("Log: ") and lines[-1].startswith("europepmc failed: ")
     conn = open_store(store_path(cfg.data_dir))

@@ -272,20 +272,24 @@ def workers_from(argv: List[str], config: Optional[Path] = None) -> int:
     return found if isinstance(found, int) and not isinstance(found, bool) and found >= 1 else 1
 
 
+ROUTES = ("subscription", "batch_api")
 ROUTE_KEYS = {"run": "extract_route", "summaries": "summary_route", "equations": "equations_route"}
 
 
 def route_from(argv: List[str], kind: str, config: Optional[Path] = None) -> str:
     """The route a zotwise run will take: its --route, else the kind's config key, else subscription.
     A run started without Batch API permission takes the subscription whatever either says, as zotwise does,
-    so auto_run.sh never asks it for a dollar total it cannot spend."""
+    so auto_run.sh never asks it for a dollar total it cannot spend. A typed route that is not one raises
+    ValueError on either path, so a typo is refused rather than passed on as a route."""
+    value = _option(argv, "--route", "-r")
+    if value is not None and value not in ROUTES:
+        raise ValueError(f"--route must be subscription or batch_api, got '{value}'")
     if subscription_only.active():
         return "subscription"
-    value = _option(argv, "--route", "-r")
     if value is not None:
         return value
     found = config_value(ROUTE_KEYS.get(kind, "extract_route"), "subscription", config)
-    return found if found in ("subscription", "batch_api") else "subscription"
+    return found if found in ROUTES else "subscription"
 
 
 # Each command's refusal fallback list (empty by default: off).
@@ -451,7 +455,11 @@ def main(argv: List[str]) -> int:
         return 1
     now = args.now if args.now is not None else time.time()
     if args.cmd == "route":
-        print(f"route={route_from(list(args.lv), args.kind)}")
+        try:
+            print(f"route={route_from(list(args.lv), args.kind)}")
+        except ValueError as exc:
+            sys.stderr.write(f"{exc}\n")
+            return 2
         return 0
     if args.cmd == "fallback":
         print(f"fallback={fallback_from(list(args.lv))}")

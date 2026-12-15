@@ -19,10 +19,12 @@ from ruamel.yaml import YAML
 
 from ..equations.checks import OutputUnreadable, check_entry, parse_output
 from ..equations.store import TRANSCRIBED
+from .plan import numbered
 
 INPUTS, DUE, MANIFEST, REPORT = "equations-inputs", "due.json", "equations_manifest.jsonl", \
     "equations_report.md"
 Reference = Dict[str, Dict[str, Any]]
+UNREADABLE = "Repeats unreadable: "
 
 
 def squash(expr: Optional[str]) -> str:
@@ -31,10 +33,29 @@ def squash(expr: Optional[str]) -> str:
 
 
 def load_reference(path: Path) -> Reference:
-    """id (`ITEMKEY#position`) -> its reference row."""
+    """id (`ITEMKEY#position`) -> its reference row. A row without an item key or a whole-number position names
+    no equation, so it is passed over."""
     rows = YAML(typ="safe", pure=True).load(path.read_text(encoding="utf-8")) or []
-    return {f"{r['item_key']}#{int(r['position'])}": r for r in rows
-            if isinstance(r, dict) and r.get("item_key") and r.get("position") is not None}
+    out: Reference = {}
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or not r.get("item_key"):
+            continue
+        position = _position(r.get("position"))
+        if position is not None:
+            out[f"{r['item_key']}#{position}"] = r
+    return out
+
+
+def _position(value: Any) -> Optional[int]:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        return int(value.strip())
+    return None
 
 
 def compare(entry: Optional[Dict[str, Any]], ref: Dict[str, Any]) -> Tuple[bool, str]:
@@ -53,20 +74,24 @@ def _cell(text: Any) -> str:
     return " ".join(str(text).split()).replace("|", "\\|")
 
 
-def _repeats(folder: Path) -> Dict[int, Dict[str, Dict[str, Any]]]:
-    """repeat -> id -> entry (the first entry for an id; a duplicate shows as a failed check)."""
+def _repeats(folder: Path) -> Tuple[Dict[int, Dict[str, Dict[str, Any]]], Dict[int, str]]:
+    """(repeat -> id -> entry, the first entry for an id, a duplicate showing as a failed check; repeat -> why,
+    for a repeat file that does not parse). An unreadable repeat keeps its column, every cell missing, and is
+    named with its reason so the empty column is not mistaken for a run that answered nothing."""
     out: Dict[int, Dict[str, Dict[str, Any]]] = {}
-    for path in sorted(folder.glob("equations.*.yaml"), key=lambda p: int(p.name.split(".")[1])):
+    unreadable: Dict[int, str] = {}
+    for n, path in numbered(folder, "equations.*.yaml"):
         try:
             entries = parse_output(path.read_text(encoding="utf-8"))
-        except OutputUnreadable:
+        except OutputUnreadable as exc:
             entries = []
+            unreadable[n] = str(exc)
         by_id: Dict[str, Dict[str, Any]] = {}
         for e in entries:
             if isinstance(e, dict) and isinstance(e.get("id"), str):
                 by_id.setdefault(e["id"].strip(), e)
-        out[int(path.name.split(".")[1])] = by_id
-    return out
+        out[n] = by_id
+    return out, unreadable
 
 
 def _result(entry: Optional[Dict[str, Any]]) -> str:
@@ -79,10 +104,13 @@ def _result(entry: Optional[Dict[str, Any]]) -> str:
 
 
 def arm_section(folder: Path, due: Dict[str, Any], ref: Optional[Reference]) -> List[str]:
-    repeats = _repeats(folder)
+    repeats, unreadable = _repeats(folder)
     ns = sorted(repeats)
-    lines = [f"## Arm {folder.name}", "", "| Equation | Label | Page | " + " | ".join(f"Repeat {n}" for n in ns) + " |",
-             "|---|---|---|" + "---|" * len(ns)]
+    lines = [f"## Arm {folder.name}", ""]
+    if unreadable:
+        lines += [UNREADABLE + "; ".join(f"{n} ({_cell(why)})" for n, why in sorted(unreadable.items())), ""]
+    lines += ["| Equation | Label | Page | " + " | ".join(f"Repeat {n}" for n in ns) + " |",
+              "|---|---|---|" + "---|" * len(ns)]
     differing: List[str] = []
     matches = {n: 0 for n in ns}
     compared = 0
@@ -132,7 +160,7 @@ def write_report(root: Path, reference: Optional[Path] = None) -> str:
     if due.get("skipped"):
         lines.append("Left out: " + "; ".join(f"{s['id']} ({s['label']}) {s['why']}" for s in due["skipped"]))
     lines.append("")
-    for folder in sorted(p for p in root.iterdir() if p.is_dir() and any(p.glob("equations.*.yaml"))):
+    for folder in sorted(p for p in root.iterdir() if p.is_dir() and numbered(p, "equations.*.yaml")):
         lines += arm_section(folder, due, ref)
     text = "\n".join(lines)
     (root / REPORT).write_text(text, encoding="utf-8")

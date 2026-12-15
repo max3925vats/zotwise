@@ -5,14 +5,17 @@ is left out of the mean, not counted as agreement. Every mean carries the count 
 """
 
 import itertools
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 from ..ingest.input_modes import PDF
 from ..render.concepts import BUCKETS, concept_name, normalize
-from .plan import Arm, read_manifest
+from .plan import MANIFEST, Arm, read_manifest
 from ..ingest.queue import read_record
+
+logger = logging.getLogger(__name__)
 
 # (label, JSON field) in the report's order.
 ARRAYS: Tuple[Tuple[str, str], ...] = (
@@ -22,6 +25,8 @@ ARRAYS: Tuple[Tuple[str, str], ...] = (
     ("concepts", "concepts"))
 SETS = ("key citation strings", "concept names", "result values", "parameter values")
 AGREEMENT = ("study_type", "scale", "overall_confidence")
+# The keys every manifest line of an extraction experiment carries; a line without one is not read.
+REQUIRED = ("arm", "item_key", "repeat", "outcome", "model_requested", "effort", "skill_version", "skill_hash")
 
 # arm name -> item key -> repeat -> record
 Runs = Dict[str, Dict[str, Dict[int, Dict[str, Any]]]]
@@ -97,8 +102,14 @@ def load_runs(root: Path) -> Tuple[Runs, Dict[str, Arm], Dict[str, Dict[str, int
     per arm the outcome counts of the latest manifest line per run; and the manifest itself.
 
     Only runs whose latest manifest line is ok count. A model mismatch keeps its JSON on disk but is
-    left out of every number, and counted."""
-    manifest = read_manifest(root)
+    left out of every number, and counted. A line lacking a key every line carries (a hand edit, a line from
+    another tool) is left out of everything, with a warning, rather than ending the report."""
+    every = read_manifest(root)
+    manifest = [row for row in every if _well_formed(row)]
+    skipped = len(every) - len(manifest)
+    if skipped:
+        logger.warning("%s: %d manifest line(s) without the keys every line carries were left out", root / MANIFEST,
+                       skipped)
     latest: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
     arms: Dict[str, Arm] = {}
     for row in manifest:
@@ -120,6 +131,16 @@ def load_runs(root: Path) -> Tuple[Runs, Dict[str, Arm], Dict[str, Dict[str, int
         if record is not None:
             runs.setdefault(arm, {}).setdefault(key, {})[n] = record
     return runs, arms, outcomes, manifest
+
+
+def _well_formed(row: Dict[str, Any]) -> bool:
+    if any(row.get(k) is None for k in REQUIRED):
+        return False
+    try:
+        int(row["repeat"])
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def coverage(by_arm: Dict[str, List[FrozenSet[Any]]]) -> Tuple[Dict[str, Stat], Dict[str, Optional[float]]]:

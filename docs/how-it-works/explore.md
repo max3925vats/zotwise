@@ -90,7 +90,7 @@ zotwise discovery explore list                              # every run, with it
 zotwise discovery explore show "Multimodal 2026-12-13"      # seed by seed
 ```
 
-`zotwise discovery status` names the runs with papers still to triage. The app lists the runs on its Discovery page,
+`zotwise discovery status` names the runs with papers still to triage, counted as the note counts them (what `explore triage` would take now); `explore list` and `show` count them the same way. The app lists the runs on its Discovery page,
 with a button to open each note and one to start its triage.
 
 ## The look-back of November and December 2026

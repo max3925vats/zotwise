@@ -51,8 +51,8 @@ def _keys(keys: List[str]) -> str:
 
 def format_summary(s: Dict[str, Any], verbose: bool = True) -> str:
     """The inventory summary; the duplicate lists in full only with --verbose."""
-    lines = [f"Library version {s['library_version']}"
-             + (f" (changed during read: {s['library_versions_seen']})" if len(s["library_versions_seen"]) > 1 else ""),
+    # One version always: a read that saw the library change is refused, so no inventory has two.
+    lines = [f"Library version {s['library_version']}",
              f"Top-level items: {s['items']}",
              "  " + ", ".join(f"{k} {v}" for k, v in s["items_by_type"].items()),
              "Items by PDF attachments (file-backed): " + ", ".join(f"{k}: {v}" for k, v in s["items_by_pdf_count"].items()),
