@@ -1,0 +1,34 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      # The interpreter named in .python-version; the lock is used as it is (--frozen), never updated.
+      - name: Install
+        run: uv sync --extra dev --frozen
+      # The rendered-app tests need Chrome: installed here rather than trusted to the runner image, and required
+      # (ZOTWISE_REQUIRE_CHROME), so a missing Chrome fails the job instead of skipping those tests.
+      - name: Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
+      - name: Tests
+        env:
+          ZOTWISE_REQUIRE_CHROME: "1"
+          ZOTWISE_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: uv run pytest -q -rs   # -rs names each skipped test and why
+      - name: Lint
+        run: uv run ruff check
+      - name: Types
+        run: uv run mypy src

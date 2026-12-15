@@ -2,6 +2,7 @@
 and the app read 5 as "another zotwise run holds a lock". Each command runs through the CLI, on a config of its
 own, while this test holds the lock it needs."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,16 @@ def test_a_held_lock_stops_the_command_with_exit_5(cfg_file, capsys, monkeypatch
         from zotwise.discovery.adds.run import Deps
         monkeypatch.setattr(command, "add_deps", lambda: Deps(send=lambda *a: (200, {"Zotero-Server-ID": "s"}, "{}"),
                                                              opener=lambda: None, sleep=lambda s: None))
+    # Some commands look for the `claude` command (and equations fill for poppler's pdftoppm) before they take the
+    # lock. Stand-ins on PATH that fail if run, so the test does not depend on either being installed (CI has
+    # neither) and nothing starts.
+    bin_dir = cfg_file.parent / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for tool in ("claude", "pdftoppm"):
+        fake = bin_dir / tool
+        fake.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+        fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     # The discovery commands that write the library too take both locks, library first, so holding the
     # discovery lock stops them as well.
     with locks(cfg_file, (domain,), "another run", lambda m: None):
