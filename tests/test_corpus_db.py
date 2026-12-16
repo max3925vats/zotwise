@@ -167,14 +167,14 @@ def _rows_of(cfg: Config, key: str) -> Dict[str, List[tuple]]:
 
 
 def _break_rows(monkeypatch, key: str) -> None:
-    """Make one record's rows fail as a malformed field would."""
+    """Make one record's rows fail as a value that cannot be read would (a ValueError, like a bad date)."""
     from zotwise.db import build
 
     real = build.paper_rows
 
     def rows(k, *args, **kwargs):
         if k == key:
-            raise TypeError("expected string or bytes-like object, got 'int'")
+            raise ValueError("not a date: 'x'")
         return real(k, *args, **kwargs)
 
     monkeypatch.setattr(build, "paper_rows", rows)
@@ -187,13 +187,28 @@ def test_a_record_that_fails_is_skipped_named_and_keeps_its_previous_rows(cfg, m
     _break_rows(monkeypatch, "BBBB0002")
     result = _build(cfg, index=False)
     assert result.ok, result.reason
-    assert result.skipped == {"BBBB0002.json": "TypeError: expected string or bytes-like object, got 'int'"}
+    assert result.skipped == {"BBBB0002.json": "ValueError: not a date: 'x'"}
     assert "BBBB0002.json" in result.line() and "1 record skipped" in result.line()
-    assert any("BBBB0002.json" in r.getMessage() and "TypeError" in r.getMessage() for r in caplog.records)
+    assert any("BBBB0002.json" in r.getMessage() and "ValueError" in r.getMessage() for r in caplog.records)
     # Still in the corpus database as it was, so it has not left the corpus.
     assert _rows_of(cfg, "BBBB0002") == before
     assert result.dangling == []
     assert _rows(cfg, "SELECT count(*) FROM papers") == [(2,)]
+
+
+def test_a_code_error_in_the_rows_fails_the_build_and_keeps_the_previous_database(cfg, monkeypatch):
+    assert _build(cfg).ok
+    before = _rows_of(cfg, "BBBB0002")
+    from zotwise.db import build
+
+    def broken(*args, **kwargs):
+        raise AttributeError("'NoneType' object has no attribute 'get'")
+
+    monkeypatch.setattr(build, "paper_rows", broken)
+    result = _build(cfg, index=False)
+    # A bug that hits every record is not a skipped record: the build fails and the last database stays.
+    assert not result.ok and "AttributeError" in result.reason
+    assert _rows_of(cfg, "BBBB0002") == before
 
 
 def test_an_unreadable_record_is_skipped_and_keeps_its_previous_rows(cfg):
@@ -263,6 +278,24 @@ def test_a_build_that_skips_stores_no_fingerprint_and_logs_the_keys(cfg, monkeyp
     meta = dict(_rows(cfg, "SELECT key, value FROM meta"))
     assert meta["corpus_fingerprint"] == "fingerprint-1" and json.loads(meta["skipped_records"]) == []
     assert [line["skipped"] for line in _db_lines(cfg)] == [["BBBB0002"], []]
+
+
+def test_the_weekly_note_reads_the_skipped_keys_from_the_line_the_build_writes(cfg, monkeypatch):
+    # The writer and the reader joined: the weekly note compares the line's `started` with the run's start as
+    # strings, so a change to the build's time format would drop the line with both sides' own tests green.
+    import importlib.util
+    from datetime import datetime, timedelta, timezone
+    from zotwise.config import REPO_ROOT
+    spec = importlib.util.spec_from_file_location("weekly_note", REPO_ROOT / "scripts" / "weekly_note.py")
+    wn = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wn)
+    since = (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert _build(cfg).ok
+    _break_rows(monkeypatch, "BBBB0002")
+    assert _build(cfg, index=False).ok
+    assert wn.week_of(_db_lines(cfg), since).db_skipped == ["BBBB0002"]
+    later = (datetime.now(timezone.utc) + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert wn.week_of(_db_lines(cfg), later).db_skipped == []               # a build before the run is not its own
 
 
 def test_db_status_after_a_build_that_skipped_a_record_names_it_and_promises_no_rebuild(cfg, monkeypatch, capsys):

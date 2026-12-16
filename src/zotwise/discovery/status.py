@@ -23,10 +23,10 @@ from .alerts.command import status_line as alerts_status_line
 from .backfill.command import candidate_counts as backfill_counts
 from .bars import Bar, active_model, stored_bar
 from .budget_file import status_line as budget_status_line
-from .cuts import CENTERED, alerts_feed_on, excluded, on_line
+from .cuts import CENTERED, Removal, alerts_feed_on, excluded, on_line
 from .fit.command import status_lines as fit_status_lines
 from .outcome import run_outcome
-from .queue import backlog_only_ids, cut_ids, due_line, explore_only, held_out
+from .queue import backlog_only_ids, cut_removal, due_line, explore_only, held_out
 from .reference import REFERENCE, learning, reference_line
 from .store import candidate_count, not_weekly, open_store_readonly, store_path
 from .triage.apikey import expiry_warning
@@ -73,11 +73,14 @@ def store_lines(conn: Optional[sqlite3.Connection]) -> List[str]:
     return lines
 
 
-def cut_lines(conn: Any, cfg: Config, digest: Optional[str] = None) -> List[str]:
-    """The cuts that are on, what each removes, then the model block."""
+def cut_lines(conn: Any, cfg: Config, digest: Optional[str] = None, removal: Optional[Removal] = None) -> List[str]:
+    """The cuts that are on, what each removes, then the model block. `removal`: the cut sets when the caller has
+    them already."""
     if conn is None:
         return [on_line(cfg.discovery_cuts)]
-    removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude), alerts_feed_on(cfg))
+    if removal is None:
+        removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude),
+                           alerts_feed_on(cfg))
     gone = removal.union(cfg.discovery_cuts)
     lines = [on_line(cfg.discovery_cuts)]
     counted = [f"{n} {len(removal.removed[n])}" for n in cfg.discovery_cuts if n in removal.removed]
@@ -147,7 +150,7 @@ def labels_line(conn: sqlite3.Connection) -> str:
 _REAL_RUN_HOLDER = re.compile(r"discovery run ((\d{8}T\d{6}Z)-discovery-run)$")
 
 
-def _fetching_run(conn: sqlite3.Connection, data_dir: Path) -> Optional[Tuple[str, str]]:
+def fetching_run(conn: sqlite3.Connection, data_dir: Path) -> Optional[Tuple[str, str]]:
     """(run id, local day) of a real run that holds the discovery lock and has no `runs` row yet: its row is
     written only when its feeds end, so until then the newest row is the previous run's."""
     holder = held_by(lock_path(data_dir, DISCOVERY))
@@ -164,7 +167,7 @@ def last_run_line(conn: Optional[sqlite3.Connection], data_dir: Optional[Path] =
     only while it holds its lock or waits for usage, and "stopped" after."""
     if conn is None:
         return "Last discovery run: none yet"
-    fetching = None if data_dir is None else _fetching_run(conn, data_dir)
+    fetching = None if data_dir is None else fetching_run(conn, data_dir)
     if fetching is not None:
         return f"Last discovery run, {fetching[1]}: {run_outcome(None, {})['text']}"
     row = conn.execute("SELECT run_id, start, outcome, counts FROM runs WHERE kind = 'run' ORDER BY start DESC "
@@ -198,8 +201,8 @@ def held_line(cfg: Config, conn: sqlite3.Connection) -> str:
     return f"Held out of weekly triage: {h['held']:,} ({where}; {h['above_bar']:,} above the bar)"
 
 
-def explore_only_line(conn: sqlite3.Connection, cfg: Config) -> str:
-    return (f"Explore only: {explore_only(conn, cfg):,} (outside the library, seen only by explore runs, not cut; "
+def explore_only_line(conn: sqlite3.Connection, cfg: Config, gone: Optional[AbstractSet[int]] = None) -> str:
+    return (f"Explore only: {explore_only(conn, cfg, gone):,} (outside the library, seen only by explore runs, not cut; "
             f"each explore run triages its own)")
 
 
@@ -281,22 +284,26 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
     digest = None if shas is None else keys_hash(*shas)
     conn = open_store_readonly(store_path(cfg.data_dir))
     try:
+        # The cut set reads the whole store: worked out once here, for every line that leaves cut papers out. None
+        # (no store, or a store too old for a cut) lets each line work it out, or fail, as it would alone.
+        removal = cut_removal(cfg, conn)
+        gone = None if removal is None else set(removal.union(cfg.discovery_cuts))
         lines.append(f"Candidates in the store: {candidate_count(conn)}")
         lines.extend(store_lines(conn))
         if conn is not None:
             lines.append(labels_line(conn))
-        lines.append(due_line(cfg, conn))
+        lines.append(due_line(cfg, conn, gone=gone))
         lines.append(last_run_line(conn, cfg.data_dir))
         if conn is not None:
             lines.append(held_line(cfg, conn))
-            lines.append(explore_only_line(conn, cfg))
+            lines.append(explore_only_line(conn, cfg, gone))
             lines.extend(explore_waiting(cfg, conn))
         lines.append(reference_line(cfg, items))
         lines.append(adds_line(cfg, conn))
-        lines.extend(cut_lines(conn, cfg, digest))
+        lines.extend(cut_lines(conn, cfg, digest, removal))
         lines.append(alerts_status_line(cfg, conn))
         version = _version_in_use(conn, cfg)
-        gone = cut_ids(cfg, conn)
+        gone = gone or set()
         lines.append(backlog_status_line(conn, version, gone))
         lines.append(backfill_status_line(conn, version, gone))
         lines.extend(fit_status_lines(conn, cfg))
@@ -311,5 +318,5 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
     return lines
 
 
-__all__ = ["adds_line", "backfill_status_line", "backlog_status_line", "cut_lines", "held_line", "last_run_line",
-           "score_lines", "snapshot_line", "status_lines", "store_lines"]
+__all__ = ["adds_line", "backfill_status_line", "backlog_status_line", "cut_lines", "fetching_run", "held_line",
+           "last_run_line", "score_lines", "snapshot_line", "status_lines", "store_lines"]

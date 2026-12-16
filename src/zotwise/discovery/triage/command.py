@@ -67,7 +67,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     add_poll_option(parser)
     parser.add_argument("--usd-total", type=usd_amount, metavar="X",
                         help="triage, explore triage: Batch API spend at most X US dollars this run, on its route or "
-                             "a fallback (when lower than api_usd_cap_per_run, or explore's --usd-cap)")
+                             "a fallback (when lower than api_usd_cap_per_run, or explore's --usd-cap); "
+                             "triage-trial: the same on the Batch API route only, which has no fallback")
     parser.add_argument("--configs", help=f"triage-trial: MODEL:EFFORT,... [{','.join(DEFAULT_CONFIGS)}; --variant: "
                                           "triage_model at triage_effort]")
     parser.add_argument("--sample", default=DEFAULT_SAMPLE, help="triage-trial: the sample's name [main]")

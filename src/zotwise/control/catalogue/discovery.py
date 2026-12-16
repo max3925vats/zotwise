@@ -3,7 +3,7 @@
 from typing import List
 
 from ..model import Action, Group, p
-from .common import FIVE_HOUR, ROUTE, USD, WEEKLY, WORKERS
+from .common import FIVE_HOUR, ROUTE, USD, USD_ROUTE, WEEKLY, WORKERS
 
 GROUPS = [
     Group("discovery", "Discovery",
@@ -43,7 +43,8 @@ _TRIAL = Action(
     params=(CANDIDATES, BATCH, ROUTE, p("configs", "text", "MODEL:EFFORT configurations, comma separated.",
                                         "--configs"),
             p("sample", "int", "Candidates in the sample.", "--sample", minimum=1, maximum=2000),
-            p("ticked", "bool", "Only the candidates you ticked.", "--ticked"), USD, WORKERS, FIVE_HOUR, WEEKLY),
+            p("ticked", "bool", "Only the candidates you ticked.", "--ticked"), USD_ROUTE, WORKERS, FIVE_HOUR,
+            WEEKLY),
     line="The same candidates judged by several configurations",
     help="Triages one sample of candidates with several model and effort settings, for choosing the triage "
          "settings. Starts model sessions for each configuration, so it takes a while; writes only the trial's "

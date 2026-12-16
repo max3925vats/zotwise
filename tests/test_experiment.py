@@ -122,6 +122,7 @@ def test_refusals_are_recorded_and_do_not_count_toward_the_stop(env):
     tmp, z, cfg = env
     fake = FakeExtractor({"K1": "no_json", "K2": "refusal:TEST0009", "K3": "no_json", "K4": "refusal:TEST0019"})
     code, text = _exp(cfg, fake, items=["K1", "K2", "K3", "K4"], repeats=1)
+    assert code == 1                       # K1 and K3 failed
     assert _keys(fake) == ["K1", "K2", "K3", "K4"] and "consecutive" not in text
     lines = [json.loads(x) for x in (cfg.data_dir / "experiments" / "effort1" / "manifest.jsonl").read_text().splitlines()]
     assert [x["outcome"] for x in lines] == ["failed", "refused", "failed", "refused"]
@@ -132,6 +133,7 @@ def test_a_json_the_renderer_refuses_fails_an_experiment_session(env):
     # The schema check at classification holds in experiment runs too.
     tmp, z, cfg = env
     code, text = _exp(cfg, FakeExtractor({"K1": "extra_field"}), items=["K1"], repeats=1)
+    assert code == 1
     root = cfg.data_dir / "experiments" / "effort1"
     line = json.loads((root / "manifest.jsonl").read_text().splitlines()[-1])
     assert line["outcome"] == "failed" and "key_citations.evidence_location" in line["reason"]
@@ -167,6 +169,21 @@ def test_a_real_stray_file_still_stops_an_experiment(env):
     tmp, z, cfg = env
     code, text = _exp(cfg, _writes_into_out(cfg, [".DS_Store", f"{CURRENT}/STRAY001.json"]), items=["K1", "K2"], repeats=1)
     assert code == 1 and "a protected path changed" in text and "STRAY001.json" in text and ".DS_Store" not in text
+
+
+def test_ctrl_c_ends_the_run_with_130_and_keeps_what_was_finished(env):
+    tmp, z, cfg = env
+    first = FakeExtractor()
+
+    def interrupted_second(argv, cwd, log_path):
+        if first.calls:
+            raise KeyboardInterrupt
+        return first(argv, cwd, log_path)
+
+    code, text = _exp(cfg, interrupted_second, items=["K1", "K2"], repeats=1)
+    assert code == 130 and "Interrupted (Ctrl-C)" in text
+    lines = (cfg.data_dir / "experiments" / "effort1" / "manifest.jsonl").read_text().splitlines()
+    assert [json.loads(x)["item_key"] for x in lines] == ["K1"]
 
 
 def test_a_held_lock_refuses_the_run(env):

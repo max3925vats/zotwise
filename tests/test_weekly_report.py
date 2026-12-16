@@ -137,6 +137,10 @@ def test_code_step_by_exit_code():
     assert "usage limit" in wr.code_step("consolidate", 3)["why"]
     assert "not logged in" in wr.code_step("consolidate", 2)["why"]
     assert wr.code_step("all", 1) == {"status": "stopped", "why": "zotwise all exited 1; see its run log"}
+    # Only consolidate starts a model session: for the render, 2 is Zotero unreachable or refused arguments.
+    assert wr.code_step("all", 2) == {
+        "status": "stopped",
+        "why": "zotwise all could not reach Zotero, or refused its arguments (exit 2); see its run log"}
 
 
 # The note
@@ -388,10 +392,35 @@ def test_check_gate_gives_the_new_extractions_and_whether_the_thresholds_are_set
     (tmp_path / "data").mkdir()
     lines = LINES + [{"type": "paper", "run_id": "R2", "item_key": "EEEE5555", "outcome": "model_mismatch"}]
     (tmp_path / "data" / "run_log.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
-    assert wr.check_gate(cfg, SINCE) == {"configured": 1, "keys": "AAAA1111 CCCC3333 EEEE5555"}
+    assert wr.check_gate(cfg, SINCE) == {"configured": 1, "keys": "AAAA1111 CCCC3333 EEEE5555", "stale": 0}
     assert wr.check_gate(_cfg(tmp_path, CHECK_KEYS), SINCE)["configured"] == 1
     # A value left unset (only possible in code, since config gives every one a default) skips the check.
     assert wr.check_gate(replace(cfg, check_suspect_share=None), SINCE)["configured"] == 0
+
+
+def _checks_store(cfg, thresholds_key: str, papers: int = 1) -> None:
+    from zotwise.checks import store
+    conn = store.connect(cfg.checks_path)
+    store.set_meta(conn, "thresholds", thresholds_key)
+    for i in range(papers):
+        store.write_paper(conn, f"AAAA000{i}", [], None, None, "2026-12-01T00:00:00Z", None, None)
+    conn.commit()
+    conn.close()
+
+
+def test_check_gate_says_when_check_items_would_be_refused(tmp_path):
+    # Results stored under other thresholds or match rules: `check --items` refuses, so the dry run says so.
+    from zotwise.checks.rows import thresholds
+    from zotwise.checks.run import _threshold_key
+    cfg = _cfg(tmp_path)
+    assert wr.check_gate(cfg, SINCE)["stale"] == 0                          # no store yet
+    _checks_store(cfg, "decided under older thresholds")
+    assert wr.check_gate(cfg, SINCE)["stale"] == 1
+    _checks_store(cfg, _threshold_key(thresholds(cfg)))
+    assert wr.check_gate(cfg, SINCE)["stale"] == 0                          # the same thresholds
+    cfg.checks_path.unlink()
+    _checks_store(cfg, "decided under older thresholds", papers=0)
+    assert wr.check_gate(cfg, SINCE)["stale"] == 0                          # nothing stored, nothing to redo
 
 
 def test_the_note_gives_the_check_line():
@@ -572,8 +601,21 @@ def test_add_ticked_counts_follow_the_commands_own_line_so_skips_and_repeats_sho
     said = "Ticked papers: 1 added to Zotero, 3 already in Zotero, 2 with no identifier, not added\n"
     assert wr.add_step(cfg, 0, SINCE, said) == {
         "status": "ok", "why": "1 added to Zotero, 3 already in Zotero, 2 with no identifier, not added"}
-    # Without the line (a quiet run, or nothing kept) the store's counts stand, as before.
+    # Without the line (nothing kept) the store's counts stand, as before.
     assert wr.add_step(cfg, 0, SINCE, "")["why"] == "1 added to Zotero, 0 already in Zotero"
+
+
+def test_add_ticked_counts_come_from_the_commands_run_log(tmp_path):
+    # The run log keeps the result line whatever reached the terminal: the first add-ticked log of this run counts.
+    cfg = _cfg(tmp_path)
+    runs = cfg.data_dir / "logs" / "runs"
+    runs.mkdir(parents=True)
+    line = "2026-11-24 18:31:00,120 INFO zotwise.run: Ticked papers: {} added to Zotero, 0 already in Zotero{}\n"
+    (runs / "20261124T233000Z-discovery-add-ticked.log").write_text(line.format(9, ""))       # before the run
+    (runs / "20261124T233100Z-discovery-add-ticked.log").write_text(line.format(1, ", 2 with no identifier, not added"))
+    (runs / "20261124T235000Z-discovery-add-ticked.log").write_text(line.format(7, ""))       # a later hand run
+    assert wr.add_step(cfg, 0, "2026-11-24T23:30:30Z") == {
+        "status": "ok", "why": "1 added to Zotero, 0 already in Zotero, 2 with no identifier, not added"}
 
 
 def test_a_failed_add_ticked_is_failed_and_does_not_stop_the_run(tmp_path):
@@ -659,3 +701,79 @@ def test_the_check_refusal_the_weekly_run_reads_is_the_one_check_prints():
     from test_weekly_run import FAKE_ZOTWISE
     assert ITEMS_REFUSED.startswith(wr.CHECK_REFUSED)
     assert ITEMS_REFUSED.replace("`", "\\`") in FAKE_ZOTWISE
+
+
+# A run stopped by a signal, and the run after one that ended without an end line
+
+SIGNAL_WHY = "stopped by SIGTERM (the Mac restarted or logged out, or the job was unloaded)"
+
+
+def test_a_signal_stop_is_the_outcome_and_the_notification_says_how_to_resume():
+    steps = {**STEPS_OK, "check": {"status": "stopped", "why": "zotwise check exited 1; see its run log"},
+             "render": {"status": "stopped", "why": SIGNAL_WHY}}
+    out = wn.outcome(steps)
+    assert (out["step"], out["why"]) == ("render", SIGNAL_WHY)      # the run ended there, whatever stopped before
+    w = wn.Week(ok=["AAAA1111"])
+    assert wn.notification(w, 0, out) == (f"Weekly run {SIGNAL_WHY} at render (1 papers, 0 summaries); "
+                                          "run `scripts/weekly_run.sh --now`")
+    text = wn.note_text(SINCE, SINCE, steps, w, {}, [], {}, {}, [])
+    assert f"Outcome: stopped at render: {SIGNAL_WHY}." in text
+    assert "Nothing resumes it on its own: run `scripts/weekly_run.sh --now`." in text
+
+
+START = "2026-12-15 18:30:00 start: weekly run (max papers 40); usage 5-hour 3%, weekly 2%; pid 4321"
+
+
+@pytest.mark.parametrize("lines, alive, said", [
+    ([START, "2026-12-15 18:30:05 preconditions: ok", "2026-12-15 20:26:39 add_ticked: ok"], False,
+     {"started": "2026-12-15 18:30:00", "last_line_at": "2026-12-15 20:26:39"}),
+    ([START, "2026-12-15 20:26:39 add_ticked: ok", "2026-12-15 20:27:00 end: completed"], False, None),
+    ([START, "2026-12-15 20:26:39 add_ticked: ok"], True, None),                 # still running
+    (["2026-12-08 18:30:00 start: weekly run (max papers 40); usage 1%, weekly 1%", "2026-12-08 19:00:00 ingest: ok"],
+     True, {"started": "2026-12-08 18:30:00", "last_line_at": "2026-12-08 19:00:00"}),   # a start line with no pid
+    ([], False, None),
+])
+def test_the_previous_run_without_an_end_line(lines, alive, said):
+    assert wn.previous_without_end(lines, lambda pid: alive) == said
+
+
+def test_a_previous_run_from_before_the_last_boot_ended_though_its_pid_is_in_use():
+    # A restart killed it and a new process now has its pid: as the status reads it, it stopped.
+    from datetime import datetime
+    lines = [START, "2026-12-15 20:26:39 add_ticked: ok"]
+    after = datetime(2026, 12, 15, 21, 0).timestamp()
+    before = datetime(2026, 12, 15, 9, 0).timestamp()
+    assert wn.previous_without_end(lines, lambda pid: True, booted=after) == {
+        "started": "2026-12-15 18:30:00", "last_line_at": "2026-12-15 20:26:39"}
+    assert wn.previous_without_end(lines, lambda pid: True, booted=before) is None
+
+
+def test_the_note_names_the_previous_run_that_ended_without_an_end_line():
+    previous = {"started": "2026-12-15 18:30:00", "last_line_at": "2026-12-15 20:26:39"}
+    text = wn.note_text(SINCE, SINCE, STEPS_OK, wn.Week(), {}, [], {}, {}, [], previous=previous)
+    assert ("Last run, 2026-12-15, ended without an end line at 2026-12-15 20:26:39 "
+            "(its last line in weekly_run.log).") in text
+    assert "without an end line" not in wn.note_text(SINCE, SINCE, STEPS_OK, wn.Week(), {}, [], {}, {}, [])
+
+
+def test_the_run_log_line_comes_before_the_note(tmp_path, monkeypatch):
+    # A run cut short after the line still leaves what status and the next run read.
+    cfg = _cfg(tmp_path)
+    (tmp_path / "data").mkdir()
+    order = []
+    real_write = Path.write_text
+
+    def write_text(self, *a, **k):
+        if self.suffix == ".md":
+            order.append("note" if (tmp_path / "data" / "run_log.jsonl").exists() else "note before the line")
+        return real_write(self, *a, **k)
+    monkeypatch.setattr(Path, "write_text", write_text)
+    monkeypatch.setattr(wr, "waiting_lines", lambda cfg, now: [])
+    monkeypatch.setattr(wr, "open_batch_lines", lambda cfg: [])
+    wr.report(cfg, {"started": SINCE, **{f"step_{n}": "ok" for n in wn.STEPS}}, 1795000000.0)
+    assert order == ["note"]
+
+
+def test_the_plist_gives_launchd_a_minute_to_stop_the_run(tmp_path):
+    got = plistlib.loads(wr.plist(_cfg(tmp_path), Path("/repo"), "/usr/bin"))
+    assert got["ExitTimeOut"] == 60

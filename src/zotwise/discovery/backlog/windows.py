@@ -18,7 +18,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import AbstractSet, Any, List, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..labels import READ_LIKE
 from ..store import BACKFILL_MONTH, alert_backlog_only, backfill_only
@@ -185,19 +185,68 @@ def queue(conn: sqlite3.Connection, w: Window, version: str, phash: str, skip: A
     return sorted(out, key=lambda r: (-float(r["score"] or 0.0), int(r["cand_id"])))
 
 
-def waiting_rerank(conn: sqlite3.Connection, w: Window, version: Optional[str], skip: AbstractSet[int]) -> int:
-    """The window's members still to triage that have no score under `version`: the queue leaves them out until
-    `backlog rank` or `backfill rank` scores them, so the lines count them rather than drop them without a word."""
+# A candidate's text as a rank sees it, so a mark can tell whether the member has gained any since.
+_TEXT = "COALESCE(c.title, '') || char(10) || COALESCE(c.abstract, '')"
+
+
+def mark_unscored(conn: sqlite3.Connection, ids: Iterable[int], version: str, now: datetime) -> None:
+    """Records that a rank under `version` tried these members and could not score them, with the text they had.
+    No commit."""
+    conn.executemany(f"INSERT OR REPLACE INTO rank_unscored (cand_id, model_version, tried_at, text) "
+                     f"SELECT c.cand_id, ?, ?, {_TEXT} FROM candidates c WHERE c.cand_id = ?",
+                     [(version, now.isoformat(), int(i)) for i in ids])
+
+
+def unscored_marks(conn: sqlite3.Connection, version: str) -> Set[int]:
+    """The candidates a rank under `version` tried and could not score, and whose title and abstract are still
+    what they were then: one that gained text since could be scored now, so it waits for a rank again."""
+    try:
+        return {int(r[0]) for r in conn.execute(
+            f"SELECT u.cand_id FROM rank_unscored u JOIN candidates c USING (cand_id) "
+            f"WHERE u.model_version = ? AND u.text IS {_TEXT}", (version,))}
+    except sqlite3.OperationalError:
+        return set()        # a store from before the table, opened read-only (status)
+
+
+def _unscored(conn: sqlite3.Connection, w: Window, version: Optional[str], skip: AbstractSet[int]) -> Set[int]:
+    """The window's members still to triage (not cut, not in the library, no triage row) with no score under
+    `version`."""
     if version is None:
-        return 0
+        return set()
     ids = members(conn, w) - set(skip)
     if not ids:
-        return 0
+        return set()
     scored = {int(r[0]) for r in conn.execute("SELECT cand_id FROM scores WHERE model_version = ?", (version,))}
     rows = conn.execute(
         "SELECT c.cand_id FROM candidates c WHERE c.in_library = 0 "
         "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id)").fetchall()
-    return sum(1 for r in rows if int(r[0]) in ids and int(r[0]) not in scored)
+    return {int(r[0]) for r in rows if int(r[0]) in ids and int(r[0]) not in scored}
+
+
+def unscored_split(conn: sqlite3.Connection, w: Window, version: Optional[str],
+                   skip: AbstractSet[int]) -> Tuple[int, int]:
+    """(waiting_rerank, could_not_score) from one pass over the store: the screens that show both use this."""
+    if version is None:
+        return 0, 0
+    left, marks = _unscored(conn, w, version, skip), unscored_marks(conn, version)
+    return len(left - marks), len(left & marks)
+
+
+def waiting_rerank(conn: sqlite3.Connection, w: Window, version: Optional[str], skip: AbstractSet[int]) -> int:
+    """The window's members still to triage that have no score under `version` and that no rank under it has
+    tried: the queue leaves them out until `backlog rank` or `backfill rank` scores them, so the lines count them
+    rather than drop them without a word, and the window stays open for them."""
+    if version is None:
+        return 0
+    return len(_unscored(conn, w, version, skip) - unscored_marks(conn, version))
+
+
+def could_not_score(conn: sqlite3.Connection, w: Window, version: Optional[str], skip: AbstractSet[int]) -> int:
+    """The window's members still to triage that a rank under `version` tried and could not score (nothing to
+    embed): never triaged, and no reason to keep the window open, since another rank would fail the same way."""
+    if version is None:
+        return 0
+    return len(_unscored(conn, w, version, skip) & unscored_marks(conn, version))
 
 
 @dataclass
@@ -309,7 +358,8 @@ def set_state(conn: sqlite3.Connection, key: str, value: Any) -> None:
     conn.commit()
 
 
-__all__ = ["ALERTS", "BACKFILL", "CHECK", "CHECKING", "DONE", "OPEN", "RANKED", "STOPPED", "Batch", "Window", "WindowError", "batches",
-           "find_window", "finish_batch", "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
-           "ranked_history", "ranked_version", "save_window", "spend", "still_to_triage", "verdict_counts", "waiting_rerank",
-           "windows"]
+__all__ = ["ALERTS", "BACKFILL", "CHECK", "CHECKING", "DONE", "OPEN", "RANKED", "STOPPED", "Batch", "Window",
+           "WindowError", "batches", "could_not_score", "find_window", "finish_batch", "mark_unscored",
+           "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
+           "ranked_history", "ranked_version", "save_window", "spend", "still_to_triage", "unscored_marks",
+           "unscored_split", "verdict_counts", "waiting_rerank", "windows"]

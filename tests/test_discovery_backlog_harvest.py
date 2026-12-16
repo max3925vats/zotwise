@@ -216,10 +216,11 @@ def test_command_output_has_no_address_and_status_shows_the_months(tmp_path, mon
     out = io.StringIO()
     command.discovery_main(["alerts", "status"], out)
     assert "backlog harvest months:" in out.getvalue()
+    # The addresses' own domain, so the checks can fire: no address in a cached file's path, a log or a record.
     for p in (cfg.data_dir / "discovery" / "alerts_raw").rglob("*"):
-        assert "example.org" not in str(p)
+        assert "example.com" not in str(p) and ALERTS not in str(p) and MAIN not in str(p)
     log_text = "".join(p.read_text() for p in (cfg.data_dir / "logs").rglob("*.log"))
-    assert ALERTS not in log_text and MAIN not in log_text and not re.search(r"[\w.]+@example\.org", caplog.text)
+    assert ALERTS not in log_text and MAIN not in log_text and not re.search(r"[\w.]+@example\.com", caplog.text)
 
 
 @pytest.mark.parametrize("argv,msg", [(["--max-mb", "0"], "--max-mb must be at least 1"),

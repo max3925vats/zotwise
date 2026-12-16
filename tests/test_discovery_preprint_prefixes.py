@@ -59,7 +59,7 @@ def test_findpapers_type_is_preprint_by_prefix_or_biorxiv_shape():
 
 
 def test_the_stored_10_1101_flags_are_recomputed_once_on_open(tmp_path):
-    from zotwise.discovery.store import SCHEMA_VERSION, open_store, store_path
+    from zotwise.discovery.store import open_store, store_path
     path = store_path(tmp_path)
     conn = open_store(path)
     rows = [("S2 bioRxiv paper", OLD_RXIV, None, 0), ("Bare bioRxiv number", BARE_RXIV, None, None),
@@ -70,7 +70,8 @@ def test_the_stored_10_1101_flags_are_recomputed_once_on_open(tmp_path):
     for title, doi, wtype, flag in rows:
         conn.execute("INSERT INTO candidates (title, doi, work_type, is_preprint, first_seen, last_seen, in_library) "
                      "VALUES (?,?,?,?,'t','t',0)", (title, doi, wtype, flag))
-    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+    # A store at schema 15, the version before the step that recomputes the flags (later steps leave them).
+    conn.execute("PRAGMA user_version = 15")
     conn.commit()
     conn.close()
     conn = open_store(path)

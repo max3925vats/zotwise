@@ -230,6 +230,11 @@ def apply(planned: Planned, config_path: Path, backups: Path, now: Optional[date
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
     backups.mkdir(parents=True, exist_ok=True)
     backup = backups / f"{config_path.name}.bak-{stamp}"
+    # Two writes in one second (Settings switches clicked quickly) must not overwrite the first copy.
+    counter = 1
+    while backup.exists():
+        counter += 1
+        backup = backups / f"{config_path.name}.bak-{stamp}-{counter}"
     shutil.copy2(target, backup)
     tmp = target.with_name(f".{target.name}.tmp")
     tmp.write_text(planned.new, encoding="utf-8")

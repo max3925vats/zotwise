@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Set, TextIO
 
 from .. import sessions
 from ..config import Config
-from ..console import Console, item, progress, run_console
+from ..console import Console, alert, item, progress, run_console
 from ..lock import LIBRARY, Held, Interrupted, LockHeld, signals_raise
 from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE
 from ..render.corpus import newest_per_key
@@ -180,7 +180,7 @@ def run_ingest(cfg: Config, opts: Options, fetch: Fetch = http_fetch, extractor:
         # retried on the configured model that refused it.
         opts = replace(opts, model=listed[0][0], effort=opts.effort or listed[0][1])
     if not cfg.zotero_api or not cfg.zotero_data_dir or not cfg.model:
-        out.write("config.toml needs zotero_api, zotero_data_dir and model (see config.example.toml)\n")
+        alert("config.toml needs zotero_api, zotero_data_dir and model (see config.example.toml)", out)
         return 1
     if cfg.effort_missing and opts.effort is None:
         # The effort is pinned in config.toml, so a change in Claude Code's default never changes production;
@@ -190,18 +190,18 @@ def run_ingest(cfg: Config, opts: Options, fetch: Fetch = http_fetch, extractor:
         # A folder setting changed without moving the folder stops the run before any extraction.
         check_paths(cfg.vault_root, cfg.layout)
     except RenderError as exc:
-        out.write(f"{exc}\n")
+        alert(str(exc), out)
         return 1
     if (bad := input_items.config_error(cfg)) is not None:
         # A Markdown input mode without its skill stops before anything runs.
-        out.write(f"{bad}\n")
+        alert(bad, out)
         return 1
     run_id = utc_stamp()
     try:
         version = skill_version()
         check_link()
     except Exception as exc:  # SkillError, kept broad so a bad pin never starts a run
-        out.write(f"{exc}\n")
+        alert(str(exc), out)
         return 1
     # A dry run's log is named apart, so its id never reads as a real run in run_log.jsonl's terms.
     with run_console(cfg.data_dir, f"{run_id}-dry-run" if opts.dry_run else run_id, out,

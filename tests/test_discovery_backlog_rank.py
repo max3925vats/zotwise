@@ -3,11 +3,14 @@
 import dataclasses
 import io
 import json
+import urllib.request
 
 from zotwise.discovery import command
 from zotwise.discovery.backlog.rank import rank, rank_lines
 from zotwise.discovery.store import Candidate, upsert
+from zotwise.net.services import openalex_client
 
+from discovery_fakes import KEY, FakeWeb, openalex_page
 from related_fakes import FakeFactory
 from test_discovery_prefilter import LIBRARY, NOW, _cfg, _store
 
@@ -59,3 +62,70 @@ def test_rank_command_runs_without_the_network_under_no_enrich(tmp_path, monkeyp
     code = command.discovery_main(["backlog", "rank", "--no-enrich"], out, factory=FakeFactory())
     assert code == 0, out.getvalue()
     assert "Enrichment skipped (--no-enrich)" in out.getvalue() and "scored now 4" in out.getvalue()
+
+
+def _blank(conn) -> int:
+    """A backlog member with no text: nothing to embed."""
+    cur = conn.execute("INSERT INTO candidates (title, doi, in_library, authors) VALUES ('', '10.6/blank', 0, '[]')")
+    blank = int(cur.lastrowid)
+    conn.execute("INSERT INTO sightings (cand_id, feed, detail, first_seen, run_id) VALUES (?,?,?,?,?)",
+                 (blank, "scholar_alert", "m8", NOW.isoformat(), "backlog-1"))
+    conn.commit()
+    return blank
+
+
+def _no_work_found(monkeypatch) -> None:
+    # OpenAlex knows none of the DOIs: enrichment runs and gains nothing.
+    monkeypatch.setattr(urllib.request, "urlopen", FakeWeb({"api.openalex.org": lambda path, params: openalex_page([])}))
+
+
+def test_rank_marks_the_members_it_tried_and_could_not_score_under_its_version(tmp_path, monkeypatch):
+    # A member with no text cannot be embedded, so the rank leaves it unscored. The rank says it tried it, under
+    # the version it scored under, so triage counts it as could not be scored instead of waiting for it forever.
+    from zotwise.discovery.backlog.windows import unscored_marks
+    cfg = _cfg(tmp_path)
+    conn = _store(cfg)
+    ids = _seed(conn)
+    blank = _blank(conn)
+    _no_work_found(monkeypatch)
+    report = rank(conn, cfg, LIBRARY, openalex_client(KEY), NOW, FakeFactory())
+    version = report.stats.bar.model_version
+    assert unscored_marks(conn, version) == {blank}
+    assert not set(ids.values()) & unscored_marks(conn, version)
+    assert unscored_marks(conn, "cold-other-0000abcd") == set()
+    assert "could not be scored 1" in "\n".join(rank_lines(report))
+    # A window over the members' messages takes the rank's version as its own, so the member counts as could not
+    # be scored there (not waiting), and the window can finish.
+    from zotwise.discovery.backlog.windows import normalize, open_window, ranked_version, unscored_split
+    for i in (0, 1, 2, 8, 9):
+        conn.execute("INSERT OR IGNORE INTO alert_messages (msg_uid, account, status, alert_date) VALUES (?,?,?,?)",
+                     (f"m{i}", "a", "parsed", "2026-03-10T08:00:00+00:00"))
+    w = open_window(conn, *normalize("2026-03", "2026-03"), NOW)
+    assert ranked_version(conn, w) == version
+    assert unscored_split(conn, w, version, set()) == (0, 1)
+
+
+def test_a_rank_without_enrichment_marks_nothing_and_says_why(tmp_path, monkeypatch):
+    # Under --no-enrich a member with no text has only not been fetched yet: marking it would let triage skip it and
+    # its window finish without it. The enriching rank marks what it still cannot score.
+    from zotwise.discovery.backlog.windows import normalize, open_window, unscored_marks, unscored_split
+    cfg = _cfg(tmp_path)
+    conn = _store(cfg)
+    _seed(conn)
+    blank = _blank(conn)
+    report = rank(conn, cfg, LIBRARY, None, NOW, FakeFactory())
+    version = report.stats.bar.model_version
+    assert unscored_marks(conn, version) == set()
+    text = "\n".join(rank_lines(report))
+    assert "could not be scored" not in text, text
+    assert "not scored 1 (not enriched; the enriching rank marks them)" in text, text
+    for i in (0, 1, 2, 8, 9):
+        conn.execute("INSERT OR IGNORE INTO alert_messages (msg_uid, account, status, alert_date) VALUES (?,?,?,?)",
+                     (f"m{i}", "a", "parsed", "2026-03-10T08:00:00+00:00"))
+    w = open_window(conn, *normalize("2026-03", "2026-03"), NOW)
+    # The member still waits in its window: not counted as could not be scored.
+    assert unscored_split(conn, w, version, set())[1] == 0
+    # The enriching rank then marks it.
+    _no_work_found(monkeypatch)
+    rank(conn, cfg, LIBRARY, openalex_client(KEY), NOW, FakeFactory())
+    assert unscored_marks(conn, version) == {blank}

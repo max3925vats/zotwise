@@ -8,7 +8,7 @@ fill. Nothing here writes, locks or reaches past localhost.
 
 import json
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -19,8 +19,9 @@ from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, confi
 from ..lock import DISCOVERY, LIBRARY, held_by, legacy_holder, lock_path
 from ..usage import local, window
 from ..usage_caps import TASKS, caps_for
-from ..waiting import WEEKLY_START, discovery_run_live, waiting_runs
-from . import records
+from ..waiting import (WEEKLY_FIX, WEEKLY_START, discovery_run_live, stopped_by_signal, waiting_runs, weekly_block,
+                       weekly_log_tail)
+from . import records, versions      # at import: the commit this process loaded is read when it starts
 from .describe import for_sections
 
 __all__ = ["SECTIONS", "STATUS_SCHEMA", "holds", "snapshot"]
@@ -85,8 +86,15 @@ def _tail(path: Path, n: int = 400) -> List[str]:
         return []
 
 
+# How a weekly block with no end line whose process is gone reads, wherever it is shown.
+NO_END_LINE = "stopped (no end line)"
+
+
 def last_runs(cfg: Config) -> Dict[str, Any]:
-    weekly = _fields(_block(_tail(cfg.data_dir / "weekly_run.log"), WEEKLY_START))
+    weekly_lines = weekly_log_tail(cfg.data_dir)
+    weekly = _fields(_block(weekly_lines, WEEKLY_START))
+    block = weekly_block(weekly_lines, time.time()) if weekly else None
+    state = block["state"] if block else None
     auto = _tail(cfg.data_dir / "auto_run.log")
     auto_block = _block(auto, " start: ")
     sunday = _sunday_run(cfg)
@@ -95,7 +103,15 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
     # note: the app's open button and a chat would point at a file that is gone.
     note = named if named and Path(named).is_file() else None
     return {
-        "weekly": {"started": weekly.get("start_at"), "ended": weekly.get("end_at"), "outcome": weekly.get("end"),
+        # A block with no end line is running only while the process its start line names lives; once that is
+        # gone (a restart or logout killed it) it reads stopped, with its last line's time and the way to run again.
+        "weekly": {"started": weekly.get("start_at"), "ended": weekly.get("end_at"),
+                   "outcome": NO_END_LINE if state == "stopped" else weekly.get("end"),
+                   "state": state, "pid": block["pid"] if block else None,
+                   "last_line_at": block["last_line_at"] if block else None,
+                   # A run stopped by a signal (an unload, a logout, a stop from the app) wrote its end line, but
+                   # nothing resumes it either.
+                   "fix": WEEKLY_FIX if state == "stopped" or stopped_by_signal(weekly.get("end")) else None,
                    "note": note, "note_gone": bool(named) and note is None,
                    "log": str(cfg.data_dir / "weekly_run.log")}
         if weekly else None,
@@ -123,11 +139,15 @@ def _sunday_run(cfg: Config) -> Optional[Dict[str, Any]]:
     """The newest real discovery run: its outcome in parts (the row's outcome is the feeds' alone), its own note
     and its run log."""
     from ..discovery.outcome import run_outcome
+    from ..discovery.status import fetching_run
     from ..discovery.store import open_store_readonly, store_path
     conn = open_store_readonly(store_path(cfg.data_dir))
     if conn is None:
         return None
     try:
+        # A run still fetching its feeds has no `runs` row yet (it is written when the feeds end), so the newest
+        # row is the previous run's; the discovery lock's holder names the run going on, as discovery status reads.
+        fetching = fetching_run(conn, cfg.data_dir)
         row = conn.execute("SELECT run_id, start, outcome, counts FROM runs WHERE kind = 'run' "
                            "ORDER BY start DESC LIMIT 1").fetchone()
         counts = json.loads(row["counts"] or "{}") if row is not None else {}
@@ -141,6 +161,12 @@ def _sunday_run(cfg: Config) -> Optional[Dict[str, Any]]:
                 triaged = None
     finally:
         conn.close()
+    if fetching is not None:
+        run_id = fetching[0]
+        started = datetime.strptime(run_id[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).isoformat()
+        return {"run_id": run_id, "started": started, "started_local": _local_iso(started), "outcome": "",
+                "parts": run_outcome(None, {}), "counts": {}, "note": None,
+                "log": str(cfg.data_dir / "logs" / "runs" / f"{run_id}.log")}
     if row is None:
         return None
     log = cfg.data_dir / "logs" / "runs" / f"{row['run_id']}.log"
@@ -379,7 +405,11 @@ def discovery(cfg: Config) -> Dict[str, Any]:
                 "ticked_added": 0, "ticked_already": 0, "explore_runs": [], **extra}
     try:
         total = int(conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0])
-        waiting = queue.due_now(cfg, conn)
+        # The cut set reads the whole store and the app polls this: worked out once for the three counts that
+        # leave cut papers out. None (a store too old for a cut) lets each work it out, or fail, as it would alone.
+        removal = queue.cut_removal(cfg, conn)
+        gone = None if removal is None else set(removal.union(cfg.discovery_cuts))
+        waiting = queue.due_now(cfg, conn, gone=gone)
         held = queue.held_out(cfg, conn)
         from ..discovery.cuts import no_identifier_ids
         try:
@@ -389,7 +419,7 @@ def discovery(cfg: Config) -> Dict[str, Any]:
         adds = dict(conn.execute("SELECT outcome, COUNT(*) FROM zotero_adds GROUP BY outcome").fetchall()) \
             if _count(conn, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'zotero_adds'") else {}
         runs = _explore_runs(cfg, conn)
-        explore_only, backlog_only = queue.explore_only(conn, cfg), queue.backlog_only(conn, cfg)
+        explore_only, backlog_only = queue.explore_only(conn, cfg, gone), queue.backlog_only(conn, cfg, gone)
     finally:
         conn.close()
     return {"candidates": total, "waiting_for_triage": waiting, "held_out_of_weekly": held["held"],
@@ -517,9 +547,11 @@ def schedules(cfg: Config) -> Dict[str, Any]:
         # launchd starts an agent at the time it was installed with, which may differ from the config until it
         # is installed again; the next run comes from that time. An uninstalled agent has no next run.
         at = installed_when(plist) if installed else None
-        start_day, _, start_time = (at or when).partition(" ")
+        start_day, _, start_time = (at or "").partition(" ")
+        # An installed agent whose own time cannot be read has no known next start: the config's time is not the
+        # one launchd starts it at.
         out[name] = {"installed": installed, "when": when, "source": source, "installed_when": at,
-                     "next": _next_or_none(start_day, start_time, now) if installed else None,
+                     "next": _next_or_none(start_day, start_time, now) if at else None,
                      # An installed agent whose time cannot be read may start at any time: reinstalling fixes it.
                      "fix": None if installed and at == when else install}
     out[NIGHTLY[0]] = nightly_schedule(cfg, now)
@@ -534,9 +566,9 @@ def nightly_schedule(cfg: Config, now: datetime) -> Dict[str, Any]:
     when = cfg.discovery_collect_time
     at = installed_daily(plist) if installed else None
     start = None
-    if installed:
+    if at:
         try:
-            hour, minute = (int(x) for x in (at or when).split(":"))
+            hour, minute = (int(x) for x in at.split(":"))
             nxt = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             start = (nxt if nxt > now else nxt + timedelta(days=1)).isoformat(timespec="minutes")
         except ValueError:
@@ -564,8 +596,13 @@ def notes(cfg: Config, runs: Optional[Dict[str, Any]] = None) -> Dict[str, Optio
             "the last run wrote no note" if sunday else "no discovery run yet"}
 
 
+def zotwise(cfg: Config) -> Dict[str, Any]:
+    """This zotwise: its version, the commit this process loaded and the repository's commit now."""
+    return versions.section()
+
+
 SECTIONS: Dict[str, Callable[[Config], Any]] = {
-    "locks": locks, "jobs": jobs, "last_runs": last_runs, "usage": usage, "corpus": corpus, "concepts": concepts,
+    "zotwise": zotwise, "locks": locks, "jobs": jobs, "last_runs": last_runs, "usage": usage, "corpus": corpus, "concepts": concepts,
     "map": concept_map, "discovery": discovery, "holds": holds, "merges": merges, "schedules": schedules, "notes": notes}
 
 

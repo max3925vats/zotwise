@@ -145,7 +145,6 @@ def test_altering_changes_one_digit_or_moves_a_decimal_point():
 
 def test_the_report_and_tsv_are_the_only_files_written(tmp_path):
     data = _fixture(tmp_path)
-    out = io.StringIO()
     files_before = {p for p in data.rglob("*")}
     cal = run_calibration(data, seed=1)
     md, tsv = write_outputs(cal, data / "checks")
@@ -158,11 +157,10 @@ def test_the_report_and_tsv_are_the_only_files_written(tmp_path):
                                    "page_length", "page_bad_share", "quote_numbers", "missing_numbers", "span",
                                    "title_words", "doi_found"]
     assert len(rows) == len(cal.cases) + 1
-    assert out.getvalue() == ""
     assert ALTERED == 500
 
 
-def test_the_command_runs_read_only_and_prints_the_paths(tmp_path, monkeypatch):
+def test_the_command_writes_only_its_report_and_prints_the_paths(tmp_path, monkeypatch):
     data = _fixture(tmp_path)
     from zotwise.config import Config
     cfg = Config(vault_root=tmp_path / "vault", data_dir=data)
@@ -170,6 +168,7 @@ def test_the_command_runs_read_only_and_prints_the_paths(tmp_path, monkeypatch):
     out = io.StringIO()
     assert check_main(["calibrate", "--sample", "3"], out) == 0
     assert "Calibration: 3 papers" in out.getvalue() and (data / "checks" / "calibration.md").exists()
+    # It reads the stores and writes only the report: no lock and no run log.
     assert not (data / "library.lock").exists() and not (data / "logs").exists()
 
 

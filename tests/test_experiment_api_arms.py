@@ -29,9 +29,13 @@ def no_real_claude(monkeypatch):
     monkeypatch.setattr(extract_mod.subprocess, "Popen", refuse)
 
 
-def _api(client):
+def _tree(root):
+    return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else "dir") for p in sorted(root.rglob("*"))}
+
+
+def _api(client, cap=50.0):
     tick = itertools.count(step=3600)
-    return ApiRun(cap=50.0, max_wait_hours=6, client=client, sleep=lambda s: None, clock=lambda: float(next(tick)))
+    return ApiRun(cap=cap, max_wait_hours=6, client=client, sleep=lambda s: None, clock=lambda: float(next(tick)))
 
 
 def _summaries_make(folder):
@@ -41,12 +45,14 @@ def _summaries_make(folder):
 def test_summaries_dry_run_prices_one_request_per_concept_and_writes_nothing(tmp_path):
     cfg, z, skill = library(tmp_path)
     out = io.StringIO()
+    before = _tree(cfg.data_dir)
     code = run_summaries_experiment(cfg, SummariesOptions("sumapi", NAMES, 2, skill_dir=skill, route="batch_api",
                                                           dry_run=True), out=out, api=_api(FakeSkillClient(
                                                               _summaries_make, cfg.summary_model)))
     text = out.getvalue()
     assert code == 0 and "Route: batch_api; 4 requests (one per concept)" in text and "DRY RUN" in text
-    assert not (cfg.data_dir / "experiments" / "sumapi").exists()
+    # The whole data folder as it was: a lock taken on this path would leave a lock history line.
+    assert _tree(cfg.data_dir) == before
 
 
 def test_a_summaries_api_arm_runs_beside_the_session_arm_on_the_same_inputs(tmp_path):
@@ -158,3 +164,32 @@ def test_an_api_arm_stopped_by_the_key_exits_2(tmp_path):
                                     out=out, api=api)
     assert code == 2, out.getvalue()
     assert client.sent() == []
+
+
+def test_the_batch_arms_give_up_with_exit_5_when_another_run_holds_the_lock(tmp_path, capsys):
+    from zotwise.lock import LIBRARY, locks
+    cfg, z, skill = library(tmp_path)
+    ecfg, eskill = environment(tmp_path / "eq")
+    write_record(ecfg, "AAAA0001", [equation("(1)")])
+    add_item(ecfg, "AAAA0001")
+    sclient = FakeSkillClient(_summaries_make, cfg.summary_model)
+    eclient = FakeSkillClient(lambda f: eq_dump([good(r) for r in eq_rows(f)]), ecfg.equations_model)
+    with locks(cfg.data_dir, (LIBRARY,), "a weekly run", lambda m: None):
+        assert run_summaries_experiment(cfg, SummariesOptions("sl", NAMES, 1, skill_dir=skill, route="batch_api"),
+                                        out=io.StringIO(), api=_api(sclient)) == 5
+    with locks(ecfg.data_dir, (LIBRARY,), "a weekly run", lambda m: None):
+        assert run_equations_experiment(ecfg, EquationsOptions("el", ("AAAA0001",), 1, skill_dir=eskill,
+                                                               route="batch_api"),
+                                        out=io.StringIO(), renderer=FakeRenderer(), api=_api(eclient)) == 5
+    # Nothing was sent while the lock was another run's.
+    assert sclient.sent() == [] and eclient.sent() == []
+
+
+def test_a_batch_arm_sends_only_what_fits_under_a_small_cap(tmp_path):
+    cfg, z, skill = library(tmp_path)
+    client = FakeSkillClient(_summaries_make, cfg.summary_model)
+    out = io.StringIO()
+    code = run_summaries_experiment(cfg, SummariesOptions("cap", NAMES, 1, skill_dir=skill, route="batch_api"),
+                                    out=out, api=_api(client, cap=0.0001))
+    # Requests left over the cap wait for the next run, a normal finish: nothing sent, nothing spent.
+    assert code == 0 and client.sent() == [] and "0 fit, 2 wait for the next run" in out.getvalue(), out.getvalue()

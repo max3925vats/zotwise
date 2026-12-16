@@ -6,7 +6,8 @@ Triages what is due (inputs.due_rows), highest score first, in batches of `--bat
   session is halved and retried on the main model down to single candidates; those refused alone go down
   `triage_refusal_models` (refusals.py). A refusal never counts toward a stop. A login error stops the
   run (exit 2); a usage limit stops it (exit 3) unless `triage_fallback = "batch_api"`, when the run's remaining
-  candidates, the stopped batch's included, go to the Batch API within `api_usd_cap_per_run`.
+  candidates, the stopped batch's included, go to the Batch API within the run's cap (`api_usd_cap_per_run`, or
+  a lower `--usd-total`).
 - route `batch_api`: one Message Batch for all due candidates within the cap; a refused request goes down
   `triage_refusal_models`, one request per model (refusals.py).
 Claude Code's own model switch after a refusal stays off, as in ingest: a session that would switch (a
@@ -293,15 +294,16 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
             _key_failed(t, exc, [], out)
             if route_name == BATCH_API:
                 return t
-    if fallback_stopped:
-        # The refused papers, and those due now, stay due for the next run.
-        return t
     if rows is None:
         rows = due_rows(ctx.conn, ctx.bar.model_version, ctx.phash, ctx.skip)
         t.alert_below_bar = sum(1 for r in rows if not r["above_bar"])
     else:
         rows = list(rows)
+    # Counted before any stop, so a report of a run stopped below still says how many were due.
     t.due = len(rows)
+    if fallback_stopped:
+        # The refused papers, and those due now, stay due for the next run.
+        return t
     rows = rows[:opts.limit] if opts.limit is not None else rows      # 0 is a limit too; only None is none
     head = (f"Triage: {t.due} due" + (f", this run takes {len(rows)} (--limit)" if len(rows) < t.due else "")
             + f"; skill {ctx.skill_version}, prompt {ctx.phash}; hubs {len(ctx.hubs)}")

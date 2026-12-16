@@ -285,6 +285,10 @@ def test_a_key_rejected_while_polling_stops_the_route_without_a_traceback(env):
     assert code == 1 and REJECTED in text
     assert _run_line(cfg).get("stopped") == REJECTED
     assert _rows(cfg) == {}
+    # The submitted batch stays open, so the next run collects it and its papers are skipped meanwhile.
+    from zotwise.ingest.api_route import open_keys
+    assert open_keys(cfg.data_dir) == {"K1", "K2"}
+    assert len(_run_line(cfg)["batches_open"]) == 1
 
 
 def test_a_ctrl_c_while_polling_still_appends_the_run_line_with_the_lock_released(env):
@@ -372,3 +376,21 @@ def test_the_dry_run_leaves_out_a_pdf_too_large_for_one_request_as_the_run_does(
     client = FakeClient()
     _ingest(cfg, z, _api(client), route="batch_api")
     assert _sent(client) == {}
+
+
+def test_a_mime_wrapped_pdf_is_sized_by_the_repaired_bytes_the_run_sends(tmp_path, monkeypatch):
+    from zotwise.ingest.queue import Candidate
+    from zotwise.ingest.extract import Context
+    wrapped = tmp_path / "paper.pdf"
+    wrapped.write_bytes(b"x" * 6000)                  # the file on disk, MIME headers and line breaks included
+    repaired = b"%PDF-" + b"y" * 2995                 # what a session reads and the request carries, base64
+    monkeypatch.setattr(api_route, "pdf_bytes", lambda path: repaired)
+    # Over the limit as the wrapped file, under it as the repaired bytes base64-encoded (4000).
+    monkeypatch.setattr(api_route, "MAX_REQUEST_BYTES", 4200)
+    c = Candidate("KW", "A title", None, str(wrapped), "z" * 64, "ATT", True, None, sha256_read="r" * 64)
+    ctx = Context(run_id="r", data_dir=tmp_path, version="0.6.1", model="claude-opus-5-5")
+    got = api_route._dry_one(config(tmp_path), c, ctx, {"r" * 64: 5})
+    assert isinstance(got, api_route.Request), got
+    # Over the limit even repaired: left out.
+    monkeypatch.setattr(api_route, "MAX_REQUEST_BYTES", 3900)
+    assert isinstance(api_route._dry_one(config(tmp_path), c, ctx, {"r" * 64: 5}), str)

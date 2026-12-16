@@ -257,3 +257,26 @@ def test_capability_is_allowed_and_read_only():
     fake = WithCapability({})
     assert "CAPABILITY" in ALLOWED
     assert ReadOnlyImap(fake).command("CAPABILITY")[0] == "OK" and fake.sent == ["CAPABILITY"]
+
+
+class DateAfterLiteral(FakeImap):
+    """A server that sends INTERNALDATE after the message literal: imaplib hands it over as the closing bytes."""
+
+    def uid(self, command, *args):
+        typ, out = super().uid(command, *args)
+        if command == "SEARCH" or "HEADER.FIELDS" in args[1]:
+            return typ, out
+        moved = []
+        for item in out:
+            if isinstance(item, tuple):
+                head = item[0].replace(b' INTERNALDATE "12-Nov-2026 08:30:00 +0000"', b"")
+                moved += [(head, item[1]), b' INTERNALDATE "12-Nov-2026 08:30:00 +0000")']
+        return typ, moved
+
+
+def test_an_internaldate_after_the_literal_is_read(tmp_path):
+    fake = DateAfterLiteral({1: _eml(1), 2: _eml(2)})
+    conn, result = _run(tmp_path, fake)
+    assert result.fetched == 2
+    dates = {r[0] for r in conn.execute("SELECT alert_date FROM alert_messages")}
+    assert len(dates) == 1 and next(iter(dates)).startswith("2026-11-12"), dates

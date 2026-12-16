@@ -116,7 +116,7 @@ def _measure(cfg: Config, root: Path, model: str, effort: str, skill: Path, out:
     say(f"Would start {len(todo)} sessions" + (f": repeat {', '.join(map(str, todo))}" if todo else "")
         + (f"; {repeats - len(todo)} repeat(s) already kept, not run again" if len(todo) < repeats else ""), out)
     # The caps a run would stop at, as every dry run prints them.
-    say(start_line(model, effort), out)
+    say(start_line(model, effort, workers=1), out)
     say("DRY RUN: no session run, nothing sent, nothing written.", out)
     return 0
 

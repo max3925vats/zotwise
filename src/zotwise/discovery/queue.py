@@ -3,18 +3,20 @@
 `due_now` counts what `discovery triage` would take now, with the same query (triage/inputs.due_rows), the same
 score in use and the same papers left out (the cuts that are on, and batches still pending), so status, the run's
 check and triage never disagree. The explore-only and backlog counts leave out the same cut papers, for every
-screen (`discovery status`, control status and the app). It opens nothing and creates no table: on a store from before triage's tables, or
+screen (`discovery status`, control status and the app). The cut set reads the whole store, so a screen that
+counts several lines works it out once (`cut_removal`, `cut_ids`) and passes it as `gone`. It opens nothing and
+creates no table: on a store from before triage's tables, or
 before any bar, it says so by returning None.
 """
 
 import sqlite3
 from pathlib import Path
-from typing import Any, Dict, Optional, Set
+from typing import AbstractSet, Any, Dict, Optional, Set
 
 from ..config import Config
 from ..experiment.plan import skill_hash
 from .bars import active_model
-from .cuts import alerts_feed_on, excluded
+from .cuts import Removal, alerts_feed_on, excluded
 from .lookback import held_above_bar, held_count
 from .store import not_weekly_sighted
 from .store import explore_only as explore_sighted
@@ -23,28 +25,33 @@ from .triage.store import in_pending
 from .triage.subscription import TRIAGE_SKILL_DIR, skill_missing, skill_version
 
 
-def due_now(cfg: Config, conn: Optional[sqlite3.Connection], skill_dir: Path = TRIAGE_SKILL_DIR) -> Optional[int]:
-    """Papers due for weekly triage now; None when it cannot be told (no store, no bar, no pinned skill)."""
+def due_now(cfg: Config, conn: Optional[sqlite3.Connection], skill_dir: Path = TRIAGE_SKILL_DIR,
+            gone: Optional[AbstractSet[int]] = None) -> Optional[int]:
+    """Papers due for weekly triage now; None when it cannot be told (no store, no bar, no pinned skill). `gone`:
+    the cut set when the caller has it already."""
     if conn is None or skill_missing(skill_dir):
         return None
     try:
         bar = active_model(conn, cfg)
         if bar is None:
             return None
-        removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude),
-                           alerts_feed_on(cfg))
-        skip = set(removal.union(cfg.discovery_cuts)) | in_pending(conn, "triage")
+        if gone is None:
+            removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude),
+                               alerts_feed_on(cfg))
+            gone = removal.union(cfg.discovery_cuts)
+        skip = set(gone) | in_pending(conn, "triage")
         phash = prompt_hash(skill_hash(skill_dir), skill_version(skill_dir))
         return len(due_rows(conn, bar.model_version, phash, skip))
     except sqlite3.OperationalError:
         return None         # a read-only store from before a table this needs
 
 
-def due_line(cfg: Config, conn: Optional[sqlite3.Connection], skill_dir: Path = TRIAGE_SKILL_DIR) -> str:
+def due_line(cfg: Config, conn: Optional[sqlite3.Connection], skill_dir: Path = TRIAGE_SKILL_DIR,
+             gone: Optional[AbstractSet[int]] = None) -> str:
     if skill_missing(skill_dir):
         # Named on its own: the store and the bar may be fine, and the fix is to pin the skill.
         return f"Due for weekly triage: unknown (no pinned paper-triage skill: {skill_dir} has no SKILL.md)"
-    n = due_now(cfg, conn, skill_dir)
+    n = due_now(cfg, conn, skill_dir, gone)
     if n is None:
         return "Due for weekly triage: unknown (no store, no bar or no triage tables yet)"
     # Every condition of the query, so the line is not read as everything above the bar.
@@ -111,27 +118,37 @@ def backlog_only_ids(conn: Optional[sqlite3.Connection]) -> Set[int]:
         return set()
 
 
+def cut_removal(cfg: Config, conn: Optional[sqlite3.Connection]) -> Optional[Removal]:
+    """What each cut that is on removes; None with no store, or on a read-only store from before the columns a
+    cut reads."""
+    if conn is None:
+        return None
+    try:
+        return excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude),
+                        alerts_feed_on(cfg))
+    except sqlite3.OperationalError:
+        return None
+
+
 def cut_ids(cfg: Config, conn: Optional[sqlite3.Connection]) -> Set[int]:
     """The candidates the cuts that are on remove, as the weekly queue and the cut lines leave them out."""
     if conn is None or not cfg.discovery_cuts:
         return set()
-    try:
-        removal = excluded(conn, cfg.data_dir, set(cfg.discovery_cuts), frozenset(cfg.topic_exclude),
-                           alerts_feed_on(cfg))
-    except sqlite3.OperationalError:
-        return set()     # a read-only store from before the columns a cut reads
-    return set(removal.union(cfg.discovery_cuts))
+    removal = cut_removal(cfg, conn)
+    return set() if removal is None else set(removal.union(cfg.discovery_cuts))
 
 
-def explore_only(conn: Optional[sqlite3.Connection], cfg: Config) -> int:
-    """Explore-only papers not removed by a cut that is on: every screen counts them here, so they agree."""
-    return len(explore_only_ids(conn) - cut_ids(cfg, conn))
+def explore_only(conn: Optional[sqlite3.Connection], cfg: Config, gone: Optional[AbstractSet[int]] = None) -> int:
+    """Explore-only papers not removed by a cut that is on: every screen counts them here, so they agree. `gone`:
+    the cut set when the caller has it already."""
+    return len(explore_only_ids(conn) - set(cut_ids(cfg, conn) if gone is None else gone))
 
 
-def backlog_only(conn: Optional[sqlite3.Connection], cfg: Config) -> int:
-    """Backlog and backfill papers not removed by a cut that is on: every screen counts them here."""
-    return len(backlog_only_ids(conn) - cut_ids(cfg, conn))
+def backlog_only(conn: Optional[sqlite3.Connection], cfg: Config, gone: Optional[AbstractSet[int]] = None) -> int:
+    """Backlog and backfill papers not removed by a cut that is on: every screen counts them here. `gone`: the cut
+    set when the caller has it already."""
+    return len(backlog_only_ids(conn) - set(cut_ids(cfg, conn) if gone is None else gone))
 
 
-__all__ = ["backlog_only", "backlog_only_ids", "cut_ids", "due_line", "due_now", "explore_only", "explore_only_ids",
+__all__ = ["backlog_only", "backlog_only_ids", "cut_ids", "cut_removal", "due_line", "due_now", "explore_only", "explore_only_ids",
            "held_explore_run", "held_out"]

@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
+import script_procs
+
 from zotwise.config import REPO_ROOT
 
 # The conftest guard refuses every subprocess; these tests run the script on purpose, with fakes only.
@@ -248,6 +250,18 @@ if [[ " $* " == *" --parse-only "* ]]; then
 fi
 echo "$*" >> "$FAKE_DIR/calls"
 n=$(wc -l < "$FAKE_DIR/calls" | tr -d ' ')
+# $FAKE_DIR/block: this call touches $FAKE_DIR/blocked and runs until a SIGTERM, which it records in
+# $FAKE_DIR/signals and ends on with 143, as zotwise's own handler does.
+if [[ -f "$FAKE_DIR/block" ]]; then
+  trap 'echo TERM >> "$FAKE_DIR/signals"; exit 143' TERM
+  touch "$FAKE_DIR/blocked"
+  while :; do /bin/sleep 0.1; done
+fi
+# $FAKE_DIR/other_log: another zotwise process writes a run log while this batch runs.
+if [[ -f "$FAKE_DIR/other_log" ]]; then
+  mkdir -p "$FAKE_DATA/logs/runs"
+  echo "not ours" > "$FAKE_DATA/logs/runs/20261201T000000Z-other.log"
+fi
 read -r code ok five week status render_failed < <(sed -n "${n}p" "$FAKE_DIR/plan")
 started=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 session_dir="$FAKE_DATA/logs"
@@ -333,9 +347,9 @@ def _start(fake, five: float, week: float, five_reset_in: int = 3600, status: st
 
 def _script(fake, plan: List[str], *args: str) -> Dict[str, Any]:
     (fake["dir"] / "plan").write_text("".join(p + "\n" for p in plan))
-    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT, text=True)
-    out, _ = proc.communicate(timeout=120)
+    proc = script_procs.start(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+    out, _ = script_procs.finish(proc)
 
     def read(name: str) -> List[str]:
         return (fake["dir"] / name).read_text().splitlines() if (fake["dir"] / name).exists() else []
@@ -462,7 +476,7 @@ def _script_on_a_terminal(fake, plan: List[str], *args: str) -> Dict[str, Any]:
     """As _script, with stdout and stderr on a pseudo-terminal, as when the script is run from a terminal."""
     (fake["dir"] / "plan").write_text("".join(p + "\n" for p in plan))
     master, slave = pty.openpty()
-    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env=fake["env"], stdout=slave, stderr=slave)
+    proc = script_procs.start(["bash", str(SCRIPT), *args], env=fake["env"], stdout=slave, stderr=slave)
     os.close(slave)
     chunks: List[bytes] = []
     while True:
@@ -478,7 +492,10 @@ def _script_on_a_terminal(fake, plan: List[str], *args: str) -> Dict[str, Any]:
             chunks.append(data)
         elif proc.poll() is not None:
             break
-    proc.wait(timeout=120)
+    try:
+        proc.wait(timeout=script_procs.TIMEOUT)
+    finally:
+        script_procs.kill_group(proc)
     os.close(master)
     log = fake["data"] / "auto_run.log"
     return {"code": proc.returncode, "out": b"".join(chunks).decode(), "log": log.read_text() if log.exists() else ""}
@@ -537,10 +554,9 @@ def test_rerun_with_only_other_flags_is_still_refused(fake):
 
 def test_the_full_output_says_so_when_another_process_wrote_a_log_during_the_batch(fake):
     _start(fake, five=0.1, week=0.3)
-    runs = fake["data"] / "logs" / "runs"
-    runs.mkdir(parents=True)
-    # The fake zotwise writes its own log in a failing batch; a second one appears from another process.
-    (runs / "20261201T000000Z-other.log").write_text("not ours\n")
+    # The fake zotwise writes its own log in a failing batch; another process writes a second one during the call,
+    # so it is newer than the batch's start however long the script took to get there.
+    (fake["dir"] / "other_log").touch()
     r = _script(fake, ["1 0 0.1 0.3"], "ingest")
     assert r["code"] == 1
     assert "the newest of 2 logs written since this batch began" in r["log"]
@@ -1133,3 +1149,31 @@ def test_the_run_log_is_named_where_stat_is_gnu_stat(fake):
     r = _script(fake, ["1 0 0.1 0.3"], "--", "ingest")
     run_log = fake["data"] / "logs" / "runs" / "call1-ingest.log"
     assert r["code"] == 1 and f"stop: zotwise exited 1; its full output: {run_log}" in r["log"]
+
+
+@pytest.mark.parametrize("signum,sig,code", [(15, "SIGTERM", 143), (2, "SIGINT", 130)])
+def test_a_signal_is_passed_on_and_the_log_ends_with_the_childs_result_and_an_end_line(fake, signum, sig, code):
+    import signal as _signal
+    _start(fake, five=0.1, week=0.3)
+    (fake["dir"] / "plan").write_text("0 1 0.1 0.3\n")
+    (fake["dir"] / "block").touch()
+    proc = script_procs.start(["bash", str(SCRIPT), "ingest"], env=fake["env"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    end = time.time() + 90
+    try:
+        while not (fake["dir"] / "blocked").exists():
+            assert proc.poll() is None and time.time() < end, proc.communicate()[0]
+            time.sleep(0.05)
+        proc.send_signal(_signal.Signals(signum))
+    except BaseException:
+        script_procs.kill_group(proc)
+        raise
+    out, _ = script_procs.finish(proc)
+    assert proc.returncode == code, out
+    # SIGINT reaches zotwise as SIGTERM: a command started in the background ignores SIGINT.
+    assert (fake["dir"] / "signals").read_text().splitlines() == ["TERM"]
+    lines = [x.split(" ", 2)[2] for x in (fake["data"] / "auto_run.log").read_text().splitlines()]
+    # The result line names the signal zotwise was sent; the end line the one this script got.
+    sent = "SIGTERM" if sig == "SIGTERM" else "SIGTERM (passed on for SIGINT)"
+    assert lines[-2:] == [f"batch result: exit 143, zotwise stopped by {sent}; 0 in all", f"end: stopped ({sig})"], lines
+    assert len((fake["dir"] / "calls").read_text().splitlines()) == 1             # no further batch

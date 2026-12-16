@@ -77,13 +77,15 @@ def test_the_cap_options_reach_the_sessions(tmp_path: Path, monkeypatch, argv, r
 
 
 def _caps_40_50(cfg) -> None:
-    sessions.configure(sessions.settings_for(cfg, "experiment", None, 40, 50))
+    # Two workers are configured: the arms run one session at a time whatever the setting says.
+    sessions.configure(sessions.settings_for(cfg, "experiment", 2, 40, 50))
 
 
 def _says_the_caps(text: str) -> None:
     start = next((line for line in text.splitlines() if line.startswith("Start: model")), None)
     assert start is not None, text
     assert "caps 5-hour 40%, weekly 50%" in start, start
+    assert ", 1 worker;" in start, start
 
 
 def test_the_consolidate_dry_run_prints_the_caps_in_force(tmp_path: Path):

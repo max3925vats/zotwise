@@ -20,6 +20,7 @@ races with nothing, where rewriting a file others append to would.
 
 import calendar
 import json
+import logging
 import os
 import re
 import signal
@@ -41,7 +42,7 @@ LEGACY_LOCK = "ingest.lock"                  # the old single lock; refused whil
 HISTORY_DIR = Path("logs") / "lock_history"     # one <YYYY-MM>.jsonl per month
 LEGACY_HISTORY = Path("logs") / "lock_history.jsonl"     # the old single file, moved at first use
 NEAR_MONTH_START = 7 * 86400     # within this of a month's start, the previous month is read too
-WANTED = ".wanted"                           # `<lock>.wanted`: a process is waiting for that lock
+WANTED = ".wanted"                           # `<lock>.wanted`: processes waiting for that lock, one line each
 # An empty lock file is a process stopped between creating the lock and writing its id. A live run writes its id at
 # once, so one this old is no longer being written and is treated as stale.
 EMPTY_STALE_SECONDS = 60
@@ -67,13 +68,22 @@ def lock_path(data_dir: Path, domain: str) -> Path:
 
 
 def _alive(pid: int) -> bool:
+    # 0 and below name a process group, not a process (kill(0, 0) reaches this process's own group), and a number
+    # past the C int range is no pid at all: neither is a live process.
+    if pid <= 0:
+        return False
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError, ValueError):
         return False
     except PermissionError:
         return True      # a process another user owns is still a process
     return True
+
+
+def alive(pid: int) -> bool:
+    """A process with this id lives (one another user owns included)."""
+    return _alive(pid)
 
 
 def _read(path: Path) -> Optional[str]:
@@ -358,25 +368,60 @@ def wanted_path(path: Path) -> Path:
     return path.with_name(path.name + WANTED)
 
 
+def waiters(data_dir: Path, domain: str) -> List[str]:
+    """Every live process other than this one waiting for the domain's lock, `pid <n> <holder>` each, in the
+    order they began to wait. Several can wait at once, one line each in `<lock>.wanted`."""
+    text = _read(wanted_path(lock_path(data_dir, domain))) or ""
+    out = []
+    for line in text.splitlines():
+        match = _PID.match(line)
+        if match is not None and int(match.group(1)) != os.getpid() and _alive(int(match.group(1))):
+            out.append(line.strip())
+    return out
+
+
 def wanted_by(data_dir: Path, domain: str) -> Optional[str]:
-    """Who is waiting for the domain's lock (its `.wanted` file), when that process is alive and not this one."""
-    return held_by(wanted_path(lock_path(data_dir, domain)))
+    """Who is waiting for the domain's lock (the first live waiter in its `.wanted` file other than this process),
+    or None."""
+    found = waiters(data_dir, domain)
+    return found[0] if found else None
 
 
 @contextmanager
 def _wanting(path: Path, holder: str) -> Iterator[None]:
-    """`<lock>.wanted` while this process waits; removed when it gets the lock or gives up, only while still its own."""
+    """This process's line in `<lock>.wanted` while it waits, beside any other waiter's; taken out when it gets the
+    lock or gives up, and the file removed when no line is left."""
     w = wanted_path(path)
-    mine = f"pid {os.getpid()} {holder}\n"
+    mine = f"pid {os.getpid()} {holder}"
     try:
-        w.write_text(mine, encoding="utf-8")
+        # Appended, so a second waiter never overwrites the first: each is still seen as waiting.
+        with w.open("a", encoding="utf-8") as f:
+            f.write(mine + "\n")
     except OSError:
         pass
     try:
         yield
     finally:
-        if _read(w) == mine:
+        _unwant(w, mine)
+
+
+def _unwant(w: Path, mine: str) -> None:
+    """Take this process's line out of `<lock>.wanted`, and the lines of waiters that are gone with it."""
+    try:
+        lines = (_read(w) or "").splitlines()
+        keep = [line for line in lines if line.strip() and line.strip() != mine
+                and (m := _PID.match(line)) is not None and _alive(int(m.group(1)))]
+        # Written aside and moved into place, so a reader never sees half a file. Not a lock: a waiter that appends
+        # its line between this read and the move loses it, and reads as not waiting until it takes the lock. The
+        # window is one file read long, so this is rare, and the cost is one wrong "not waiting".
+        if keep:
+            aside = w.with_name(f"{w.name}.{os.getpid()}.tmp")
+            aside.write_text("".join(f"{line}\n" for line in keep), encoding="utf-8")
+            os.replace(aside, w)
+        else:
             w.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 @contextmanager
@@ -509,8 +554,18 @@ def run_locked(data_dir: Path, domains: Sequence[str], holder: str, body: Callab
 @contextmanager
 def signals_raise() -> Iterator[None]:
     """SIGTERM and SIGHUP raise Interrupted for the duration, so cleanup runs as for Ctrl-C; the
-    previous handlers come back after."""
+    previous handlers come back after.
+
+    Only the first signal raises. The scripts forward SIGTERM to their child, so a zotwise child can get it twice
+    (through its process group and forwarded); a second raise would cut short the cleanup the first started, so
+    later signals are noted in the log and otherwise left alone until the block ends."""
+    raised: List[int] = []
+
     def handler(signum: int, frame: object) -> None:
+        if raised:
+            logging.getLogger(__name__).info("signal %d again while stopping; the stop goes on", signum)
+            return
+        raised.append(signum)
         raise Interrupted(signum)
 
     previous = {s: signal.signal(s, handler) for s in (signal.SIGTERM, signal.SIGHUP)}

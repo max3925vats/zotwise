@@ -35,12 +35,14 @@ def _tree(root: Path) -> dict:
             for p in sorted(root.rglob("*")) if p.is_file() and not p.name.endswith(("-wal", "-shm"))}
 
 
-def _check(tmp_path, monkeypatch, probes, items=ITEMS, store=True, feeds="journal,author,europepmc"):
+def _check(tmp_path, monkeypatch, probes, items=ITEMS, store=True, feeds="journal,author,europepmc", prepare=None):
     cfg = _setup(tmp_path, monkeypatch, FakeWeb({}), items)
     if store:
         conn = open_store(store_path(cfg.data_dir))
         upsert(conn, Candidate("A paper", doi="10.1/a", authors=({"family": "Lee"},)), "journal", "1", "r", T0)
         conn.close()
+    if prepare is not None:
+        prepare(cfg)
     monkeypatch.setattr(command, "check_probes", lambda c: probes)
     before = _tree(tmp_path)
     out = io.StringIO()
@@ -62,6 +64,28 @@ def test_a_passing_check_writes_nothing_and_says_what_a_run_would_do(tmp_path, m
     # The store holds one candidate and no bar yet, so the queue cannot be told.
     assert "  due for weekly triage now: unknown; held out" in text
     assert text.rstrip().endswith("Check passed")
+
+
+def test_the_check_gives_the_number_due_when_the_queue_can_be_told(tmp_path, monkeypatch):
+    # A bar and four scored papers, one under it: the check counts the three the weekly triage would take, the
+    # same number the queue gives.
+    from zotwise.discovery.queue import due_now
+    from zotwise.discovery.store import open_store_readonly
+    from zotwise.discovery.triage.store import ensure_tables
+    from triage_fakes import add_candidates
+
+    def prepare(cfg):
+        add_candidates(cfg, 4, below=(3,))
+        conn = open_store(store_path(cfg.data_dir))
+        ensure_tables(conn)
+        conn.close()
+        ro = open_store_readonly(store_path(cfg.data_dir))
+        seen.append(due_now(cfg, ro))
+        ro.close()
+    seen = []
+    code, text = _check(tmp_path, monkeypatch, _probes(), prepare=prepare)
+    assert code == 0, text
+    assert seen == [3] and "  due for weekly triage now: 3; held out" in text, text
 
 
 def test_a_service_that_does_not_answer_fails_the_check(tmp_path, monkeypatch):

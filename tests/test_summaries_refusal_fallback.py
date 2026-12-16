@@ -162,6 +162,39 @@ def test_a_marked_concept_goes_straight_to_the_first_model_it_is_not_marked_on(e
     assert _models_stored(cfg)[name] == (SONNET, "medium")
 
 
+def test_a_batch_dry_run_says_the_straight_to_fallback_requests_are_not_priced(env):
+    cfg, z, skill = env
+    from zotwise.summaries.run import _plan
+    due = _plan(cfg, SummaryOptions())[2]
+    name, key = due[0].concept.canonical, due[0].concept.key
+    conn = connect(cfg.summaries_path)
+    mark_refused(conn, {key: name}, MAIN, "earlier")
+    conn.commit()
+    conn.close()
+    listed = _with(cfg, (OPUS5, "high"))
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), limit=40, dry_run=True, route="batch_api")
+    assert "going straight to the fallback: 1" in text
+    assert "not in the price above: 1 sent straight to a refusal model" in text
+    # On the subscription route nothing is priced, so the line would only confuse.
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), limit=40, dry_run=True)
+    assert "not in the price above" not in text
+
+
+def test_a_batch_dry_run_with_only_straight_to_fallback_requests_has_no_price_to_point_at(env, capsys):
+    cfg, z, skill = env
+    from zotwise.summaries.run import _plan
+    due = _plan(cfg, SummaryOptions())[2]
+    conn = connect(cfg.summaries_path)
+    for model in (MAIN, OPUS5):
+        mark_refused(conn, {d.concept.key: d.concept.canonical for d in due}, model, "earlier")
+    conn.commit()
+    conn.close()
+    code, text = _run(_with(cfg, (OPUS5, "high"), (SONNET, "medium")), skill, ByModel(cfg.data_dir, {}), limit=40, dry_run=True,
+                      route="batch_api")
+    assert "going straight to the fallback: 14" in text and "Route: batch_api" not in text, text
+    assert "not priced: 14 would go straight to a refusal model" in text and "price above" not in text
+
+
 def test_no_fallback_turns_it_off_for_one_run(env):
     cfg, z, skill = env
     fake = ByModel(cfg.data_dir, {MAIN: (1,)})

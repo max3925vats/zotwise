@@ -217,13 +217,17 @@ def _dry_run(cfg: Config, opts: FillOptions, out: TextIO, overrides: Sequence[st
     say("\n".join(plan_lines(p, due, run, opts.limit)), out)
     if direct:
         say(_direct_line(direct), out)
-    if run and (opts.route or cfg.equations_route) == ROUTE:
+    if run and route == ROUTE:
         # The plan only; one request per paper, priced from its page count, nothing rendered or sent.
         say("\n".join(equations_api.dry_plan(cfg, run, skill_dir, opts.usd_total)), out)
         try:
             find_pdftoppm()
         except ToolMissing as exc:
             say(f"A real run would stop: {exc}", out)
+    if direct and route == ROUTE:
+        # They are sent on the Batch route too, to a refusal model whose price differs, so they are not in any plan.
+        say(f"  not in the price above: {len(direct)} sent straight to a refusal model" if run
+            else f"  not priced: {len(direct)} would go straight to a refusal model", out)
     if groups:
         say(f"Sessions: {len(groups)} (" + examples([f"{len(g)} equations {len(pages_of(g))} pages" for g in groups])
             + ")", out)

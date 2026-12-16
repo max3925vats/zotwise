@@ -1,10 +1,11 @@
 """Every command that starts a `claude` session exits 2 when the `claude` command is not on the PATH: consolidate,
-summaries, equations fill, ask eval, map name, `experiment run` and the experiment arms (consolidate, summaries,
-equations). "Zotero or claude unreachable" in every command, never an error (1) or done (0), and the reason goes
+summaries, equations fill, ask eval, map name, discovery triage on the subscription, `experiment run` and the
+experiment arms (consolidate, summaries, equations). "Zotero or claude unreachable" in every command, never an error (1) or done (0), and the reason goes
 to stderr, so a caller piping stdout or running with --quiet still sees it. Every command here writes to the
 process's own stdout (out None), as on a terminal, so the two streams are read apart."""
 
 import io
+import sys
 from pathlib import Path
 
 import pytest
@@ -71,12 +72,13 @@ def test_ask_eval_exits_2(cfg, capsys):  # noqa: F811
     _on_stderr(capsys)
 
 
-def test_map_name_exits_2(tmp_path: Path, monkeypatch):
+def test_map_name_exits_2(tmp_path: Path, monkeypatch, capsys):
     c = Config(vault_root=tmp_path / "vault", data_dir=tmp_path / "data")
     monkeypatch.setattr(map_command, "load_config", lambda: c)
-    out = io.StringIO()
-    assert map_command.map_main(["name"], out) == 2, out.getvalue()
-    assert "claude" in out.getvalue()
+    # stdout itself, so a line sent to the wrong stream shows.
+    assert map_command.map_main(["name"], sys.stdout) == 2
+    got = capsys.readouterr()
+    assert "claude" in got.err and "claude" not in got.out
 
 
 def test_experiment_run_exits_2(tmp_path: Path, capsys):
@@ -115,3 +117,22 @@ def test_experiment_equations_exits_2(tmp_path: Path, capsys):
                                     renderer=FakeRenderer()) == 2
     _on_stderr(capsys)
     assert not (lib.data_dir / "experiments" / "eq1").exists()
+
+
+def test_discovery_triage_on_the_subscription_exits_2(tmp_path: Path, monkeypatch, capsys):
+    import argparse
+    from zotwise.discovery.triage.command import triage_command
+    from zotwise.ingest.extract import run_claude
+    from triage_fakes import add_candidates, give_options, make_config, skill, write_hubs
+    lib = make_config(tmp_path)
+    write_hubs(lib)
+    give_options(monkeypatch)
+    add_candidates(lib, 3)
+    args = argparse.Namespace(run_id="run1", route=None, batch=25, limit=None, usd_total=None)
+    # The real session runner, so the run asks for `claude` on the PATH before starting any session.
+    assert triage_command(lib, [], args, None, run_claude, None, skill(tmp_path)) == 2
+    # The reason is on stderr; stdout keeps only the run's own result line ("Stopped: ...").
+    got = capsys.readouterr()
+    assert MISSING.lower() in got.err.lower(), got
+    assert [line for line in got.out.splitlines() if MISSING.lower() in line.lower()] == \
+        [f"Stopped: {MISSING[0].lower()}{MISSING[1:]}"], got

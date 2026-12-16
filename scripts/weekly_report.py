@@ -34,7 +34,9 @@ import auto_usage  # noqa: E402  (a sibling script, not a package)
 import weekly_note  # noqa: E402
 
 from zotwise.config import REPO_ROOT, Config, ConfigError, load_config  # noqa: E402
+from zotwise.launch_agents import STOP_GRACE_SECONDS  # noqa: E402
 from zotwise.usage_caps import caps_for  # noqa: E402
+from zotwise.waiting import boot_time  # noqa: E402
 
 LABEL = "com.zotwise.weekly"
 # Zotero's local API, when config.toml names none (config.example.toml's value).
@@ -295,18 +297,36 @@ def adds_since(cfg: Config, since: str) -> Dict[str, int]:
     return counts
 
 
-_ADD_LINE = re.compile(r"^Ticked papers: (\d+) added to Zotero, (\d+) already in Zotero(?:, (\d+) with no identifier, not added)?",
-                       re.MULTILINE)
+# The result line, anywhere in a line: in the command's run log it follows the time and level.
+_ADD_LINE = re.compile(r"Ticked papers: (\d+) added to Zotero, (\d+) already in Zotero(?:, (\d+) with no identifier, not added)?")
+# The add-ticked command's run log: <UTC stamp>-discovery-add-ticked.log in logs/runs.
+ADD_LOG_SUFFIX = "-discovery-add-ticked.log"
 
 
-def add_step(cfg: Config, code: int, since: str, said: str = "") -> Dict[str, str]:
+def add_ticked_said(cfg: Config, since: str) -> str:
+    """The run log of the first add-ticked run started at or after `since` (ISO UTC), or "" when there is none:
+    it keeps the command's result line whatever reached the terminal (a terminal, --quiet). The first, as the
+    weekly run adds the ticks right after its preconditions; a hand run later in the week's run comes after."""
+    start = since.replace("-", "").replace(":", "")
+    runs = cfg.data_dir / "logs" / "runs"
+    try:
+        logs = sorted(p for p in runs.glob(f"*{ADD_LOG_SUFFIX}") if p.name[:len(start)] >= start)
+    except OSError:
+        return ""
+    return _said(logs[0]) if logs else ""
+
+
+def add_step(cfg: Config, code: int, since: str, said: Optional[str] = None) -> Dict[str, str]:
     """The add-ticked step: what it added this run, or that it failed (then the ticks wait for the next run,
-    and nothing else stops). The command's own result line, when the script kept it, gives the counts: the store
-    holds neither the papers skipped for want of an identifier nor a paper ticked twice in one run."""
+    and nothing else stops). The command's own result line gives the counts, read from its run log unless `said`
+    is given: the store holds neither the papers skipped for want of an identifier nor a paper ticked twice in one
+    run."""
     if not cfg.discovery_add_collection:
         return {"status": "skipped", "why": "off (discovery_add_collection is empty)"}
     if code in ADD_EXITS:
         return {"status": "failed", "why": f"{ADD_EXITS[code]}; the ticks wait for the next run"}
+    if said is None:
+        said = add_ticked_said(cfg, since)
     n = adds_since(cfg, since)
     counts = f"{n['added']} added to Zotero, {n['already']} already in Zotero"
     said_line = _ADD_LINE.search(said)
@@ -328,7 +348,32 @@ def check_gate(cfg: Config, since: str) -> Dict[str, Any]:
     runs = {e.get("run_id") for e in lines if e.get("type") == "run" and str(e.get("started") or "") >= since}
     keys = [str(e.get("item_key")) for e in lines if e.get("type") == "paper" and e.get("run_id") in runs
             and e.get("outcome") in ("ok", "model_mismatch")]
-    return {"configured": int(cfg.checks_configured), "keys": " ".join(dict.fromkeys(keys))}
+    return {"configured": int(cfg.checks_configured), "keys": " ".join(dict.fromkeys(keys)),
+            "stale": int(check_stale(cfg))}
+
+
+def check_stale(cfg: Config) -> bool:
+    """Whether `check --items` would be refused: results are stored and were decided under other thresholds or
+    match rules (a full check redoes them). The store opened read-only; none, or unset thresholds, is not stale."""
+    import sqlite3
+    from zotwise.checks import store
+    from zotwise.checks.rows import thresholds
+    from zotwise.checks.run import _stale
+    t = thresholds(cfg)
+    if t is None:
+        return False
+    try:
+        conn = store.open_readonly(cfg.checks_path)
+    except sqlite3.Error:
+        return False
+    if conn is None:
+        return False
+    try:
+        return _stale(conn, t)
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
 
 
 def plist(cfg: Config, repo: Path, path: str) -> bytes:
@@ -344,6 +389,7 @@ def plist(cfg: Config, repo: Path, path: str) -> bytes:
         "StartCalendarInterval": {"Weekday": w.weekday_number, "Hour": w.hour, "Minute": w.minute},
         "StandardOutPath": log, "StandardErrorPath": log,
         "RunAtLoad": False,
+        "ExitTimeOut": STOP_GRACE_SECONDS,
     })
 
 
@@ -386,8 +432,33 @@ def weekly_batch_spans(auto: List[str], state: Dict[str, str]) -> List[Tuple[dat
     return [span for first, last in sorted(ranges) for span in weekly_note.batch_spans(auto[first:last])]
 
 
+def previous_without_end(cfg: Config, state: Dict[str, str]) -> Optional[Dict[str, str]]:
+    """The run before this one, when its block of weekly_run.log has no end line and its process is gone (it
+    was killed with no time to write one): its start and the time of its last line. Read from the lines the log
+    had when this run began (`log_from`)."""
+    try:
+        upto = int(state.get("log_from") or 0)
+        lines = (cfg.data_dir / "weekly_run.log").read_text(encoding="utf-8", errors="replace").splitlines()[:upto]
+    except (OSError, ValueError):
+        return None
+    return weekly_note.previous_without_end(lines, _alive, boot_time())
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True        # another user's process: it exists
+    except OSError:
+        return False
+    return True
+
+
 def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
-    """Writes the note and the `weekly` line; returns the note's path and the notification line."""
+    """Writes the `weekly` line, then the note; returns the note's path and the notification line. The line
+    first: a run stopped by a signal may be cut short, and the line is what status and a later run read."""
     started = state["started"]
     ended = datetime.fromtimestamp(now).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
     ended_utc = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -412,14 +483,18 @@ def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
             *run_logs(cfg.data_dir, start_epoch)]
     date = datetime.fromtimestamp(start_epoch).astimezone().strftime("%Y-%m-%d")
     note = cfg.vault_root / cfg.runs_dir / f"Weekly run {date}.md"
+    previous = previous_without_end(cfg, state)
+    line = weekly_note.weekly_line(started, ended_utc, steps, week, ref["count"], before, after, str(note))
+    if previous:
+        line["previous_without_end"] = previous
+    with (cfg.data_dir / "run_log.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(line) + "\n")
     note.parent.mkdir(parents=True, exist_ok=True)
     # Machine-written: the same day run twice replaces its note.
     note.write_text(weekly_note.note_text(started, ended_utc, steps, week, links, ref["lines"], before, after,
                                           logs, waiting_lines(cfg, now), open_batch_lines(cfg),
-                                          bool(cfg.extract_refusal_models), logs_line(cfg)), encoding="utf-8")
-    line = weekly_note.weekly_line(started, ended_utc, steps, week, ref["count"], before, after, str(note))
-    with (cfg.data_dir / "run_log.jsonl").open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(line) + "\n")
+                                          bool(cfg.extract_refusal_models), logs_line(cfg), previous),
+                    encoding="utf-8")
     out = weekly_note.outcome(steps)
     return {"note": str(note), "outcome": str(out["outcome"]), "ended": ended,
             "notification": weekly_note.notification(week, ref["count"], out)}
@@ -494,7 +569,6 @@ def main(argv: List[str]) -> int:
     t = sub.add_parser("add-step")
     t.add_argument("--code", type=int, required=True)
     t.add_argument("--since", required=True, help="the weekly run's start, ISO UTC")
-    t.add_argument("--said", type=Path, help="a file holding what the command printed")
     p = sub.add_parser("plist")
     p.add_argument("--repo", type=Path, required=True)
     p.add_argument("--path", required=True, help="PATH for the agent")
@@ -525,7 +599,7 @@ def main(argv: List[str]) -> int:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
         _print(auto_step(lines[args.from_line:], args.code))
     elif args.cmd == "add-step":
-        _print(add_step(cfg, args.code, args.since, _said(args.said)))
+        _print(add_step(cfg, args.code, args.since))
     elif args.cmd == "check-gate":
         _print(check_gate(cfg, args.since))
     elif args.cmd == "code-step":

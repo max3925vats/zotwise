@@ -468,7 +468,9 @@ def _real_run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Names
 
 
 def _alerts(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:
-    """`discovery alerts ...`: status and fixture read only and keep no run log; the others log like any run."""
+    """`discovery alerts ...`: status, `rematch --status` and sample-score read only; fixture and review-sheet write
+    only their own file (a scrubbed fixture, the sheet). None of them keeps a run log; the others log like any
+    run."""
     if args.what in ("status", "fixture", "sample-score", "review-sheet", None) or (
             args.what == "rematch" and getattr(args, "rematch_status", False)):
         return alerts_command(cfg, args, out or sys.stdout)
@@ -610,6 +612,9 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
         return 0
     if args.action == "cuts":
         return cuts_command(cfg, items, out or sys.stdout)
+    if args.action == "topics" and not args.recompute:
+        # Prints the stored list and reads only, as status does: no run log.
+        return _topics_list(cfg, out)
     if args.action == "backlog":
         return _backlog(cfg, items, args, out, BacklogDeps(factory, extractor, client_factory))
     if args.action == "backfill":
@@ -633,8 +638,6 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
                 domains, body = writer
                 code = run_locked(cfg.data_dir, domains, f"discovery {args.action} {args.run_id}", body,
                                   lambda m: alert(m, con.out))
-            elif args.action == "topics":
-                code = _topics_list(cfg, con.out)
             elif args.action == "preprints":
                 code = preprints_command(cfg, items, args, con.out, lambda: budget_line(cfg))
             elif args.action == "triage":

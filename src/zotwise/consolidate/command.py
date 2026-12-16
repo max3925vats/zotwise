@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 def consolidate_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     out = out or sys.stdout
     parser = Parser(prog="zotwise consolidate", description=__doc__.splitlines()[0])
-    parser.add_argument("--dry-run", action="store_true", help="build the inputs, print their size and one Batch API request's, write nothing")
+    parser.add_argument("--dry-run", action="store_true", help="build the inputs, print their size and one Batch API request's; write nothing but its run log")
     add_model_options(parser, "consolidate model")
     add_fallback_option(parser, "consolidate_refusal_models")
     add_caps_options(parser)

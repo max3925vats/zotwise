@@ -31,6 +31,7 @@ from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, confi
 from ..legacy_names import OLD_AGENT_LABELS, keychain_services, resave_line
 from ..lock import EMPTY_STALE_SECONDS, LEGACY_LOCK, LOCK_FILES
 from ..logs.inventory import any_unslimmed, size_text, total_size
+from ..waiting import WEEKLY_FIX, stopped_by_signal, weekly_block, weekly_log_tail
 from .pins import PINNED_HASHES
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -270,6 +271,25 @@ def stale_locks(data_dir: Path, p: Probes) -> List[Check]:
         else:
             out.append(Check(OK, "locks", f"{name} held by {text.strip() or 'an empty lock file'}"))
     return out or [Check(OK, "locks", "none held, none left by a dead process")]
+
+
+def weekly_run(cfg: Config, p: Probes) -> Check:
+    """The last weekly run read as the status reads it: one killed from outside (a restart, a logout) left no end
+    line, and nothing resumes it, so it warns with the command that runs it again."""
+    found = weekly_block(weekly_log_tail(cfg.data_dir), time.time(), p.alive)
+    if found is None:
+        return Check(OK, "weekly run", "no weekly run yet")
+    if found["state"] == "stopped":
+        return Check(WARN, "weekly run", f"the last run stopped (no end line), last line {found['last_line_at']}: "
+                                         f"it was killed from outside and nothing resumes it", WEEKLY_FIX)
+    if found["state"] == "ended" and stopped_by_signal(found["end"]):
+        return Check(WARN, "weekly run", f"the last run was {found['end']}, last line {found['last_line_at']}: "
+                                         f"nothing resumes it", WEEKLY_FIX)
+    if found["state"] == "running":
+        return Check(OK, "weekly run", f"running (pid {found['pid']})")
+    if found["state"] == "unknown":
+        return Check(OK, "weekly run", "the last run has no end line yet: running, or stopped")
+    return Check(OK, "weekly run", f"the last run ended (last line {found['last_line_at']})")
 
 
 def arxiv_contact(cfg: Config) -> Check:

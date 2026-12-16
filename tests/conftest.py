@@ -230,3 +230,15 @@ def _system_temp(tmp_path, monkeypatch):
     folder = system_temp_for(tmp_path)
     folder.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(folder))
+
+
+_POPEN_FOR_PIDS = subprocess.Popen
+
+
+@pytest.fixture
+def dead_pid() -> int:
+    """A process id known to be free: a child that ran and was reaped (no fixed number is safe, since Linux hands
+    out pids up to 4194304)."""
+    proc = _POPEN_FOR_PIDS([sys.executable, "-c", ""])
+    proc.wait()
+    return proc.pid

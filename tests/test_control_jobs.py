@@ -17,7 +17,7 @@ from typing import Iterator
 import pytest
 
 from zotwise.config import Config
-from zotwise.control import records
+from zotwise.control import jobs as jobs_mod, records
 from zotwise.control.jobs import Launch, job_log, jobs, start, stop
 
 # The conftest guard refuses every subprocess; these tests start fake commands on purpose, and only those.
@@ -96,7 +96,7 @@ def test_batch_api_refused_without_permission(cfg: Config, launch: Launch) -> No
     out = start(cfg, "ingest", {"limit": 2, "route": "batch_api"}, "app", launch=launch)
     assert out.outcome == "refused" and "Batch API" in out.message
     out = start(cfg, "backlog.triage", {"limit": 5, "fallback": "batch_api"}, "app", launch=launch)
-    assert out.outcome == "refused"
+    assert out.outcome == "refused" and "Batch API" in out.message and "allowed" in out.message
     out = start(cfg, "experiment.api", {"name": "x", "items": "ABCD1234", "usd_total": 1}, "app", launch=launch)
     assert out.outcome == "refused" and "paid API" in out.message
     out = start(cfg, "ingest.dry_run", {"limit": 2}, "chat", allow_batch=True, launch=launch)
@@ -387,6 +387,40 @@ def test_a_timed_out_run_takes_its_children_with_it_and_keeps_what_it_printed(cf
     finally:
         if not gone():
             os.kill(child, 9)
+
+
+ESCAPER = textwrap.dedent("""
+    import os, subprocess, sys, time
+    # A child in a session of its own, outside the group a timeout ends, that keeps the output pipes open.
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)"], start_new_session=True)
+    with open(os.environ["FAKE_CHILD_PID"], "w") as f:
+        f.write(str(child.pid))
+    print("started the slow part", flush=True)
+    time.sleep(40)
+""")
+
+
+def test_a_timed_out_run_is_not_held_up_by_a_child_that_escaped_its_group(cfg: Config, launch: Launch,
+                                                                          tmp_path: Path) -> None:
+    # The chat's dry run waits for the answer: once the group is ended, what is left of the output is read for a
+    # few seconds at most, never for as long as an escaped child keeps the pipes open.
+    parent = tmp_path / "escaper.py"
+    parent.write_text(ESCAPER)
+    pid_file = tmp_path / "child.pid"
+    slow = Launch(zotwise=(sys.executable, str(parent)), script=launch.script, short_timeout=2,
+                  extra_env=(*launch.extra_env, ("FAKE_CHILD_PID", str(pid_file))))
+    began = time.monotonic()
+    try:
+        out = start(cfg, "db.status", {}, "app", launch=slow)
+        took = time.monotonic() - began
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text()), 9)
+            except ProcessLookupError:
+                pass
+    assert out.outcome == "timed_out" and "started the slow part" in out.stdout
+    assert took < 2 + jobs_mod.DRAIN_TIMEOUT + 5, took
 
 
 def test_the_review_dry_run_of_the_weekly_run_runs_in_the_foreground_and_starts_no_job(cfg: Config,

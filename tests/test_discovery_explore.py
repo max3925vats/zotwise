@@ -57,7 +57,8 @@ def _no_waiting():
 def test_collection_seeds_follow_the_seed_rule_and_include_sub_collections():
     s = from_collection(_items(), COLLECTIONS, "Multimodal", ["Reference"])
     assert [x.doi for x in s.seeds] == ["10.5/lib0", "10.5/lib1", "10.5/lib2"]
-    assert sorted(x.skipped or "" for x in s.skipped) != [] and len(s.skipped) == 2
+    # One item is not a journal article; one sits in the Reference collection too, which a theme target skips.
+    assert sorted(x.skipped or "" for x in s.skipped) == ["Reference", "not a journal article"]
     assert not s.reference_named
     ref = from_collection(_items(), COLLECTIONS, "Reference", ["Reference"])
     assert ref.reference_named and [x.doi for x in ref.seeds] == ["10.5/lib4"]
@@ -130,6 +131,10 @@ def test_explore_estimate_only_pulls_nothing(tmp_path, monkeypatch):
     assert "estimate only" in text and "Run name: Multimodal 2026-" in text
     conn = open_store(store_path(cfg.data_dir))
     assert conn.execute("SELECT COUNT(*) FROM explore_papers").fetchone()[0] == 0
+    # What it does store: each seed's OpenAlex ID from the lookup, so the next run need not ask again; no run row.
+    ids = dict(conn.execute("SELECT doi, openalex_id FROM library_topics WHERE openalex_id IS NOT NULL"))
+    assert set(ids) == {"10.5/lib0", "10.5/lib1", "10.5/lib2"} and all(ids.values()), ids
+    assert conn.execute("SELECT COUNT(*) FROM explore_runs").fetchone()[0] == 0
 
 
 def test_explore_stops_over_the_max_without_yes(tmp_path, monkeypatch):
@@ -255,7 +260,7 @@ def test_gate_keeps_the_weekly_window_free_and_gives_way(tmp_path):
     assert weekly_window(cfg, start) is not None
     outside = start.replace(hour=(run.hour + 13) % 24)
     gate = Gate(cfg, lambda: None, lambda: outside)
-    assert gate.stop() is None or "window" in gate.stop()
+    assert gate.stop() is None
     gate = Gate(cfg, lambda: "weekly run", lambda: start)
     assert "weekly run's window" in (gate.stop() or "")
 

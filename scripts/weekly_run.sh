@@ -8,7 +8,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/weekly_run.sh (--now | -n | --install | --uninstall) [-q | -v]
+Usage: scripts/weekly_run.sh (--now | -n | --install | --uninstall [--force]) [-q | -v]
 
 The weekly run: preconditions, then the papers ticked in Discovery notes added to Zotero (a failure
 there stops nothing; the ticks wait), ingest, consolidate, summaries and equations when due (starts model
@@ -19,6 +19,7 @@ Crossref once per added paper (for its metadata) as well as writing to Zotero.
   -n, --dry-run    print what each step would do; run nothing, write nothing
   --install        write and load the launchd agent from [weekly_run] in config.toml
   --uninstall      unload the agent and remove its plist
+  --force          with --install or --uninstall: go on while the scheduled run is running, which stops it
   -q, --quiet      the result lines only; passed on to every zotwise run
   -v, --verbose    passed on to every zotwise run
   -h, --help       this help
@@ -27,16 +28,27 @@ Examples:
   scripts/weekly_run.sh -n
   scripts/weekly_run.sh --now -q
 
+The library lock is waited for up to 2 hours at the start, and again before consolidate when that step first
+waited for the 5-hour window (no lock is held while waiting).
+
+A signal (SIGTERM from launchd, a logout or a restart; SIGHUP; Ctrl-C) ends the run cleanly: `end: stopped
+(SIGTERM)` first, the step it was in recorded as stopped, then the run log line, the note and the notification.
+No later step starts and nothing resumes it on its own: run scripts/weekly_run.sh --now.
+
 Exit: 0 completed; 1 stopped at a step; 2 bad arguments; 3 --now typed in a terminal found a usage cap
-reached before its first step (nothing started). Lines go to <data_dir>/weekly_run.log.
+reached before its first step (nothing started); 5 --install or --uninstall refused while the scheduled run is
+running (pass --force to stop it); 143, 129 or 130 stopped by SIGTERM, SIGHUP or SIGINT. Lines go to
+<data_dir>/weekly_run.log.
 EOF
 }
 
 # shellcheck source=scripts/output_flags.sh
 source "$(dirname "${BASH_SOURCE[0]}")/output_flags.sh"
 MODE=""
+FORCE=0
 for arg in "$@"; do
   take_output_flag "$arg" && continue
+  [[ $arg == --force ]] && { FORCE=1; continue; }
   # Help wins wherever it is typed, a mode before it included.
   case "$arg" in -h|--help) usage; exit 0 ;; esac
   [[ -z "$MODE" ]] || { usage >&2; exit 2; }
@@ -45,18 +57,23 @@ for arg in "$@"; do
     --dry-run|-n) MODE=dry ;;
     --install) MODE=install ;;
     --uninstall) MODE=uninstall ;;
-    *) echo "weekly_run.sh: unknown option $arg$(did_you_mean "$arg" --now --dry-run --install --uninstall --quiet --verbose --help)" >&2
+    *) echo "weekly_run.sh: unknown option $arg$(did_you_mean "$arg" --now --dry-run --install --uninstall --force --quiet --verbose --help)" >&2
        exit 2 ;;
   esac
 done
 [[ -n "$MODE" ]] || { usage >&2; exit 2; }
+[[ $FORCE -eq 0 || $MODE == install || $MODE == uninstall ]] \
+  || { echo "weekly_run.sh: --force goes with --install or --uninstall" >&2; exit 2; }
 check_output_flags
 [[ $QUIET -eq 0 || $MODE != dry ]] || rerun_showing_last_line "${BASH_SOURCE[0]}" "$@"
 
-# macOS: keep the Mac from idle sleep for the whole run, waits included (as auto_run.sh does).
+# macOS: keep the Mac from idle sleep for the whole run, waits included (as auto_run.sh does). caffeinate watches
+# this process rather than running it, so this script stays the process launchd starts and signals: its trap
+# below then writes the end line, and the pid in the start line is the one `launchctl print` names.
 if [[ $MODE == now && -z "${WEEKLY_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
   export WEEKLY_RUN_CAFFEINATED=1 AUTO_RUN_CAFFEINATED=1
-  exec caffeinate -i bash "$0" "$@"
+  # In a subshell, so it is no job of this script and a signal passed on to the step's command never reaches it.
+  ( caffeinate -i -w "$$" >/dev/null 2>&1 & )
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -95,6 +112,15 @@ read_into S_ "${HELPER[@]}" settings
 [[ -n "$S_data_dir" ]] || { echo "weekly_run.sh: cannot read the settings from config.toml" >&2; exit 1; }
 DATA_DIR="$S_data_dir"
 
+# zotero_up, claude_check, zotero_ensure (Zotero opened once, up to ZOTERO_WAIT seconds), pause and guard_agent,
+# shared with discovery_run.sh.
+# shellcheck source=scripts/preconditions.sh
+source "$REPO/scripts/preconditions.sh"
+
+if [[ $MODE == install || $MODE == uninstall ]]; then
+  # Unloading the agent stops a run it started: refused while one is going, unless --force.
+  guard_agent "$LABEL" "the weekly run" weekly_run.sh "--$MODE"
+fi
 if [[ $MODE == install ]]; then
   UV_BIN="$(command -v uv || true)"
   CLAUDE_BIN="$(command -v claude || true)"
@@ -108,13 +134,13 @@ if [[ $MODE == install ]]; then
   mv "$PLIST.tmp" "$PLIST"
   # Idempotent: an agent already loaded is unloaded first, so the new schedule takes effect.
   remove_old_agent
-  launchctl bootout "gui/$UID/$LABEL" >/dev/null 2>&1 || true
+  unload_agent "$LABEL" weekly_run.sh --install
   launchctl bootstrap "gui/$UID" "$PLIST"
   echo "installed $PLIST: every $S_weekday at $S_time; launchd output in $DATA_DIR/logs/weekly_launchd.log"
   exit 0
 fi
 if [[ $MODE == uninstall ]]; then
-  launchctl bootout "gui/$UID/$LABEL" >/dev/null 2>&1 || true
+  unload_agent "$LABEL" weekly_run.sh --uninstall
   remove_old_agent
   if [[ -f "$PLIST" ]]; then rm "$PLIST"; echo "removed $PLIST"; else echo "not installed: no $PLIST"; fi
   exit 0
@@ -125,17 +151,20 @@ AUTO_LOG="$DATA_DIR/auto_run.log"
 ZOTERO_URL="$S_zotero_api/items/top?format=json&limit=1"
 STATE=""
 
+# The log first, then the terminal: a terminal gone with a SIGHUP must not keep the line from the log.
 say() {
   local line
   line="$(date '+%Y-%m-%d %H:%M:%S') $*"
-  if to_terminal "$line"; then echo "$line"; fi
   if [[ $MODE == now ]]; then mkdir -p "$DATA_DIR"; echo "$line" >> "$LOG"; fi
+  if to_terminal "$line"; then echo "$line" 2>/dev/null || true; fi
 }
 
 # Records a step's result for the report: status ok, skipped or stopped, and why.
 record() {
   local step="$1" status="$2" why="${3:-}"
   printf 'step_%s=%s\nwhy_%s=%s\n' "$step" "$status" "$step" "${why//$'\n'/ }" >> "$STATE"
+  # The step has its result: a signal from here on stops the next one.
+  [[ "$step" != "${CURRENT_STEP:-}" ]] || { CURRENT_STEP=""; STEP_FROM=""; }
   say "$step: $status${why:+ ($why)}"
 }
 
@@ -183,7 +212,7 @@ lock_wait() {
     [[ $L_state == held ]] || return 0
     if [[ $waited -ge $LOCK_WAIT ]]; then LW_WHY="$L_name still held after 2 hours ($L_holder)"; return 1; fi
     say "wait: the $L_name is held ($L_holder); waited $(( waited / 60 )) of 120 minutes"
-    sleep "$LOCK_POLL"
+    pause "$LOCK_POLL"
     waited=$(( waited + LOCK_POLL ))
   done
 }
@@ -207,7 +236,7 @@ consolidate_usage() {
       wait)
         if [[ "${1:-}" == dry ]]; then CW_PLAN="wait ${D_wait} s (${D_message}), then run"; return 0; fi
         say "consolidate: wait ${D_wait} s: ${D_message}"
-        sleep "$D_wait"
+        pause "$D_wait"
         waited=$(( waited + D_wait )) ;;
       *)
         if [[ "$D_reason" == max_wait ]]; then CW_WHY="usage: ${D_message} (max_wait_hours of [usage.consolidate])"
@@ -220,10 +249,6 @@ consolidate_usage() {
 
 S_extract_route="${S_extract_route:-subscription}" S_summary_route="${S_summary_route:-subscription}"
 S_equations_route="${S_equations_route:-subscription}" S_add_collection="${S_add_collection:-}"
-
-# zotero_up, claude_check and zotero_ensure (Zotero opened once, up to ZOTERO_WAIT seconds), shared with discovery_run.sh.
-# shellcheck source=scripts/preconditions.sh
-source "$REPO/scripts/preconditions.sh"
 
 if [[ $MODE == dry ]]; then
   lock_state
@@ -258,9 +283,16 @@ if [[ $MODE == dry ]]; then
   echo "summaries:     $G_summaries_due concepts due${G_summaries_due_error:+ (cannot read: $G_summaries_due_error)}; would $([[ $G_summaries_due -gt 0 ]] && echo "run auto_run.sh ... --batch 40 summaries --no-render" || echo skip) (read again after consolidate)"
   echo "equations:     $G_equations_due null equations due${G_equations_due_error:+ (cannot read: $G_equations_due_error)}; would $([[ $G_equations_due -gt 0 ]] && echo "run auto_run.sh ... --batch 80 equations fill --no-render" || echo skip)"
   echo "fallback:      ingest $S_fallback_ingest; consolidate $S_fallback_consolidate; summaries $S_fallback_summaries; equations $S_fallback_equations (refusal fallback lists)"
-  K_configured=0
+  K_configured=0 K_stale=0
   read_into K_ "${HELPER[@]}" check-gate --since "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-  echo "check:         $([[ $K_configured -eq 1 ]] && echo "would run zotwise check --items <this run's new extractions>" || echo "skipped: the check thresholds are not set yet")"
+  if [[ $K_configured -ne 1 ]]; then
+    echo "check:         skipped: the check thresholds are not set yet"
+  elif [[ $K_stale -eq 1 ]]; then
+    # What the real step would meet: `check --items` refuses on stored results decided under other thresholds.
+    echo "check:         would run zotwise check --items <this run's new extractions>, which would be refused: the thresholds or match rules changed since the stored results; run a full \`zotwise check\` first"
+  else
+    echo "check:         would run zotwise check --items <this run's new extractions>"
+  fi
   echo "render:        would run zotwise all"
   echo "report:        would write the note in runs_dir and a notification"
   exit 0
@@ -282,17 +314,80 @@ mkdir -p "$DATA_DIR"
 STATE="$(mktemp "${TMPDIR:-/tmp}/weekly_run_state.XXXXXX")"
 CHECK_SAID=""
 trap 'rm -f "$STATE" ${CHECK_SAID:+"$CHECK_SAID"}' EXIT
+
+# The step under way, recorded as stopped when a signal ends the run; empty between steps. REPORTING: step 7 began.
+CURRENT_STEP=""
+# The auto_run.log line the model step under way started at; empty outside ingest, summaries and equations.
+STEP_FROM=""
+REPORTING=0
+begin() { CURRENT_STEP="$1"; }
+# The first step with no result yet, the one a signal between two steps stopped.
+next_step() {
+  local s
+  for s in preconditions add_ticked ingest consolidate summaries equations check render; do
+    grep -q "^step_$s=" "$STATE" || { echo "$s"; return 0; }
+  done
+}
+# Seconds the step's command gets to end after the signal is passed on, so the note counts what it finished; the
+# end line is written before, and launchd's 60 seconds bound the whole.
+CHILD_GRACE=30
+# SIGTERM (launchd unloading the job, a logout or a restart), SIGHUP or SIGINT: the end line first, the part that
+# must survive a short grace, then the step under way recorded as stopped, the run log line, the note and the
+# notification. No further step starts.
+on_signal() {   # $1 the signal's name without SIG, $2 the exit code
+  # A restart sends every process a signal, so a second one may follow: it must not cut this short.
+  trap '' TERM HUP INT PIPE
+  local sig="SIG$1" step="$CURRENT_STEP" child from="$STEP_FROM"
+  child="$(child_pid)"
+  end_pause
+  pass_on "$1"
+  say "end: stopped ($sig)"
+  [[ $REPORTING -eq 0 ]] || exit "$2"
+  [[ -n "$step" ]] || step="$(next_step)"
+  [[ -z "$step" ]] || record "$step" stopped "stopped by $sig (the Mac restarted or logged out, or the job was unloaded)"
+  echo "signal=$sig" >> "$STATE"
+  [[ -z "$child" ]] || wait_children "$CHILD_GRACE" "$child" || true
+  # The stopped step's auto_run.log lines, its result line included, are this run's: without them the note
+  # would count its finished batches as hand runs.
+  [[ -z "$from" || -z "$step" ]] || record_span "$step" "$from"
+  report
+  exit "$2"
+}
+# Step 7: the note and the notification, whatever happened (a stop by a signal included, through on_signal).
+# Preset, so a report that prints nothing still notifies and ends the run as failed instead of stopping it under
+# set -u.
+report() {
+  REPORTING=1
+  N_note="none written" N_notification="Weekly run: the report could not be read; see weekly_run.log" N_outcome=failed
+  read_into N_ "${HELPER[@]}" report --state "$STATE"
+  say "note: $N_note"
+  say "notification: $N_notification"
+  TEXT="${N_notification//\\/}"
+  TEXT="${TEXT//\"/\'}"
+  osascript -e "display notification \"$TEXT\" with title \"Literature vault\"" >/dev/null 2>&1 \
+    || say "the notification could not be shown (osascript failed); the note has the detail"
+}
+
 STARTED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "started=$STARTED" >> "$STATE"
+# The lines of weekly_run.log before this run: the report reads the previous run's block from them, to say when it
+# ended with no end line (a run killed with no time for one).
+echo "log_from=$( [[ -f "$LOG" ]] && wc -l < "$LOG" | tr -d ' ' || echo 0)" >> "$STATE"
 # Says this run records its steps' auto_run.log lines (autospan_*), so none recorded means none ran.
 echo "autospans=1" >> "$STATE"
 # Preset: a usage reading that prints nothing is unknown, not the end of the run under set -u.
 U_five="?" U_weekly="?" U_at=""
 read_into U_ "${HELPER[@]}" usage
 printf 'usage_before_five=%s\nusage_before_weekly=%s\nusage_before_at=%s\n' "$U_five" "$U_weekly" "$U_at" >> "$STATE"
-say "start: weekly run (max papers ${S_max_papers}; caps per step: ingest $(caps_line ingest); consolidate $(caps_line consolidate); summaries $(caps_line summaries); equations $(caps_line equations)); usage 5-hour ${U_five}%, weekly ${U_weekly}%"
+# The process id last, so status can tell a run still going from one that died with no end line.
+say "start: weekly run (max papers ${S_max_papers}; caps per step: ingest $(caps_line ingest); consolidate $(caps_line consolidate); summaries $(caps_line summaries); equations $(caps_line equations)); usage 5-hour ${U_five}%, weekly ${U_weekly}%; pid $$"
+# From the start line on, a signal ends the run with an end line, a note and a notification.
+trap 'on_signal TERM 143' TERM
+trap 'on_signal HUP 129' HUP
+trap 'on_signal INT 130' INT
 
 # Step 1: preconditions. A failed one ends the run with the note and the notification.
+begin preconditions
 PRE_WHY=""
 lock_wait || PRE_WHY="$LW_WHY"
 if [[ -z "$PRE_WHY" ]]; then
@@ -325,21 +420,11 @@ fi
 # Papers ticked in the Discovery notes go to Zotero first, so this week's ingest sees them. Zotero answers once the
 # preconditions pass; a failure here stops nothing (the ticks wait for the next run).
 if [[ -z "$PRE_WHY" ]]; then
-  ADD_SAID="$(mktemp "${TMPDIR:-/tmp}/weekly_run_add.XXXXXX")"
-  set +e
-  # Not on a terminal (the scheduled run), stdout goes through tee so the note can use the command's own result
-  # line (it counts what the store cannot). On a terminal it is left alone, to keep the live line and colour;
-  # the note then uses the store's counts. Stderr is never touched.
-  if [[ -t 1 ]]; then
-    "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
-    CODE=$?
-  else
-    "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} | tee "$ADD_SAID"
-    CODE=${PIPESTATUS[0]}
-  fi
-  set -e
-  step_result "${HELPER[@]}" add-step --code "$CODE" --since "$STARTED" --said "$ADD_SAID"
-  rm -f "$ADD_SAID"
+  begin add_ticked
+  # Its output is left alone (live line, colour, --quiet): the note's counts come from the command's own run log,
+  # which keeps its result line whatever reached the terminal, and counts what the store cannot.
+  run_child "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  step_result "${HELPER[@]}" add-step --code "$CODE" --since "$STARTED"
   record add_ticked "$R_status" "$R_why"
 else
   record add_ticked skipped "a precondition failed"
@@ -354,12 +439,11 @@ skip_reason() { if [[ -n "$PRE_WHY" ]]; then echo "a precondition failed"; else 
 if [[ $MODEL_STOP -eq 1 ]]; then
   record ingest skipped "$(skip_reason)"
 else
+  begin ingest
   FROM="$(auto_lines)"
-  set +e
+  STEP_FROM="$FROM"
   caps_for "$S_extract_route" ingest
-  "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --total "$S_max_papers" ingest
-  CODE=$?
-  set -e
+  run_child "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --total "$S_max_papers" ingest
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record_span ingest "$FROM"
   record ingest "$R_status" "$R_why"
@@ -389,6 +473,7 @@ G_equations_due_error=""
 [[ $HARD_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
 gate "$G_consolidate_new" "$G_consolidate_new_error" "no new concept names" consolidate
 if [[ -z "$GATE_WHY" ]]; then
+  begin consolidate
   consolidate_usage
   GATE_WHY="$CW_WHY"
 fi
@@ -396,10 +481,7 @@ if [[ -n "$GATE_WHY" ]]; then
   record consolidate "$GATE_STATUS" "$GATE_WHY"
 else
   say "consolidate: $G_consolidate_new new concept names; running zotwise consolidate"
-  set +e
-  "${ZOTWISE[@]}" consolidate ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
-  CODE=$?
-  set -e
+  run_child "${ZOTWISE[@]}" consolidate ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   step_result "${HELPER[@]}" code-step --step consolidate --code "$CODE" --since "$STARTED"
   record consolidate "$R_status" "$R_why"
   # partial: some parts applied, not all; it stops the model steps as stopped does. Exit 3 marks it a cap stop
@@ -413,12 +495,11 @@ gate "$G_summaries_due" "$G_summaries_due_error" "nothing due" summaries "$S_sum
 if [[ -n "$GATE_WHY" ]]; then
   record summaries "$GATE_STATUS" "$GATE_WHY"
 else
+  begin summaries
   FROM="$(auto_lines)"
-  set +e
+  STEP_FROM="$FROM"
   caps_for "$S_summary_route" summaries
-  "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 40 summaries --no-render
-  CODE=$?
-  set -e
+  run_child "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 40 summaries --no-render
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record_span summaries "$FROM"
   record summaries "$R_status" "$(after_stop "$R_why")"
@@ -430,12 +511,11 @@ gate "$G_equations_due" "$G_equations_due_error" "nothing due" equations "$S_equ
 if [[ -n "$GATE_WHY" ]]; then
   record equations "$GATE_STATUS" "$GATE_WHY"
 else
+  begin equations
   FROM="$(auto_lines)"
-  set +e
+  STEP_FROM="$FROM"
   caps_for "$S_equations_route" equations
-  "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 80 equations fill --no-render
-  CODE=$?
-  set -e
+  run_child "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 80 equations fill --no-render
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record_span equations "$FROM"
   record equations "$R_status" "$(after_stop "$R_why")"
@@ -452,15 +532,25 @@ elif [[ $K_configured -ne 1 ]]; then
 elif [[ -z "$K_keys" ]]; then
   record check skipped "no new extractions"
 else
-  # Its stderr is kept as well as shown: a refusal after a threshold change (exit 1 and one line) is a stop that
-  # a full `zotwise check` clears, not a failure.
+  begin check
+  # Its stderr is kept as well as shown, as it comes: a refusal after a threshold change (exit 1 and one line) is
+  # a stop that a full `zotwise check` clears, not a failure. stderr goes through tee and stdout around it (fd 3);
+  # the job ends with tee, after the last line is in the file, and pipefail gives the check's own exit code.
   CHECK_SAID="$(mktemp "${TMPDIR:-/tmp}/weekly_run_check.XXXXXX")"
-  set +e
+  exec 3>&1
+  # Set before the job starts, so a trap that runs before CHILD is set finds the check in the jobs list.
+  RUNNING=1
   # shellcheck disable=SC2086  # the keys are one word each
-  "${ZOTWISE[@]}" check --items $K_keys ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} 2> "$CHECK_SAID"
-  CODE=$?
-  set -e
-  cat "$CHECK_SAID" >&2
+  "${ZOTWISE[@]}" check --items $K_keys ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} <&0 2>&1 1>&3 3>&- \
+    | tee "$CHECK_SAID" >&2 3>&- &
+  TEE=$!
+  # The job's first process, the check, is the one a signal is passed on to.
+  CHILD="$(jobs -p | tail -n 1)"
+  CODE=0
+  wait "$TEE" || CODE=$?
+  CHILD=""
+  RUNNING=0
+  exec 3>&-
   step_result "${HELPER[@]}" code-step --step check --code "$CODE" --said "$CHECK_SAID"
   rm -f "$CHECK_SAID"
   record check "$R_status" "$R_why"
@@ -470,24 +560,14 @@ fi
 if [[ -n "$PRE_WHY" ]]; then
   record render skipped "a precondition failed"
 else
-  set +e
-  "${ZOTWISE[@]}" all ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
-  CODE=$?
-  set -e
+  begin render
+  run_child "${ZOTWISE[@]}" all ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   step_result "${HELPER[@]}" code-step --step all --code "$CODE"
   record render "$R_status" "$R_why"
 fi
 
-# Step 7: the note and the notification, whatever happened. Preset, so a report that prints nothing still
-# notifies and ends the run as failed instead of stopping it under set -u.
-N_note="none written" N_notification="Weekly run: the report could not be read; see weekly_run.log" N_outcome=failed
-read_into N_ "${HELPER[@]}" report --state "$STATE"
-say "note: $N_note"
-say "notification: $N_notification"
-TEXT="${N_notification//\\/}"
-TEXT="${TEXT//\"/\'}"
-osascript -e "display notification \"$TEXT\" with title \"Literature vault\"" >/dev/null 2>&1 \
-  || say "the notification could not be shown (osascript failed); the note has the detail"
+# Step 7: the note and the notification (report, above), whatever happened.
+report
 say "end: $N_outcome"
 [[ $N_outcome == completed ]] && exit 0
 exit 1

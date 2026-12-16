@@ -200,7 +200,7 @@ def test_writes_that_look_like_reads_are_kept_from_chat() -> None:
     # triage-trial --score opens the store read-only, but scoring a trial is the user's to run, so it is kept
     # from chat like calibrate.
     for name in ("check.calibrate", "discovery.triage_trial.score"):
-        assert not find(name).chat, name
+        assert not find(name).chat and find(name).kind == "write", name
 
 
 def test_weekly_run_now_is_model_work_on_the_network_so_its_dialog_has_a_cost_line() -> None:
@@ -294,11 +294,28 @@ def test_a_triage_that_falls_back_by_config_names_its_key_so_the_app_can_count_i
     for name in ("discovery.triage", "explore.triage"):
         assert find(name).fallback_key == "triage_fallback", name
         assert find(name).describe()["fallback_key"] == "triage_fallback", name
-    for name in ("backlog.triage", "backfill.triage", "discovery.triage_trial", "summaries", "ingest"):
+    for name in ("backlog.triage", "backfill.triage", "discovery.triage_trial"):
         assert find(name).fallback_key == "", name
     # A dry run sends nothing, so its twin carries no fallback key.
     from zotwise.control.model import dry
     assert dry(find("explore.triage")).fallback_key == "" and find("db.status").describe()["fallback_key"] == ""
+
+
+@pytest.mark.parametrize("name, key", [
+    ("ingest", "extract_fallback"), ("ingest.refused", "extract_fallback"), ("ingest.rerun", "extract_fallback"),
+    ("ingest.rerun_older", "extract_fallback"), ("ingest.rerun_model", "extract_fallback"),
+    ("summaries", "summary_fallback"), ("equations.fill", "equations_fallback")])
+def test_an_ingest_summaries_or_equations_start_names_its_config_fallback(name: str, key: str) -> None:
+    # Each sends what a usage limit left to the Batch API when its config key says so, from the app as from the
+    # schedule or a terminal, so the app must know the key to count such a start as paid.
+    assert find(name).fallback_key == key and find(name).describe()["fallback_key"] == key
+    from zotwise.control.model import dry
+    assert dry(find(name)).fallback_key == ""
+
+
+def test_the_dollar_help_says_a_config_fallback_spends_too() -> None:
+    text = _param("ingest", "usd_total").help
+    assert "config.toml" in text and "fallback" in text
 
 
 def test_the_experiment_report_reads_embedding_models_from_the_cache_only() -> None:
@@ -321,3 +338,27 @@ def test_an_unknown_parameter_names_every_parameter_of_the_action() -> None:
         action.argv({"total": 2, "bogus": 1}, {k: 10 ** 6 for k in CAPS}, prefix=["zotwise"])
     text = str(err.value)
     assert "bogus" in text and "total" in text and "route" in text
+
+
+@pytest.mark.parametrize("name", ["experiment.consolidate", "experiment.summaries", "experiment.equations"])
+def test_the_experiment_arms_take_the_usage_caps_their_commands_take(name: str) -> None:
+    flags = {q.flag for q in find(name).all_params()}
+    assert {"--five-hour-max", "--weekly-max"} <= flags
+
+
+@pytest.mark.parametrize("name", ["experiment.summaries.dry_run", "experiment.equations.dry_run"])
+def test_a_summaries_or_equations_arm_dry_run_counts_the_repeats_it_would_send(name: str) -> None:
+    # The dry run prices one request per repeat, so a plan without the repeats prices one.
+    assert "--repeats" in {q.flag for q in find(name).all_params()}
+
+
+@pytest.mark.parametrize("name", ["map.build", "map.regroup.accept"])
+def test_a_map_change_that_retires_groups_warns_their_notes_go(name: str) -> None:
+    # Both write the map notes again: a retired group's note is moved to _orphaned or deleted.
+    assert "_orphaned" in find(name).warning and "deleted" in find(name).warning
+
+
+@pytest.mark.parametrize("name", ["discovery.triage_trial", "experiment.summaries", "experiment.equations"])
+def test_a_run_with_no_fallback_says_its_dollars_go_on_its_route_alone(name: str) -> None:
+    usd = next(q for q in find(name).all_params() if q.name == "usd_total")
+    assert "fallback" not in usd.help and "route" in usd.help

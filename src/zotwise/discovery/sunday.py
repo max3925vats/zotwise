@@ -38,7 +38,9 @@ from .reference import CollectionError, from_inventory
 
 
 class InventoryError(Exception):
-    """Zotero's local API did not answer, or refused a stable read: nothing was written. `code` is the exit the
+    """Zotero's local API did not answer or refused a stable read, or a setting is missing: nothing was written.
+    Or the new snapshot was written but lacks a collection discovery_reference_collections names: the snapshot
+    stays, as any refresh leaves it. `code` is the exit the
     command gives: 2 only when Zotero did not answer; a library that moved while it was read, a missing setting
     or an unknown Reference collection is an error like any other (1), since Zotero answered or was never asked."""
 

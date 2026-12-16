@@ -143,7 +143,7 @@ def summaries_main(argv: List[str], out: Optional[TextIO] = None) -> int:
             return 1
         return run_status(cfg, out)
     parser = Parser(prog="zotwise summaries", description=__doc__.splitlines()[0])
-    parser.add_argument("--dry-run", action="store_true", help="list what is due and the packet sizes; write nothing")
+    parser.add_argument("--dry-run", action="store_true", help="list what is due and the packet sizes; write nothing but its run log")
     parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help=f"concepts in one run (default {DEFAULT_LIMIT})")
     parser.add_argument("--concepts", nargs="+", metavar="NAME", default=[],
                         help="make these concepts' summaries due (only these)")

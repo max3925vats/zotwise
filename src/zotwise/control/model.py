@@ -55,7 +55,8 @@ class Action:
     long: bool = False
     paid: str = ""
     # The config key that, set to batch_api, sends what is left to the Batch API at a usage limit even on the
-    # subscription route (weekly and explore triage read triage_fallback); "" when no config key does.
+    # subscription route (ingest extract_fallback, summaries summary_fallback, equations equations_fallback, weekly
+    # and explore triage triage_fallback); "" when no config key does. The app counts such a start as paid.
     fallback_key: str = ""
     network: bool = False                 # talks to a service beyond localhost
     warning: str = ""

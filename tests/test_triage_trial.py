@@ -351,3 +351,19 @@ def test_variant_with_score_or_ticked_is_refused(env, other):
         code = trial_command(cfg, [], p, out, PerModel(), None, skill_dir, today=DAY)
     flag = other.replace("_", "-")
     assert code == 2 and f"--variant and --{flag} do not go together" in out.getvalue() + err.getvalue()
+
+
+def test_a_usd_total_caps_the_trials_batch_api_arm_and_its_line_names_it(env):
+    # The lower total matters only where the trial spends: its Batch API arm. Its line names --usd-total, so a
+    # regression that handed the arm the config cap would show.
+    cfg, skill_dir, ids = env
+    client = FakeClient(polls_before_end=0)
+    p = argparse.Namespace(configs="claude-sonnet-5-5:medium", route="batch_api", limit=10, sample="main",
+                           score=False, batch=25, run_id="trial1", usd_total=0.05)
+    out = io.StringIO()
+    code = trial_command(cfg, [], p, out, FakeTriage(), lambda: client, skill_dir, today=DAY)
+    text = out.getvalue()
+    assert code == 0, text
+    assert "requests fit within this run's cap, --usd-total ($0.05)" in text, text
+    (_, requests), = client.created
+    assert 0 < len(requests) < 10, text

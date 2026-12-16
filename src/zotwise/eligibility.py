@@ -179,13 +179,17 @@ def split(paths: Iterable[Path], snapshot: Mapping[str, Mapping[str, Any]],
           state_path: Path) -> Tuple[List[Path], Dict[str, str]]:
     """(the corpus JSON paths in the corpus, item key -> why for those held out). Every reader that enumerates
     library papers takes the first; pass B renders both, the held-out ones with their warning line. A JSON that
-    does not parse stays in the first list, so its reader reports it as before."""
+    does not parse stays in the first list, so its reader reports it, unless its paper is gone from Zotero: that is
+    held out like any gone paper, whatever its JSON says, so nothing of it is carried."""
     latest = latest_from_state(state_path)
     kept: List[Path] = []
     held: Dict[str, str] = {}
     for path in paths:
         record = read_record(path)
-        why = why_out(snapshot.get(path.stem), record, latest.get(path.stem)) if record is not None else None
+        if record is None:
+            why = GONE if snapshot.get(path.stem) is None else None
+        else:
+            why = why_out(snapshot.get(path.stem), record, latest.get(path.stem))
         if why is None:
             kept.append(path)
         else:

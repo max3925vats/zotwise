@@ -12,7 +12,7 @@ from s2_fakes import FakeS2
 NOW = datetime(2026, 11, 29, 6, tzinfo=timezone.utc)
 
 
-def _cand(conn, doi, label=None, source="zotero_save", weight=1.0, time="2026-11-01", shown=True, section="close"):
+def _cand(conn, doi, label=None, source="zotero_save", weight=1.0, time="2026-11-01", shown=True, section="read"):
     cid = upsert(conn, Candidate(title=f"Work {doi}", doi=doi), "journal", "x", "r1", NOW)
     if label:
         conn.execute("INSERT INTO labels (cand_id, label, weight, source, time) VALUES (?,?,?,?,?)",

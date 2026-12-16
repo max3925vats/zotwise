@@ -32,8 +32,11 @@ STUB = r"""
 <script>
 (() => {
   const F = __FIXTURES__;
+  const PLAN = __PLAN__;
   const calls = { tray: [], notify: [], spawned: [] };
   window.__calls = calls;
+  // The answers themselves, so a test's steps can change one between two reads (a hand edit of config.toml).
+  window.__fixtures = F;
   const answer = (words) => {
     const w = words.join(" ");
     if (w.startsWith("control status")) return F.status;
@@ -42,6 +45,13 @@ STUB = r"""
     if (w.startsWith("control log")) return F.log;
     if (w.startsWith("doctor")) return F.doctor;
     if (w.startsWith("config show")) return F.config;
+    // A start without --yes is the check before it: what production's plan answers (see PLAN), or the refusal a
+    // test gives. The command is the words given, as zotwise would print them.
+    if (w.startsWith("control start") && !words.includes("--yes")) {
+      if (F.plan) return F.plan;
+      const argv = ["zotwise", ...words.slice(2).filter((x) => !x.startsWith("--"))];
+      return { ...PLAN, action: words[2], argv, message: `would run: ${argv.join(" ")}` };
+    }
     return { schema: 1 };
   };
   const child = (out) => {
@@ -104,12 +114,19 @@ def chrome() -> Optional[str]:
     return next((c for c in CHROMES if os.path.exists(c)), None)
 
 
+def plan_answer() -> Dict[str, Any]:
+    """The shape of production's answer to a start checked without --yes, its fields filled per start by the stub."""
+    from zotwise.control.jobs import Outcome
+    return Outcome("planned", "", "", []).as_dict()
+
+
 def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
-             doctor: Optional[Dict[str, Any]] = None, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+             doctor: Optional[Dict[str, Any]] = None, config: Optional[Dict[str, Any]] = None,
+             plan: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     load = lambda name: json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))  # noqa: E731
     return {"status": status if status is not None else load("status"), "actions": load("actions"),
             "log": load("log"), "doctor": doctor if doctor is not None else load("doctor"),
-            "config": config if config is not None else load("config"), "jobs": [],
+            "config": config if config is not None else load("config"), "jobs": [], "plan": plan,
             "settings": {"repo": "/home/example/zotwise", "uv": "/home/example/.local/bin/uv", "setupDone": True,
                          "menuBar": True, "notify": True, **(settings or {})}}
 
@@ -135,21 +152,25 @@ def chrome_command(exe: str, tmp: Path, page: Path) -> List[str]:
 
 
 def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
-           doctor: Optional[Dict[str, Any]] = None, steps: str = "", config: Optional[Dict[str, Any]] = None) -> str:
+           doctor: Optional[Dict[str, Any]] = None, steps: str = "", config: Optional[Dict[str, Any]] = None,
+           page: Optional[Path] = None, plan: Optional[Dict[str, Any]] = None) -> str:
     """The page's DOM after it rendered the snapshot (the fixture by default) and opened History, then ran `steps`
-    (JavaScript statements, `await` allowed) as a person would click through the page. Skips the calling test where
+    (JavaScript statements, `await` allowed) as a person would click through the page. `page` is another copy of
+    the app to render (a stamped publish copy); app/zotwise.html by default. `plan` replaces the answer to the
+    check before a start (a refusal, say). Skips the calling test where
     this machine has no Chrome, unless ZOTWISE_REQUIRE_CHROME is set (CI sets it), where that is a failure."""
     exe = chrome()
     if exe is None:
         if os.environ.get("ZOTWISE_REQUIRE_CHROME"):
             raise FileNotFoundError("no Chrome or Chromium to render the app with, and ZOTWISE_REQUIRE_CHROME is set")
         pytest.skip("no Chrome or Chromium to render the app with")
-    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor, config)))
+    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor, config, plan)))
+    stub = stub.replace("__PLAN__", json.dumps(plan_answer()))
     stub = stub.replace("__STEPS__", steps)
     with tempfile.TemporaryDirectory() as tmp:
-        page = Path(tmp) / "index.html"
-        page.write_text(page_for_chrome(APP.read_text(encoding="utf-8"), stub), encoding="utf-8")
-        proc = REAL_POPEN(chrome_command(exe, Path(tmp), page), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        target = Path(tmp) / "index.html"
+        target.write_text(page_for_chrome((page or APP).read_text(encoding="utf-8"), stub), encoding="utf-8")
+        proc = REAL_POPEN(chrome_command(exe, Path(tmp), target), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True)
         out, err = proc.communicate(timeout=120)
     if proc.returncode != 0:

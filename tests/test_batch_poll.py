@@ -30,6 +30,11 @@ def test_config_default_and_run_carry_the_interval():
     assert api_run(_cfg(api_batch_poll_minutes=3), None).poll_minutes == 3
 
 
+def test_a_run_carries_the_configured_longest_wait():
+    assert api_run(_cfg(api_batch_max_wait_hours=2.5), None).max_wait_hours == 2.5
+    assert api_run(_cfg(api_batch_max_wait_hours=0.5), None).max_wait_hours == 0.5
+
+
 def test_wait_sleeps_the_interval():
     sleeps = []
     assert wait(Ended(2), "b", sleeps.append, lambda: 0.0, 1, poll_minutes=3) and sleeps == [180, 180]

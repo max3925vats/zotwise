@@ -65,13 +65,14 @@ def resolve(names: Sequence[str], collections: List[Dict[str, Any]]) -> Set[str]
     kids = _children(tree)
     keys: Set[str] = set()
     for name in names:
-        # A collection's own name may hold the separator ("UF/DF"), so the whole name is tried as a bare name
-        # first, then as a path, which a parent's name joined to it on the separator can be.
-        hits = sorted((k for k, p in paths.items() if p[-1].strip() == name.strip()), key=lambda k: paths[k])
-        if not hits:
-            wanted = _joined(name.strip().strip(SEP))
-            hits = sorted((k for k, p in paths.items() if any(_joined(SEP.join(p[i:])) == wanted
-                                                                for i in range(len(p)))), key=lambda k: paths[k])
+        # A collection's own name may hold the separator ("UF/DF"), so the whole name is tried as a bare name and
+        # as a path, which a parent's name joined to it on the separator can be. When both match, they are
+        # different collections with the same spelling, and the run stops rather than choose one silently.
+        bare = [k for k, p in paths.items() if p[-1].strip() == name.strip()]
+        wanted = _joined(name.strip().strip(SEP))
+        as_path = [k for k, p in paths.items() if any(_joined(SEP.join(p[i:])) == wanted for i in range(len(p)))]
+        hits = sorted(set(bare) | set(as_path) if bare and SEP in name else (bare or as_path),
+                      key=lambda k: paths[k])
         if len(hits) > 1:
             shown = "; ".join(SEP.join(paths[k]) for k in hits)
             raise CollectionError(f"collection {name!r} is ambiguous, it names {len(hits)} collections: {shown}. "

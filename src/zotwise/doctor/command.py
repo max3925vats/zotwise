@@ -39,7 +39,7 @@ def run_checks(offline: bool, probes: c.Probes, config_path: Path = CONFIG_PATH,
     out += [c.writable("vault_root", cfg.vault_root), c.writable("data_dir", cfg.data_dir),
             c.zotero(cfg, probes, offline), c.arxiv_contact(cfg)]
     out += dc.reference(cfg) + dc.add_collection(cfg, probes, offline)
-    out += c.stale_locks(cfg.data_dir, probes) + c.logs(cfg) + c.optional(cfg, probes)
+    out += c.stale_locks(cfg.data_dir, probes) + [c.weekly_run(cfg, probes)] + c.logs(cfg) + c.optional(cfg, probes)
     return out
 
 

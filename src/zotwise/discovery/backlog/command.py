@@ -35,7 +35,7 @@ from .harvest import DEFAULT_MAX_MB, HarvestReport, harvest, month_table
 from .match import link_lines, link_step, match_lines, match_step
 from ...ingest.extract import run_claude
 from ...lock import BOTH, DISCOVERY, LockHeld, locks, run_locked
-from ...exit_codes import EXIT_LOCK
+from ...exit_codes import EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from ..triage.apikey import KeyFailure
 from ..triage.apirun import CONFIG_CAP
 from ..triage.batch import ApiUnavailable
@@ -45,8 +45,8 @@ from .notes import write_backlog_notes
 from .rank import rank, rank_lines
 from .triage import DEFAULT_BATCH as TRIAGE_BATCH
 from .triage import BACKFILL_RESULT_PREFIX, RESULT_PREFIX, BacklogOptions, Outcome, Runner
-from .windows import (ALERTS, BACKFILL, DONE, OPEN, Window, WindowError, batches, find_window, normalize, open_window,
-                      ranked_version, spend, waiting_rerank, windows)
+from .windows import (ALERTS, BACKFILL, DONE, OPEN, Window, WindowError, batches, find_window, normalize,
+                      open_window, ranked_version, spend, unscored_split, windows)
 
 WHATS = ("harvest", "match", "link", "rank", "triage", "calibrate", "notes", "status")
 _MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -242,18 +242,21 @@ def _triage_window(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], args
     except (ApiUnavailable, KeyFailure) as exc:
         alert(str(exc), out)
         outcome = runner.o
-        outcome.exit_reason, outcome.code = "error", 2
+        # A refused or missing key is as not signed in (2); no `anthropic` package is a plain failure (1).
+        outcome.exit_reason = "error"
+        outcome.code = EXIT_UNREACHABLE if isinstance(exc, KeyFailure) else EXIT_STOP
     for line in totals_lines(conn, w, outcome):
         say(line, out)
-    notes = write_backlog_notes(cfg, conn, now, source)
+    notes = write_backlog_notes(cfg, conn, now, source, ctx.skip)
     if notes:
         say(notes, out)
     if opts.route != "batch_api" and (usage := usage_line(cfg.data_dir)) is not None:
         say(usage, out)
     # The result line for scripts/auto_usage.py, read from the run log whatever the terminal shows.
     say(outcome.result_line(), out)
-    result(result_line(f"triaged {outcome.triaged}, ${outcome.usd:.2f}; {outcome.exit_reason}", cfg.data_dir,
-                       opts.route), out)
+    result(result_line(f"triaged {outcome.triaged}, ${outcome.usd:.2f}; {outcome.exit_reason}"
+                       + (f"; {outcome.could_not_score} could not be scored" if outcome.could_not_score else ""),
+                       cfg.data_dir, opts.route), out)
     return outcome.code
 
 
@@ -267,6 +270,7 @@ def totals_lines(conn: Any, w: Any, o: Outcome) -> List[str]:
              + (f", adjacent {adjacent}" if adjacent else "") + f"; queue left {o.queue_left}"
              + (f"; {o.waiting_rerank} waiting for a re-rank (`zotwise discovery {w.command} rank`)"
                 if o.waiting_rerank else "")
+             + (f"; {o.could_not_score} could not be scored (never triaged)" if o.could_not_score else "")
              + f"; status {w.status}; all {w.command} runs ${all_usd:.2f}"]
     if w.stop_score is not None:
         lines.append(f"  stop point score {w.stop_score:.3f}; recall estimates "
@@ -331,12 +335,15 @@ def _extra_status(conn: Any, skip: AbstractSet[int] = frozenset()) -> List[str]:
 
 
 def window_lines(conn: Any, source: str, skip: AbstractSet[int] = frozenset()) -> List[str]:
-    """One line per window of this source: status, batches, verdicts, spend, stop point, recall, and the members
-    waiting for a re-rank (scored only under another version than the window's; `skip`: the cuts that are on)."""
+    """One line per window of this source: status, batches, verdicts, spend, stop point, recall, the members
+    waiting for a re-rank (scored only under another version than the window's, or not yet) and those a rank tried
+    and could not score (`skip`: the cuts that are on)."""
     lines: List[str] = []
     for w in windows(conn, source):
         mine = batches(conn, w.window_id)
-        waiting = waiting_rerank(conn, w, ranked_version(conn, w), skip) if w.status != DONE else 0
+        version = ranked_version(conn, w)
+        waiting, unscored = unscored_split(conn, w, version, skip)
+        waiting = waiting if w.status != DONE else 0
         lines.append(f"  window {w.window_id} {w.label}: {w.status}; batches {len(mine)}, triaged "
                      f"{sum(int(r['close'] or 0) + int(r['adjacent'] or 0) + int(r['not_'] or 0) for r in mine)}, "
                      f"read {sum(int(r['close'] or 0) for r in mine)}"
@@ -344,7 +351,8 @@ def window_lines(conn: Any, source: str, skip: AbstractSet[int] = frozenset()) -
                      + f", ${sum(float(r['usd'] or 0) for r in mine):.2f}"
                      + (f"; stop point {w.stop_score:.3f}" if w.stop_score is not None else "")
                      + (f"; recall {', '.join(f'{r:.3f}' for r in w.recall)}" if w.recall else "")
-                     + (f"; {waiting} waiting for a re-rank (`zotwise discovery {w.command} rank`)" if waiting else ""))
+                     + (f"; {waiting} waiting for a re-rank (`zotwise discovery {w.command} rank`)" if waiting else "")
+                     + (f"; {unscored} could not be scored" if unscored else ""))
     return lines
 
 

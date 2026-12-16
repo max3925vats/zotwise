@@ -129,8 +129,10 @@ def collected_at(state_path: Path) -> Dict[str, Tuple[str, datetime]]:
 def _appeared(path: Path, record: Dict[str, Any], collected: Optional[Tuple[str, datetime]] = None) -> datetime:
     """When the paper's newest JSON entered the vocabulary. The record's own stamp, so a JSON copied back from a
     backup keeps its old time; the file time only for a record without one. When the state database recorded
-    this same stamp under a later run (a Batch API reply collected after its request was built), that run's
-    start counts instead."""
+    this same stamp under a later run (a Batch API reply collected after its request was built), the time the
+    file was written counts instead: a run that polled while a hand consolidate ran writes the file after that
+    consolidate started, though the run itself started before it. A plain copy of the JSON resets that time, so a
+    restored Batch JSON reads as new; only a JSON the state database recorded under the same stamp is affected."""
     source = record.get("source")
     stamp = source.get("extracted_at") if isinstance(source, dict) else None
     if isinstance(stamp, str):
@@ -141,7 +143,11 @@ def _appeared(path: Path, record: Dict[str, Any], collected: Optional[Tuple[str,
         else:
             at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
             if collected is not None and collected[0] == stamp:
-                return max(at, collected[1])
+                try:
+                    written = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+                except OSError:
+                    written = collected[1]
+                return max(at, collected[1], written)
             return at
     return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
 

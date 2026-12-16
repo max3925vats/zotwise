@@ -107,6 +107,14 @@ def test_the_run_sets_the_arxiv_agent_with_the_arxiv_address(tmp_path, monkeypat
     assert agents == ["zotwise/1.0 (mailto:arxiv@example.org)"]
 
 
+def test_with_no_arxiv_address_the_agent_is_the_bare_zotwise_one(tmp_path, monkeypatch, agents):
+    # arxiv_mailto unset (the test config sets none): the agent is zotwise's own, with no contact, and nothing else.
+    from zotwise.net.services import USER_AGENT
+    _, code, text, _ = _run(tmp_path, monkeypatch, FakeEngine(papers=[]), feeds="s2_similar")
+    assert code == 0, text
+    assert agents == [USER_AGENT] and "mailto" not in USER_AGENT
+
+
 def test_s2_similar_asks_a_seed_once(tmp_path, monkeypatch):
     eng = FakeEngine(papers=[])
     _run(tmp_path, monkeypatch, eng, feeds="s2_similar")

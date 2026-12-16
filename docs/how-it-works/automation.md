@@ -34,8 +34,8 @@ that stopped on subscription usage (the weekly cap, a 5-hour limit past `max_wai
 consolidate's exit 3, also when it had applied some of its parts first); its line in the note says why the earlier step stopped. Any other stop still skips it. Adding the ticked papers never stops the run: when Zotero cannot
 take them, the step is marked failed and the ticks wait for the next run. The note,
 `Literature/Runs/Weekly run YYYY-MM-DD.md`, lists each step's status (the add-ticked step with how many papers it
-added, how many were already in Zotero and how many it skipped for want of an identifier; it asks Crossref once
-per added paper), the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
+added, how many were already in Zotero and how many it skipped for want of an identifier, read from that command's
+own run log, so a quiet run gives them too; it asks Crossref once per added paper), the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
 and after (each with the time it was read), what the Batch API runs spent, open Batch API batches and the logs' size.
 A line under Steps names ingest, summaries or equations runs started by hand while the week's batch ran ("N hand
 runs overlapped the weekly run"; only batches inside the weekly run's own steps count as its own); they are still
@@ -46,6 +46,23 @@ stopped, and the note says to run a full `zotwise check`. The scripts' login che
 `claude auth status --json` and passes only when its `loggedIn` is true; a refusal says only that Claude is not
 signed in, never what claude printed (the status names the account). A discovery run that exits 0 but
 left no run row is reported as `no_run_row` in the Sunday report, not as success.
+
+The start line in `data/weekly_run.log` ends with the run's process id (`; pid 12345`), the one launchd reports.
+A signal (launchd's SIGTERM when the Mac restarts or logs out or the job is unloaded, a SIGHUP, or Ctrl-C) ends the
+run cleanly: the command under way is told to stop and given up to 30 seconds, the log gets `end: stopped
+(SIGTERM)`, the step shows as stopped "by SIGTERM (the Mac restarted or logged out, or the job was unloaded)",
+then come the note and one notification. No later step starts and nothing resumes it on its own: run
+`scripts/weekly_run.sh --now`. The exit code is 143 (SIGTERM), 129 (SIGHUP) or 130 (Ctrl-C); `scripts/auto_run.sh`
+does the same, ending its log with the batch's result and its own end line. The agents give a run 60 seconds
+(`ExitTimeOut`) to do this before launchd kills it; agents installed before have launchd's 20, so install them
+again. When a run still ends without its end line (a crash, a power cut), the next run's note says so, with the
+time of the last line it wrote.
+
+`--install` and `--uninstall` (and the discovery run's four install options) ask launchd first: while that agent's
+run is going they refuse with exit 5, naming its pid; wait for it to end, or pass `--force`, which unloads the agent
+and so stops the run, says so, and waits up to 70 seconds for the run to end before loading the agent again (exit 1
+if it is still running then). A dry run says when the check step would be refused because the thresholds or
+match rules changed since the stored results.
 
 ## The discovery run
 
@@ -95,9 +112,12 @@ reads your current usage from the last session's own report:
 | `max_wait_hours` | 6 | Scripts only: the longest they wait for a 5-hour window to reset |
 
 Each task can have its own caps (`[usage.ingest]`, `[usage.summaries]`, `[usage.triage]` and so on). A command you
-type stops at a cap with exit code 3, after the sessions already running finish. A scheduled run instead waits
-for the 5-hour window to reset (plus two minutes) and stops at the weekly cap; a script you start by hand (for
-example `scripts/weekly_run.sh --now` in a terminal) stops at a cap with exit code 3, as a command you type does. `-H` and `-W` override the caps for one run.
+type stops at a cap with exit code 3, after the sessions already running finish. The scripts (`scripts/auto_run.sh`
+and the weekly run's model steps) instead wait for the 5-hour window to reset (plus two minutes), up to
+`max_wait_hours`, and stop at the weekly cap. `scripts/weekly_run.sh --now` typed in a terminal first checks the
+caps of its first step, ingest, and when either is reached it starts nothing and exits 3; once started, its steps
+wait as the scheduled run's do. The discovery run typed in a terminal stops at either cap (below). `-H` and `-W`
+override the caps for one run.
 A wait comes only between sessions, and a scheduled run holds no lock while it waits, so a command you start
 meanwhile is not blocked. Before its next session it takes its locks again; if another run took one meanwhile, it
 waits for it as at its start (up to 2 hours per lock), then gives up with the reason.

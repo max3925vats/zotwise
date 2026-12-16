@@ -38,10 +38,15 @@ is still in the logs and the terminal output.
   ("Papers extracted", "Database rebuilt"), each with its outcome (a short run cut off by its time limit shows as "timed out, ran partly") and Open note and Open log in the same place on
   every row (greyed out when the run has none; the task, length and who started it are on hover). A discovery run's
   outcome is given in parts, for example "feeds ok · triage stopped at 72 of 310 · no note", and Open note opens
-  that run's own note, never an older one. A weekly run with no end line shows "running or stopped" and counts as
-  running only while one of its steps holds the library lock (the lock's holder is add ticked, ingest,
-  consolidate, summaries, equations, the checks or the render; any other holder shows as the held lock) or its job
-  is alive, and as "Waiting for usage (weekly run)" while it waits for the 5-hour window; the merges
+  that run's own note, never an older one. A weekly run with no end line is running while the process its start
+  line names lives, and as "Waiting for usage (weekly run)" while it waits for the 5-hour window; once that process
+  is gone, or the Mac has restarted since the run began (a restart or logout killed it) it shows "stopped (no end line)" with the time of its last line and the
+  command that runs it again, `scripts/weekly_run.sh --now`, since nothing resumes it. A run stopped by a signal (an
+  unload, a logout, a stop from the app) has its end line, "stopped (SIGTERM)" or the like, and shows the same
+  command. A weekly run from before the
+  script named its process shows "running or stopped" and counts as running only while one of its steps holds the
+  library lock (add ticked, ingest, consolidate, summaries, equations, the checks or the render; any other holder
+  shows as the held lock) and it started less than two days ago; the merges
   waiting for review, medium confidence first, then low, with a filter by confidence when both are there (accept or
   reject each); and, on their own card, the consolidate runs by date and merges applied (the run id on hover), each
   of which can be reverted.
@@ -70,14 +75,18 @@ is still in the logs and the terminal output.
   number (a prefilled one means nothing on the subscription). A missing dollar number is asked for by the field's
   own name. A start whose fallback is the Batch API counts as a paid start
   like the Batch API route itself, with the red dialog: a backlog or backfill triage with Fallback set to the Batch
-  API, and a discovery or explore triage on your subscription while `triage_fallback = "batch_api"` is set in
-  `config.toml` (so that setting takes effect; a start without Batch API permission runs with it off). The red
+  API, and, on your subscription, an ingest (and its reruns), a summaries run or an equations fill while its step's
+  fallback (`extract_fallback`, `summary_fallback`, `equations_fallback`) is `"batch_api"`, or a discovery or
+  explore triage while `triage_fallback` is (so that setting takes effect from the app as on the schedule and in a
+  terminal; a start without Batch API permission runs with it off). With the setting `"none"` nothing changes. The
+  review reads `config.toml` again each time, so a hand edit made while the app is open counts. The red
   dialog says what the start may spend: the dollar number it was given, or `api_usd_cap_per_run` for a start that
   takes none (the weekly and discovery runs with their Batch API box ticked). The weekly run now checks
   your usage caps before it starts, and its dialog says it starts model sessions. A discovery run is not refused at the triage caps: it fetches and scores, and its
   triage stops at the cap and names it. The review before a discovery or weekly run says it first adds the papers ticked
-  in Discovery notes to Zotero. Stopping a weekly or discovery run from the running panel ends it without a note
-  or a notification, and its dialog says so. On the Discovery page, Write note writes or refreshes the weekly note from the
+  in Discovery notes to Zotero. Stopping a discovery run from the running panel ends it without a note
+  or a notification; stopping a weekly run ends it with its note and a notification saying it was stopped. The
+  stop dialog says which. On the Discovery page, Write note writes or refreshes the weekly note from the
   verdicts already stored (after a run stopped at a usage cap and you triaged later). Experiments, the ask eval and adopting
   experiment runs are not in the app: they run from the terminal only. On the Discovery page, an
   [explore run](how-it-works/explore.md) starts from its card with Estimate first (it asks OpenAlex, so it is not a
@@ -109,8 +118,17 @@ is still in the logs and the terminal output.
   `triage_fallback`) are switches, all off by default: turned on, a run stopped by a real usage limit sends what is
   left to the Batch API, which spends money within `api_usd_cap_per_run`; a stop at a usage cap never does. The five
   refusal-fallback model lists (ingest, summaries, equations, consolidate, triage) are ordered `model:effort` lists,
-  picked from the models zotwise knows or typed for a newer one; empty means none. Each change is saved with
-  `zotwise config set KEY VALUE --apply`, so a value that loading `config.toml` would refuse is refused here.
+  picked from the models zotwise knows or typed for a newer one; empty means none. A fallback switch also governs
+  starts from the app: turned on, an ingest, summaries, equations or triage start on your subscription counts as
+  paid and asks for a dollar limit. Each change is saved with `zotwise config set KEY VALUE --apply`, so a value
+  that loading `config.toml` would refuse is refused here. A switch or a Save here writes `config.toml` at once,
+  with no diff shown first, and keeps a copy of the old file in `<data_dir>/config-backups/`, which git ignores;
+  that copy holds your keys, so do not share it. Settings ends with one muted line, "App <date> (<commit>) ·
+  zotwise <commit>", the full hashes and dates on hover. When `app/zotwise.html` itself has changed since the app was
+  published (its hash then and now differ; commits that leave the page alone do not count), it says so and
+  to republish the app; when zotwise's own process runs older code than the
+  folder, to restart the Claude app; both in the muted warning colour, never red. "App not stamped" is a copy
+  published without the stamp step below.
 
 Everything refreshes every 30 seconds while the window is shown and every 5 minutes while it is hidden. If the
 zotwise folder is older than the app and lacks part of what the app reads, one banner says to update it.
@@ -124,11 +142,15 @@ runs git and never edits zotwise's files except through `zotwise config set --ap
 Each person publishes their own copy, because running programs on your Mac is allowed only for an artifact of your
 own organization that nobody outside it has written in.
 
-1. In a Claude chat (or Claude Code with the artifact tools), publish `app/zotwise.html` as an artifact with the
-   `desktop` capability.
-2. Open the artifact in the Claude desktop app and choose **Install as app**.
-3. Open the app. On the first press of **Allow and start** it asks for its permissions.
-4. Go through Setup once. On an install that already works it finds everything set and the dashboard opens.
+1. Stamp the build: `uv run python scripts/app_stamp.py` writes a copy of `app/zotwise.html` to
+   `data/.app_publish.html` in your main checkout, with the commit it is published from, the page's own hash,
+   and today's date in place of the page's unstamped build line (`--out PATH` writes it elsewhere). It refuses while `app/zotwise.html` has
+   changes you have not committed. The page in the repository stays unstamped.
+2. In a Claude chat (or Claude Code with the artifact tools), publish that copy as `index.html` of an artifact
+   with the `desktop` capability, then delete the copy.
+3. Open the artifact in the Claude desktop app and choose **Install as app**.
+4. Open the app. On the first press of **Allow and start** it asks for its permissions.
+5. Go through Setup once. On an install that already works it finds everything set and the dashboard opens.
 
 The page holds no path, name or address of its own: the zotwise folder and the `uv` path are saved in
 `~/Library/Application Support/zotwise-app/settings.json`, and everything else comes from zotwise's output.

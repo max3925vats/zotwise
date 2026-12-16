@@ -6,6 +6,7 @@ Chromium is installed (and fail instead where ZOTWISE_REQUIRE_CHROME is set, as 
 import copy
 import json
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -65,7 +66,7 @@ def test_the_corpus_panel_shows_the_queue_itself_and_the_held_pile_by_name(dom: 
 
 def test_the_usage_panel_gives_the_readings_age_source_and_cap(dom: str) -> None:
     usage = text_of(dom, "p-usage")
-    assert "read 8 h ago from a map log" in usage
+    assert "from a map log last written 8 h ago" in usage
     assert "over the ingest weekly cap" in usage
     # The 5-hour window reset after the reading: a new window, not a missing reading.
     assert "reset since the reading" in usage
@@ -79,9 +80,16 @@ def test_idle_tray_and_notification_say_how_old_and_whose_cap(snap: Dict[str, An
     assert over and "ingest at the default caps" in over[0]
 
 
+def _local(hours_ago: float) -> str:
+    """A weekly log time, `hours_ago` before now, as the status carries it."""
+    return (datetime.now() - timedelta(hours=hours_ago)).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def test_a_weekly_block_without_an_end_is_not_running_once_its_lock_and_job_are_gone(snap: Dict[str, Any]) -> None:
     s = _idle(snap)
-    s["last_runs"]["value"]["weekly"].update({"ended": None, "outcome": None, "note": None})
+    # A block from before the script named its process: the lock and the age decide.
+    s["last_runs"]["value"]["weekly"].update({"started": _local(2), "ended": None, "outcome": None, "note": None,
+                                              "state": "unknown"})
     s["last_runs"]["value"]["waiting"] = []
     dom = render(s)
     # No lock, no job and no wait in its log: the run was stopped.
@@ -95,6 +103,61 @@ def test_a_weekly_block_without_an_end_is_not_running_once_its_lock_and_job_are_
     s["locks"]["value"]["library"] = {"holder": "pid 4242 ask eval v1", "since": since}
     now = text_of(render(s), "now")
     assert now == "Library lock held"
+    # A block a week old is a dead run's, whatever holds the lock now: a hand ingest is that ingest.
+    s["last_runs"]["value"]["weekly"]["started"] = _local(7 * 24)
+    s["locks"]["value"]["library"] = {"holder": "pid 4242 ingest run 20261208T183005Z", "since": since}
+    assert text_of(render(s), "now") == "Library lock held"
+
+
+def test_a_weekly_block_whose_process_is_gone_reads_stopped_with_its_last_line_and_the_fix(
+        snap: Dict[str, Any]) -> None:
+    s = _idle(snap)
+    s["last_runs"]["value"]["waiting"] = []
+    s["last_runs"]["value"]["weekly"].update({
+        "started": _local(3), "ended": None, "outcome": "stopped (no end line)", "note": None, "state": "stopped",
+        "pid": 4242, "last_line_at": _local(2.5), "fix": "scripts/weekly_run.sh --now"})
+    # A hand ingest holding the lock is that ingest, not the dead weekly run.
+    s["locks"]["value"]["library"] = {"holder": "pid 4343 ingest run 20261208T183005Z",
+                                      "since": "2026-12-08T18:30-05:00"}
+    dom = render(s)
+    assert text_of(dom, "now") == "Library lock held"
+    runs = text_of(dom, "h-runs")
+    assert "stopped (no end line), last line" in runs and "run scripts/weekly_run.sh --now" in runs
+    # A live process is the running weekly run, between its steps too, when no lock is held.
+    s = _idle(snap)
+    s["last_runs"]["value"]["waiting"] = []
+    s["last_runs"]["value"]["weekly"].update({"started": _local(1), "ended": None, "outcome": None, "note": None,
+                                              "state": "running", "pid": 4242, "fix": None})
+    assert "Weekly run" in text_of(render(s), "now")
+
+
+def test_a_weekly_run_stopped_by_a_signal_gives_the_fix(snap: Dict[str, Any]) -> None:
+    # It wrote its end line, so it reads ended; nothing resumes it, so the command that runs it again shows too.
+    s = _idle(snap)
+    s["last_runs"]["value"]["waiting"] = []
+    s["last_runs"]["value"]["weekly"].update({
+        "started": _local(3), "ended": _local(2.5), "outcome": "stopped (SIGTERM)", "note": None, "state": "ended",
+        "pid": 4242, "last_line_at": _local(2.5), "fix": "scripts/weekly_run.sh --now"})
+    runs = text_of(render(s), "h-runs")
+    assert "stopped (SIGTERM)" in runs and "run scripts/weekly_run.sh --now" in runs, runs
+
+
+_STOP = """
+  document.querySelector('#now .btn.danger').click();
+  await wait(200);
+"""
+
+
+@pytest.mark.parametrize("action, said", [
+    ("weekly_run.now", "writes its note and a notification saying it was stopped"),
+    ("discovery_run.now", "writes no note and no notification")])
+def test_the_stop_dialog_says_what_a_stopped_scheduled_run_writes(snap: Dict[str, Any], action: str,
+                                                                  said: str) -> None:
+    s = copy.deepcopy(snap)
+    s["jobs"]["value"][0]["action"] = action
+    dom = render(s, steps=_STOP)
+    assert "stepError" not in calls(dom), calls(dom).get("stepError")
+    assert said in text_of(dom, "dlg-in")
 
 
 def test_a_scheduled_run_waiting_for_usage_is_waiting_not_idle(snap: Dict[str, Any]) -> None:
@@ -173,9 +236,9 @@ _OPEN_TASK = """
 
 
 def _review(name: str, query: str, params: Dict[str, str], extra: str = "",
-            config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+            config: Optional[Dict[str, Any]] = None, plan: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     dom = render(steps=_OPEN_TASK % {"name": name, "query": json.dumps(query), "params": json.dumps(params),
-                                     "extra": extra}, config=config)
+                                     "extra": extra}, config=config, plan=plan)
     got = calls(dom)
     assert "stepError" not in got, got.get("stepError")
     starts = [c for c in got["spawned"] if "control" in c and "start" in c]
@@ -227,6 +290,41 @@ def test_a_subscription_triage_counts_as_paid_when_config_falls_back_to_the_batc
     assert not any(w.startswith("usd_total=") for w in plain["starts"][0]), plain["starts"][0]
     # With the config fallback on, the Batch API may be used, so the dollar limit goes with the start.
     assert any(w.startswith("usd_total=") for w in words), words
+
+
+@pytest.mark.parametrize("name, query, key", [("ingest", "papers due from Zotero", "extract_fallback"),
+                                               ("summaries", "concept summaries", "summary_fallback"),
+                                               ("equations.fill", "empty equations", "equations_fallback")])
+def test_an_extraction_summaries_or_equations_start_follows_its_config_fallback(name, query, key):
+    # Switched on in Settings, the step's fallback sends what a usage limit left to the Batch API from an app start
+    # too, so the start is paid: the red dialog naming the key, the Batch API allowed and the dollar limit sent.
+    got = _review(name, query, {"limit": "5"}, config=_config_with(**{key: "batch_api"}))
+    # The red dialog also shows the dry-run twin's report, a start of its own; the start reviewed is this one.
+    own = [c for c in got["starts"] if c[c.index("start") + 1] == name]
+    assert len(own) == 1, got
+    words = own[0]
+    assert "--allow-batch" in words and "route=subscription" in words, words
+    assert any(w.startswith("usd_total=") for w in words), words
+    assert "I understand" in got["dialog"] and key in got["dialog"] and "at a usage limit" in got["dialog"]
+    # Switched off, the same start is subscription work with nothing that could spend.
+    plain = _review(name, query, {"limit": "5"}, config=_config_with(**{key: "none"}))
+    assert len(plain["starts"]) == 1, plain
+    assert "--allow-batch" not in plain["starts"][0] and "I understand" not in plain["dialog"]
+    assert not any(w.startswith("usd_total=") for w in plain["starts"][0]), plain["starts"][0]
+
+
+def test_the_review_reads_config_again_so_a_hand_edit_while_the_app_is_open_counts():
+    # Settings reads config.toml first, with the fallback off; then config.toml is edited by hand to turn it on.
+    edited = _config_with(triage_fallback="batch_api")
+    first = _OPEN_SETTINGS + "window.__fixtures.config = %s;\n" % json.dumps(edited)
+    dom = render(steps=first + _OPEN_TASK % {"name": "discovery.triage", "query": json.dumps("judge the due"),
+                                             "params": json.dumps({"limit": "10"}), "extra": ""},
+                 config=_config_with(triage_fallback="none"))
+    got = calls(dom)
+    assert "stepError" not in got, got.get("stepError")
+    starts = [c for c in got["spawned"] if "control" in c and "start" in c]
+    assert len(starts) == 1 and "--allow-batch" in starts[0], starts
+    assert "triage_fallback" in text_of(dom, "dlg-in")
 
 
 def test_a_config_paid_start_names_the_config_cap_not_a_limit_it_never_asked_for():
@@ -293,6 +391,8 @@ def test_settings_show_each_batch_api_fallback_as_a_switch_saved_with_apply():
         assert key in got["text"]
     assert ["summary_fallback", "batch_api", "--apply"] in got["sets"]
     assert "after a real usage limit" in got["text"] and "api_usd_cap_per_run" in got["text"]
+    # The switch governs app starts too: a start from the app with it on asks for a dollar limit.
+    assert "starts from this app alike" in got["text"]
 
 
 def test_settings_edit_a_refusal_model_list_in_order_with_a_free_entry():
@@ -309,7 +409,7 @@ def test_settings_edit_a_refusal_model_list_in_order_with_a_free_entry():
   await wait(300);
 """)
     for key in ("extract_refusal_models", "summary_refusal_models", "equations_refusal_models",
-                "consolidate_refusal_models", "triage_refusal_models"):
+                "consolidate_refusal_models", "triage_refusal_models", "map_refusal_models"):
         assert key in got["text"]
     assert ['consolidate_refusal_models', '["claude-opus-5-5:high","claude-newer-6:low"]', "--apply"] in got["sets"]
 
@@ -360,3 +460,89 @@ def test_the_review_of_the_weekly_run_shows_its_dry_run_in_the_foreground_not_as
     got = _review("weekly_run.now", "weekly run", {}, extra='form.querySelector("[data-allow-batch]").checked = true;')
     dry = [" ".join(c) for c in got["starts"] if "weekly_run.dry_run" in c]
     assert dry and all("--yes" in w and "--foreground" in w for w in dry), got["starts"]
+
+
+# The foot of Settings: which app and which zotwise, the full hashes and dates on hover.
+
+def _stamped(tmp_path: Path, commit: str) -> Path:
+    import sys
+    sys.path.insert(0, str(FIXTURES.parents[2] / "scripts"))
+    try:
+        import app_stamp
+    finally:
+        sys.path.pop(0)
+    out = tmp_path / "index.html"
+    app_stamp.stamp(FIXTURES.parents[2] / "app" / "zotwise.html", out, commit, "2026-12-16T13:00:00-05:00")
+    return out
+
+
+def _page_hash() -> str:
+    import hashlib
+    return hashlib.sha256((FIXTURES.parents[2] / "app" / "zotwise.html").read_bytes()).hexdigest()
+
+
+def _version_status(snap: Dict[str, Any], loaded: str, commit: str, app_sha256: str = "") -> Dict[str, Any]:
+    s = copy.deepcopy(snap)
+    s["zotwise"] = {"ok": True, "value": {"version": "0.1.0", "loaded_commit": loaded, "commit": commit,
+                                          "behind": loaded != commit, "app_sha256": app_sha256 or _page_hash()}}
+    return s
+
+
+def test_settings_end_with_the_app_build_and_zotwise_commit(snap: Dict[str, Any], tmp_path: Path) -> None:
+    same = "1234567" + "a" * 33
+    dom = render(_version_status(snap, same, same), steps=_OPEN_SETTINGS, page=_stamped(tmp_path, same))
+    line = text_of(dom, "version-line")
+    assert line == "App 2026-12-16 (1234567) · zotwise 1234567"
+    assert 'id="version-line" class="small muted"' in dom or 'class="small muted" id="version-line"' in dom
+    # The full hashes and the date on hover.
+    assert same in tips(dom) and "2026-12-16T13:00:00-05:00" in tips(dom)
+
+
+def test_a_commit_that_leaves_the_page_alone_does_not_ask_to_republish(snap: Dict[str, Any], tmp_path: Path) -> None:
+    page, later = "1111111" + "a" * 33, "2222222" + "b" * 33
+    # Published at the page's own commit; the repository moved on with commits that did not touch the page.
+    dom = render(_version_status(snap, later, later), steps=_OPEN_SETTINGS, page=_stamped(tmp_path, page))
+    line = text_of(dom, "version-line")
+    assert line == "App 2026-12-16 (1111111) · zotwise 2222222"
+    assert 'id="version-line" class="small muted"' in dom or 'class="small muted" id="version-line"' in dom
+
+
+def test_an_app_whose_page_changed_since_it_was_published_says_to_republish_it(snap: Dict[str, Any],
+                                                                               tmp_path: Path) -> None:
+    old, now = "1111111" + "a" * 33, "2222222" + "b" * 33
+    dom = render(_version_status(snap, now, now, app_sha256="f" * 64), steps=_OPEN_SETTINGS,
+                 page=_stamped(tmp_path, old))
+    line = text_of(dom, "version-line")
+    assert line.startswith("App 2026-12-16 (1111111) · zotwise 2222222") and "republish the app" in line
+    # The muted warning colour, never the failure red.
+    assert 'class="small warn" id="version-line"' in dom or 'id="version-line" class="small warn"' in dom
+    # A zotwise process older than the repository: restart the Claude app.
+    dom = render(_version_status(snap, old, now), steps=_OPEN_SETTINGS, page=_stamped(tmp_path, now))
+    assert "restart the Claude app" in text_of(dom, "version-line")
+
+
+def test_an_unstamped_app_says_so_without_a_warning(snap: Dict[str, Any]) -> None:
+    dom = render(snap, steps=_OPEN_SETTINGS)
+    line = text_of(dom, "version-line")
+    assert line.startswith("App not stamped · zotwise 4223e0b") and "republish" not in line
+
+
+# The check before a start answers as production does: the command it would run, or why it may not start.
+
+def test_the_review_shows_the_command_the_check_answered() -> None:
+    got = _review("ingest", "Extract the papers due", {"limit": "5"})
+    assert "zotwise ingest" in got["dialog"] and "would run:" not in got["dialog"]
+
+
+def test_a_start_the_check_refuses_does_not_start_and_says_why() -> None:
+    from zotwise.control.jobs import Outcome
+    refused = Outcome("refused", "ingest is parked and cannot be started: the PDFs are moving", "ingest").as_dict()
+    got = _review("ingest", "Extract the papers due", {"limit": "5"}, plan=refused)
+    assert "Not started" in got["dialog"] and "the PDFs are moving" in got["dialog"]
+    assert not [c for c in got["starts"] if "--yes" in c]
+
+
+def test_a_usd_total_above_the_config_cap_is_refused_before_any_check() -> None:
+    got = _review("discovery.triage", "judge the due", {"limit": "10", "route": "batch_api", "usd_total": "45"})
+    assert "A dollar limit is needed" in got["dialog"] and "per-run cap of $20" in got["dialog"]
+    assert not got["starts"]

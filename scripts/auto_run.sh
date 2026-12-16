@@ -33,8 +33,15 @@ Examples:
   scripts/auto_run.sh -W 60 ingest -c Chromatography
   scripts/auto_run.sh --batch 40 summaries -m claude-opus-5-5
 
+A lock another run takes while this run waits for the 5-hour window is waited for (every 5 minutes, up to 2
+hours) before the next batch; a lock held when no such wait came before stops the run.
+
+A signal (SIGTERM, SIGHUP, Ctrl-C) is passed on to the running zotwise; once it has ended, its result and
+`end: stopped (SIGTERM)` go to the log.
+
 Exit: 0 done or weekly cap reached; 1 stopped (a lock another run holds, or exit 3 on the Batch API route,
-among them); 2 bad arguments. Decisions go to <data_dir>/auto_run.log.
+among them); 2 bad arguments; 143, 129 or 130 stopped by SIGTERM, SIGHUP or SIGINT. Decisions go to
+<data_dir>/auto_run.log.
 EOF
 }
 
@@ -154,14 +161,20 @@ for arg in "${LV[@]}"; do
   esac
 done
 
-# macOS: keep the Mac from idle sleep for the whole run (a closed lid still sleeps it).
+# macOS: keep the Mac from idle sleep for the whole run (a closed lid still sleeps it). caffeinate watches this
+# process rather than running it, so a signal reaches this script and its trap below.
 if [[ $CHECK -eq 0 && -z "${AUTO_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
   export AUTO_RUN_CAFFEINATED=1
-  exec caffeinate -i bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+  # In a subshell, so it is no job of this script and a signal passed on to zotwise never reaches it.
+  ( caffeinate -i -w "$$" >/dev/null 2>&1 & )
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HELPER=(uv run --project "$REPO" python "$REPO/scripts/auto_usage.py")
+# pause, run_child, pass_on and wait_children: zotwise and the waits run in the background, so a signal is acted on
+# at once.
+# shellcheck source=scripts/children.sh
+source "$REPO/scripts/children.sh"
 # A zotwise on PATH (an activated venv, or a test's fake) is used as is; otherwise the project's.
 if command -v zotwise >/dev/null; then ZOTWISE=(zotwise); else ZOTWISE=(uv run --project "$REPO" zotwise); fi
 # zotwise itself checks the rest of its arguments, as a real batch would get them, before any wait or run: an
@@ -215,11 +228,12 @@ RUN_LOGS="$DATA_DIR/logs/runs"
 ESC=$'\x1b'
 plain() { printf '%s\n' "$1" | LC_ALL=C sed -E "s/${ESC}\[[0-9;?]*[A-Za-z]//g" | LC_ALL=C tr -d "$ESC"; }
 
+# The log first, then the terminal: a terminal gone with a SIGHUP must not keep the line from the log.
 say() {
   local line
   line="$(plain "$(date '+%Y-%m-%d %H:%M:%S') $*")"
-  if to_terminal "$line"; then echo "$line"; fi
   if [[ $CHECK -eq 0 ]]; then mkdir -p "$DATA_DIR"; echo "$line" >> "$LOG"; fi
+  if to_terminal "$line"; then echo "$line" 2>/dev/null || true; fi
 }
 
 # The newest command run log (empty when none), and its last lines said under a stop line.
@@ -336,6 +350,30 @@ if [[ -n "$GROUP_FILE" ]]; then
 else
   say "start: ${LV[*]} (5-hour max ${FIVE_MAX}%, weekly max ${WEEKLY_MAX}%, batch ${BATCH}, total ${TOTAL:-unlimited}, max wait ${MAX_WAIT} h)"
 fi
+# SIGTERM, SIGHUP or SIGINT: passed on to the running zotwise, whose own result is logged once it has ended (up
+# to 20 seconds; its sessions get 10 to stop), then `end: stopped (SIGTERM)`; nothing more starts.
+on_signal() {   # $1 the signal's name without SIG, $2 the exit code
+  # A restart sends every process a signal, so a second one may follow: it must not cut this short.
+  trap '' TERM HUP INT PIPE
+  local sig="SIG$1" child code=0
+  child="$(child_pid)"
+  end_pause
+  pass_on "$1"
+  if [[ -n "$child" ]]; then
+    if wait_children 20 "$child"; then
+      wait "$child" || code=$?
+      # Named as zotwise got it: a command started in the background ignores SIGINT, so pass_on sends SIGTERM.
+      say "batch result: exit ${code}, zotwise stopped by $([[ $1 == INT ]] && echo "SIGTERM (passed on for SIGINT)" || echo "$sig"); ${DONE:-0} in all"
+    else
+      say "batch result: zotwise (pid ${child}) still running 20 s after ${sig}; ${DONE:-0} in all"
+    fi
+  fi
+  say "end: stopped (${sig})"
+  exit "$2"
+}
+trap 'on_signal TERM 143' TERM
+trap 'on_signal HUP 129' HUP
+trap 'on_signal INT 130' INT
 DONE=0
 AFTER_LIMIT=0
 # A wait for the 5-hour window holds no lock: each batch is its own zotwise run. If another run takes a lock during
@@ -372,7 +410,7 @@ while true; do
       exit 1 ;;
     wait)
       say "wait ${READ_wait} s: ${READ_message}"
-      sleep "$READ_wait"
+      pause "$READ_wait"
       USAGE_WAITED=1
       continue ;;
   esac
@@ -398,12 +436,9 @@ while true; do
   else
     say "batch: ${READ_message}; running ${LV[*]} --limit ${LIMIT}"
   fi
-  set +e
   # Straight to the terminal, not through a pipe, so zotwise sees one and shows its progress bar and colors.
   # Its full output is in its own run log; auto_run.log keeps only this script's lines.
-  "${ZOTWISE[@]}" "${RUN_ARGS[@]}" --limit "$LIMIT" ${THRESH[@]+"${THRESH[@]}"} ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
-  CODE=$?
-  set -e
+  run_child "${ZOTWISE[@]}" "${RUN_ARGS[@]}" --limit "$LIMIT" ${THRESH[@]+"${THRESH[@]}"} ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   if [[ "$CODE" -ne 5 ]]; then USAGE_WAITED=0 LOCK_WAITED=0; fi
   if [[ "$ROUTE" == batch_api ]]; then
     RS_usd=0
@@ -474,7 +509,7 @@ while true; do
       # on every route. Nothing of this batch ran either way.
       if [[ $USAGE_WAITED -eq 1 && $LOCK_WAITED -lt $LOCK_WAIT ]]; then
         say "another zotwise run took a lock while this run waited for the 5-hour window; waited $(( LOCK_WAITED / 60 )) of $(( LOCK_WAIT / 60 )) minutes, checking every $(( LOCK_POLL / 60 )) minutes"
-        sleep "$LOCK_POLL"
+        pause "$LOCK_POLL"
         LOCK_WAITED=$(( LOCK_WAITED + LOCK_POLL ))
         continue
       fi

@@ -32,7 +32,7 @@ from ..console import item as item_line
 from ..discovery.triage.apikey import KeyFailure, check_not_expired, guarded
 from ..discovery.triage.batch import ApiUnavailable, default_client, wait_ended
 from ..discovery.triage.prices import UnknownModel, price_for
-from ..ingest.extract import FAILED, Outcome, utc_iso, utc_stamp
+from ..ingest.extract import FAILED, REFUSED, Outcome, utc_iso, utc_stamp
 from ..ingest.input_modes import MIXED, PDF
 from ..ingest.queue import Candidate
 from ..ingest.skill import skill_version
@@ -230,7 +230,8 @@ def _send(cfg: Config, arm: Arm, mode: str, system: List[Dict[str, Any]], todo: 
     counts: Dict[str, int] = {}
     reconcile_all(folder, client, lambda line: say(line, out))     # intents a cut-off submit left
     for b in pending(folder):
-        say(f"Batch API: resuming batch {b['batch_id']} ({len(b['papers'])} requests)", out)
+        say(f"Batch API: resuming batch {b['batch_id']} ({len(b['papers'])} requests); polling every "
+            f"{minutes(cfg.api_batch_poll_minutes)} for up to {cfg.api_batch_max_wait_hours:g} hours", out)
         _collect(cfg, arm, mode, b, root, client, sleep, clock, run_id, counts, out)
     stamped = [replace(p, extracted_at=utc_iso()) for p in todo]
     if stamped and not batch:
@@ -247,7 +248,8 @@ def _send(cfg: Config, arm: Arm, mode: str, system: List[Dict[str, Any]], todo: 
         _collect(cfg, arm, mode, row, root, client, sleep, clock, run_id, counts, out)
     say(f"Experiment API run {run_id}: " + (", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
                                              or "nothing to send"), out)
-    return 1 if counts.get(FAILED) else 0
+    # A refused paper counts as failed, as in the other Batch arms: a script or the app must not read it as clean.
+    return 1 if counts.get(FAILED) or counts.get(REFUSED) else 0
 
 
 def _meta(p: Paper) -> Dict[str, Any]:

@@ -303,3 +303,28 @@ def test_collision_renders_the_note(setup):
     text = _render(setup).read_text()
     assert "^eq-2-2" in text and "^eq-eq-2-2" in text and "### Eq. 2-2" in text and "Eq. eq 2-2" not in text
     assert "Derived from Eq. 2.2 (ambiguous)." in text
+
+
+def test_a_number_equation_label_in_an_older_record_reads_as_its_text(setup):
+    # The fixture is an older record, which logs a bare-number label instead of refusing it (from 0.5.1 on, the
+    # shape check refuses it): the label reads as its text, so one odd record cannot stop a render.
+    corpus, vault, index, snapshot = setup
+    path = corpus / f"{KEY}.json"
+    record = json.loads(path.read_text())
+    labels = [e.get("label") for e in record["key_equations"]]
+    assert "eq 99" not in labels
+    record["key_equations"][0]["label"] = 99
+    path.write_text(json.dumps(record))
+    render_one(path, vault / NOTE, index, snapshot)
+    assert "Eq. 99" in (vault / NOTE).read_text()
+
+
+def test_a_number_equation_label_is_refused_from_the_version_that_fixed_the_shapes():
+    from zotwise.render.fields import check_item_shapes
+    base = {"source": {"skill_version": "0.6.0"}, "key_equations": [{"label": 3, "derived_from": []}]}
+    with pytest.raises(RenderError, match="label.* not a string"):
+        check_item_shapes(base, "cite")
+    # An older record is only logged, and a printed label (a string or null) is fine from 0.6.0 on.
+    check_item_shapes({"source": {"skill_version": "0.4.4"}, "key_equations": [{"label": 3}]}, "cite")
+    base["key_equations"][0]["label"] = "3"
+    check_item_shapes(base, "cite")

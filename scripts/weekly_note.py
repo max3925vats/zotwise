@@ -13,7 +13,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 # Adding the ticked papers comes first after the preconditions, so this week's ingest sees them. It never stops
 # the run: when it fails its status is `failed` and the ticks wait for the next run.
@@ -316,9 +316,21 @@ def check_line(w: Week) -> str:
         (" (`uv run zotwise check --suspects`)" if w.new_suspects else "")
 
 
+# The why of a step a signal stopped starts so (`stopped by SIGTERM (...)`); the run stopped there, whatever an
+# earlier step said.
+SIGNAL_WHY = "stopped by SIG"
+# What resumes a run a signal stopped: nothing does on its own.
+RESUME = "run `scripts/weekly_run.sh --now`"
+
+
 def outcome(steps: Dict[str, Dict[str, str]]) -> Dict[str, Optional[str]]:
-    """Completed, or stopped at the first step that stopped, with why. A partial consolidate (some parts
-    applied, not all) stops the run as a stopped step does."""
+    """Completed, or stopped at the first step that stopped, with why; a step a signal stopped comes first, as
+    the run ended there. A partial consolidate (some parts applied, not all) stops the run as a stopped step
+    does."""
+    for name in STEPS:
+        step = steps.get(name) or {}
+        if step.get("status") == "stopped" and str(step.get("why") or "").startswith(SIGNAL_WHY):
+            return {"outcome": "stopped", "step": name, "why": step.get("why")}
     for name in STEPS:
         step = steps.get(name) or {}
         if step.get("status") in ("stopped", "partial"):
@@ -337,7 +349,12 @@ def notification(w: Week, concepts_refused: int, out: Dict[str, Optional[str]]) 
     if out["outcome"] == "completed":
         return "Weekly run: " + ", ".join(parts)
     done = len(w.ok) or w.summaries or w.merges_applied or refused
-    return f"Weekly run stopped: {out['why']}" + (f" ({', '.join(parts)})" if done else "")
+    counts = f" ({', '.join(parts)})" if done else ""
+    why = str(out["why"] or "")
+    if why.startswith(SIGNAL_WHY):
+        # Nothing resumes it: the line says what does.
+        return f"Weekly run {why} at {out['step']}{counts}; {RESUME}"
+    return f"Weekly run stopped: {why}{counts}"
 
 
 def _local(iso: str) -> str:
@@ -359,17 +376,25 @@ def _when(reading: Dict[str, Any]) -> str:
 def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Week, links: Dict[str, str],
               refused_lines: Sequence[str], usage_before: Dict[str, Any], usage_after: Dict[str, Any],
               logs: Sequence[str], waiting: Sequence[str] = (), open_batches: Sequence[str] = (),
-              fallback_on: bool = False, logs_line: str = "") -> str:
+              fallback_on: bool = False, logs_line: str = "",
+              previous: Optional[Dict[str, str]] = None) -> str:
     """`waiting`: one line per paper saved from discovery and waiting for a PDF; `open_batches`: the Batch API
     batches left open. Each heading is left out when there are none.
     `fallback_on`: extract_refusal_models is set, so the note does not say refused papers never go on.
-    `logs_line`: the logs' size and whether transcripts wait to be slimmed, first under Logs."""
+    `logs_line`: the logs' size and whether transcripts wait to be slimmed, first under Logs.
+    `previous`: the run before, when it ended without an end line (previous_without_end)."""
     out = outcome(steps)
     date = _local(started)[:10]
     said = "completed" if out["outcome"] == "completed" else f"stopped at {out['step']}: {out['why']}"
     lines = ["---", "type: weekly-run", f"date: {date}", f"outcome: {out['outcome']}", "---",
              f"# Weekly run {date}", "",
-             f"Started {_local(started)}, ended {_local(ended)}.", f"Outcome: {said}.", "", "## Steps", ""]
+             f"Started {_local(started)}, ended {_local(ended)}.", f"Outcome: {said}."]
+    if str(out["why"] or "").startswith(SIGNAL_WHY):
+        lines.append(f"Nothing resumes it on its own: {RESUME}.")
+    if previous:
+        lines.append(f"Last run, {previous['started'][:10]}, ended without an end line at {previous['last_line_at']} "
+                     "(its last line in weekly_run.log).")
+    lines += ["", "## Steps", ""]
     for name in STEPS:
         step = steps.get(name) or {"status": "not reached"}
         why = f" ({step['why']})" if step.get("why") else ""
@@ -434,3 +459,29 @@ def weekly_line(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: W
             # Only when a refusal fallback ran this week, and when the corpus database was left incomplete.
             **({"refusal_fallback": w.fallback} if w.fallback else {}),
             **({"corpus_db_skipped": w.db_skipped} if w.db_skipped else {})}
+
+
+# A weekly_run.log line: `YYYY-MM-DD HH:MM:SS message`.
+_LOG_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$")
+_PID = re.compile(r"; pid (\d+)$")
+WEEKLY_START = "start: weekly run"
+
+
+def previous_without_end(lines: Sequence[str], alive: Callable[[int], bool],
+                         booted: Optional[float] = None) -> Optional[Dict[str, str]]:
+    """The last run in these weekly_run.log lines, when its block has no end line and the process its start line
+    names is gone, or it started before the machine last booted (`booted`, seconds since the epoch: a restart
+    killed it, and a new process may hold its pid), as the status reads it: {"started", "last_line_at"}, local
+    times as the log writes them. None when it ended, is still running, or there is none."""
+    starts = [i for i, line in enumerate(lines) if (m := _LOG_LINE.match(line)) and m.group(2).startswith(WEEKLY_START)]
+    if not starts:
+        return None
+    block = [m for line in lines[starts[-1]:] if (m := _LOG_LINE.match(line))]
+    if any(m.group(2).startswith("end: ") for m in block):
+        return None
+    pid = _PID.search(block[0].group(2))
+    started = datetime.strptime(block[0].group(1), "%Y-%m-%d %H:%M:%S").timestamp()
+    before_boot = booted is not None and started < booted
+    if pid and not before_boot and alive(int(pid.group(1))):
+        return None
+    return {"started": block[0].group(1), "last_line_at": block[-1].group(1)}

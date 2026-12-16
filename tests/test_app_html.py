@@ -268,12 +268,6 @@ def test_the_review_before_a_real_discovery_or_weekly_run_says_it_adds_ticked_pa
     assert "first adds the papers ticked in Discovery notes to Zotero" in script
 
 
-def test_the_stop_dialog_says_a_stopped_weekly_or_discovery_run_writes_no_note(script: str) -> None:
-    body = script[script.index("function confirmStop(j)"):]
-    body = body[:body.index("\n}\n")]
-    assert "weekly_run|discovery_run" in body and "writes no note and no notification" in body
-
-
 def _config_row(script: str) -> str:
     body = script[script.index("async function renderConfig()"):]
     body = body[body.index("const row = (k) => {"):]
@@ -325,6 +319,11 @@ def test_the_status_fixture_has_each_sections_keys_and_todays_describe(tmp_path)
         got, want = set(snap[name]["value"]), set(live[name]["value"])
         assert got - want <= only_with_data.get(name, set()), name
         assert want - got <= only_without.get(name, set()), name
+    # One level down, where an empty data folder shows nothing: the weekly block, from a seeded weekly log.
+    (tmp_path / "data" / "weekly_run.log").write_text(
+        "2026-12-01 18:30:05 start: weekly run; pid 51234\n2026-12-01 19:12:40 end: completed\n")
+    seeded = snapshot(Config(vault_root=tmp_path / "vault", data_dir=tmp_path / "data"), ["last_runs"])
+    assert set(snap["last_runs"]["value"]["weekly"]) == set(seeded["last_runs"]["value"]["weekly"])
     d = snap["discovery"]["value"]
     # Every one of these counts rows of the one candidates table.
     for key in ("waiting_for_triage", "held_out_of_weekly", "held_above_bar", "explore_only", "backlog_only",
@@ -361,3 +360,9 @@ def test_the_log_fixture_is_what_control_log_json_writes() -> None:
     out = io.StringIO()
     _emit({"job": got["job"], "lines": got["lines"]}, out)
     assert json.loads(out.getvalue()) == got
+
+
+def test_the_stop_dialog_says_what_a_stopped_weekly_or_discovery_run_writes(script: str) -> None:
+    # Read without a browser too: the rendered test needs Chrome, which some machines lack.
+    assert "A stopped weekly run writes its note and a notification saying it was stopped" in script
+    assert "A stopped discovery run writes no note and no notification" in script

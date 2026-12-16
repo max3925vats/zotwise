@@ -3,7 +3,7 @@
 from typing import List
 
 from ..model import Action, Group, dry, p
-from .common import (COLLECTION, EFFORT, FIVE_HOUR, ITEMS, MODEL, NAME, ROUTE, SKILL_DIR, USD, WEEKLY, WORKERS,
+from .common import (COLLECTION, EFFORT, FIVE_HOUR, ITEMS, MODEL, NAME, ROUTE, SKILL_DIR, USD_ROUTE, WEEKLY, WORKERS,
                      session_params)
 
 GROUPS = [
@@ -47,7 +47,7 @@ _API = Action(
 _CONSOLIDATE = Action(
     name="experiment.consolidate", group="experiments", kind="write", words=("experiment", "consolidate"),
     locks="library", model_task="experiment", long=True,
-    params=(NAME, REPEATS, REPORT_ONLY, MODEL, EFFORT, SKILL_DIR),
+    params=(NAME, REPEATS, REPORT_ONLY, MODEL, EFFORT, SKILL_DIR, FIVE_HOUR, WEEKLY),
     line="Repeated consolidate sessions on one set of inputs",
     help="Runs consolidate several times on the same inputs into the experiment's folder, to see how stable its "
          "decisions are. Nothing is applied to your merges. Each repeat takes an hour or more.")
@@ -55,7 +55,7 @@ _SUMMARIES = Action(
     name="experiment.summaries", group="experiments", kind="write", words=("experiment", "summaries"),
     locks="library", model_task="experiment", long=True, paid="route",
     params=(NAME, p("concepts", "text", "The concepts.", "--concepts", many=True), REPEATS, REPORT_ONLY, MODEL,
-            EFFORT, SKILL_DIR, ROUTE, USD),
+            EFFORT, SKILL_DIR, ROUTE, USD_ROUTE, FIVE_HOUR, WEEKLY),
     line="Repeated summaries sessions on named concepts",
     help="Writes summaries of the named concepts several times into the experiment's folder, to compare "
          "settings or routes. The hubs are not touched.")
@@ -63,7 +63,8 @@ _EQUATIONS = Action(
     name="experiment.equations", group="experiments", kind="write", words=("experiment", "equations"),
     locks="library", model_task="experiment", long=True, paid="route",
     params=(NAME, p("keys", "key", "The papers.", "--keys", many=True), REPEATS, MODEL, EFFORT, SKILL_DIR,
-            p("reference", "path", "A reference answers file to score against.", "--reference"), ROUTE, USD),
+            p("reference", "path", "A reference answers file to score against.", "--reference"), ROUTE, USD_ROUTE,
+            FIVE_HOUR, WEEKLY),
     line="Repeated equations sessions on named items",
     help="Transcribes the named papers' empty equations several times into the experiment's folder, to compare "
          "settings or routes. The notes are not touched.")
@@ -104,8 +105,10 @@ EXPERIMENTS: List[Action] = [
                 "are read from this Mac's cache only, and one not in the cache is skipped and the report says "
                 "so."),
     _CONSOLIDATE, dry(_CONSOLIDATE, keep=("name", "model", "effort", "skill_dir")),
-    _SUMMARIES, dry(_SUMMARIES, keep=("name", "concepts", "model", "effort", "skill_dir", "route")),
-    _EQUATIONS, dry(_EQUATIONS, keep=("name", "keys", "model", "effort", "skill_dir", "route")),
+    # The arms' dry runs price one request per repeat, so they keep the repeats; consolidate's prints the size
+    # of one request, which the repeats do not change.
+    _SUMMARIES, dry(_SUMMARIES, keep=("name", "concepts", "repeats", "model", "effort", "skill_dir", "route")),
+    _EQUATIONS, dry(_EQUATIONS, keep=("name", "keys", "repeats", "model", "effort", "skill_dir", "route")),
     _EVAL, dry(_EVAL),
     Action(name="ask.eval.report", group="experiments", kind="read", words=("ask", "eval", "report"),
            params=(NAME,), line="The checks of one ask eval run",

@@ -253,6 +253,12 @@ while true; do
     ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   CODE=$?
   set -e
+  # A lock another run holds: nothing of this batch ran (its result line, if any, says only "error"), and waiting
+  # here could block that run's next step, so stop as auto_run.sh does.
+  if [[ "$CODE" -eq 5 ]]; then
+    say "stop: zotwise exited 5, another zotwise run holds a lock (a command started by hand, or a scheduled run); start again once it has finished; see the newest log in ${RUN_LOGS}"
+    exit 1
+  fi
   RES_found=0 RES_triaged=0 RES_usd_spent=0 RES_exit_reason="" RES_queue_left="" RES_window_status="" RES_waiting_rerank=0
   read_into RES backlog-result --since "$((SINCE - 1))" --kind "$KIND"
   if [[ "$RES_found" -ne 1 ]]; then

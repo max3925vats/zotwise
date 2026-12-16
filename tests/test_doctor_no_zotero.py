@@ -50,6 +50,13 @@ def test_help_names_no_zotero_and_hides_offline(capsys):
         cli.main(["doctor", "--help"])
     text = capsys.readouterr().out
     assert "--no-zotero" in text and "--offline" not in text
+    # The help says what the command writes: nothing, apart from a writability probe.
+    assert "reads only, apart from a writability probe" in " ".join(text.split())
+
+
+def test_the_command_list_says_the_same_about_doctor():
+    # The command list of `zotwise` (its module text) words doctor's writes as its own help does.
+    assert "reads only, apart from a writability probe" in " ".join((cli.__doc__ or "").replace("#", " ").split())
 
 
 def test_the_app_action_says_no_zotero():

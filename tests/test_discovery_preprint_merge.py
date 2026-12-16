@@ -8,7 +8,7 @@ from pathlib import Path
 from zotwise.config import Config
 from zotwise.discovery import library_preprints
 from zotwise.discovery.explore import tables as explore_tables
-from zotwise.discovery.store import Candidate, mark_in_library, open_store, store_path, upsert
+from zotwise.discovery.store import SCHEMA_VERSION, Candidate, mark_in_library, open_store, store_path, upsert
 
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
 PRE, PUB = "10.26434/chemrxiv-2021-abc12-v2", "10.1021/acs.jcim.2c00001"
@@ -28,6 +28,7 @@ def _seed_preprint(conn):
     conn.execute("INSERT INTO shown (cand_id, note_date, section, doi) VALUES (?, '2026-11-22', 'preprint', ?)",
                  (cid, PRE))
     conn.execute("INSERT INTO scores (cand_id, model_version, score) VALUES (?, 'v1', 0.5)", (cid,))
+    conn.execute("INSERT INTO rank_unscored (cand_id, model_version, tried_at) VALUES (?, 'v0', 't')", (cid,))
     conn.commit()
     return cid
 
@@ -47,6 +48,8 @@ def test_a_published_version_takes_its_preprints_candidate_in(tmp_path):
     assert conn.execute("SELECT source FROM labels WHERE cand_id = ?", (pub_id,)).fetchone()[0] == "tick"
     assert conn.execute("SELECT COUNT(*) FROM shown WHERE cand_id = ?", (pub_id,)).fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM scores WHERE cand_id IN (?, ?)", (pre_id, pub_id)).fetchone()[0] == 0
+    # A rank's mark goes with the scores: the merged candidate is ranked afresh, and no mark is left behind.
+    assert conn.execute("SELECT COUNT(*) FROM rank_unscored").fetchone()[0] == 0
     assert moved["sightings"] == 1 and moved["triage"] == 1 and moved["labels"] == 1 and moved["candidates merged"] == 1
 
 
@@ -203,7 +206,11 @@ def test_a_merge_drops_the_hold_when_the_weekly_feeds_sighted_the_published_vers
     moved = Counter()
     upsert(conn, _cand(PUB, preprint_doi=PRE), "citation", "10.5/third", "explore-1", NOW, moved=moved)
     assert pub_id != pre_id and _held(conn) == [] and moved["held_for_explore"] == 0
-    assert moved["holds dropped: the weekly feeds saw the published version"] == 1
+    assert moved["holds dropped"] == 1
+    # The counts print as "<key> <n>" in a comma list, so the key is a short label like the table names.
+    from zotwise.discovery.backlog.match import LinkReport, link_lines
+    line = link_lines(LinkReport(run_id="b1", preprint_moves=dict(moved)))[-1]
+    assert "holds dropped 1" in line and ":" not in line.split(": ", 1)[1], line
 
 
 def test_a_merge_by_a_weekly_sighting_of_the_published_version_drops_the_hold(tmp_path):
@@ -231,5 +238,5 @@ def test_the_migration_clears_rows_an_earlier_merge_left_on_no_paper(tmp_path, c
     conn = open_store(path)
     for table in ("held_for_explore", "zotero_adds", "explore_papers"):
         assert [r[0] for r in conn.execute(f"SELECT cand_id FROM {table}")] == [kept], table
-    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 16
+    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == SCHEMA_VERSION
     assert "3 rows of merged-away papers" in capsys.readouterr().err

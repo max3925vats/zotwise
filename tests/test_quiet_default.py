@@ -58,6 +58,19 @@ def test_the_start_line_names_model_route_workers_and_caps():
     assert start_line("m", None).endswith("1 worker; usage caps off")
 
 
+def test_the_start_line_per_route():
+    sessions.configure(sessions.Settings(workers=2, thresholds=sessions.Thresholds(80, 55)))
+    # Subscription with a dollar cap: the Batch API is the fallback after a real usage limit.
+    assert start_line("m", "low", "subscription", 5.0) == (
+        "Start: model m, effort low, route subscription, 2 workers; caps 5-hour 80%, weekly 55%; "
+        "Batch API fallback after a real usage limit, USD cap $5")
+    # The Batch API route names its dollar cap, or says there is none, and no usage caps.
+    assert start_line("m", "low", "batch_api", None, workers=2) == \
+        "Start: model m, effort low, route batch_api, 2 workers; no USD cap set"
+    assert start_line("m", None, "batch_api", 12.5, workers=1) == \
+        "Start: model m, route batch_api, 1 worker; USD cap $12.5"
+
+
 def test_the_usage_line_reads_the_newest_session_log(tmp_path):
     assert usage_line(tmp_path) == "Usage now: no reading found"
     soon = time.time() + 3600
@@ -65,10 +78,11 @@ def test_the_usage_line_reads_the_newest_session_log(tmp_path):
         "five_hour": {"utilization": 0.42, "resetsAt": soon}, "seven_day": {"utilization": 0.61, "resetsAt": soon}}}}
     log = tmp_path / "s.log"
     log.write_text(json.dumps(event) + "\n")
-    # The reading is the newest session log's, which may be hours old: the line says how old.
-    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61% (read just now)"
+    # The reading is the newest session log's, which may be hours old. The usage event carries no time of its
+    # own, so the line gives what is known: when the log was last written (which is no earlier than the reading).
+    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61% (log last written just now)"
     os.utime(log, (time.time() - 2 * 3600, time.time() - 2 * 3600))
-    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61% (read 2 h ago)"
+    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61% (log last written 2 h ago)"
     os.utime(log, (time.time() - 5 * 60, time.time() - 5 * 60))
-    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61% (read 5 min ago)"
+    assert usage_line(tmp_path) == "Usage now: 5-hour 42%, weekly 61% (log last written 5 min ago)"
     assert usage_line(None) is None

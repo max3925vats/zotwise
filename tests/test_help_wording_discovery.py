@@ -164,8 +164,11 @@ def test_explore_triage_prints_the_triage_report_lines(tmp_path, monkeypatch):
         from zotwise.discovery.triage.batch import ApiUnavailable
         raise ApiUnavailable("no key")
     out = io.StringIO()
-    command.discovery_main(["explore", "triage", "MM", "-r", "batch_api"], out, factory=FakeFactory(),
-                           client_factory=no_client)
+    code = command.discovery_main(["explore", "triage", "MM", "-r", "batch_api"], out, factory=FakeFactory(),
+                                  client_factory=no_client)
+    # Nothing is due here, so no client is asked for and the run ends cleanly; the report is printed either way.
+    # (A missing anthropic package with papers due exits 1: tests/test_anthropic_missing.py.)
+    assert code == 0, out.getvalue()
     assert seen and "REPORT LINE FROM TRIAGE" in out.getvalue()
 
 
@@ -205,3 +208,38 @@ def test_estimate_dry_run_sends_nothing_and_leaves_the_store_byte_identical(tmp_
     assert snapshot(tmp_path) == before
     assert _tables(cfg) == tables and not any(t.startswith("explore_") for t in tables)
 
+
+
+def test_usd_total_help_names_the_trial_and_says_it_has_no_fallback(capsys):
+    # The trial honours --usd-total on its Batch API arms; it has no fallback, so the help must not promise one.
+    full = help_of(["triage-trial"], capsys)
+    full = full[full.index("options:"):]
+    # Its help names --usd-cap, so the slice runs to the next option of its own, not to the next " --".
+    text = full[full.index(" --usd-total"):full.index(" --configs")]
+    assert "triage-trial" in text, text
+    trial = text[text.index("triage-trial"):]
+    assert "Batch API route only" in trial and "has no fallback" in trial, text
+
+
+def test_collect_only_help_says_its_papers_are_due_for_triage(capsys):
+    # A collect-only run's sightings make papers due as a real run's do, so the hand flow triages them after.
+    text = option_help(help_of(["run"], capsys), "--collect-only")
+    assert "due for `discovery triage`" in text, text
+
+
+def test_the_docs_say_to_move_a_paper_out_of_the_add_collection_and_why_a_copy_is_not_enough():
+    # The page's advice rests on a rule the code keeps: a paper filed in a theme collection but left in the
+    # Reference-covered add collection too is still a Reference paper, so it is not learned from; moved, it is.
+    from pathlib import Path
+    from zotwise.discovery.reference import REFERENCE, from_inventory, learning
+    page = (Path(__file__).resolve().parents[1] / "docs" / "how-it-works" / "discovery.md").read_text(encoding="utf-8")
+    flat = " ".join(page.split())
+    assert "move the paper out of it into a collection of your own" in flat
+    assert "Copying it is not enough: a paper in any Reference collection stays a Reference paper" in flat
+    cols = [{"key": "PI", "name": "Pending Imports", "parent_key": None},
+            {"key": "TH", "name": "Chromatography", "parent_key": None}]
+    copied = {"item_key": "C", "title": "Copied", "collections": ["PI", "TH"]}
+    moved = {"item_key": "M", "title": "Moved", "collections": ["TH"]}
+    items = from_inventory(["Pending Imports"], {"items": [copied, moved], "collections": cols})
+    assert {i["item_key"]: bool(i.get(REFERENCE)) for i in items} == {"C": True, "M": False}
+    assert [i["item_key"] for i in learning(items)] == ["M"]

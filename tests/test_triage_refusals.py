@@ -338,3 +338,5 @@ def test_a_resumed_batchs_fallback_that_stops_ends_the_run_before_the_due_papers
     assert got == code, text
     assert fake.on(MAIN) == [] and [m for m, _ in fake.sessions] == [SONNET], text
     assert _models(cfg) == {ids[1]: MAIN}, text
+    # The papers left due are counted all the same, so the report does not say "of 0 due".
+    assert "of 1 due" in text and "of 0 due" not in text, text

@@ -26,6 +26,7 @@ import weekly_report  # noqa: E402  (a sibling script, not a package)
 from zotwise.config import Config, ConfigError  # noqa: E402
 from zotwise.discovery.outcome import run_outcome  # noqa: E402
 from zotwise.discovery.store import open_store_readonly, store_path  # noqa: E402
+from zotwise.launch_agents import STOP_GRACE_SECONDS  # noqa: E402
 
 LABEL = "com.zotwise.discovery"
 NIGHTLY_LABEL = "com.zotwise.collect"
@@ -59,6 +60,7 @@ def plist(cfg: Config, repo: Path, path: str) -> bytes:
         "StartCalendarInterval": {"Weekday": run.weekday_number, "Hour": run.hour, "Minute": run.minute},
         "StandardOutPath": log, "StandardErrorPath": log,
         "RunAtLoad": False,
+        "ExitTimeOut": STOP_GRACE_SECONDS,
     })
 
 
@@ -75,6 +77,7 @@ def nightly_plist(cfg: Config, repo: Path, path: str) -> bytes:
         "StartCalendarInterval": {"Hour": hour, "Minute": minute},
         "StandardOutPath": log, "StandardErrorPath": log,
         "RunAtLoad": False,
+        "ExitTimeOut": STOP_GRACE_SECONDS,
     })
 
 

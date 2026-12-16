@@ -178,15 +178,23 @@ def test_consolidate_report_only_waits_for_the_library_lock(tmp_path: Path, monk
 
 # ---- the Batch API arms ----------------------------------------------------------------------------------------
 
+def _tree(root: Path) -> dict:
+    """Every file and folder under the data folder with its bytes: a lock taken leaves a lock history line."""
+    return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else "dir") for p in sorted(root.rglob("*"))}
+
+
 def test_the_batch_arm_says_named_concepts_are_not_used_once_inputs_exist(tmp_path: Path):
     cfg, z, skill = library(tmp_path)
     assert run_summaries_experiment(cfg, SummariesOptions("s1", NAMES, 1, skill_dir=skill),
                                     FakeSummarize(data_dir=cfg.data_dir), io.StringIO()) == 0
     out = io.StringIO()
-    run_summaries_experiment(cfg, SummariesOptions("s1", ("salt expulsion",), 1, skill_dir=skill, route="batch_api",
-                                                   dry_run=True), out=out,
-                             api=_api(FakeSkillClient(_summaries_make, cfg.summary_model)))
-    assert "the concepts named now are not used" in out.getvalue()
+    before = _tree(cfg.data_dir)
+    code = run_summaries_experiment(cfg, SummariesOptions("s1", ("salt expulsion",), 1, skill_dir=skill,
+                                                          route="batch_api", dry_run=True), out=out,
+                                    api=_api(FakeSkillClient(_summaries_make, cfg.summary_model)))
+    assert code == 0 and "the concepts named now are not used" in out.getvalue()
+    # A dry run takes no lock: a lock taken would leave a line in the lock history.
+    assert _tree(cfg.data_dir) == before
 
 
 def test_replies_from_an_earlier_batch_keep_that_batch_id(tmp_path: Path):
@@ -194,12 +202,12 @@ def test_replies_from_an_earlier_batch_keep_that_batch_id(tmp_path: Path):
     assert run_summaries_experiment(cfg, SummariesOptions("s2", NAMES, 1, skill_dir=skill),
                                     FakeSummarize(data_dir=cfg.data_dir), io.StringIO()) == 0
     client = FakeSkillClient(_summaries_make, cfg.summary_model, status=["in_progress"])
-    run_summaries_experiment(cfg, SummariesOptions("s2", (), 1, skill_dir=skill, route="batch_api"), out=io.StringIO(),
-                             api=_api(client))
+    assert run_summaries_experiment(cfg, SummariesOptions("s2", (), 1, skill_dir=skill, route="batch_api"),
+                                    out=io.StringIO(), api=_api(client)) == 0
     client.messages.batches.status = ["ended"]
     out = io.StringIO()
-    run_summaries_experiment(cfg, SummariesOptions("s2", (), 2, skill_dir=skill, route="batch_api"), out=out,
-                             api=_api(client))
+    assert run_summaries_experiment(cfg, SummariesOptions("s2", (), 2, skill_dir=skill, route="batch_api"), out=out,
+                                    api=_api(client)) == 0
     root = cfg.data_dir / "experiments" / "s2"
     lines = [json.loads(x) for x in (root / "summaries_manifest.jsonl").read_text().splitlines()]
     by_repeat = {(x["repeat"], x["batch_id"]) for x in lines if x.get("route") == "batch_api"}
@@ -218,9 +226,17 @@ def test_an_equations_batch_arm_over_kept_inputs_needs_no_pdftoppm(tmp_path: Pat
     monkeypatch.setattr(equations_mod, "pdftoppm_renderer", missing)
     client = FakeSkillClient(lambda f: eq_dump([good(r) for r in eq_rows(f)]), cfg.equations_model)
     out = io.StringIO()
+    before = _tree(cfg.data_dir)
     code = run_equations_experiment(cfg, EquationsOptions("e1", (), 1, skill_dir=skill, route="batch_api",
                                                           dry_run=True), out=out, api=_api(client))
     assert code == 0 and "pdftoppm" not in out.getvalue(), out.getvalue()
+    assert _tree(cfg.data_dir) == before
+    # The real arm over the same kept inputs sends its requests without a renderer too.
+    out = io.StringIO()
+    code = run_equations_experiment(cfg, EquationsOptions("e1", (), 1, skill_dir=skill, route="batch_api"),
+                                    out=out, api=_api(client))
+    assert code == 0, out.getvalue()
+    assert client.sent(), out.getvalue()
 
 
 # ---- the docling page-marker pattern ---------------------------------------------------------------------------
@@ -251,11 +267,6 @@ def _no_claude(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
 
 
-def _tree(root: Path) -> dict:
-    """Every file and folder under the data folder with its bytes: a lock taken leaves a lock history line."""
-    return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else "dir") for p in sorted(root.rglob("*"))}
-
-
 def test_a_summaries_dry_run_plans_the_sessions_and_writes_nothing(tmp_path: Path, monkeypatch):
     cfg, z, skill = library(tmp_path)
     _no_claude(monkeypatch)
@@ -268,6 +279,22 @@ def test_a_summaries_dry_run_plans_the_sessions_and_writes_nothing(tmp_path: Pat
     assert "2 sessions" in text
     # No lock, no session, nothing written: the whole data folder as it was.
     assert _tree(cfg.data_dir) == before
+
+
+def test_the_dry_runs_need_no_claude_command(tmp_path: Path, monkeypatch):
+    # With the real extractor (the default) and `claude` off the PATH, a dry run still plans and exits 0.
+    cfg, z, skill = library(tmp_path)
+    _no_claude(monkeypatch)
+    out = io.StringIO()
+    assert run_summaries_experiment(cfg, SummariesOptions("s5", NAMES, 1, skill_dir=skill, dry_run=True), out=out) == 0
+    assert "DRY RUN" in out.getvalue() and "not on PATH" not in out.getvalue()
+    cfg, skill = environment(tmp_path / "eq")
+    write_record(cfg, "AAAA0001", [equation("(1)")])
+    add_item(cfg, "AAAA0001")
+    out = io.StringIO()
+    code = run_equations_experiment(cfg, EquationsOptions("e5", ("AAAA0001",), 1, skill_dir=skill, dry_run=True),
+                                    out=out, renderer=FakeRenderer())
+    assert code == 0 and "DRY RUN" in out.getvalue() and "not on PATH" not in out.getvalue(), out.getvalue()
 
 
 def test_a_summaries_dry_run_skips_kept_repeats(tmp_path: Path):

@@ -243,6 +243,40 @@ def test_zotero_unreachable_exits_2_writing_nothing(env):
     assert only_run_logs(cfg.data_dir)                                   # lock released, nothing but the log
 
 
+def test_zotero_going_away_during_the_inventory_read_exits_2_writing_nothing(env):
+    tmp, z, cfg = env
+    z.item("K1")
+    from zotwise.zotero.api import ZoteroUnreachable
+    calls = []
+
+    def goes_away(url):
+        calls.append(url)
+        if len(calls) > 1:                       # the one-record probe answers; the inventory read does not
+            raise ZoteroUnreachable(f"no answer from {url}")
+        return z(url)
+
+    code, text = _run((tmp, goes_away, cfg))
+    assert code == 2 and len(calls) > 1 and "unreachable, nothing written" in text
+    assert not (cfg.zotero_out_dir / "inventory.json").exists()
+    assert only_run_logs(cfg.data_dir)
+
+
+def test_an_unstable_inventory_read_exits_1_writing_nothing(env):
+    tmp, z, cfg = env
+    z.item("K1")
+    from zotwise.zotero.api import InventoryUnstable
+
+    def unstable(url):
+        if "limit=1&" in url or url.endswith("limit=1"):
+            return z(url)
+        raise InventoryUnstable("the library changed during the read")
+
+    code, text = _run((tmp, unstable, cfg))
+    assert code == 1 and "library read refused, nothing written" in text
+    assert not (cfg.zotero_out_dir / "inventory.json").exists()
+    assert only_run_logs(cfg.data_dir)
+
+
 def test_dry_run_changes_nothing(env):
     tmp, z, cfg = env
     z.item("K1")

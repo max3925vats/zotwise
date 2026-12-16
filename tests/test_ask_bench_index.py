@@ -6,6 +6,7 @@ import io
 import json
 import sqlite3
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
@@ -148,3 +149,12 @@ def test_a_failed_file_reported_as_a_path_is_still_its_paper(cfg):
     rec = json.loads(common.index_record_path(cfg).read_text())
     assert {"item_key": A, "reason": "PaperQA2 could not parse it"} in rec["left_out"]
     assert A not in rec["item_keys"]
+
+
+def test_a_held_library_lock_ends_the_index_with_exit_5_and_builds_nothing(cfg, capsys):
+    from zotwise.lock import LIBRARY, locks
+    run = FakeRunner()
+    with locks(cfg.data_dir, (LIBRARY,), "a weekly run", lambda m: None):
+        assert ix.run_index(cfg, sys.stdout, run=run, now=lambda: MONDAY) == 5
+    got = capsys.readouterr()
+    assert "a weekly run" in got.err and run.calls == []

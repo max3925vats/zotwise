@@ -81,7 +81,7 @@ flowchart LR
 
 **What zotwise does.** `zotwise mcp` is a tool server for the Claude desktop app: SQL over the corpus
 database, full-text search, paper notes, concept pages, the citation graph and, when a note is not enough, the PDF
-pages themselves. It reads the library and writes only a new note when asked to save an answer. Every tool hands
+pages themselves. It reads the library and writes only a new note when asked to save an answer, and its cache of outside citations. Every tool hands
 back a ready-made citation link, and the `ask-library` skill copies those links and never writes its own. General knowledge, when used at all, is labelled as background. A 20-question
 evaluation checks every link in every answer against what the tools returned.
 

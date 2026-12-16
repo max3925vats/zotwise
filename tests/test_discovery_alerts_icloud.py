@@ -159,6 +159,10 @@ def test_a_throttle_mid_fetch_keeps_what_was_cached_and_stops_with_one_line(tmp_
     with pytest.raises(Throttled) as err:
         _run(tmp_path, fake, conn=conn)
     assert str(err.value).startswith("imap.mail.me.com is limiting this account") and ICLOUD not in str(err.value)
+    # Counted on a fresh connection: closing the fetch's own drops anything it had not committed, so only the
+    # per-message commits keep the 25.
+    conn.close()
+    conn = open_store(store_path(tmp_path))
     assert conn.execute("SELECT COUNT(*) FROM alert_messages").fetchone()[0] == 25
     again = FakeICloud({"Scholar": {u: _eml(u) for u in range(1, 31)}})
     _, result = _run(tmp_path, again, conn=conn)

@@ -67,8 +67,10 @@ service served a model other than the one requested is kept but flagged as a mod
 A run stops after three failures in a row.
 
 An unreadable corpus JSON never stops the render: its note is left as it is, the file is named in the log and the
-summary ("Unreadable records skipped"), and until the file is fixed the corpus database keeps that paper's previous
-rows and the index and hubs keep its concepts and hub rows from them, so no hub it carried is deleted or parked.
+summary, and the render line says how many such records there were and that their concepts were "kept from the
+database". Until the file is fixed the corpus database keeps that paper's previous rows and the index and hubs keep
+its concepts and hub rows from them, so no hub it carried is deleted or parked. A paper gone from Zotero is the
+exception: it leaves the corpus database, index and hubs like any gone paper, whatever its JSON says.
 A paper the corpus database never had (a first extraction that will not parse) is left out of the database, the
 index and the hubs; the database build then stores no corpus fingerprint, so the next build tries it again (every ingest builds the
 database again while its last build skipped a record, even with nothing else changed), and
@@ -103,3 +105,8 @@ results and equations.
 Every extraction runs as a subscription session by default (`extract_route = "subscription"`). The `batch_api`
 route sends one Message Batches request per paper instead, paid from API credits, priced before it is sent and
 capped per run. See [Automation](automation.md#routes).
+
+A dry run of the `batch_api` route reads every queued PDF in place to count its pages and runs the attachment
+gate on it (nothing is copied or changed on disk), so it takes a moment on a long queue. A MIME-wrapped file is sized
+by the repaired bytes the run would send, and a paper whose request would be over the Batch API's size limit is
+listed as not sent.

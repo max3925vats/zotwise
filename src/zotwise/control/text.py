@@ -41,7 +41,9 @@ def _usage(usage: Dict[str, Any]) -> List[str]:
     src = usage.get("from_log") or {}
     source = src.get("source") or src.get("kind") or "session"
     article = "an" if source[:1] in "aeiou" else "a"
-    read = f"read {age(src.get('age_hours'))} from {article} {source} log"
+    # The usage event carries no time of its own, and a log goes on being written after it: the age is the log's
+    # last write, said as such, never as when the figures were read.
+    read = f"from {article} {source} log last written {age(src.get('age_hours'))}"
     ingest = usage["caps"].get("ingest", {})
     if usage.get("state") == "current":
         line = f"usage: 5-hour {_pct(usage['five_hour'])}, weekly {_pct(usage['weekly'])}; {read}"
@@ -62,8 +64,34 @@ def _failed(snap: Dict[str, Any]) -> List[str]:
             if isinstance(part, dict) and part.get("ok") is False]
 
 
+def _zotwise_line(v: Dict[str, Any]) -> str:
+    """The version and commit; when the repository moved on since this process started, both commits and the fix."""
+    loaded, now = v.get("loaded_commit"), v.get("commit")
+    line = f"zotwise {v.get('version')} ({(loaded or 'no commit')[:7]})"
+    if v.get("behind"):
+        line += (f"; the repository is at {str(now)[:7]}: this server runs older code, restart the Claude app to "
+                 "load it")
+    return line
+
+
+def _weekly_state(w: Dict[str, Any]) -> str:
+    """The last weekly run's outcome: its end line's, running, or stopped with no end line (its last line's time
+    and the way to run it again); a run stopped by a signal gives the way to run it again too."""
+    state = w.get("state")
+    if state == "stopped":
+        return f"{w['outcome']}, last line {w.get('last_line_at') or 'unknown'}; run {w.get('fix')}"
+    if state == "running":
+        return "running"
+    # A run stopped by a signal has its end line, and nothing resumes it either.
+    fix = f"; run {w['fix']}" if w.get("fix") else ""
+    return (w.get("outcome") or "running or stopped (no end line)") + fix
+
+
 def status_lines(snap: Dict[str, Any]) -> List[str]:
     out: List[str] = []
+    mine = _section(snap, "zotwise")
+    if mine is not None:
+        out.append(_zotwise_line(mine))
     locks = _section(snap, "locks")
     if locks is not None:
         held = [f"{d} held by {v['holder']} since {v['since']}" for d, v in locks.items()
@@ -75,7 +103,7 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
     # A scheduled run waiting for usage holds no lock and is no job, yet it is not idle.
     for w in (_section(snap, "last_runs") or {}).get("waiting") or []:
         what = "a lock" if w.get("kind") == "lock" else "usage"
-        out.append(f"Waiting for {what} ({w['run']}): until {str(w['until']).replace('T', ' ')[:16]}, {w['message']}")
+        out.append(f"waiting for {what} ({w['run']}): until {str(w['until']).replace('T', ' ')[:16]}, {w['message']}")
     usage = _section(snap, "usage")
     if usage is not None:
         out += _usage(usage)
@@ -123,8 +151,7 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
     runs = _section(snap, "last_runs")
     if runs is not None:
         w, s = runs.get("weekly"), runs.get("sunday")
-        out.append("last weekly run: " + (f"{w['started']}, {w['outcome'] or 'running or stopped (no end line)'}"
-                                          if w else "none"))
+        out.append("last weekly run: " + (f"{w['started']}, {_weekly_state(w)}" if w else "none"))
         if s:
             when = str(s.get("started_local") or s["started"]).replace("T", " ")[:16]
             parts = (s.get("parts") or {}).get("text") or s["outcome"]
@@ -140,7 +167,8 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
             if not v["installed"]:
                 out.append(f"schedule {name}: not installed, no next run (install: {v['fix']})")
                 continue
-            line = f"schedule {name}: installed, next {v['next']}"
+            # An installed agent whose own time cannot be read has no known next start.
+            line = f"schedule {name}: installed, next {v['next'] or 'unknown'}"
             if v.get("fix") and v.get("installed_when") and v["installed_when"] != v["when"]:
                 # launchd keeps the time it was installed with until the agent is installed again.
                 line += f" (installed for {v['installed_when']}, config says {v['when']}: run {v['fix']})"
@@ -175,7 +203,8 @@ def actions_lines(groups: List[Group], actions: List[Action]) -> List[str]:
         out.append(f"{g.name}: {g.title}")
         for a in mine:
             marks = [m for m, on in (("chat", a.chat), ("long", a.long), ("model", a.model_task is not None),
-                                     ("network", a.network), ("paid", a.paid != ""), (a.kind, a.kind != "read"))
+                                     ("network", a.network), ("paid", a.paid != ""), (a.kind, a.kind != "read"),
+                                     ("parked", bool(a.parked)))
                      if on]
             out.append(f"  {a.name:<34} {a.line}" + (f"  [{', '.join(marks)}]" if marks else ""))
     return out

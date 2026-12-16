@@ -5,7 +5,6 @@ built, never called, and the Engine factory is a stub."""
 import io
 import json
 
-import pytest
 
 from zotwise.config import Config
 from zotwise.discovery import command, sunday
@@ -23,7 +22,9 @@ def test_the_arxiv_probe_carries_the_arxiv_address_only(tmp_path):
 
 
 def test_the_engine_sets_the_arxiv_agent_with_the_arxiv_address(monkeypatch):
-    arxiv = pytest.importorskip("findpapers.connectors.arxiv")
+    # findpapers is a main dependency, so a plain import: were a findpapers update to move the connector, the
+    # agent would silently go unset in production (arxiv_user_agent returns False), and this must fail, not skip.
+    import findpapers.connectors.arxiv as arxiv
     original = arxiv.ArxivConnector._prepare_headers
     monkeypatch.setattr(fpf, "engine", lambda key: object())     # a stub Engine: nothing is built or asked
     try:

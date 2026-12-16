@@ -142,7 +142,8 @@ def test_queue_order_filters_and_the_bar_ignored(env):
     seen = [r["cand_id"] for b in fake.batches for r in b]
     assert seen == [ids[0], ids[1], ids[3], ids[4], ids[5]]     # best first, below-bar ones in, library out
     assert res == {"window_id": 1, "route": "subscription", "triaged": 5, "usd_spent": 0.0, "queue_left": 0,
-                   "window_status": "done", "exit_reason": "done", "waiting_rerank": 0}
+                   "window_status": "done", "exit_reason": "done", "waiting_rerank": 0,
+                   "could_not_score": 0}
 
 
 def test_window_membership_from_alone_and_overlaps(env):
@@ -323,6 +324,20 @@ def test_the_spend_is_priced_at_the_model_that_answered():
     assert _usd(t) == pytest.approx(want)
 
 
+def test_a_model_with_no_price_is_counted_at_the_dearest_known_price_never_free():
+    # A batch submitted under an older prices table can come back from a model the table no longer lists. Its
+    # requests still cost money, so the window's and the source's spend take the highest known price, not $0.
+    from zotwise.discovery.backlog.triage import _usd
+    from zotwise.discovery.triage.prices import CACHE_WRITE_MULTIPLIER_1H, PRICES, cost
+    from zotwise.discovery.triage.run import BATCH_API, Totals
+    from zotwise.discovery.triage.store import Usage
+    use = {"input_tokens": 10_000, "output_tokens": 2_000}
+    t = Totals()
+    t.cache_for(BATCH_API, "claude-unpriced-9", "medium").add(Usage(**use))
+    dearest = max(cost(m, use, write_multiplier=CACHE_WRITE_MULTIPLIER_1H) for m in PRICES)
+    assert dearest > 0 and _usd(t) == pytest.approx(dearest)
+
+
 def _refit(cfg, version, later, scored=()):
     """A newer cold bar, as a cold refit makes; `scored`: candidates a re-rank scored under it."""
     conn = _store(cfg)
@@ -408,3 +423,130 @@ def test_a_run_that_fails_at_once_opens_no_window(env, monkeypatch):
     assert res["exit_reason"] == "error" and res["window_id"] is None
     conn = _store(env)
     assert conn.execute("SELECT COUNT(*) FROM backlog_windows").fetchone()[0] == 0
+
+
+def test_a_member_a_rank_tried_and_could_not_score_is_counted_and_the_window_finishes(env):
+    # The rank under VERSION tried every member; one had nothing to score (no text), so it has no VERSION score.
+    # It is never triaged, the window finishes without it, and triage, status and the notes line count it.
+    from zotwise.discovery.backlog import notes as backlog_notes
+    from zotwise.discovery.backlog.windows import mark_unscored
+    ids = _seed(env, 4)
+    conn = _store(env)
+    conn.execute("DELETE FROM scores WHERE cand_id = ?", (ids[3],))
+    mark_unscored(conn, [ids[3]], VERSION, NOW)
+    conn.commit()
+    conn.close()
+    fake = FakeTriage(write=_writer({ids[0]}))
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0, text
+    assert [r["cand_id"] for b in fake.batches for r in b] == ids[:3]
+    assert res["window_status"] == "done" and res["exit_reason"] == "done", res
+    assert res["waiting_rerank"] == 0 and res["could_not_score"] == 1, res
+    assert "1 could not be scored" in text and "waiting for a re-rank" not in text, text
+    status = "\n".join(command_status(env))
+    assert "1 could not be scored" in status and "waiting for a re-rank" not in status, status
+    conn = _store(env)
+    line = backlog_notes.write_backlog_notes(env, conn, NOW)
+    conn.close()
+    assert "1 backlog candidates could not be scored, so no note lists them" in line, line
+    # The source's catch-all note carries the count too, under its header, as the one line notes ever update.
+    other = (backlog_notes.notes_folder(env) / "Other.md").read_text(encoding="utf-8")
+    assert f"{backlog_notes.UNSCORED_PREFIX} 1 " in other, other
+
+
+def test_the_unscored_line_in_the_note_follows_the_count_and_leaves_every_other_line(env):
+    # Created with its header when there is a count; updated in place; gone at 0; nothing else touched, a hand
+    # edit included. No count and no note: no note is made.
+    from zotwise.discovery.backlog import notes as backlog_notes
+    from zotwise.discovery.backlog.windows import mark_unscored
+    path = backlog_notes.notes_folder(env) / "Other.md"
+    ids = _seed(env, 4)
+    _run(["--route", "subscription"], FakeTriage(write=_writer(set())))
+    conn = _store(env)
+    assert backlog_notes.write_backlog_notes(env, conn, NOW) == "" and not path.exists()
+    # A member loses its score and the rank marks it; a second one later.
+    conn.execute("DELETE FROM triage WHERE cand_id IN (?, ?)", (ids[2], ids[3]))
+    conn.execute("DELETE FROM scores WHERE cand_id IN (?, ?)", (ids[2], ids[3]))
+    mark_unscored(conn, [ids[3]], VERSION, NOW)
+    conn.commit()
+    backlog_notes.write_backlog_notes(env, conn, NOW)
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("---\ntype: discovery-backlog\n") and text.count(backlog_notes.UNSCORED_PREFIX) == 1
+    path.write_text(text + "\nMy own line.\n", encoding="utf-8")
+    mark_unscored(conn, [ids[2]], VERSION, NOW)
+    conn.commit()
+    backlog_notes.write_backlog_notes(env, conn, NOW)
+    text = path.read_text(encoding="utf-8")
+    assert f"{backlog_notes.UNSCORED_PREFIX} 2 " in text and text.count(backlog_notes.UNSCORED_PREFIX) == 1
+    assert "My own line." in text
+    conn.execute("DELETE FROM rank_unscored")
+    conn.commit()
+    backlog_notes.write_backlog_notes(env, conn, NOW)
+    after = path.read_text(encoding="utf-8")
+    assert backlog_notes.UNSCORED_PREFIX not in after and "My own line." in after
+    conn.close()
+
+
+def test_a_member_with_no_score_waits_until_a_rank_under_the_window_version_has_tried_it(env):
+    # A mark under another version (an older rank) says nothing about this one: the member still waits.
+    from zotwise.discovery.backlog.windows import mark_unscored
+    ids = _seed(env, 2)
+    conn = _store(env)
+    conn.execute("DELETE FROM scores WHERE cand_id = ?", (ids[1],))
+    mark_unscored(conn, [ids[1]], "cold-older-0000abcd", NOW)
+    conn.commit()
+    conn.close()
+    code, text, res = _run(["--route", "subscription"])
+    assert code == 0, text
+    assert res["waiting_rerank"] == 1 and res["could_not_score"] == 0, res
+    assert res["exit_reason"] == "waiting_rerank" and res["window_status"] != "done", res
+
+
+def test_a_schema_16_store_with_windows_moves_to_17_keeping_its_data(env):
+    # A store from before the rank marks: its table dropped and its version set back, with windows, members,
+    # scores and verdicts in it. Opening it adds the empty table, leaves every row, and a member with no score
+    # waits for a re-rank (no mark yet), as it did before.
+    from zotwise.discovery.backlog.windows import (could_not_score, open_window, ranked_version, waiting_rerank,
+                                                   windows)
+    from zotwise.discovery.store import SCHEMA_VERSION, open_store_readonly
+    ids = _seed(env, 3)
+    conn = _store(env)
+    open_window(conn, *normalize("2026-03", "2026-03"), NOW)
+    conn.execute("DELETE FROM scores WHERE cand_id = ?", (ids[2],))
+    conn.execute("DROP TABLE rank_unscored")
+    conn.execute("PRAGMA user_version = 16")
+    conn.commit()
+    counts = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+              for t in ("candidates", "scores", "backlog_windows", "sightings", "alert_messages")}
+    conn.close()
+    # Read-only, before the step: the missing table reads as no marks.
+    ro = open_store_readonly(store_path(env.data_dir))
+    (w,) = windows(ro)
+    v = ranked_version(ro, w)
+    assert waiting_rerank(ro, w, v, set()) == 1 and could_not_score(ro, w, v, set()) == 0
+    ro.close()
+    conn = _store(env)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 17
+    assert conn.execute("SELECT COUNT(*) FROM rank_unscored").fetchone()[0] == 0
+    assert {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in counts} == counts
+    (w,) = windows(conn)
+    assert waiting_rerank(conn, w, ranked_version(conn, w), set()) == 1
+    conn.close()
+
+
+def test_a_mark_lapses_when_the_member_gains_text_so_it_waits_for_a_rank_again(env):
+    # A member marked for having nothing to embed that later gets a title or abstract (a rematch, a merge) could
+    # now be scored: it waits for the next rank and keeps the window open, instead of counting as unscorable.
+    from zotwise.discovery.backlog.windows import mark_unscored, open_window, unscored_split, windows
+    ids = _seed(env, 2)
+    conn = _store(env)
+    open_window(conn, *normalize("2026-03", "2026-03"), NOW)
+    conn.execute("DELETE FROM scores WHERE cand_id = ?", (ids[1],))
+    mark_unscored(conn, [ids[1]], VERSION, NOW)
+    conn.commit()
+    (w,) = windows(conn)
+    assert unscored_split(conn, w, VERSION, set()) == (0, 1)
+    conn.execute("UPDATE candidates SET abstract = 'Now there is text to embed.' WHERE cand_id = ?", (ids[1],))
+    conn.commit()
+    assert unscored_split(conn, w, VERSION, set()) == (1, 0)
+    conn.close()

@@ -24,9 +24,12 @@ WEEKLY = p("weekly_max", "float", "No new session at or over this weekly usage p
            "--weekly-max", minimum=0, maximum=100)
 ROUTE = p("route", "enum", "subscription (default) or batch_api; the Batch API costs money and is started from "
           "the app only.", "--route", choices=("subscription", "batch_api"))
-USD = p("usd_total", "float", "Batch API spend, on its route or a fallback: at most this many US dollars in "
-        "this run.", "--usd-total",
+USD = p("usd_total", "float", "Batch API spend, on its route or a fallback (one this start chooses, or the "
+        "step's fallback in config.toml): at most this many US dollars in this run.", "--usd-total",
         minimum=0.01, maximum=500, prefill="api_usd_cap_per_run")
+# The same cap for a run that has no fallback (trials and experiment arms): its dollars go on its route alone.
+USD_ROUTE = p("usd_total", "float", "Batch API spend on its route: at most this many US dollars in this run.",
+              "--usd-total", minimum=0.01, maximum=500, prefill="api_usd_cap_per_run")
 NO_FALLBACK = p("no_fallback", "bool", "This run only: send refused items to no fallback model.", "--no-fallback")
 NAME = p("name", "name", "The run's name: letters, digits, dots, dashes, underscores.", "--name", required=True)
 SKILL_DIR = p("skill_dir", "path", "Another skill folder for this run.", "--skill-dir")

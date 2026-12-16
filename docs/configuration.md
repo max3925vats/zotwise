@@ -14,7 +14,8 @@ uv run zotwise config init                         # copy the template to config
 uv run zotwise config show                         # every key: its value, comment and doctor's verdict
 uv run zotwise config set ingest_limit 10          # shows the change; writes nothing
 uv run zotwise config set ingest_limit 10 --apply  # writes it, after keeping a copy of the old file
-                                                   # in <data_dir>/config-backups/ (it holds your keys)
+                                                   # in <data_dir>/config-backups/ (it holds your keys; two
+                                                   # writes in one second keep two copies, the second numbered -2)
 uv run zotwise config set usage.weekly_max 50      # a key inside a table: weekly_run, discovery_run, usage,
                                                    # usage.TASK or control
 ```

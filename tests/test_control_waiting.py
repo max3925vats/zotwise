@@ -44,7 +44,7 @@ def test_the_weekly_run_waiting_before_consolidate_is_waiting_for_usage(cfg: Con
     assert [w["run"] for w in waits] == ["weekly run"]
     assert waits[0]["message"] == "5-hour 95% >= 90%, sleeping until 21:12 EST" and waits[0]["until"]
     text = _text(cfg)
-    assert "Waiting for usage (weekly run)" in text and "locks: free" in text
+    assert "waiting for usage (weekly run)" in text and "locks: free" in text
     assert waits[0]["kind"] == "usage"
 
 
@@ -56,7 +56,7 @@ def test_the_weekly_scripts_own_lock_wait_reads_as_waiting_for_a_lock(cfg: Confi
     waits = _waits(cfg)
     assert [(w["run"], w["kind"]) for w in waits] == [("weekly run", "lock")], waits
     assert waits[0]["message"] == "the library lock is held (pid 4242 ingest)" and waits[0]["until"]
-    assert "Waiting for a lock (weekly run)" in _text(cfg)
+    assert "waiting for a lock (weekly run)" in _text(cfg)
     # Past the 2-hour wait with nothing after it, the run gave up or was killed: not waiting.
     (cfg.data_dir / "weekly_run.log").write_text(
         f"{_at(300)} start: weekly run\n"
@@ -82,7 +82,7 @@ def test_an_auto_run_on_its_own_waiting_is_named_as_such(cfg: Config) -> None:
     (cfg.data_dir / "weekly_run.log").write_text(f"{_at(3000)} start: weekly run\n{_at(2900)} end: completed\n")
     (cfg.data_dir / "auto_run.log").write_text(f"{_at(5)} wait 1800 s: 5-hour 92% >= 90%, sleeping until x\n")
     assert [w["run"] for w in _waits(cfg)] == ["auto run"]
-    assert "Waiting for usage (auto run)" in _text(cfg)
+    assert "waiting for usage (auto run)" in _text(cfg)
 
 
 def test_a_weekly_run_killed_without_its_end_line_does_not_claim_later_auto_run_waits(cfg: Config) -> None:
@@ -101,7 +101,7 @@ def test_a_wait_that_ran_out_or_was_followed_by_more_work_is_not_waiting(cfg: Co
     log.write_text(f"{_at(30)} start: weekly run\n{_at(20)} consolidate: wait 3600 s: 5-hour 95% >= 90%\n"
                    f"{_at(2)} consolidate: ok\n")
     assert _waits(cfg) == []
-    assert "Waiting for usage" not in _text(cfg)
+    assert "waiting for usage" not in _text(cfg)
 
 
 def _discovery_run(cfg: Config, run_id: str) -> None:
@@ -129,7 +129,7 @@ def test_the_discovery_run_waiting_for_usage_holds_no_lock_and_is_not_finished_n
     runs = status.last_runs(cfg)
     assert [w["run"] for w in runs["waiting"]] == ["discovery run"]
     assert runs["sunday"]["parts"]["text"] == "feeds ok · triage not finished · no note"
-    assert "Waiting for usage (discovery run)" in _text(cfg)
+    assert "waiting for usage (discovery run)" in _text(cfg)
 
 
 def test_the_describe_block_says_what_waiting_means_and_that_a_stopped_weekly_run_may_have_a_note(
@@ -147,3 +147,22 @@ def test_the_backlog_scripts_wait_for_the_weekly_window_is_not_a_wait_for_usage(
     (cfg.data_dir / "auto_run.log").write_text(
         f"{_at(5)} wait 1800 s: the weekly run's usage window (Tue 18:00 to Wed 06:30) is kept free; it ends x\n")
     assert _waits(cfg) == []
+
+
+def test_a_discovery_run_still_fetching_its_feeds_is_the_last_run_not_the_one_before(cfg: Config) -> None:
+    # A real run writes its `runs` row only when its feeds end; until then it holds the discovery lock, and the
+    # status, the app and a chat name it, as discovery status does, never the previous run.
+    import os
+    from zotwise.lock import lock_path
+    _discovery_run(cfg, "20261207T110000Z-discovery-run")
+    lock_path(cfg.data_dir, "discovery").write_text(f"pid {os.getppid()} discovery run 20261214T110000Z-discovery-run\n")
+    sunday = status.last_runs(cfg)["sunday"]
+    assert sunday["run_id"] == "20261214T110000Z-discovery-run"
+    assert sunday["parts"]["text"] == "feeds running · triage not started · no note"
+    assert sunday["note"] is None and sunday["outcome"] == "" and sunday["started"].startswith("2026-12-14T11:00")
+    assert sunday["log"].endswith("20261214T110000Z-discovery-run.log")
+    assert "feeds running" in _text(cfg)
+    # A collect-only run holding the lock is not a real run: the newest row is still the last run.
+    lock_path(cfg.data_dir, "discovery").write_text(
+        f"pid {os.getppid()} discovery run 20261214T020000Z-discovery-collect\n")
+    assert status.last_runs(cfg)["sunday"]["run_id"] == "20261207T110000Z-discovery-run"

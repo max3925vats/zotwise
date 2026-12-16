@@ -18,6 +18,11 @@ backfill windows only (and backlog notes items judged in alert windows only, so 
 verdicts), headings per publication year (`candidates.year`), `Found by:` the item's backfill feeds, `shown`
 section `backfill`, frontmatter `type: discovery-backfill`.
 
+Members of this source's windows that a rank tried and could not score are never triaged, so no note lists them.
+Their count goes in the summary line and in one line under the header of the source's `Other.md`, the note with
+no hub: the only line a note ever has rewritten in place. It is added (with the note, when there is none yet)
+when the count is above 0, changed when the count changes and removed at 0; every other line stays.
+
 Backlog candidates whose preprint is in the library are listed apart, in one note of their own
 (library_preprints.py), never in a hub's note.
 """
@@ -29,7 +34,7 @@ import sqlite3
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
+from typing import AbstractSet, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from ...config import Config
 from ...render.concepts import hub_stem
@@ -38,10 +43,13 @@ from ..library_preprints import write_backlog_note
 from ..note import Item, _item, hub_linker, item_lines, write_atomic
 from ..pastnotes import ADDED_HEADING
 from ..labels import READ_LIKE_SQL
+from ..queue import cut_ids
 from .calibrate import NOTE_PREFIX
-from .windows import ALERTS, BACKFILL
+from .windows import ALERTS, BACKFILL, could_not_score, ranked_version, windows
 
 SECTION = "backlog"
+# Starts the one line a note keeps up to date: found again by it, so it is changed or removed, never repeated.
+UNSCORED_PREFIX = "Could not be scored:"
 OTHER = "Other"
 FOUND_BY = "Found by: scholar_alert."
 UNKNOWN = "Unknown year"
@@ -166,9 +174,72 @@ def notes_folder(cfg: Config, source: str = ALERTS) -> Path:
     return cfg.vault_root / cfg.discovery_dir / KINDS[source].folder
 
 
-def write_backlog_notes(cfg: Config, conn: sqlite3.Connection, now: datetime, source: str = ALERTS) -> str:
+def unscored_count(conn: sqlite3.Connection, source: str, skip: AbstractSet[int]) -> int:
+    """Members of this source's windows a rank tried and could not score (`skip`: the cuts that are on)."""
+    try:
+        return sum(could_not_score(conn, w, ranked_version(conn, w), skip) for w in windows(conn, source))
+    except sqlite3.OperationalError:
+        return 0        # a store with no backlog tables yet
+
+
+def write_backlog_notes(cfg: Config, conn: sqlite3.Connection, now: datetime, source: str = ALERTS,
+                        skip: Optional[AbstractSet[int]] = None) -> str:
     """Adds every new read verdict of this source's windows to its hub's note; returns one summary line
-    (empty when nothing was new)."""
+    (empty when nothing was new and no member was left unscored). `skip`: the cuts that are on, worked out here
+    when the caller has not."""
+    if skip is None:
+        skip = cut_ids(cfg, conn)
+    unscored = unscored_count(conn, source, skip)
+    tail = (f"{unscored} {'backfill' if source == BACKFILL else 'backlog'} candidates could not be scored, so no "
+            "note lists them" if unscored else "")
+    line = _write(cfg, conn, now, source)
+    _unscored_line(cfg, now, source, unscored)
+    return "; ".join(x for x in (line, tail) if x)
+
+
+def unscored_text(n: int) -> str:
+    return (f"{UNSCORED_PREFIX} {n} {'candidate' if n == 1 else 'candidates'} in these windows had nothing to "
+            "score (no title or abstract to embed), so triage never sees them and no note lists them.")
+
+
+def set_unscored_line(text: str, n: int) -> str:
+    """The note's text with its count line set to `n` (removed at 0): replaced where it is, else added before the
+    first `## ` heading. No other line changes."""
+    lines = text.split("\n")
+    at = next((i for i, ln in enumerate(lines) if ln.startswith(UNSCORED_PREFIX)), None)
+    if at is not None:
+        if n:
+            lines[at] = unscored_text(n)
+        else:
+            # The blank line added with it goes with it.
+            del lines[at:at + 2 if at + 1 < len(lines) and not lines[at + 1].strip() else at + 1]
+        return "\n".join(lines)
+    if not n:
+        return text
+    pos = next((i for i, ln in enumerate(lines) if ln.startswith("## ")), None)
+    if pos is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", unscored_text(n), ""]
+    else:
+        lines[pos:pos] = [unscored_text(n), ""]
+    return "\n".join(lines)
+
+
+def _unscored_line(cfg: Config, now: datetime, source: str, n: int) -> None:
+    """Keeps the count line of the source's `Other.md` at `n`; makes the note (header only) only for a count."""
+    path = notes_folder(cfg, source) / note_name(None)
+    if not path.exists() and not n:
+        return
+    text = (path.read_text(encoding="utf-8") if path.exists()
+            else note_header(OTHER, now.astimezone().date().isoformat(), source))
+    new = set_unscored_line(text, n)
+    if new != text or not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(path, new)
+
+
+def _write(cfg: Config, conn: sqlite3.Connection, now: datetime, source: str) -> str:
     kind = KINDS[source]
     day = now.astimezone().date().isoformat()
     published = write_backlog_note(cfg, conn, day, write_atomic) if source == ALERTS else ""
@@ -203,4 +274,5 @@ def write_backlog_notes(cfg: Config, conn: sqlite3.Connection, now: datetime, so
     return f"{line}; {published}" if published else line
 
 
-__all__ = ["KINDS", "insert_items", "note_header", "note_name", "notes_folder", "write_backlog_notes"]
+__all__ = ["KINDS", "UNSCORED_PREFIX", "insert_items", "note_header", "note_name", "notes_folder",
+           "set_unscored_line", "unscored_count", "unscored_text", "write_backlog_notes"]

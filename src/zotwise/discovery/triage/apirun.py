@@ -133,7 +133,8 @@ def resume(route: BatchRoute, conn: Any, purpose: str, options_for: Callable[[Se
     reconcile_intents(route, conn, purpose, out)
     done = []
     for rec in pending_batches(conn, purpose):
-        say(f"Batch API: resuming batch {rec.batch_id} ({len(rec.cand_ids)} requests, run {rec.run_id})", out)
+        say(f"Batch API: resuming batch {rec.batch_id} ({len(rec.cand_ids)} requests, run {rec.run_id}); polling "
+            f"every {minutes(route.poll_minutes)} for up to {route.max_wait_hours:g} hours", out)
         if not route.wait(rec.batch_id):
             alert(f"Batch API: batch {rec.batch_id} has still not ended; left for the next run", out)
             continue

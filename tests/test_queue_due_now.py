@@ -70,10 +70,10 @@ def test_control_status_shows_the_queue_itself(tmp_path: Path, monkeypatch) -> N
                  "SELECT cand_id, 'other-model', '{}', 0.9, 1, ? FROM candidates", (NOW.isoformat(),))
     conn.commit()
     conn.close()
-    monkeypatch.setattr(queue, "TRIAGE_SKILL_DIR", folder)
+    # due_now's skill folder default is bound when it is defined, so the folder is passed through its callers.
     import zotwise.discovery.queue as q
     real = q.due_now
-    monkeypatch.setattr(q, "due_now", lambda c, cn, skill_dir=folder: real(c, cn, skill_dir))
+    monkeypatch.setattr(q, "due_now", lambda c, cn, skill_dir=folder, **kw: real(c, cn, skill_dir, **kw))
     d = status.discovery(cfg)
     assert d["waiting_for_triage"] == 4 and "waiting_for_triage_about" not in d
     text = "\n".join(status_lines(status.snapshot(cfg, ["discovery"])))

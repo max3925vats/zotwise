@@ -15,6 +15,7 @@ app or chat that started it closes. Every start, refusal and stop is one line of
 `<data_dir>/logs/control/actions.jsonl`.
 """
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -43,6 +44,9 @@ SHORT_TIMEOUT = 120
 # is the one such action and ends well within this.
 LONG_FOREGROUND_TIMEOUT = 600
 STOP_WAIT = 10.0
+# After a timed-out run's group is ended, how long what is left of its output is read: a child that put itself in
+# a session of its own outlives the group and may keep the pipes open, and the caller (a chat's dry run) waits.
+DRAIN_TIMEOUT = 5.0
 _DOMAINS = {"none": (), "library": (LIBRARY,), "discovery": (DISCOVERY,), "both": (LIBRARY, DISCOVERY)}
 
 
@@ -255,12 +259,31 @@ def _run_short(action: Action, argv: List[str], env: Dict[str, str], launch: Lau
     except subprocess.TimeoutExpired:
         _kill_group(proc)
         # What it printed before the timeout is kept: it says how far the command got.
-        out, err = proc.communicate()
+        out, err = _drain(proc)
         # Not "refused": the command did start, so some of its work may be done.
         return Outcome("timed_out", f"{action.name} timed out after {limit:g} s; the command ran partly and may "
-                                    "have changed things", action.name, argv, stdout=out or "", stderr=err or "")
+                                    "have changed things", action.name, argv, stdout=out, stderr=err)
     return Outcome("ran", f"{action.name} exited {proc.returncode}", action.name, argv, code=proc.returncode,
                    stdout=out, stderr=err)
+
+
+def _drain(proc: "subprocess.Popen[str]") -> Tuple[str, str]:
+    """What the ended run printed, read for DRAIN_TIMEOUT seconds at most; past that, what was read so far, and
+    the pipes are closed so nothing waits on them."""
+    try:
+        out, err = proc.communicate(timeout=DRAIN_TIMEOUT)
+        return out or "", err or ""
+    except subprocess.TimeoutExpired as exc:
+        # The partial output comes as bytes, whatever the text mode.
+        def text(raw: Any) -> str:
+            return raw.decode("utf-8", "replace") if isinstance(raw, bytes) else (raw or "")
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                pipe.close()
+        # Reap the killed child, so it does not stay a zombie; its escaped children are not ours to wait for.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=1)
+        return text(exc.stdout), text(exc.stderr)
 
 
 def _kill_group(proc: "subprocess.Popen[str]") -> None:
@@ -342,8 +365,8 @@ def _stop(cfg: Config, job_id: str, caller: str, wait: float) -> Outcome:
     while time.monotonic() < deadline and job.running:
         time.sleep(0.1)
     if job.running:
-        return Outcome("stopped", f"sent the stop to job {job_id}; it is still ending (it finishes the step in "
-                                  f"hand first)", job.record.get("action", ""), job_id=job_id)
+        return Outcome("stopped", f"sent the stop to job {job_id}; it is still ending (a weekly run stops its "
+                                  f"step and writes its note first)", job.record.get("action", ""), job_id=job_id)
     return Outcome("stopped", f"job {job_id} ended at {job.ended or 'now'} with code {job.exit_code}",
                    job.record.get("action", ""), job_id=job_id, code=job.exit_code)
 

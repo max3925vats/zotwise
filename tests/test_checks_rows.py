@@ -1,7 +1,5 @@
 """Row checks: quote, number, parameter, attachment and duplicate checks, and checks.sqlite."""
 
-import sqlite3
-
 from zotwise.checks import store
 from zotwise.checks.duplicates import duplicates
 from zotwise.checks.pages import read_text
@@ -158,4 +156,3 @@ def test_a_store_at_another_version_reads_as_nothing_checked_and_is_rebuilt(tmp_
     assert store.read_outcomes(path) == {}
     conn = store.connect(path)
     assert conn.execute("SELECT COUNT(*) FROM row_checks").fetchone()[0] == 0
-    assert isinstance(conn, sqlite3.Connection)

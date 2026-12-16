@@ -22,13 +22,27 @@ uv run zotwise mcp --print-config --control
 After you update zotwise, restart the app that runs `zotwise mcp` (the Claude desktop app, for both servers): a
 running server keeps the code it started with until then.
 
+To tell whether the chat tools and the app are current: `zotwise --version` prints the version and the commit your
+zotwise folder is at. The status (the chat's `status` and `zotwise control status`) begins with a `zotwise` section:
+the version, the commit the process loaded when it started and the folder's commit now; when they differ, the
+server runs older code, and the text line says to restart the Claude app. The status also gives `app_sha256`, the hash of
+`app/zotwise.html` as it is in the folder now. The app's Settings ends with the commit it was published from
+beside zotwise's, says to republish the app only when the page itself changed since then, and to restart the
+Claude app when the server runs older code.
+
+A weekly run killed from outside (a restart or logout during the run) leaves no end line in `weekly_run.log`. The
+status reads the process id the run's start line names: while it lives the run is running, unless the Mac booted after the run began (the
+restart killed it, and another process has the id); once it is gone the last weekly run reads "stopped (no end line)", with its last line's time and `scripts/weekly_run.sh --now` to run
+it again, since nothing resumes it. A run stopped by a signal (an unload, a logout, a stop from the app) writes its
+end line, "stopped (SIGTERM)" or the like, and gets the same command. `zotwise doctor` warns of both the same way.
+
 A chat then has these tools:
 
 | Tool | What it returns |
 |---|---|
 | `status` | One snapshot: what is running, locks, the last weekly and discovery runs, usage against the caps, papers waiting and on hold, concepts, discovery, schedules and the latest notes |
 | `actions` | The actions a chat may dry-run, each with its help and parameters |
-| `dry_run` | Runs one of those actions to its end and returns its output. It records no job and changes no store, note or setting; the command keeps only its own run log in `data/logs/runs/`, as every zotwise command does |
+| `dry_run` | Runs one of those actions to its end and returns its output. It records no job and changes no store, note or setting; the command keeps only its own run log in `data/logs/runs/`, as the command's own run does |
 | `jobs`, `job_log` | The control jobs, newest first, and the end of one job's log |
 | `holds` | Why each held or refused paper is held, and the action that clears it |
 | `report` | The last weekly or discovery run's own note, or why there is none (a run stopped before it wrote one) |
@@ -47,7 +61,7 @@ What the status lines mean, where people misread them most:
 - **Waiting for triage** is the weekly triage queue itself, the number `zotwise discovery status` prints. Papers held
   out of weekly triage (and the explore run they belong to), explore-only papers and backlog or backfill papers have
   lines of their own. "Above the bar" always means the bar in use.
-- **Usage** gives the reading's age and what wrote it (`weekly 80.0% ...; read 8 h ago from a map log`), says
+- **Usage** gives the reading's age and what wrote it (`weekly 80.0% ...; from a map log last written 8 h ago`), says
   `over the ingest weekly cap` when a reading is at or over it, and `rejected until <time>` when the service was
   refusing sessions. A window shown as "reset since the reading" started anew after the reading: there is no
   number for it yet, which is not 0. Only session logs hold readings: an experiment's reading counts only while no
@@ -70,7 +84,7 @@ start from the app or a terminal.
 
 | Command | What it does |
 |---|---|
-| `zotwise control status` | The same sections as the chat's `status`, read with config.toml as it is now (the chat's tool server reads config.toml once, when it starts: after a settings change, start a new chat to see it there) |
+| `zotwise control status` | The same sections as the chat's `status`, read with config.toml as it is now (the chat's tool server reads config.toml once, when it starts, and one server serves every chat: after a settings change, restart the Claude app to see it there) |
 | `zotwise control actions` | Every action, by group, with markers; `--chat` lists only what a chat may run, `--group G` one group |
 | `zotwise control help [ACTION]` | What an action does, its warning, its choices and its command's `--help`; no name lists the groups |
 | `zotwise control holds` | Every hold and refusal, with the action that clears each |

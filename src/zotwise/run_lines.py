@@ -44,10 +44,11 @@ def _age(seconds: float) -> str:
 
 
 def usage_line(data_dir: Optional[Path], now: Optional[float] = None) -> Optional[str]:
-    """`Usage now: 5-hour X%, weekly Y% (read 5 min ago)`, read as the scripts read it; None with no data folder.
+    """`Usage now: 5-hour X%, weekly Y% (log last written 5 min ago)`, as the scripts read it; None with no data folder.
 
     The reading is the newest session log's last usage event, which may be hours old when this run started no
-    session; its age, from the log's last write, says how far to trust the figures."""
+    session. The event carries no time of its own and a log keeps being written after its last usage event, so
+    the line says what is known, when the log was last written, and not that the figures were read then."""
     if data_dir is None:
         return None
     at = time.time() if now is None else now
@@ -56,7 +57,7 @@ def usage_line(data_dir: Optional[Path], now: Optional[float] = None) -> Optiona
         return "Usage now: no reading found"
     line = f"Usage now: 5-hour {r['five_hour']['pct']:g}%, weekly {r['seven_day']['pct']:g}%"
     try:
-        line += f" (read {_age(max(at - Path(r['log']).stat().st_mtime, 0.0))})"
+        line += f" (log last written {_age(max(at - Path(r['log']).stat().st_mtime, 0.0))})"
     except OSError:
         pass        # the log went away since it was read: the figures stand without an age
     return line

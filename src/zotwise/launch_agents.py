@@ -12,8 +12,12 @@ from typing import Any, Dict, Optional
 from .config import Config
 from .weekly_settings import WEEKDAYS
 
-__all__ = ["AGENTS", "NIGHTLY", "agent_path", "configured_when", "installed_daily", "installed_when",
+__all__ = ["AGENTS", "STOP_GRACE_SECONDS", "NIGHTLY", "agent_path", "configured_when", "installed_daily", "installed_when",
            "nightly_state"]
+
+# Seconds launchd gives an agent's run between SIGTERM and SIGKILL when it stops the job (its default is 20): the
+# run's trap writes its end line at once, then needs time for the note and the notification.
+STOP_GRACE_SECONDS = 60
 
 # Status key, launchd label, what people call it, the command that installs it.
 AGENTS = (("weekly", "com.zotwise.weekly", "the weekly run", "scripts/weekly_run.sh --install"),

@@ -5,7 +5,10 @@ The scorer is prefilter's, restricted to the backlog-only candidates (`only`), s
 means are the weekly ones and the cuts that are on remove candidates as usual. A later model version (the library
 changed) makes `rank` rescore them. Triage reads the scores of the one version the window was ranked under
 (windows.ranked_version), so a cold refit leaves a window on its version and a re-rank moves it to the newest; a
-member with no score under it waits for the next rank. Rerunning scores nothing new.
+member with no score under it waits for the next rank. A member an enriching rank tries and cannot score (nothing
+to embed) is marked under the rank's version (windows.mark_unscored): triage then counts it as could not be scored,
+never triages it and does not keep its window open for it. A rank under --no-enrich marks nothing: it fetched
+nothing, so a member with no text there may only be waiting for enrichment. Rerunning scores nothing new.
 """
 
 import sqlite3
@@ -18,6 +21,7 @@ from ...net.http import JsonClient
 from ...related.embeddings import EmbedderFactory
 from ..prefilter import ScoreStats, score_candidates, summary_lines
 from ..store import alert_backlog_only
+from .windows import mark_unscored
 
 
 @dataclass
@@ -29,6 +33,8 @@ class RankReport:
     above: Dict[str, str] = field(default_factory=dict)       # kind -> "n of m (share)"
     deciles: List[float] = field(default_factory=list)        # 10th, 20th, ... 90th percentile scores
     left: int = 0                     # scored under the current version, not in the library, not cut, not triaged
+    unscored: int = 0                 # tried under the current version and could not be scored (nothing to embed)
+    enriched: bool = True             # False under --no-enrich: the unscored are not marked, only counted
     name: str = "backlog"             # the command, for the report's first line
     # The backfill's counts per month of publication: month -> (candidates, scored, above the bar).
     months: Dict[str, List[int]] = field(default_factory=dict)
@@ -55,7 +61,8 @@ def rank(conn: sqlite3.Connection, cfg: Config, items: Sequence[Dict[str, Any]],
     # backlog and backfill status lines leave them out.
     library = {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 1")}
     ours = set(ours) - library
-    report = RankReport(stats, candidates=len(ours), scored_now=stats.scored, name=name, ids=sorted(ours))
+    report = RankReport(stats, candidates=len(ours), scored_now=stats.scored, name=name, ids=sorted(ours),
+                        enriched=client is not None)
     if stats.bar is None:
         return report
     version = stats.bar.model_version
@@ -65,6 +72,14 @@ def rank(conn: sqlite3.Connection, cfg: Config, items: Sequence[Dict[str, Any]],
     report.title_only = sum(1 for r in mine if r["title_only"])
     report.scored_ids = [int(r["cand_id"]) for r in mine]
     report.above_ids = [int(r["cand_id"]) for r in mine if r["above_bar"]]
+    # Ours, not cut, and still with no score under this version: tried and could not be scored.
+    unscored = ours - set(stats.excluded) - {int(r["cand_id"]) for r in rows}
+    # Only after enrichment: under --no-enrich a member with no text may only not have been fetched yet, and a mark
+    # would let triage pass it by and its window finish without it.
+    if client is not None:
+        mark_unscored(conn, unscored, version, now)
+        conn.commit()
+    report.unscored = len(unscored)
     for kind, flag in (("title and abstract", 0), ("title only", 1)):
         group = [r for r in mine if int(r["title_only"] or 0) == flag]
         n = sum(1 for r in group if r["above_bar"])
@@ -83,7 +98,13 @@ def rank_lines(report: RankReport) -> List[str]:
                      "bar: " + ", ".join(f"{k} {v}" for k, v in report.above.items()))
         if report.deciles:
             lines.append("Score deciles (10th to 90th): " + ", ".join(f"{x:.3f}" for x in report.deciles))
-        lines.append(f"Left to triage: {report.left}")
+        if not report.unscored:
+            unscored = ""
+        elif report.enriched:
+            unscored = f"; could not be scored {report.unscored} (nothing to embed; never triaged)"
+        else:
+            unscored = f"; not scored {report.unscored} (not enriched; the enriching rank marks them)"
+        lines.append(f"Left to triage: {report.left}{unscored}")
     for month, (n, scored, above) in sorted(report.months.items()):
         lines.append(f"  {month}: candidates {n}, scored {scored}, above the bar {above}")
     return lines

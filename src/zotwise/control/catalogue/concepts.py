@@ -25,7 +25,7 @@ _CONSOLIDATE = Action(
             "merges and the run's id, which the run prints.")
 _SUMMARIES = Action(
     name="summaries", group="concepts", kind="write", words=("summaries",), locks="library",
-    model_task="summaries", long=True, paid="route",
+    model_task="summaries", long=True, paid="route", fallback_key="summary_fallback",
     params=(limit("max_concepts", "concepts"),
             p("concepts", "text", "Make these concepts' summaries due (only these).", "--concepts", many=True),
             p("explainers", "bool", "With concepts or all: make their explainers due too.", "--explainers"),
@@ -39,7 +39,7 @@ _SUMMARIES = Action(
          "batch of 40 concepts takes about an hour; older summaries are kept in the store.")
 _EQUATIONS = Action(
     name="equations.fill", group="concepts", kind="write", words=("equations", "fill"), locks="library",
-    model_task="equations", long=True, paid="route",
+    model_task="equations", long=True, paid="route", fallback_key="equations_fallback",
     params=(limit("max_equations", "equations"),
             p("keys", "key", "Only these papers.", "--keys", many=True),
             p("redo", "bool", "With keys: transcribe their stored answers again.", "--redo"),
@@ -60,8 +60,9 @@ _MAP_BUILD = Action(
          "excluded, names the new groups in one model session (the map-concepts skill) and writes the map notes. "
          "Takes a few minutes.",
     warning="Machine groups are regrouped at once, without a proposal: groups that no longer hold together are "
-            "retired and new ones appear. Your own groups, pins and exclusions are kept. Propose regroup shows "
-            "the changes first.")
+            "retired and new ones appear, and a retired group's map note is deleted, or moved to _orphaned when "
+            "you edited it. Your own groups, pins and exclusions are kept. Propose regroup shows the changes "
+            "first.")
 _MAP_PLACE = Action(
     name="map.place", group="concepts", kind="write", words=("map", "place"), locks="library",
     line="Place new hubs in the concept map",

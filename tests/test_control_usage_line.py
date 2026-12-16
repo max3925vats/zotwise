@@ -46,13 +46,13 @@ def test_the_line_gives_the_readings_age_and_the_kind_of_log(cfg: Config) -> Non
          now + 86400)
     u = status.usage(cfg)
     assert u["from_log"]["source"] == "map" and u["from_log"]["age_hours"] == pytest.approx(8, abs=0.1)
-    assert "read 8 h ago from a map log" in _usage_line(cfg)
+    assert "from a map log last written 8 h ago" in _usage_line(cfg)
 
 
 def test_an_extraction_session_log_is_named_as_one(cfg: Config) -> None:
     now = time.time()
     _log(cfg.data_dir / "logs" / "0.6.1" / "ABCD1234.log", now - 120, 0.1, now + 3600, 0.3, now + 86400)
-    assert "read 2 min ago from an extraction log" in _usage_line(cfg)
+    assert "from an extraction log last written 2 min ago" in _usage_line(cfg)
 
 
 def test_a_reading_at_or_over_the_ingest_weekly_cap_says_so(cfg: Config) -> None:

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from zotwise import cli
-from zotwise.config import REPO_ROOT, Config, ConfigError, load_config
+from zotwise.config import Config, ConfigError, load_config
 from zotwise.zotero import api, files
 from zotwise.zotero.command import run_inventory
 
@@ -144,6 +144,26 @@ def test_unchanged_pdf_hashes_are_reused_and_a_touched_file_is_hashed_again(env,
     assert hashed == ["a one.pdf"]
 
 
+def test_a_bumped_attachment_version_is_hashed_again_with_size_and_mtime_unchanged(env, monkeypatch):
+    att = next(a for a in env["fake"].lib["attachments"] if a["key"] == "PDFA0001")
+    att["version"] = 1                     # every local API record carries its version
+    _run(env)
+    hashed = []
+    real = files._hash
+
+    def spy(path):
+        hashed.append(Path(path).name)
+        return real(path)
+
+    monkeypatch.setattr(files, "_hash", spy)
+    # Zotero raises an attachment's version when it changes the record; the file on disk is as it was.
+    _run(env)
+    assert hashed == []                    # same version: reused
+    att["version"] = 2
+    _run(env)
+    assert hashed == ["a one.pdf"]
+
+
 # Smaller inventory details.
 
 def test_library_version_is_the_newest_seen():
@@ -163,7 +183,7 @@ def test_zotero_inventory_refuses_dry_run(monkeypatch):
     assert exc.value.code == 2
 
 
-def test_relative_paths_resolve_against_the_repo_and_empty_ones_are_refused(tmp_path):
+def test_relative_paths_resolve_against_the_config_files_folder_and_empty_ones_are_refused(tmp_path):
     cfg_path = tmp_path / "config.toml"
     cfg_path.write_text('vault_root = "vault"\ndata_dir = "data"\nzotero_data_dir = "Zotero"\n')
     cfg = load_config(cfg_path)
@@ -171,4 +191,3 @@ def test_relative_paths_resolve_against_the_repo_and_empty_ones_are_refused(tmp_
     cfg_path.write_text('vault_root = ""\ndata_dir = "data"\n')
     with pytest.raises(ConfigError, match="vault_root"):
         load_config(cfg_path)
-    assert REPO_ROOT.is_dir()

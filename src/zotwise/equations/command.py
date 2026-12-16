@@ -78,7 +78,7 @@ def run_status(cfg: Config, out: TextIO) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     parser = Parser(prog="zotwise equations fill", description=__doc__.splitlines()[0])
-    parser.add_argument("--dry-run", action="store_true", help="list what is due and the page counts; write nothing")
+    parser.add_argument("--dry-run", action="store_true", help="list what is due and the page counts; write nothing but its run log")
     parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT,
                         help=f"equations in one run (default {DEFAULT_LIMIT})")
     parser.add_argument("--keys", nargs="+", metavar="KEY", default=[],
@@ -107,7 +107,7 @@ def equations_main(argv: List[str], out: Optional[TextIO] = None) -> int:
         try:
             cfg = load_config()
         except ConfigError as exc:
-            out.write(f"{exc}\n")
+            alert(str(exc), out)
             return 1
         return run_status(cfg, out)
     if argv[:1] != ["fill"]:

@@ -142,3 +142,16 @@ def test_equations_status_error_goes_to_stderr(tmp_path, monkeypatch, capsys):
     assert ec.run_status(_cfg(tmp_path), sys.stdout) == 1
     got = capsys.readouterr()
     assert "no inventory snapshot" in got.err and "no inventory snapshot" not in got.out
+
+
+def test_equations_status_config_error_goes_to_stderr(monkeypatch, capsys):
+    from zotwise.config import ConfigError
+    from zotwise.equations import command as ec
+
+    def fail():
+        raise ConfigError("config.toml: bad value")
+
+    monkeypatch.setattr(ec, "load_config", fail)
+    assert ec.equations_main(["status"]) == 1
+    got = capsys.readouterr()
+    assert "bad value" in got.err and "bad value" not in got.out

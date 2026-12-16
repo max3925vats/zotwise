@@ -75,7 +75,7 @@ def test_status_json_on_an_empty_data_folder(cfg: Config) -> None:
 def test_status_lines_end_with_a_result(cfg: Config) -> None:
     code, text = _run(["status"])
     lines = text.splitlines()
-    assert code == 0 and lines[0] == "locks: free"
+    assert code == 0 and lines[0].startswith("zotwise ") and lines[1] == "locks: free"
     # A render zotwise has no record of reads "not recorded yet", never "None"; the text ends with its key.
     assert "last render not recorded yet" in text and "last render None" not in text
     assert lines[-1] == "(what each number means: -v, or the describe block of --json)"
@@ -157,3 +157,12 @@ def test_the_calibrate_sample_is_refused_below_two_as_the_command_refuses_it() -
         action.argv({"sample": 1}, {}, [])
     argv, _ = action.argv({"sample": 2}, {}, [])
     assert argv[-2:] == ["--sample", "2"]
+
+
+def test_a_parked_action_says_so_in_the_list_and_in_its_group(cfg: Config) -> None:
+    code, text = _run(["actions"])
+    line = next(x for x in text.splitlines() if x.strip().startswith("ask.bench.index "))
+    assert code == 0 and "parked" in line
+    code, text = _run(["help", "experiments"])
+    line = next(x for x in text.splitlines() if x.strip().startswith("ask.bench.index:"))
+    assert code == 0 and line.endswith("(parked)")

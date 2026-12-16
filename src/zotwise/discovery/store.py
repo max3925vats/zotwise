@@ -52,6 +52,10 @@ merge left pointing at a merged-away candidate.
 Schema 16 recomputes, once, `is_preprint` on candidates with a 10.1101 DOI (worktypes.py): a preprint when the stored
 type is posted-content or preprint, or the DOI has bioRxiv's own shape; a Cold Spring Harbor journal DOI is not. A
 flag never set stays unset unless the paper is a preprint.
+Schema 17 adds `rank_unscored`: the backlog and backfill members a `backlog rank` or `backfill rank` tried and could
+not score (nothing to embed), one row per member and the cold version it ranked under, so triage tells such a member
+from one no rank has tried yet, and the text it had then, so a member that gains a title or abstract waits for a
+rank again; created by SCHEMA on open, so its step has nothing to change.
 """
 
 import json
@@ -69,7 +73,7 @@ from ..render.zotero_meta import normalize_for_compare
 from .merge import drop_left_behind, merge_candidates
 
 STORE_NAME = "discovery.sqlite"
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 # The backlog match runs beside the scheduled runs, so two
 # processes may write at once. A writer waits up to this long for the other's lock instead of failing.
 BUSY_TIMEOUT_S = 60.0
@@ -324,6 +328,13 @@ CREATE TABLE IF NOT EXISTS backfill_months (
     done_at TEXT,
     PRIMARY KEY (month, feed)
 );
+CREATE TABLE IF NOT EXISTS rank_unscored (
+    cand_id INTEGER,
+    model_version TEXT,           -- the cold version the rank scored under
+    tried_at TEXT,
+    text TEXT,                    -- the title and abstract it had then: a mark lapses once they change
+    PRIMARY KEY (cand_id, model_version)
+);
 CREATE TABLE IF NOT EXISTS backlog_state (
     key TEXT PRIMARY KEY,
     value TEXT                    -- JSON
@@ -423,7 +434,7 @@ TABLES = ("candidates", "sightings", "alert_messages", "alert_listings", "alert_
           "bars", "triage", "shown", "labels", "runs",
           "library_abstracts", "library_topics", "topic_lists", "backlog_months", "backlog_windows", "backlog_batches",
           "backlog_members", "backlog_state", "backfill_months", "fits", "s2_ids", "findpapers_seeds",
-          "held_for_explore", "store_state", "zotero_adds")
+          "held_for_explore", "store_state", "zotero_adds", "rank_unscored")
 
 
 def normalize_doi(doi: Optional[str]) -> Optional[str]:
@@ -573,6 +584,10 @@ def _to_v16(conn: sqlite3.Connection) -> None:
         _tell(f"Discovery store: {changed} preprint flags of 10.1101 papers recomputed")
 
 
+def _to_v17(conn: sqlite3.Connection) -> None:
+    """Schema 17: `rank_unscored` is created by SCHEMA on open; no stored row changes."""
+
+
 def recompute_rxiv_flags(conn: sqlite3.Connection) -> int:
     """Sets `is_preprint` on every 10.1101 candidate from its stored type and DOI shape; returns how many changed.
     No commit."""
@@ -625,7 +640,8 @@ def state_value(conn: sqlite3.Connection, key: str) -> Optional[str]:
 
 # user_version a step upgrades from -> the step. A new store skips them all (nothing to upgrade).
 MIGRATIONS = {1: _to_v2, 2: _to_v3, 3: _to_v4, 4: _to_v5, 5: _to_v6, 6: _to_v7, 7: _to_v8, 8: _to_v9, 9: _to_v10,
-              10: _to_v11, 11: _to_v12, 12: _to_v13, 13: _to_v14, 14: _to_v15, 15: _to_v16}
+              10: _to_v11, 11: _to_v12, 12: _to_v13, 13: _to_v14, 14: _to_v15, 15: _to_v16,
+              16: _to_v17}
 
 
 def open_store(path: Path) -> sqlite3.Connection:

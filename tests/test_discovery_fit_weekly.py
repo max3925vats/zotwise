@@ -160,9 +160,14 @@ def test_a_real_run_records_the_line_in_its_counts_and_note(tmp_path, monkeypatc
 
     monkeypatch.setattr(command, "learned_step", step)
     monkeypatch.setattr(sunday, "refresh_inventory", lambda cfg, fetch=None: list(ITEMS))
+    # Triage is not what this test is about (it has no hubs to name here): a clean triage, so the run's own exit
+    # code says whether the rest of the run, the learned step and the note, went through.
+    from zotwise.discovery.sunday_usage import SundayTriage
+    monkeypatch.setattr(command, "sunday_triage", lambda *a, **k: SundayTriage(0))
     web = FakeWeb({"api.crossref.org": _crossref, "api.openalex.org": _openalex}, headers={"api.openalex.org": BUDGET})
     cfg = _setup(tmp_path, monkeypatch, web)
     code, text = _main(["run", "--feeds", "journal,topic", "--since", "2026-11-14"])
+    assert code == 0, text
     assert seen["run_id"] and "Score in use: cold (learned fit: 3 positive" in text
     from zotwise.discovery.store import open_store, store_path
     conn = open_store(store_path(cfg.data_dir))

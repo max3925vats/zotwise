@@ -1,4 +1,5 @@
-"""Zotero inventory contract: read-only, paged, every attachment checked.
+"""Zotero inventory contract: Zotero is only read, the library lock is held while inventory.json is written, paged,
+every attachment checked.
 
 No live API: a fake fetch serves tests/fixtures/zotero/library.json page by page.
 """
@@ -206,3 +207,19 @@ def test_http_fetch_refused_port_is_unreachable():
 
 def test_normalizers():
     assert normalize_doi(" https://doi.org/10.1/ABC ") == "10.1/abc"
+
+
+def test_a_hash_is_reused_only_while_the_attachments_zotero_version_is_unchanged(tmp_path, monkeypatch):
+    from zotwise.zotero import files
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(CLEAN_A)
+    first = files.check_file(str(pdf), True, None, 3)
+    hashed = []
+    real = files._hash
+    monkeypatch.setattr(files, "_hash", lambda path: hashed.append(path) or real(path))
+    # Same Zotero version, size and modification time: the stored hash stands, the file is not read again.
+    again = files.check_file(str(pdf), True, {**first, "zotero_version": 3}, 3)
+    assert again["sha256"] == first["sha256"] and hashed == []
+    # The attachment's version moved (Zotero saw a change, even one that kept size and mtime): hashed again.
+    moved = files.check_file(str(pdf), True, {**first, "zotero_version": 3}, 4)
+    assert moved["sha256"] == first["sha256"] and hashed == [str(pdf)]

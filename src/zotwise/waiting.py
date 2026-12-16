@@ -14,15 +14,20 @@ the wait the run takes its locks back, waiting for them when another run took th
 Nothing here writes, locks or reaches the network.
 """
 
+import ctypes
+import ctypes.util
+import functools
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from .console import RUNS_DIR
-from .lock import DISCOVERY, LIBRARY, held_by, lock_path, wanted_by
+from .lock import DISCOVERY, LIBRARY, alive, held_by, lock_path, waiters
 
-__all__ = ["WEEKLY_START", "discovery_run_live", "holds_lock", "log_wait", "waiting_runs", "wants_lock"]
+__all__ = ["WEEKLY_FIX", "WEEKLY_START", "boot_time", "discovery_run_live", "holds_lock", "log_wait", "waiting_runs", "wants_lock",
+           "weekly_block", "weekly_log_tail"]
 
 WEEKLY_START = " start: weekly run"
 # `2026-12-11 10:45:34 wait 1586 s: ...`, `... consolidate: wait 3600 s: ...` (the scripts' logs) or
@@ -44,6 +49,11 @@ TAIL = 200
 # A weekly run killed without its end line (a crash, a reboot) leaves its block open in the log. No weekly run lasts
 # two days, waits included, so an older open block is a dead run's and claims no later auto run wait.
 WEEKLY_OPEN_MAX_S = 48 * 3600
+# The weekly script's start line ends with its process id (`...; pid 12345`), so a block with no end line can be told
+# a live run's from a dead one's. Lines from before it wrote one have none.
+_START_PID = re.compile(r"; pid (\d+)\s*$")
+# What starts the weekly run again after one that stopped without its end line: nothing resumes it on its own.
+WEEKLY_FIX = "scripts/weekly_run.sh --now"
 
 
 def _tail(path: Path, n: int = TAIL) -> List[str]:
@@ -51,6 +61,11 @@ def _tail(path: Path, n: int = TAIL) -> List[str]:
         return path.read_text(encoding="utf-8", errors="replace").splitlines()[-n:]
     except OSError:
         return []
+
+
+def weekly_log_tail(data_dir: Path) -> List[str]:
+    """The weekly run's log, its last 400 lines: more than a weekly run's block ever holds."""
+    return _tail(data_dir / "weekly_run.log", 400)
 
 
 def _when(stamp: str) -> Optional[float]:
@@ -111,14 +126,10 @@ def holds_lock(data_dir: Path, holder: str) -> bool:
 
 
 def wants_lock(data_dir: Path, holder: str) -> bool:
-    """A live process waits for the library or the discovery lock under this holder name (its `<lock>.wanted`
-    file): after its usage wait a run takes its locks back, waiting for them when another run took them, and its
-    log's last line is then a lock wait's, not a usage wait's."""
-    for domain in (LIBRARY, DISCOVERY):
-        found = wanted_by(data_dir, domain)
-        if found is not None and found.endswith(f" {holder}"):
-            return True
-    return False
+    """A live process waits for the library or the discovery lock under this holder name (its line in
+    `<lock>.wanted`, among any other waiters'): after its usage wait a run takes its locks back, waiting for them
+    when another run took them, and its log's last line is then a lock wait's, not a usage wait's."""
+    return any(found.endswith(f" {holder}") for domain in (LIBRARY, DISCOVERY) for found in waiters(data_dir, domain))
 
 
 def discovery_run_live(data_dir: Path, run_id: str, now: float) -> bool:
@@ -129,19 +140,80 @@ def discovery_run_live(data_dir: Path, run_id: str, now: float) -> bool:
     return holds_lock(data_dir, holder) or wants_lock(data_dir, holder) or log_wait(_tail(log), now) is not None
 
 
-def _weekly_block_start(lines: Sequence[str], now: float) -> Optional[float]:
-    """The start of the weekly log's last block when it has no end line yet and is young enough to be a live run,
-    else None."""
+@functools.lru_cache(maxsize=1)
+def _read_boot_time() -> Optional[float]:
+    # The kernel's own record, read without starting a process. Not time.time() minus a monotonic clock: on macOS
+    # CLOCK_MONOTONIC stops while the Mac sleeps, which would put the boot later than it was (by every sleep since)
+    # and read a live run that started before a sleep as killed. macOS keeps the boot time in the sysctl
+    # kern.boottime (a struct timeval); Linux in /proc/stat's btime line. Elsewhere, or when the read fails, there
+    # is none and the pid alone decides.
+    try:
+        if sys.platform == "darwin":
+            libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+            buf = (ctypes.c_long * 2)()            # tv_sec, then tv_usec and padding
+            size = ctypes.c_size_t(ctypes.sizeof(buf))
+            if libc.sysctlbyname(b"kern.boottime", buf, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+                return None
+            return float(buf[0]) if buf[0] > 0 else None
+        if sys.platform.startswith("linux"):
+            for line in Path("/proc/stat").read_text(encoding="ascii").splitlines():
+                if line.startswith("btime "):
+                    return float(line.split()[1])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    return None
+
+
+def boot_time() -> Optional[float]:
+    """When this machine last booted (seconds since the epoch), or None when it cannot be read."""
+    return _read_boot_time()
+
+
+def stopped_by_signal(end: Optional[str]) -> bool:
+    """Whether a weekly end line's outcome ("stopped (SIGTERM)", from the script's trap) says a signal stopped
+    the run."""
+    return (end or "").startswith("stopped (SIG")
+
+
+def weekly_block(lines: Sequence[str], now: float,
+                 is_alive: Callable[[int], bool] = alive) -> Optional[Dict[str, Any]]:
+    """The weekly log's last block, as the screens read it: {"state", "since", "pid", "last_line_at", "end"}, or
+    None when the log has no block. end is the end line's outcome, None without one.
+
+    state is "ended" when the block has its end line (a run stopped by a signal writes one too); with none,
+    "running" while the process its start line names lives, whatever the block's age, and "stopped" once it is
+    gone (killed from outside: a restart, a logout). A block that started before the machine last booted is
+    "stopped" though its process id may be alive: the restart killed the run, and a new process holds the id. A
+    block whose start line names no process (written before the script recorded it) is "unknown" while it is
+    younger than two days and "stopped" after."""
     starts = [i for i, line in enumerate(lines) if WEEKLY_START in line]
     if not starts:
         return None
     block = lines[starts[-1]:]
-    if any(" end: " in line for line in block):
-        return None
     stamp = _STAMP.match(block[0])
     since = _when(stamp.group(1)) if stamp else None
-    if since is None or now - since > WEEKLY_OPEN_MAX_S:
+    pid_match = _START_PID.search(block[0])
+    pid = int(pid_match.group(1)) if pid_match else None
+    last = next((m.group(1) for m in (_STAMP.match(line) for line in reversed(block)) if m), None)
+    out: Dict[str, Any] = {"since": since, "pid": pid, "last_line_at": last, "end": None}
+    ends = [line.split(" end: ", 1)[1].strip() for line in block if " end: " in line]
+    if ends:
+        return {**out, "state": "ended", "end": ends[-1]}
+    if pid is None:
+        young = since is not None and now - since <= WEEKLY_OPEN_MAX_S
+        return {**out, "state": "unknown" if young else "stopped"}
+    booted = boot_time()
+    if since is not None and booted is not None and since < booted:
+        return {**out, "state": "stopped"}
+    return {**out, "state": "running" if is_alive(pid) else "stopped"}
+
+
+def _weekly_block_start(lines: Sequence[str], now: float) -> Optional[float]:
+    """The start of the weekly log's last block when it has no end line and may be a live run, else None."""
+    found = weekly_block(lines, now)
+    if found is None or found["state"] not in ("running", "unknown"):
         return None
+    since: Optional[float] = found["since"]
     return since
 
 

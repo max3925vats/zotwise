@@ -219,3 +219,9 @@ def test_the_caffeinated_restart_runs_the_script_through_bash(fake):
     out, _ = proc.communicate(timeout=120)
     assert proc.returncode == 0, out
     assert (fake["dir"] / "caffeinate").read_text().split()[:3] == ["-i", "bash", str(SCRIPT)]
+
+
+def test_the_help_says_a_held_lock_is_waited_out_and_tried_again():
+    text = SCRIPT.read_text()
+    usage = text[text.index("Usage:"):text.index("\nEOF")]
+    assert "another\nrun holds a lock (zotwise exit 5), is run again after a wait" in usage

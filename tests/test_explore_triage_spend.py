@@ -96,6 +96,7 @@ def test_a_usd_total_from_the_app_lowers_the_runs_cap(pulled, monkeypatch, one_p
     assert fake.spends[0].cap == 2 and "USD cap $2" in text
     fake = FakeTriage([])
     code, text = _run(monkeypatch, fake, "--usd-cap", "3.5", "-U", "9")
+    assert code == 0, text
     assert fake.spends[0].cap == 3.5
 
 

@@ -77,3 +77,46 @@ def test_the_store_counts_only_citers_published_in_the_two_year_window(tmp_path)
     conn.commit()
     p = plan(conn, ITEMS, 3, now=NOW)
     assert p.seeds["10.1/classic"].citers == 2 and not p.seeds["10.1/classic"].classic
+
+
+def test_a_real_migrate_counts_each_kept_seed_with_openalex_and_writes_the_run(tmp_path, monkeypatch):
+    # Not the dry run: the real counter looks up each kept seed's OpenAlex ID, asks one two-year count per seed,
+    # and the counts decide the classics. Rejected seeds (gone, Reference, book) are never asked about.
+    import argparse
+    import urllib.request
+    from zotwise.config import Config
+    from zotwise.discovery.explore.migrate import migrate_command
+    from zotwise.net import reset_hosts
+    from discovery_fakes import FakeWeb, openalex_page, openalex_work
+
+    def answer(path, params):
+        flt = params.get("filter", "")
+        if flt.startswith("doi:"):
+            return openalex_page([openalex_work("W1" if d == "10.1/journal" else "W2", d) for d in flt[4:].split("|")])
+        if flt.startswith("cites:W1"):
+            return {"meta": {"count": 5000}, "results": []}
+        return {"meta": {"count": 2}, "results": []}
+    reset_hosts(clock=lambda: 0.0, sleep=lambda s: None)
+    web = FakeWeb({"api.openalex.org": answer})
+    monkeypatch.setattr(urllib.request, "urlopen", web)
+    cfg = Config(vault_root=tmp_path / "vault", data_dir=tmp_path / "data")
+    conn, _ = _store(cfg.data_dir)
+    conn.close()
+    try:
+        code = migrate_command(cfg, ITEMS, argparse.Namespace(dry_run=False, run_id="m1"), None)
+    finally:
+        reset_hosts()
+    assert code == 0
+    asked = web.params_of("api.openalex.org")
+    looked_up = sorted(d for p in asked if p["filter"].startswith("doi:") for d in p["filter"][4:].split("|"))
+    counts = sorted(p["filter"].split(",")[0] for p in asked if p["filter"].startswith("cites:"))
+    assert looked_up == ["10.1/classic", "10.1/journal"] and counts == ["cites:W1", "cites:W2"], asked
+    assert all(p.get("per-page") == "1" for p in asked if p["filter"].startswith("cites:"))
+    conn = open_store(store_path(cfg.data_dir))
+    # The line is 1000: the journal seed's 5000 makes it a classic, and OpenAlex's count, not the store's, is
+    # what decides the other (2, not a classic).
+    seeds = {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT doi, classic, citers FROM explore_seeds WHERE name = ? AND skipped IS NULL", (LOOKBACK,))}
+    assert seeds == {"10.1/journal": (1, 5000), "10.1/classic": (0, 2)}, seeds
+    assert conn.execute("SELECT COUNT(*) FROM explore_runs WHERE name = ?", (LOOKBACK,)).fetchone()[0] == 1
+    conn.close()

@@ -322,3 +322,21 @@ def test_status_gives_the_labels_by_kind(tmp_path, monkeypatch):
     conn.close()
     lines = _run(cfg, monkeypatch).splitlines()
     assert "Labels: neg unsaved 1, pos tick 1, pos zotero_save 2" in lines
+
+
+def test_status_works_out_the_cut_set_once(tmp_path, monkeypatch):
+    # The cut set reads the whole store; on a large store it was the screen's main cost when every line (the queue,
+    # the cut lines, explore-only, backlog) worked it out again. One snapshot, one computation.
+    from zotwise.discovery import cuts, queue, status
+    cfg = dataclasses.replace(_rich_store(tmp_path), discovery_cuts=("retracted",))
+    calls = []
+    real = cuts.excluded
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+    for mod in (queue, status):
+        monkeypatch.setattr(mod, "excluded", counting)
+    lines = command.status_lines(cfg, [])
+    assert len(calls) == 1, lines
+    assert any(x.startswith("Due for weekly triage:") for x in lines)

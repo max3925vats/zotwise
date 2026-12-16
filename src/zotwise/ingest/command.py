@@ -240,7 +240,7 @@ def _ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
             with run_console(cfg.data_dir, run_id_for("ingest-reclassify-auth"), out):
                 return reclassify_auth(cfg, out, dry)
     except SkillError as exc:
-        out.write(f"{exc}\n")
+        alert(str(exc), out)
         return 1
     parser = Parser(prog="zotwise ingest", description=__doc__.splitlines()[0])
     parser.add_argument("--limit", type=int, help=f"papers to extract this run (default ingest_limit, {cfg.ingest_limit})")

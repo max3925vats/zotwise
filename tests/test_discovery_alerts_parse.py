@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from zotwise.config import ConfigError, load_config
+from zotwise.config import CONFIG_PATH, ConfigError, load_config
 from zotwise.discovery.alerts.parse import (ALERT_PARSER_VERSION, NOT_ALERT, PARSED, UNPARSED, parse_cached,
                                              parse_message, split_author_line, target_url)
 from zotwise.discovery.store import open_store, store_path
@@ -131,16 +131,28 @@ def test_a_missing_cache_file_is_counted(tmp_path):
     assert parse_cached(conn, tmp_path, T0).missing == 1
 
 
-# Why the real-message test has nothing to run on, so a broken config.toml is not read as "no fixtures".
-NO_CONFIG = "config.toml unreadable"
+# Why the real-message test has nothing to run on, so a broken config.toml is not read as "no fixtures". A
+# missing config.toml (CI's state) is no fixtures, not a broken config; neither reason carries a path.
+NO_CONFIG = "config.toml unusable"
+NO_FIXTURES = "no scrubbed real alert fixtures in <data_dir>/discovery/alert_fixtures"
 
 
-def _real_fixtures():
+def _real_fixtures(path=CONFIG_PATH):
+    if not path.exists():
+        return [f"{NO_FIXTURES} (no config.toml)"]
     try:
-        cfg = load_config()
+        cfg = load_config(path)
     except ConfigError as exc:
-        return [f"{NO_CONFIG}: {exc}"]
+        return [f"{NO_CONFIG}: {str(exc).replace(str(path), 'config.toml')}"]
     return sorted((cfg.data_dir / "discovery" / "alert_fixtures").glob("*.eml"))
+
+
+def test_the_skip_reasons_tell_a_missing_config_from_a_broken_one(tmp_path):
+    missing = _real_fixtures(tmp_path / "config.toml")
+    assert missing == [f"{NO_FIXTURES} (no config.toml)"]
+    (tmp_path / "config.toml").write_text("not = [valid", encoding="utf-8")
+    (broken,) = _real_fixtures(tmp_path / "config.toml")
+    assert broken.startswith(f"{NO_CONFIG}: ") and str(tmp_path) not in broken, broken
 
 
 @pytest.mark.reads_alert_fixtures
@@ -150,7 +162,7 @@ def test_scrubbed_real_messages_parse(path):
     alert (a Scholar notice) is kept as a fixture only under a name with "notice" in it; any other is an alert,
     and the parser must read it."""
     if path is None:
-        pytest.skip("no scrubbed real alert fixtures in <data_dir>/discovery/alert_fixtures")
+        pytest.skip(NO_FIXTURES)
     if isinstance(path, str):
         pytest.skip(path)
     m = parse_message(path.read_bytes())

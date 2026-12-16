@@ -10,7 +10,8 @@ Usage: scripts/rematch_run.sh [--check] [--days N] [--wait-minutes M] [-q | -v]
 
 Runs `zotwise discovery alerts rematch` (Crossref, OpenAlex, DataCite, Europe PMC, arXiv, bioRxiv and allowed
 article pages; no model calls) until the pass is complete. A pass that stops (the OpenAlex daily budget, a
-Crossref block, repeated outages, a scheduled run waiting for the discovery lock) is run again after a wait; one
+Crossref block, repeated outages, a scheduled run waiting for the discovery lock), and one refused because another
+run holds a lock (zotwise exit 5), is run again after a wait; one
 stopped by the OpenAlex daily budget waits until 5 minutes after the budget's reset instead. It
 writes only the rematch cache; when the pass completes, zotwise writes data/discovery/rematch_report.md and
 data/discovery/alert_resolve_review.xlsx. Apply afterwards with `zotwise discovery alerts rematch --apply`.

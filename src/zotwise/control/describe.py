@@ -12,6 +12,15 @@ __all__ = ["DESCRIBE", "for_sections"]
 DESCRIBE: Dict[str, str] = {
     "locks.library": "Who holds the library lock now (the stores, out/ and the vault's paper and hub folders), or "
                      "null when it is free.",
+    "zotwise.version": "The zotwise package version.",
+    "zotwise.loaded_commit": "The commit this process loaded when it started (a chat's tool server keeps it until "
+                             "the Claude app is restarted); null outside a git checkout.",
+    "zotwise.commit": "The repository's commit now; null outside a git checkout.",
+    "zotwise.behind": "True when the repository has moved on from loaded_commit: this process runs older code, "
+                      "and restarting it (the Claude app, for a chat) loads the new.",
+    "zotwise.app_sha256": "The sha256 of app/zotwise.html in the repository now; null when there is none. The app "
+                          "compares it with the hash of the page it was published from: only a change to the page "
+                          "itself means the app should be republished.",
     "locks.discovery": "Who holds the discovery lock now (discovery.sqlite and the Discovery folder), or null when "
                        "it is free.",
     "locks.legacy": "A lock file left by a run started before the library and discovery locks existed, or null.",
@@ -20,17 +29,26 @@ DESCRIBE: Dict[str, str] = {
             "running. Scheduled runs started by launchd are never listed here; one holding a lock shows under "
             "locks.",
     "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its "
-                        "outcome and its note. Null when the log has no run yet. A null outcome (no end line) means "
-                        "it is still running (see waiting: a run waiting for usage holds no lock) or was killed; a "
-                        "run that stopped at a step still writes its note, so a stopped run may still have a note. note is null "
-                        "when the file the log names is no longer there; note_gone is then true.",
+                        "outcome and its note. Null when the log has no run yet. state is ended (it has its end "
+                        "line; a run stopped by a signal writes 'stopped (SIGTERM)' or the like), running (no end "
+                        "line yet and the process its start line names, pid, lives; see waiting: a run waiting for "
+                        "usage holds no lock), stopped (no end line and that process is gone, or the Mac booted "
+                        "after the run started, so it was killed from outside, for example by a restart: outcome then reads 'stopped (no end line)', "
+                        "last_line_at gives its last line's time, and fix is 'scripts/weekly_run.sh --now', since "
+                        "nothing resumes it on its own; a run whose end line says a signal stopped it, 'stopped (SIGTERM)' or "
+                        "the like, has that fix too), or unknown (a run from before the start line named its "
+                        "process, less than two days old: running, or killed; older, it reads stopped). A run that "
+                        "stopped at a step still writes its note, so a stopped run may still have a note. note is "
+                        "null when the file the log names is no longer there; note_gone is then true.",
     "last_runs.sunday": "The newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone "
                         "(written when they finish, which moves the weekly window); parts gives the feeds, the "
                         "triage and the note apart, with parts.text the line to show (for example: feeds ok, "
                         "triage stopped at 72 of 310, no note). With no triage record yet, triage reads 'not "
                         "finished' only while the run holds its lock or waits for usage, and 'stopped' after; "
                         "triaged then counts the verdicts stored so far. note "
-                        "is this run's own note, null when it wrote none; log is its run log.",
+                        "is this run's own note, null when it wrote none; log is its run log. A run still "
+                        "fetching its feeds (it holds the discovery lock and has no row yet) is the last run, with "
+                        "outcome empty and parts.text reading feeds running.",
     "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
     "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run, discovery run, "
                          "or auto run when one was started on its own), read from the run's own log: its waiting "
@@ -169,8 +187,9 @@ DESCRIBE: Dict[str, str] = {
                    "with how many each applied; a revert takes a run's merges back out.",
     "schedules.weekly": "The weekly run's launchd agent: installed or not, the day and time config.toml gives "
                         "(when, source config), the time it was installed with (installed_when, read from its "
-                        "plist), and the next run from that time (null when not installed). fix names the install "
-                        "command when it is not installed or its time differs from the config.",
+                        "plist), and the next run from that time (null when not installed, or when the installed time "
+                        "cannot be read). fix names the install command when it is not installed or its time "
+                        "differs from the config or cannot be read.",
     "schedules.sunday": "The discovery run's launchd agent, the same fields: when is [discovery_run]'s day and "
                         "time, with source config, or weekly run when both keys are empty and follow the weekly "
                         "run (two days before it, at 06:00).",

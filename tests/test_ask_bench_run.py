@@ -177,9 +177,11 @@ def test_a_rejected_key_stops_the_run_with_one_line(cfg):
     runner = FakeRunner(lambda q, m: session(m, extra_calls=[call("agent", m, error="AuthenticationError: 401")]))
     code, text = go(cfg, runner)
     assert code == 2 and "Anthropic API key rejected" in text and len(runner.calls) == 1
-    # The calls before the rejected one were paid for: the ledger records them, not $0.
+    # The calls before the rejected one were paid for: the ledger records all 13 of them (4 agent, 8 summary and
+    # the answer), not $0 and not one call's price; the rejected call itself carries no usage.
     line = json.loads(ledger_path(cfg).read_text().splitlines()[-1])
-    assert line["name"] == "pqa-t" and line["usd"] > 0
+    per_call = prices.cost(M55, {"input_tokens": 10000, "output_tokens": 1000}, batch=False)
+    assert line["name"] == "pqa-t" and line["usd"] == pytest.approx(13 * per_call)
 
 
 def test_a_key_missing_or_expired_before_the_run_exits_2_as_a_rejected_one_does(cfg):

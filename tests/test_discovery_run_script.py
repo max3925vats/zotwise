@@ -15,10 +15,12 @@ from typing import Any, Dict, List
 
 import pytest
 
+import script_procs
+
 from zotwise.config import REPO_ROOT
 from zotwise.legacy_names import OLD_AGENT_LABELS
 
-from test_weekly_run import FAKES, REAL_POPEN
+from test_weekly_run import FAKES
 
 SCRIPT = REPO_ROOT / "scripts" / "discovery_run.sh"
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -85,9 +87,9 @@ def fake(tmp_path):
 
 
 def _run(fake, *args: str) -> Dict[str, Any]:
-    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT, text=True)
-    out, _ = proc.communicate(timeout=300)
+    proc = script_procs.start(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+    out, _ = script_procs.finish(proc)
 
     def read(name: str) -> List[str]:
         path = fake["dir"] / name
@@ -208,6 +210,10 @@ def test_dry_run_reports_a_failed_login_check_and_goes_on_with_the_dry_run(fake)
     assert r["code"] == 0 and r["calls"] == ["discovery run --dry-run"] and r["osascript"] == []
     assert "Claude is not signed in" in r["out"] and "the real run would stop here" in r["out"]
     assert "triage caps:" in r["out"] and "locks:" in r["out"]
+    # The dry run does not then call the preconditions met.
+    assert "preconditions: ok" not in r["out"]
+    assert "preconditions: the real run would stop (Claude is not signed in" in r["out"]
+    assert "); the dry run goes on" in r["out"]
 
 
 def _claude_says(fake, text: str, code: int = 0) -> None:
@@ -245,9 +251,11 @@ def test_install_writes_the_sunday_plist_and_uninstall_removes_it(fake):
     log = str(fake["data"] / "logs" / "runs" / "discovery_launchd.log")
     assert got["StandardOutPath"] == log and got["StandardErrorPath"] == log and got["RunAtLoad"] is False
     assert str(Path(fake["env"]["PATH"].split(":")[0])) in got["EnvironmentVariables"]["PATH"].split(":")
+    assert got["ExitTimeOut"] == 60                     # a minute for the run to end after launchd's SIGTERM
     uid = os.getuid()
-    assert r["launchctl"] == [*OLD_BOOTOUT, f"bootout gui/{uid}/com.zotwise.discovery",
-                              f"bootstrap gui/{uid} {plist}"] * 2
+    # launchd is asked first whether the job is running; it is not, so the install goes on.
+    assert r["launchctl"] == [f"print gui/{uid}/com.zotwise.discovery", *OLD_BOOTOUT,
+                              f"bootout gui/{uid}/com.zotwise.discovery", f"bootstrap gui/{uid} {plist}"] * 2
     assert r["calls"] == [] and r["osascript"] == []
     assert "every Sunday at 06:00 (follows the weekly run)" in r["out"]
     r = _run(fake, "--uninstall")
@@ -332,8 +340,10 @@ def test_install_nightly_writes_the_daily_plist_and_uninstall_removes_it(fake):
     assert got["StartCalendarInterval"] == {"Hour": 3, "Minute": 15}
     assert got["ProgramArguments"] == ["/bin/bash", str(SCRIPT), "--nightly"]
     assert got["StandardOutPath"] == str(fake["data"] / "logs" / "runs" / "collect_launchd.log")
+    assert got["ExitTimeOut"] == 60
     uid = os.getuid()
-    assert r["launchctl"] == [f"bootout gui/{uid}/com.zotwise.collect", f"bootstrap gui/{uid} {plist}"]
+    assert r["launchctl"] == [f"print gui/{uid}/com.zotwise.collect", f"bootout gui/{uid}/com.zotwise.collect",
+                              f"bootstrap gui/{uid} {plist}"]
     assert "every night at 03:15" in r["out"]
     assert _run(fake, "--uninstall-nightly")["code"] == 0 and not plist.exists()
 
@@ -491,3 +501,30 @@ def test_the_reports_reasons_are_keyed_by_the_shared_exit_codes():
     from zotwise.exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_UNREACHABLE
     assert set(dr.WHY_BY_CODE) == {EXIT_UNREACHABLE, EXIT_LIMIT, EXIT_LOCK}
     assert "usage" in dr.WHY_BY_CODE[EXIT_LIMIT] and "lock" in dr.WHY_BY_CODE[EXIT_LOCK]
+
+
+@pytest.mark.parametrize("mode,label,called", [
+    ("--install", "com.zotwise.discovery", "the discovery run"),
+    ("--uninstall", "com.zotwise.discovery", "the discovery run"),
+    ("--install-nightly", "com.zotwise.collect", "the nightly collect"),
+    ("--uninstall-nightly", "com.zotwise.collect", "the nightly collect")])
+def test_installs_refuse_while_that_agents_run_is_running(fake, mode, label, called):
+    (fake["dir"] / "agent_pid").write_text("777")
+    proc = script_procs.start(["bash", str(SCRIPT), mode], env=fake["env"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+    out, err = script_procs.finish(proc)
+    assert proc.returncode == 5, out + err
+    assert f"{called} is running (pid 777)" in err and "--force" in err and out == ""
+    assert (fake["dir"] / "launchctl").read_text().splitlines() == [f"print gui/{os.getuid()}/{label}"]
+    # --force goes on (unloading the agent stops the run), says so, and waits for the run to end.
+    (fake["dir"] / "agent_pid_prints").write_text("2")
+    r = _run(fake, mode, "--force")
+    assert "waiting for pid 777 to end" in r["out"] and "pid 777 ended" in r["out"]
+    assert r["code"] == 0, r["out"]
+    assert f"{called} is running (pid 777); --force: unloading the agent stops it" in r["out"]
+    assert f"bootout gui/{os.getuid()}/{label}" in r["launchctl"]
+
+
+def test_force_goes_only_with_an_install(fake):
+    r = _run(fake, "--collect-only", "--force")
+    assert r["code"] == 2 and r["calls"] == [] and "--force goes with" in r["out"]

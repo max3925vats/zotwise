@@ -127,7 +127,7 @@ def test_a_triage_in_progress_counts_its_verdicts_so_far(cfg: Config, live_pid: 
     assert status.last_runs(cfg)["sunday"]["parts"]["text"] == "feeds ok · triage stopped (3 triaged) · no note"
 
 
-def test_the_weekly_note_is_the_runs_own_and_no_end_line_reads_running_or_stopped(cfg: Config) -> None:
+def test_the_weekly_note_is_the_runs_own_and_an_old_block_with_no_end_line_reads_stopped(cfg: Config) -> None:
     runs = cfg.vault_root / str(cfg.runs_dir)
     runs.mkdir(parents=True)
     own = runs / "Weekly run 2026-12-01.md"
@@ -142,4 +142,6 @@ def test_the_weekly_note_is_the_runs_own_and_no_end_line_reads_running_or_stoppe
         fh.write("2026-12-08 18:30:05 start: weekly run\n")
     assert status.notes(cfg)["weekly"] is None
     text = "\n".join(status_lines(status.snapshot(cfg, ["last_runs"])))
-    assert "last weekly run: 2026-12-08 18:30:05, running or stopped (no end line)" in text
+    # More than two days old with no end line and no process named: a run killed from outside.
+    assert ("last weekly run: 2026-12-08 18:30:05, stopped (no end line), last line 2026-12-08 18:30:05; run "
+            "scripts/weekly_run.sh --now") in text

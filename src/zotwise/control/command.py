@@ -87,7 +87,8 @@ def _help(name: Optional[str], as_json: bool, out: TextIO) -> int:
         if as_json:
             _emit({"group": g.__dict__, "actions": [a.describe() for a in mine]}, out)
         else:
-            _lines([f"{g.name}: {g.title}", g.help, ""] + [f"  {a.name}: {a.line}" for a in mine], out)
+            _lines([f"{g.name}: {g.title}", g.help, ""] + [f"  {a.name}: {a.line}" + (" (parked)" if a.parked else "") for a in mine],
+                   out)
         return 0
     try:
         action = find(name)

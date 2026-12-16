@@ -120,7 +120,8 @@ def _all_options() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(add_help=False)
     p.add_argument("--dry-run", action="store_true", help="check the step would work; writes nothing")
     p.add_argument("--collect-only", action="store_true", help="run: fetch, store and score; triage nothing, "
-                                                               "write no note, leave the window where it is")
+                                                               "write no note, leave the window where it is; the "
+                                                               "papers it brings are due for `discovery triage`")
     p.add_argument("--plan", action="store_true", help="list the requests, send none")
     p.add_argument("--scheduled", action="store_true",
                    help="run: the scheduled run (scripts/discovery_run.sh passes it): wait at a 5-hour usage cap and "

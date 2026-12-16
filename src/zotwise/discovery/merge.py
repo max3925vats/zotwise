@@ -22,7 +22,8 @@ _MOVE: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("sightings", ("feed", "detail")), ("shown", ("note_date",)), ("backlog_members", ("batch_no",)),
     ("trial_samples", ("name",)), ("trial_verdicts", ()), ("reading_ticks", ("list",)),
     ("held_for_explore", ()), ("zotero_adds", ()), ("explore_papers", ("name", "seed_doi", "source")))
-_DROP = ("scores", "triage_failures")
+# A rank's could-not-score marks are dropped with the scores: the merged candidate is ranked afresh.
+_DROP = ("scores", "triage_failures", "rank_unscored")
 
 
 def _exists(conn: sqlite3.Connection, table: str) -> bool:
@@ -39,7 +40,9 @@ def _in_pending_batch(conn: sqlite3.Connection, cid: int) -> bool:
 
 
 HOLD = "held_for_explore"
-HOLD_DROPPED = "holds dropped: the weekly feeds saw the published version"
+# A short label: the counts print as "<key> <n>" in one comma list beside the table names. The holds dropped are
+# those of preprints whose published version the weekly feeds saw (module docstring).
+HOLD_DROPPED = "holds dropped"
 
 
 def _weekly_sighted(conn: sqlite3.Connection, cid: int) -> bool:

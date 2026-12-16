@@ -27,7 +27,7 @@ from ...console import alert, result, say
 from ...ingest.collections import CollectionError
 from ...ingest.extract import Extractor, run_claude
 from ...lock import BOTH, DISCOVERY, LockHeld, locks, wanted_by
-from ...exit_codes import EXIT_LIMIT, EXIT_LOCK
+from ...exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE
 from ...net.services import openalex_client
 from ...related.embeddings import EmbedderFactory
 from ...run_lines import result_line, start_line, usage_line
@@ -260,8 +260,11 @@ def _triage_run(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str,
             break
         try:
             t = triage(ctx, cfg, args.run_id, opts, out, extractor, client_factory, rows=chunk, spend=spend)
-        except (ApiUnavailable, KeyFailure) as exc:
-            stopped, code = str(exc), 2
+        except KeyFailure as exc:
+            stopped, code = str(exc), EXIT_UNREACHABLE        # the key is refused or missing: as not signed in
+            break
+        except ApiUnavailable as exc:
+            stopped, code = str(exc), EXIT_STOP               # no `anthropic` package: a plain failure
             break
         add_totals(totals, t)
         write_note(cfg, conn, run, ctx.bar.model_version, day)

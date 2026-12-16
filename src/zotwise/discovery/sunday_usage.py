@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, Optional, Sequence, TextIO
 
 from .. import sessions
 from ..config import Config
-from ..console import say
+from ..console import alert, say
 from ..exit_codes import EXIT_LOCK
 from ..ingest.extract import Extractor, run_claude
 from ..lock import LockHeld
@@ -118,7 +118,7 @@ def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_i
                 # The pause let go of both locks and another run kept them past the lock wait: what triage stored
                 # is committed, and the run ends as a hand stop does (exit 5), with no note, saying what to run.
                 why = f"{LOCKS_NOT_BACK} ({held})"
-                say(why, out)
+                alert(why, out)
                 return SundayTriage(EXIT_LOCK, why, hand_stop=True)
             waited += d["wait"]
             continue

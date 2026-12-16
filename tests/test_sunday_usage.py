@@ -327,4 +327,5 @@ def test_an_error_in_the_tick_step_stops_nothing(cfg, monkeypatch, capsys):
     out = io.StringIO()
     code = command.discovery_main(["run", "--scheduled"], out)
     assert code == 0 and ran == [True]
-    assert "could not be rewritten" in capsys.readouterr().err
+    assert ("Ticked papers: not finished (the note could not be rewritten); the rest wait for the next run"
+            in capsys.readouterr().err)

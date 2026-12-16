@@ -5,7 +5,7 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from zotwise.discovery.store import (BY_KEY, BY_KEY_WITHOUT_DOI, TABLES, Candidate, candidate_count, mark_in_library, open_store,
+from zotwise.discovery.store import (SCHEMA_VERSION, BY_KEY, BY_KEY_WITHOUT_DOI, TABLES, Candidate, candidate_count, mark_in_library, open_store,
                                       open_store_readonly, store_path, title_key, upsert)
 
 T0 = datetime(2026, 11, 22, 6, tzinfo=timezone.utc)
@@ -19,14 +19,14 @@ def _store(tmp_path):
 def test_creates_the_tables_with_their_columns(tmp_path):
     conn = _store(tmp_path)
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert set(TABLES) <= tables and len(TABLES) == 27
+    assert set(TABLES) <= tables and len(TABLES) == 28
     cols = {r[1] for r in conn.execute("PRAGMA table_info(candidates)")}
     assert cols == {"cand_id", "doi", "openalex_id", "title", "abstract", "venue", "issns", "year", "pub_date",
                     "authors", "work_type", "is_preprint", "abstract_source", "title_only", "first_seen",
                     "last_seen", "in_library", "title_key", "library_cites", "enriched_at", "primary_topic_id",
                     "language", "preprint_doi", "library_has_preprint", "library_preprint_title", "retracted", "arxiv_id", "pmid", "pmcid", "isbn",
                     "published_checked_at", "published_source"}
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     conn.close()
     open_store(store_path(tmp_path)).close()      # reopening an existing store changes nothing
 
@@ -134,7 +134,7 @@ def _v1_store(tmp_path):
 def test_migration_adds_and_fills_the_title_key(tmp_path):
     _v1_store(tmp_path)
     conn = _store(tmp_path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     keys = [r[0] for r in conn.execute("SELECT title_key FROM candidates ORDER BY cand_id")]
     assert keys == [title_key("Protein A capture", "Smith"), None]
     indexes = {r[1] for r in conn.execute("PRAGMA index_list(candidates)")}
@@ -167,7 +167,7 @@ def test_a_version_3_store_gains_alert_messages_with_its_rows_intact(tmp_path):
     conn.commit()
     conn.close()
     conn = _store(tmp_path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_messages)")}
     assert cols == {"msg_uid", "account", "uidvalidity", "uid", "mailbox", "message_id", "alert_date", "subject",
                     "kind", "alert_query", "path", "fetched_at", "parsed_at", "parser_version", "listings",
@@ -214,7 +214,7 @@ def test_a_version_4_store_gains_the_backlog_tables_with_its_rows_intact(tmp_pat
     conn.commit()
     conn.close()
     conn = _store(tmp_path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"backlog_months", "backlog_windows", "backlog_batches", "backlog_members", "backlog_state"} <= names
     cols = {r[1] for r in conn.execute("PRAGMA table_info(backlog_batches)")}
@@ -247,7 +247,7 @@ def test_a_version_5_store_opens_at_6_with_every_backlog_row_kept(tmp_path):
     conn.commit()
     conn.close()
     conn = _store(tmp_path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     rows = [tuple(r) for r in conn.execute("SELECT window_id, date_from, date_to, status, stop_score, check_seed, "
                                            "recall, created_at, source FROM backlog_windows ORDER BY window_id")]
     assert rows == [(3, "2026-01-01", "2026-04-30", "stopped", 0.41, 7, "[0.9]", "t", "alerts"),
@@ -273,6 +273,6 @@ def test_a_version_5_store_opens_at_6_with_every_backlog_row_kept(tmp_path):
 
 def test_a_new_store_is_created_at_6_with_window_source(tmp_path):
     conn = _store(tmp_path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     conn.execute("INSERT INTO backlog_windows (date_from, date_to, status) VALUES ('a', 'b', 'open')")
     assert conn.execute("SELECT source FROM backlog_windows").fetchone()[0] == "alerts"

@@ -250,3 +250,20 @@ def test_the_weekly_note_names_each_code():
     # `all` and `check` start no model session, so a 2 is never a login problem there.
     assert "not logged in" not in wr.code_step("all", 2)["why"]
     assert wr.ADD_EXITS == {2: "Zotero did not answer", 5: "a lock was held"}
+
+
+def test_the_exit_code_table_in_the_docs_names_every_code_with_its_meaning():
+    # The scripts, the app and anyone reading docs/commands.md act on these numbers: the table there lists each code
+    # zotwise uses, no other, each with the meaning exit_codes gives it.
+    import re
+    from zotwise.config import REPO_ROOT
+    text = (REPO_ROOT / "docs" / "commands.md").read_text(encoding="utf-8")
+    table = text.split("## Exit codes", 1)[1].split("\n## ", 1)[0]
+    rows = dict(re.findall(r"^\| (\d+) \| (.+) \|$", table, flags=re.M))
+    codes = {getattr(exit_codes, name) for name in exit_codes.__all__}
+    assert {int(c) for c in rows} == codes
+    meanings = {exit_codes.EXIT_OK: "nothing to do", exit_codes.EXIT_STOP: "any other stop",
+                exit_codes.EXIT_UNREACHABLE: "unreachable", exit_codes.EXIT_LIMIT: "usage cap",
+                exit_codes.EXIT_UNSET: "thresholds are not set", exit_codes.EXIT_LOCK: "holds a lock"}
+    for code, words in meanings.items():
+        assert words in rows[str(code)].lower(), (code, rows[str(code)])

@@ -239,8 +239,9 @@ def _dry_one(cfg: Config, c: Candidate, ctx: Context, known: Dict[str, int]) -> 
             pages, from_size = min(-(-len(data) // BYTES_PER_PAGE_FLOOR), MAX_PAGES), True
     elif c.pdf_path:
         try:
-            size = Path(c.pdf_path).stat().st_size
-        except OSError:
+            # The run sends the repaired bytes of a MIME-wrapped file, which are fewer than the file's.
+            size = len(pdf_bytes(c.pdf_path)) if c.mime_wrapped else Path(c.pdf_path).stat().st_size
+        except (OSError, PdfUnavailable):
             size = None
     # The gate reads the Zotero file in place; a MIME-wrapped one is only readable once repaired, so it is
     # counted and priced rather than guessed held.
@@ -259,9 +260,9 @@ def _dry_one(cfg: Config, c: Candidate, ctx: Context, known: Dict[str, int]) -> 
     if md_chars is None and pages > MAX_PAGES:
         return f"{pages} pages, over {MAX_PAGES} for one request"
     if md_chars is None and size is not None:
-        # The PDF alone, as the request carries it (base64; a MIME-wrapped file is base64 already), is the least
+        # The PDF alone, as the request carries it (its bytes, repaired when MIME-wrapped, as base64), is the least
         # such a request weighs: over the limit, the real run leaves the paper out, so the plan does too.
-        sent = size if c.mime_wrapped else -(-size // 3) * 4
+        sent = -(-size // 3) * 4
         if sent > MAX_REQUEST_BYTES:
             return f"request {sent / 1e6:.1f} MB, over {MAX_REQUEST_BYTES / 1e6:.0f} MB"
     paper = Paper(key=c.item_key, title=c.title, pdf=b"", sha256_read=c.sha256_read or "", pages=pages)

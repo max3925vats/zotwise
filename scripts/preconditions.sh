@@ -1,8 +1,56 @@
-# Preconditions shared by scripts/weekly_run.sh and scripts/discovery_run.sh.
-# Sourced, never run. The sourcing script sets ZOTERO_URL and defines say().
+# Preconditions shared by scripts/weekly_run.sh and scripts/discovery_run.sh, and the check their --install and
+# --uninstall make first. Sourced, never run. The sourcing script sets ZOTERO_URL and defines say().
 
 ZOTERO_WAIT=${ZOTERO_WAIT:-120}       # seconds to wait for Zotero after opening it
 ZOTERO_POLL=${ZOTERO_POLL:-10}
+
+# pause (the Zotero wait below), run_child and the rest, so a trapped signal is acted on at once.
+# shellcheck source=scripts/children.sh
+source "$(dirname "${BASH_SOURCE[0]}")/children.sh"
+
+# The process id of the agent's run while it is going (launchd's `pid = N` line), empty when it is not running or
+# not loaded.
+agent_pid() {
+  { launchctl print "gui/$UID/$1" 2>/dev/null || true; } | awk '$1 == "pid" && $2 == "=" { print $3; exit }'
+}
+
+# Before --install or --uninstall, which unload the agent and so stop a run it started: while that run is going,
+# refused with exit 5 (as a held lock is), naming its pid; with FORCE=1 it goes on, and says so.
+# $1 the label, $2 what the run is called, $3 the script, $4 the option given.
+guard_agent() {
+  local pid
+  pid="$(agent_pid "$1")"
+  [[ -n "$pid" ]] || return 0
+  if [[ ${FORCE:-0} -eq 1 ]]; then
+    echo "$3: $2 is running (pid $pid); --force: unloading the agent stops it"
+    FORCED_PID="$pid"
+    return 0
+  fi
+  echo "$3: refused: $2 is running (pid $pid), and $4 would stop it; wait for the run to end and run $4 again, or pass --force to stop it" >&2
+  exit 5
+}
+
+# Unloads agent $1. After --force stopped a run, waits until its process has ended and launchd no longer names a pid
+# for it: its trap may take up to the agent's ExitTimeOut (60 s) to write its note, and a bootstrap while it ends
+# fails. launchd may stop naming a job as soon as it is booted out, so the process itself is followed too. Gives up
+# after AGENT_STOP_WAIT seconds (70), saying so, with exit 1. $2 the script, $3 the option given.
+FORCED_PID=""
+AGENT_STOP_WAIT="${AGENT_STOP_WAIT:-70}"
+unload_agent() {
+  launchctl bootout "gui/$UID/$1" >/dev/null 2>&1 || true
+  [[ -n "$FORCED_PID" ]] || return 0
+  local waited=0
+  echo "$2: waiting for pid $FORCED_PID to end (up to $AGENT_STOP_WAIT s)"
+  while kill -0 "$FORCED_PID" 2>/dev/null || [[ -n "$(agent_pid "$1")" ]]; do
+    if [[ $waited -ge $AGENT_STOP_WAIT ]]; then
+      echo "$2: pid $FORCED_PID still running after $AGENT_STOP_WAIT s; run $3 again once it has ended" >&2
+      exit 1
+    fi
+    pause 1
+    waited=$((waited + 1))
+  done
+  echo "$2: pid $FORCED_PID ended after about $waited s"
+}
 
 zotero_up() {
   [[ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$ZOTERO_URL" 2>/dev/null || true)" == 200 ]]
@@ -42,7 +90,7 @@ zotero_ensure() {
       ZOTERO_WHY="Zotero not running (its local API did not answer $ZOTERO_WAIT seconds after opening it)"
       return 1
     fi
-    sleep "$ZOTERO_POLL"
+    pause "$ZOTERO_POLL"
     waited=$(( waited + ZOTERO_POLL ))
   done
 }

@@ -101,6 +101,10 @@ def _folder_verdict(folder: Path) -> str:
 # that may use a key's name as an ordinary word ("the step's own model and effort").
 _LISTS = (re.compile(r"^unknown key\(s\) ([^;]*)"), re.compile(r"^missing, empty or non-string key\(s\): (.*)$"))
 _LEAD = re.compile(r"^\[?([A-Za-z0-9_.]+)\]?")
+# A table's own errors name the table and then the key: "[control] key must be ..." and "unknown key(s) in
+# [control]: a, b". The key's row is `table.key`, so only it fails, not every row of the table.
+_TABLE_LEAD = re.compile(r"^\[([A-Za-z0-9_.]+)\] ([A-Za-z0-9_]+)\b")
+_TABLE_LIST = re.compile(r"^in \[([A-Za-z0-9_.]+)\]: (.*)$")
 
 
 def _error_keys(error: str) -> List[str]:
@@ -109,7 +113,14 @@ def _error_keys(error: str) -> List[str]:
     for pattern in _LISTS:
         listed = pattern.match(rest)
         if listed:
-            return [k.strip() for k in listed.group(1).split(",") if k.strip()]
+            names = [k.strip() for k in listed.group(1).split(",") if k.strip()]
+            in_table = _TABLE_LIST.match(listed.group(1).strip())
+            if in_table:
+                return [f"{in_table.group(1)}.{k.strip()}" for k in in_table.group(2).split(",") if k.strip()]
+            return names
+    in_table_lead = _TABLE_LEAD.match(rest)
+    if in_table_lead:
+        return [f"{in_table_lead.group(1)}.{in_table_lead.group(2)}"]
     lead = _LEAD.match(rest)
     return [lead.group(1)] if lead else []
 

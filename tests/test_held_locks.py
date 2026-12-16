@@ -15,6 +15,8 @@ COMMANDS = [
     (["summaries", "--route", "subscription"], LIBRARY),
     (["equations", "fill"], LIBRARY),
     (["db", "build"], LIBRARY),
+    (["refs", "resolve"], LIBRARY),
+    (["all"], LIBRARY),
     (["zotero", "inventory"], LIBRARY),
     (["merges", "accept", "m1"], LIBRARY),
     (["merges", "revert", "m1"], LIBRARY),
@@ -41,6 +43,8 @@ def cfg_file(tmp_path: Path, monkeypatch) -> Path:
     # The library snapshot the discovery commands read before they take the lock.
     (data / "zotero").mkdir()
     (data / "zotero" / "inventory.json").write_text('{"items": [], "collections": []}', encoding="utf-8")
+    # The corpus folder `all` renders: it checks for one before it takes the lock.
+    (data / "out").mkdir()
     # Every module calls the same load_config; its default path is this test's file.
     monkeypatch.setattr(config_mod.load_config, "__defaults__", (path,))
     return data
@@ -74,3 +78,48 @@ def test_a_held_lock_stops_the_command_with_exit_5(cfg_file, capsys, monkeypatch
     seen = capsys.readouterr()
     assert code == 5, f"{argv}: exit {code}\n{seen.out}\n{seen.err}"
     assert not started.exists(), f"{argv} ran {started.read_text()}"
+
+
+def _held(cfg_file, domain, argv, capsys):
+    with locks(cfg_file, (domain,), "another run", lambda m: None):
+        code = cli.main(argv)
+    seen = capsys.readouterr()
+    return code, seen.out, seen.err
+
+
+def test_an_explore_pull_stops_with_exit_5_at_either_lock_and_asks_nothing(cfg_file, capsys, monkeypatch):
+    # A seed added today, so the pull gets past its seed check to the locks (it takes both, library first).
+    from datetime import datetime, timezone
+    from zotwise.discovery.explore import command as explore
+    item = {"item_key": "K1", "title": "A seed", "doi": "10.1/seed", "item_type": "journalArticle",
+            "date_added": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    (cfg_file / "zotero" / "inventory.json").write_text(
+        __import__("json").dumps({"items": [item], "collections": []}), encoding="utf-8")
+    asked = []
+    monkeypatch.setattr(explore, "openalex_client", lambda key: asked.append(key) or object())
+    monkeypatch.setattr(explore, "_estimate_then_pull", lambda *a, **k: pytest.fail("pulled under a held lock"))
+    for domain in (LIBRARY, DISCOVERY):
+        code, out, err = _held(cfg_file, domain, ["discovery", "explore", "--recent", "7"], capsys)
+        assert code == 5, out + err
+        assert "another run" in err, err
+
+
+def test_an_explore_triage_stops_with_exit_5_and_starts_no_session(cfg_file, capsys, monkeypatch):
+    from zotwise.discovery.explore import command as explore
+    monkeypatch.setattr(explore, "_triage_run", lambda *a, **k: pytest.fail("triaged under a held lock"))
+    code, out, err = _held(cfg_file, DISCOVERY, ["discovery", "explore", "triage", "Some run"], capsys)
+    assert code == 5, out + err
+    assert "another run" in err, err
+
+
+def test_add_ticked_stops_with_exit_5_while_the_library_lock_is_held(cfg_file, capsys, monkeypatch):
+    # It writes Zotero, whose snapshot the library runs read, so it takes the library lock too, library first.
+    from zotwise.discovery import command
+    from zotwise.discovery.adds.run import Deps
+    sent = []
+    monkeypatch.setattr(command, "add_deps", lambda: Deps(
+        send=lambda *a: sent.append(a) or (200, {"Zotero-Server-ID": "s"}, "{}"),
+        opener=lambda: None, sleep=lambda s: None))
+    code, out, err = _held(cfg_file, LIBRARY, ["discovery", "add-ticked"], capsys)
+    assert code == 5, out + err
+    assert not any(str(a[0]).upper() == "POST" for a in sent), sent

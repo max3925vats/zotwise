@@ -18,7 +18,7 @@ GROUPS = [
 
 _INGEST = Action(
     name="ingest", group="papers", kind="write", words=("ingest",), locks="library", model_task="ingest", long=True,
-    paid="route",
+    paid="route", fallback_key="extract_fallback",
     line="Extract the papers due from Zotero into notes",
     help="Reads the papers in your Zotero library that have no extraction yet, extracts each in a model session "
          "and writes its JSON record and its note in the vault. A paper usually takes a few minutes. New "
@@ -26,7 +26,7 @@ _INGEST = Action(
     params=(limit("max_papers", "papers"), ITEMS, COLLECTION, *session_params(), ROUTE, USD, NO_FALLBACK))
 _REFUSED = Action(
     name="ingest.refused", group="papers", kind="write", words=("ingest",), fixed=("--refused",), locks="library",
-    model_task="ingest", long=True, paid="route",
+    model_task="ingest", long=True, paid="route", fallback_key="extract_fallback",
     line="Extract again the papers a model refused",
     help="Runs the papers whose extraction a model refused and that have no extraction yet, in model sessions. "
          "Papers held for refusals on the same model are skipped unless you name them. Takes a few minutes per "
@@ -34,7 +34,7 @@ _REFUSED = Action(
     params=(limit("max_papers", "papers"), ITEMS, *session_params(), ROUTE, USD, NO_FALLBACK))
 _RERUN = Action(
     name="ingest.rerun", group="papers", kind="write", words=("ingest", "rerun"), locks="library",
-    model_task="ingest", long=True, paid="route",
+    model_task="ingest", long=True, paid="route", fallback_key="extract_fallback",
     line="Extract chosen papers again",
     help="Extracts the named papers again in model sessions, for example after a skill update or a bad "
          "extraction. The new record is added beside the old one, which is kept, and the note is re-rendered "
@@ -43,14 +43,16 @@ _RERUN = Action(
             *session_params(), ROUTE, USD, NO_FALLBACK))
 _RERUN_OLDER = Action(
     name="ingest.rerun_older", group="papers", kind="write", words=("ingest", "rerun"), fixed=("--older-only",),
-    locks="library", model_task="ingest", long=True, paid="route", cli=("ingest", "rerun"),
+    locks="library", model_task="ingest", long=True, paid="route", fallback_key="extract_fallback",
+    cli=("ingest", "rerun"),
     line="Extract again the papers made with an older skill",
     help="Finds the papers whose newest extraction was made with an older skill version and extracts them "
          "again in model sessions. The older records are kept. Use the dry run first to see how many there are.",
     params=(limit("max_papers", "papers"), *session_params(), ROUTE, USD, NO_FALLBACK))
 _RERUN_MODEL = Action(
     name="ingest.rerun_model", group="papers", kind="write", words=("ingest", "rerun"), locks="library",
-    model_task="ingest", long=True, paid="route", cli=("ingest", "rerun"),
+    model_task="ingest", long=True, paid="route", fallback_key="extract_fallback",
+    cli=("ingest", "rerun"),
     line="Extract again the papers made with one model",
     help="Finds the papers whose newest extraction was made with the named model and extracts them again in "
          "model sessions, for example to move off a retired model. The older records are kept.",

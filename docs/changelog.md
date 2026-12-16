@@ -66,3 +66,10 @@ The first public release.
   discovery run check probes arXiv and PubMed, status names the bar in use, `summary_min_papers` also sets the map's
   main hubs, ask search gives papers and concepts their own share, `pdf_pages` is paged, and the app uses system
   fonts.
+- Stopping runs: a weekly or auto run stopped by a signal (a logout, an unload, a stop from the app, Ctrl-C) passes
+  it on to the step under way, writes its end line, its note and a notification, and status, the app and
+  `zotwise doctor` give `scripts/weekly_run.sh --now` to run it again. The schedule installs refuse with exit 5 while
+  their run is going; `--force` stops it and waits for it to end. `zotwise --version` prints the version and commit,
+  Settings in the app ends with its build line (`scripts/app_stamp.py` stamps it), backlog and backfill ranks count
+  the papers they could not score (only an enriching rank marks them), and a start whose config fallback is on
+  counts as paid in the app.

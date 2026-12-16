@@ -314,3 +314,21 @@ def test_a_log_line_that_cannot_be_written_keeps_the_committed_pair(env, monkeyp
     assert code == 0 and (cfg.out_dir / CURRENT / "KA.json").exists()
     assert [r["item_key"] for r in _rows(cfg) if r["reason"] and r["reason"].startswith("adopted")] == ["KA"]
     assert "run log line" in out.getvalue()
+
+
+def test_an_interrupt_after_the_commit_says_the_pair_was_kept(env, monkeypatch):
+    z, cfg = env
+    from zotwise.ingest import adopt as adopt_mod
+
+    def interrupted(path, line):
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(adopt_mod, "append_log", interrupted)
+    out = io.StringIO()
+    with pytest.raises(KeyboardInterrupt):
+        run_adopt(cfg, EXP, ARM, ["KA=1"], out)
+    # The row and the JSON were committed before the log line, so they stay; the message must not say otherwise.
+    assert (cfg.out_dir / CURRENT / "KA.json").exists()
+    assert [r["item_key"] for r in _rows(cfg) if r["reason"] and r["reason"].startswith("adopted")] == ["KA"]
+    text = out.getvalue()
+    assert "nothing of that pair was kept" not in text
+    assert "KA=1" in text and "JSON and row were kept" in text

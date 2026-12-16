@@ -29,7 +29,7 @@ INSTRUCTIONS = (
     "hold, concepts, discovery, schedules and the latest notes. actions() lists what a chat may dry-run, with "
     "each one's help and parameters; dry_run(action, params) runs one of them to its end and returns its output; "
     "it changes nothing the library or the runs depend on and records no job, though the command keeps its own run "
-    "log in data/logs/runs/, as every zotwise command does. A chat only "
+    "log in data/logs/runs/, as the command's own run does. A chat only "
     "looks and dry-runs: real runs, and anything that writes, costs money or starts model work, are started by "
     "the user from the zotwise app or a terminal. When the user asks for one, say which action and parameters "
     "to start there. holds() says why papers are held and which action clears each; report() returns the last "
@@ -37,7 +37,7 @@ INSTRUCTIONS = (
     "the snapshot's describe block, and never state a cause no field states: for example, do not say a fallback "
     "model was used unless a field says so. A usage window with pct null means no reading for that window's "
     "current period (it reset since the reading, or the reading is stale or missing), not 0 percent; give the "
-    "reading's age from usage.from_log.age_hours whenever you state a usage number.")
+    "usage log's age (usage.from_log.age_hours: when the log was last written) whenever you state a usage number.")
 _READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 
 

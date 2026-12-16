@@ -247,9 +247,10 @@ def _dry_run(cfg: Config, opts: SummaryOptions, out: TextIO, overrides: Sequence
         say(f"Stored text to follow a renamed concept: {len(moves)}", out)
     if held:
         say(held_line(held, cfg.summary_model), out)
-    if direct[:max(0, opts.limit - len(run))]:
-        say(_direct_line(direct[:max(0, opts.limit - len(run))]), out)
-    if built and (opts.route or cfg.summary_route) == ROUTE:
+    sent_direct = direct[:max(0, opts.limit - len(run))]
+    if sent_direct:
+        say(_direct_line(sent_direct), out)
+    if built and route == ROUTE:
         # The plan only; requests built in a temporary folder and priced, nothing sent.
         with tempfile.TemporaryDirectory(prefix="zotwise-summaries-plan-") as tmp:
             requests, left = summaries_api.requests_for(built, Path(tmp), cfg.summary_model, cfg.summary_effort,
@@ -259,6 +260,10 @@ def _dry_run(cfg: Config, opts: SummaryOptions, out: TextIO, overrides: Sequence
         say(plan_line(requests, fits, cap, "concept"), out)
         if left:
             say("  not sent (too large for one request): " + examples([f"{k} ({w})" for k, w in left.items()]), out)
+    if route == ROUTE and sent_direct:
+        # They are sent on the Batch route too, to a refusal model whose price differs, so they are not in any plan.
+        say(f"  not in the price above: {len(sent_direct)} sent straight to a refusal model" if built
+            else f"  not priced: {len(sent_direct)} would go straight to a refusal model", out)
     if built:
         sizes = [f"{len(g)} concepts ~{sum(b.tokens for b in g)} tokens" for g in groups]
         say(f"Batches: {len(groups)} (" + examples(sizes) + ")", out)

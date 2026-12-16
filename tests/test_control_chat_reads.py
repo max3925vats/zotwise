@@ -38,7 +38,7 @@ REQUIRED: Dict[str, Dict[str, Any]] = {
     "ask.eval.report": {"name": "first"},
     "experiment.run.dry_run": {"name": "trial-1", "items": "PAPA0001", "repeats": 1},
     "experiment.consolidate.dry_run": {"name": "trial-1"},
-    "experiment.summaries.dry_run": {"name": "trial-1", "route": "batch_api", "concepts": ["Protein A"]},
+    "experiment.summaries.dry_run": {"name": "trial-1", "route": "batch_api", "concepts": ["salt expulsion"]},
     "experiment.equations.dry_run": {"name": "trial-1", "route": "batch_api", "keys": "PAPA0001"},
     "ingest.rerun.dry_run": {"keys": "PAPA0001"},
     "ask.eval.dry_run": {"name": "trial-1"},
@@ -98,6 +98,8 @@ def _library(tmp_path: Path) -> Path:
         encoding="utf-8"))
     key = inv["items"][0]["item_key"]
     record["source"]["item_key"] = key
+    # Extracted from the PDF the inventory holds, so the paper is in the corpus, not held out as changed.
+    record["source"]["pdf_sha256"] = inv["items"][0]["attachments"][0]["sha256"]
     version_dir = data / "out" / "0.6.0"
     version_dir.mkdir(parents=True, exist_ok=True)
     (version_dir / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
@@ -109,9 +111,28 @@ def _library(tmp_path: Path) -> Path:
                                         encoding="utf-8")
     path = tmp_path / "config.toml"
     path.write_text(f'vault_root = "{vault}"\ndata_dir = "{data}"\nmodel = "claude-opus-5"\n'
+                    # The fixture's one paper makes each of its concepts a summary candidate.
+                    'summary_min_papers = 1\n'
                     f'zotero_api = "http://127.0.0.1:23119/api"\nzotero_data_dir = "{tmp_path / "Zotero"}"\n',
                     encoding="utf-8")
+    _build(path)
     return path
+
+
+def _build(config: Path) -> None:
+    """The concept index and the corpus database, built by their own commands from the fixture's extraction, so
+    the actions that read them (hubs, map, summaries, consolidate, db status) run to their end, not to a missing
+    table."""
+    from zotwise.cli import main
+    saved = config_module.load_config.__defaults__
+    config_module.load_config.__defaults__ = (config,)
+    sink = io.StringIO()
+    try:
+        with redirect_stdout(sink), redirect_stderr(sink):
+            for argv in (["index"], ["db", "build"]):
+                assert main(argv) == 0, sink.getvalue()
+    finally:
+        config_module.load_config.__defaults__ = saved
 
 
 # The chat actions this fixture cannot carry to the end, each with its exit code and the line that says where it
@@ -125,26 +146,17 @@ STOPS: Dict[str, Tuple[int, str]] = {
     "ingest.rerun_older.dry_run": (2, "no answer from http://127.0.0.1:23119"),
     "ingest.rerun_model.dry_run": (2, "no answer from http://127.0.0.1:23119"),
     "explore.estimate.dry_run": (1, "no seed in the collection Chromatography"),
-    # The fixture's corpus.sqlite has only the tables the citation checks read, and no concept index is built.
-    "db.status": (1, "no such table: meta"),
-    "map.build.dry_run": (1, "no such table: concepts"),
-    "map.name.dry_run": (1, "no such table: concepts"),
-    "map.place.dry_run": (1, "no such table: concepts"),
-    "hubs.dry_run": (1, "concepts.yaml missing"),
-    "consolidate.dry_run": (1, "concepts.yaml missing"),
-    "summaries.dry_run": (1, "concepts.yaml missing"),
-    "summaries.status": (1, "concepts.yaml missing"),
-    "experiment.consolidate.dry_run": (1, "concepts.yaml missing"),
-    "experiment.summaries.dry_run": (1, "concepts.yaml missing"),
-    "experiment.equations.dry_run": (1, "no extraction JSON"),
+    # Naming and placing need a map, which only a real `map build` writes.
+    "map.name.dry_run": (1, "No map yet: run `zotwise map build` first."),
+    "map.place.dry_run": (1, "No map yet: run `zotwise map build` first."),
+    # The fixture's one paper has no equation left empty.
+    "experiment.equations.dry_run": (1, "no equation of these items can be transcribed"),
     # Files written by hand, which the fixture has none of.
     "discovery.run.plan": (1, "watchlist.toml: not found"),
     "ask.eval.dry_run": (1, "no questions file or skill folder"),
     # Doctor finds faults on a fixture (no claude, no Zotero, no skills); a fault is exit 1.
     "doctor": (1, "fail"),
     "doctor.no_zotero": (1, "fail"),
-    # The fixture's corpus database has no meta table: the index plan names it instead of crashing.
-    "ask.bench.index.dry_run": (1, "no such table: meta"),
 }
 # Stops that end in an exception, not an exit code: listed so each one is seen, and fails the day it changes.
 RAISES: Dict[str, Tuple[type, str]] = {}

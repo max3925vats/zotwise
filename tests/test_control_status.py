@@ -168,10 +168,13 @@ def test_schedules_report_installed_from_the_launch_agents(cfg: Config, tmp_path
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     agents = tmp_path / "home" / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
-    (agents / "com.zotwise.weekly.plist").write_text("<plist/>")
+    import plistlib
+    (agents / "com.zotwise.weekly.plist").write_bytes(plistlib.dumps(
+        {"Label": "com.zotwise.weekly", "StartCalendarInterval": {"Weekday": 2, "Hour": 18, "Minute": 30}}))
     value = status.schedules(cfg)
     assert value["weekly"]["installed"] is True and value["sunday"]["installed"] is False
-    assert value["weekly"]["next"]
+    # The next start comes from the time the agent was installed with.
+    assert value["weekly"]["installed_when"] == "Tuesday 18:30" and "T18:30" in value["weekly"]["next"]
 
 
 def test_notes_are_the_runs_own_never_the_newest_file(cfg: Config) -> None:
@@ -233,8 +236,14 @@ def test_an_installed_agent_whose_time_cannot_be_read_offers_its_fix(cfg: Config
     value = status.schedules(cfg)
     weekly_install = next(install for name, _l, _w, install in AGENTS if name == "weekly")
     assert value["weekly"]["installed_when"] is None and value["weekly"]["fix"] == weekly_install
+    # Its next start is unknown: the config's time is not the time launchd starts it at.
+    assert value["weekly"]["next"] is None and value["collect"]["next"] is None
     if cfg.discovery_collect_nightly:
         assert value["collect"]["fix"] == NIGHTLY[3]
+    from zotwise.control.text import status_lines
+    lines = status_lines({"schedules": {"ok": True, "value": value}})
+    weekly = next(line for line in lines if line.startswith("schedule weekly"))
+    assert "next unknown" in weekly and "None" not in weekly and weekly_install in weekly
 
 
 def test_a_snapshot_reads_the_last_runs_once(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:

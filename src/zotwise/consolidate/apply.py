@@ -83,7 +83,7 @@ def accept(cfg: Config, ids: Sequence[str], out: TextIO) -> int:
             continue
         result = check([entry], vocabulary, decided, read_entries(rejected_path(cfg)))
         if result.dropped:
-            say(f"Kept pending {pending[i].get('id')}: {result.dropped[0][1]}", out)
+            alert(f"Kept pending {pending[i].get('id')}: {result.dropped[0][1]}", out)
             continue
         append_entries(cfg.merges_path, [_ordered(entry)])
         moved.append(i)

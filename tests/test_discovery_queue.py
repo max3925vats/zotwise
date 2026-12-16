@@ -122,3 +122,26 @@ def test_the_due_line_says_no_pinned_skill_when_that_is_why_nothing_is_told(tmp_
     missing = tmp_path / "no-skill"
     assert queue.due_line(cfg, conn, missing) == (
         f"Due for weekly triage: unknown (no pinned paper-triage skill: {missing} has no SKILL.md)")
+
+
+def test_the_control_status_works_out_the_cut_set_once(tmp_path, monkeypatch):
+    # The cut set reads the whole store, and the app asks for the status every 30 seconds: one pass serves the
+    # weekly queue, explore-only and backlog-only alike.
+    cfg, conn, ids = _seen(tmp_path)
+    add_candidates(cfg, 2)                            # a bar in use, so the weekly queue is counted too
+    conn.execute("UPDATE candidates SET language = 'de' WHERE cand_id = ?", (ids["explore"],))
+    conn.commit()
+    conn.close()
+    on = replace(cfg, discovery_cuts=["language"])
+    calls = []
+    real = queue.excluded
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(queue, "excluded", counted)
+    from zotwise.control import status as control_status
+    found = control_status.discovery(on)
+    assert len(calls) == 1, len(calls)
+    assert found["explore_only"] == 1 and found["backlog_only"] == 4

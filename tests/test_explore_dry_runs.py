@@ -126,3 +126,18 @@ def test_explore_triage_dry_run_says_what_is_due_and_the_cap(pulled, monkeypatch
     assert "dry run: no model session, no Batch API request, nothing written" in text
     code, text = _dry(["explore", "triage", "Nope", "-n"], monkeypatch)
     assert code == 2 and "no explore run named 'Nope'" in text
+
+
+def test_explore_triage_dry_run_shows_the_cap_a_dollar_total_leaves(pulled, monkeypatch):
+    # The app's dollar field (-U) lowers the cap the dry run reports, as it does a real run's; a higher one does
+    # not raise it, and --usd-cap sets it before -U is applied.
+    cfg, _ = pulled
+    low = cfg.api_usd_cap_per_run / 4
+    code, text = _dry(["explore", "triage", "MM", "-r", "batch_api", "-n", "-U", f"{low:g}"], monkeypatch)
+    assert code == 0 and f"USD cap ${low:g}" in text, text
+    code, text = _dry(["explore", "triage", "MM", "-r", "batch_api", "-n", "-U", f"{cfg.api_usd_cap_per_run * 4:g}"],
+                      monkeypatch)
+    assert code == 0 and f"USD cap ${cfg.api_usd_cap_per_run:g}" in text, text
+    code, text = _dry(["explore", "triage", "MM", "-r", "batch_api", "-n", "--usd-cap", "3.5", "-U", "2"],
+                      monkeypatch)
+    assert code == 0 and "USD cap $2" in text and "USD cap $3.5" not in text, text

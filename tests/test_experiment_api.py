@@ -178,7 +178,25 @@ def test_pdf_batch_request_shape_and_result(env):
     assert not (session_tmp(cfg.data_dir) / "experiments" / "alt").exists()
 
 
-def test_refusal_max_tokens_and_wrong_hash(env):
+def test_a_refused_only_run_exits_1(env):
+    # A refusal is not a clean run: a script or the app reads the exit code alone.
+    tmp, cfg, lab = env
+    client = FakeClient({"K1": "refusal"})
+    code, _ = _api(cfg, client, input="md", items=["K1"], skill_dir=lab)
+    assert code == 1
+    assert [m["outcome"] for m in _manifest(cfg)] == ["refused"]
+
+
+def test_a_max_tokens_reply_is_a_failure_and_exits_1(env):
+    tmp, cfg, lab = env
+    client = FakeClient({"K1": "max_tokens"})
+    code, _ = _api(cfg, client, input="md", items=["K1"], skill_dir=lab)
+    assert code == 1
+    [m] = _manifest(cfg)
+    assert m["outcome"] == "failed" and m["reason"] == "max_tokens reached"
+
+
+def test_refusal_and_wrong_hash_in_one_run(env):
     tmp, cfg, lab = env
     client = FakeClient({"K1": "refusal", "K2": "wrong_sha"})
     code, _ = _api(cfg, client, input="md", items=["K1", "K2"], skill_dir=lab)
@@ -196,13 +214,15 @@ def test_a_batch_left_open_is_resumed_not_resubmitted(env):
     ticks = iter(range(0, 10**9, 25 * 3600))
     client = FakeClient(status=["in_progress"])
     code, text = _api(cfg, client, input="pdf", items=["K1"], clock=lambda: next(ticks))
-    assert "has not ended" in text and not (cfg.data_dir / "experiments" / "alt" / "manifest.jsonl").exists()
+    assert code == 0 and "has not ended" in text and not (cfg.data_dir / "experiments" / "alt" / "manifest.jsonl").exists()
     client.messages.batches.status = ["ended"]
     code, text = _api(cfg, client, input="pdf", items=["K1"])
-    assert "in a submitted batch" in text and "resuming batch msgbatch_1" in text
+    assert code == 0 and "in a submitted batch" in text and "resuming batch msgbatch_1" in text
+    # The resume line says how often it polls and how long it waits, as the submit line does.
+    assert "resuming batch msgbatch_1 (1 requests); polling every 5 minutes for up to" in text and "hours" in text
     assert len(client.messages.batches.created) == 1 and _manifest(cfg)[0]["outcome"] == "ok"
     code, text = _api(cfg, client, input="pdf", items=["K1"])
-    assert "already done" in text and len(client.messages.batches.created) == 1
+    assert code == 0 and "already done" in text and len(client.messages.batches.created) == 1
 
 
 def test_the_cap_holds_by_the_ceiling(env):

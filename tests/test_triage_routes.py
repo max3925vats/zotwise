@@ -218,7 +218,7 @@ def test_part_over_the_cap_submits_the_best_that_fit(env):
     code, text = _triage(replace(cfg, api_usd_cap_per_run=one * 3.5), skill_dir, route="batch_api", client=client)
     (_, requests), = client.created
     assert [int(r["custom_id"][1:]) for r in requests] == ids[:3]
-    assert "3 of 10 requests fit" in text
+    assert "3 of 10 requests fit" in text and "within this run's cap, api_usd_cap_per_run ($" in text, text
 
 
 def test_a_run_total_lower_than_the_config_cap_caps_the_run(env):
@@ -232,7 +232,7 @@ def test_a_run_total_lower_than_the_config_cap_caps_the_run(env):
                          usd_total=one * 3.5)
     (_, requests), = client.created
     assert [int(r["custom_id"][1:]) for r in requests] == ids[:3]
-    assert "3 of 10 requests fit" in text
+    assert "3 of 10 requests fit" in text and "within this run's cap, --usd-total ($" in text, text
     # A total above the config cap is held to it, as every one-off run's --usd-total is (7 are still due).
     code, text = _triage(replace(cfg, api_usd_cap_per_run=one * 2.5), skill_dir, route="batch_api", client=client,
                          usd_total=one * 20, run_id="run2")
@@ -276,6 +276,9 @@ def test_a_stopped_run_resumes_its_batch_by_id(env):
     later.known[bid] = requests
     code, text = _triage(cfg, skill_dir, route="batch_api", client=later, run_id="run2")
     assert code == 0 and f"resuming batch {bid}" in text and later.created == []
+    # The resume waits as a new batch does, and says for how long, as the submit line does.
+    hours = cfg.api_batch_max_wait_hours
+    assert f"resuming batch {bid} (2 requests, run run1); polling every 5 minutes for up to {hours:g} hours" in text
     assert {r["cand_id"] for r in _rows(cfg)} == set(ids) and {r["batch_id"] for r in _rows(cfg)} == {bid}
 
 
@@ -369,3 +372,18 @@ def test_a_limit_of_zero_triages_nothing(env):
     finally:
         conn.close()
     assert fake.batches == [] and _rows(cfg) == []
+
+
+def test_subscription_triage_with_no_claude_command_stops_as_not_signed_in(env, monkeypatch, capsys):
+    # The real session runner and an empty PATH: no session starts, exit 2 (the login and PATH code), and the
+    # reason goes to stderr.
+    from zotwise.ingest.extract import run_claude
+    cfg, skill_dir = env
+    add_candidates(cfg, 3)
+    monkeypatch.setenv("PATH", "")
+    args = argparse.Namespace(run_id="run1", route="subscription", batch=25, limit=None, usd_total=None)
+    code = triage_command(cfg, [], args, None, run_claude, None, skill_dir)
+    got = capsys.readouterr()
+    assert code == 2, got.out + got.err
+    assert "the `claude` command is not on PATH" in got.err
+    assert _rows(cfg) == []

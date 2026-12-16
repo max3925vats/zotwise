@@ -295,3 +295,12 @@ def test_parse_only_checks_the_arguments_and_runs_nothing(tmp_path, monkeypatch,
     monkeypatch.setattr(command, "_status", never)
     assert command.ingest_main(argv, io.StringIO()) == code
     assert not cfg.data_dir.exists()
+
+
+def test_a_root_collection_named_like_a_path_does_not_win_silently():
+    # "Filtration/Multimodal" is both a root collection's own name and the path of a sub-collection.
+    tree = TREE + [{"key": "ODD", "name": "Filtration/Multimodal", "parent_key": None}]
+    with pytest.raises(CollectionError, match="ambiguous, it names 2 collections"):
+        resolve(["Filtration/Multimodal"], tree)
+    # The unambiguous spellings still work.
+    assert resolve(["Chromatography/Multimodal"], tree) == {"MMC", "MMCSUB"}

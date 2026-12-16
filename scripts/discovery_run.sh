@@ -9,7 +9,7 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage: scripts/discovery_run.sh [-n | --collect-only | --nightly | --install | --uninstall
-                                 | --install-nightly | --uninstall-nightly] [--scheduled] [-q | -v]
+                                 | --install-nightly | --uninstall-nightly [--force]] [--scheduled] [-q | -v]
 
 The discovery run: preconditions, zotwise discovery run (starts model sessions for triage), a notification.
 With no option it runs once now and stops at once at a usage cap (exit 1, naming the cap): the papers it
@@ -29,6 +29,7 @@ fetched are stored, and `zotwise discovery triage` then `zotwise discovery note`
   --install-nightly    write and load the nightly collect agent (com.zotwise.collect) at
                        discovery_collect_time; refused while discovery_collect_nightly is false
   --uninstall-nightly  unload the nightly agent and remove its plist
+  --force          with an install or uninstall: go on while that agent's run is running, which stops it
   --scheduled      how the launchd agent starts it: at the 5-hour cap it waits for the reset (up to
                    max_wait_hours), at the weekly cap it skips triage and still writes the note
   -q, --quiet      the end line only; passed on to zotwise
@@ -39,7 +40,8 @@ Examples:
   scripts/discovery_run.sh -n
   scripts/discovery_run.sh --install
 
-Exit: 0 completed; 1 stopped or failed; 2 bad arguments.
+Exit: 0 completed; 1 stopped, failed, or no run line was written; 2 bad arguments; 5 an install or uninstall
+refused while that agent's run is running (pass --force to stop it).
 EOF
 }
 
@@ -47,9 +49,11 @@ EOF
 source "$(dirname "${BASH_SOURCE[0]}")/output_flags.sh"
 MODE=""
 SCHEDULED=""
+FORCE=0
 for arg in "$@"; do
   take_output_flag "$arg" && continue
   [[ $arg == --scheduled ]] && { SCHEDULED=1; continue; }
+  [[ $arg == --force ]] && { FORCE=1; continue; }
   # Help wins wherever it is typed, a mode before it included.
   case "$arg" in -h|--help) usage; exit 0 ;; esac
   [[ -z "$MODE" ]] || { usage >&2; exit 2; }
@@ -61,11 +65,13 @@ for arg in "$@"; do
     --uninstall) MODE=uninstall ;;
     --install-nightly) MODE=install_nightly ;;
     --uninstall-nightly) MODE=uninstall_nightly ;;
-    *) echo "discovery_run.sh: unknown option $arg$(did_you_mean "$arg" --dry-run --collect-only --nightly --install --uninstall --install-nightly --uninstall-nightly --scheduled --quiet --verbose --help)" >&2
+    *) echo "discovery_run.sh: unknown option $arg$(did_you_mean "$arg" --dry-run --collect-only --nightly --install --uninstall --install-nightly --uninstall-nightly --force --scheduled --quiet --verbose --help)" >&2
        exit 2 ;;
   esac
 done
 MODE="${MODE:-now}"
+[[ $FORCE -eq 0 || $MODE == install* || $MODE == uninstall* ]] \
+  || { echo "discovery_run.sh: --force goes with --install, --uninstall, --install-nightly or --uninstall-nightly" >&2; exit 2; }
 check_output_flags
 # An agent installed before --scheduled existed starts the script bare; launchd names it in XPC_SERVICE_NAME.
 [[ ${XPC_SERVICE_NAME:-} == com.zotwise.discovery ]] && SCHEDULED=1
@@ -107,6 +113,10 @@ read_into S_ "${HELPER[@]}" settings
 DATA_DIR="$S_data_dir"
 LOG_DIR="$DATA_DIR/logs/runs"
 
+# zotero_up, claude_check, zotero_ensure, pause and guard_agent, shared with weekly_run.sh.
+# shellcheck source=scripts/preconditions.sh
+source "$REPO/scripts/preconditions.sh"
+
 # launchd starts agents with a bare PATH: give it the folders of uv and claude, then the usual ones.
 agent_path() {
   local uv_bin claude_bin p
@@ -123,35 +133,40 @@ if [[ $MODE == install_nightly ]]; then
     echo "discovery_run.sh: discovery_collect_nightly is false in config.toml; set it to true to install the nightly collect" >&2
     exit 1
   fi
+  # Unloading an agent stops a run it started: refused while one is going, unless --force (as for each below).
+  guard_agent "$NIGHTLY_LABEL" "the nightly collect" discovery_run.sh --install-nightly
   AGENT_PATH="$(agent_path)" || exit 1
   mkdir -p "$(dirname "$NIGHTLY_PLIST")" "$LOG_DIR"
   "${HELPER[@]}" plist --nightly --repo "$REPO" --path "$AGENT_PATH" > "$NIGHTLY_PLIST.tmp"
   mv "$NIGHTLY_PLIST.tmp" "$NIGHTLY_PLIST"
-  launchctl bootout "gui/$UID/$NIGHTLY_LABEL" >/dev/null 2>&1 || true
+  unload_agent "$NIGHTLY_LABEL" discovery_run.sh --install-nightly
   launchctl bootstrap "gui/$UID" "$NIGHTLY_PLIST"
   echo "installed $NIGHTLY_PLIST: every night at $S_collect_time; one line a night in $LOG_DIR/collect_launchd.log"
   exit 0
 fi
 if [[ $MODE == uninstall_nightly ]]; then
-  launchctl bootout "gui/$UID/$NIGHTLY_LABEL" >/dev/null 2>&1 || true
+  guard_agent "$NIGHTLY_LABEL" "the nightly collect" discovery_run.sh --uninstall-nightly
+  unload_agent "$NIGHTLY_LABEL" discovery_run.sh --uninstall-nightly
   if [[ -f "$NIGHTLY_PLIST" ]]; then rm "$NIGHTLY_PLIST"; echo "removed $NIGHTLY_PLIST"; else echo "not installed: no $NIGHTLY_PLIST"; fi
   exit 0
 fi
 
 if [[ $MODE == install ]]; then
+  guard_agent "$LABEL" "the discovery run" discovery_run.sh --install
   AGENT_PATH="$(agent_path)" || exit 1
   mkdir -p "$(dirname "$PLIST")" "$LOG_DIR"
   "${HELPER[@]}" plist --repo "$REPO" --path "$AGENT_PATH" > "$PLIST.tmp"
   mv "$PLIST.tmp" "$PLIST"
   # Idempotent: an agent already loaded is unloaded first.
   remove_old_agent
-  launchctl bootout "gui/$UID/$LABEL" >/dev/null 2>&1 || true
+  unload_agent "$LABEL" discovery_run.sh --install
   launchctl bootstrap "gui/$UID" "$PLIST"
   echo "installed $PLIST: every $S_weekday at $S_time ($S_source); launchd output in $LOG_DIR/discovery_launchd.log"
   exit 0
 fi
 if [[ $MODE == uninstall ]]; then
-  launchctl bootout "gui/$UID/$LABEL" >/dev/null 2>&1 || true
+  guard_agent "$LABEL" "the discovery run" discovery_run.sh --uninstall
+  unload_agent "$LABEL" discovery_run.sh --uninstall
   remove_old_agent
   if [[ -f "$PLIST" ]]; then rm "$PLIST"; echo "removed $PLIST"; else echo "not installed: no $PLIST"; fi
   exit 0
@@ -163,9 +178,6 @@ say() {
   line="$(date '+%Y-%m-%d %H:%M:%S') $*"
   if to_terminal "$line"; then echo "$line"; fi
 }
-# zotero_up, claude_check and zotero_ensure, shared with weekly_run.sh.
-# shellcheck source=scripts/preconditions.sh
-source "$REPO/scripts/preconditions.sh"
 
 notify() {
   local text="${1//\\/}"
@@ -226,6 +238,12 @@ if [[ $MODE == dry ]]; then
   [[ -n "$PRE_WHY" ]] && say "claude login check: $PRE_WHY; the real run would stop here"
   # The check only probes Zotero: it opens nothing, as weekly_run.sh's dry run does.
   zotero_up || say "Zotero's local API does not answer; the real run would open Zotero and wait up to $ZOTERO_WAIT seconds"
+  # Not "ok" after a failed check: the preview goes on, but the real run would not.
+  if [[ -n "$PRE_WHY" ]]; then
+    say "preconditions: the real run would stop ($PRE_WHY); the dry run goes on"
+  else
+    say "preconditions: ok"
+  fi
   PRE_WHY=""
 elif [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
   PRE_WHY="$ZOTERO_WHY"
@@ -235,7 +253,7 @@ if [[ -n "$PRE_WHY" ]]; then
   [[ $MODE == now ]] && notify "Discovery run stopped: $PRE_WHY"
   exit 1
 fi
-say "preconditions: ok"
+[[ $MODE == dry ]] || say "preconditions: ok"
 
 # The locks a discovery run takes: library then discovery, each free, held or stale; a live
 # ingest.lock from a run started before the two locks counts as holding both.

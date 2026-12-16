@@ -209,6 +209,14 @@ def test_members_waiting_for_a_re_rank_end_the_script_with_the_rank_command(fake
     assert "the window is done" not in r["log"]
 
 
+def test_a_held_lock_stops_with_a_line_that_says_so(fake):
+    # The backlog's lock stop records its result as a plain error; the exit code 5 is what says a lock was held.
+    r = _script(fake, ["5 error 0 0", "0 done 1 0"], "discovery", "backlog", "triage", "--route", "subscription")
+    assert r["code"] == 1 and len(r["calls"]) == 1, r["out"]
+    assert "stop: zotwise exited 5, another zotwise run holds a lock" in r["log"], r["log"]
+    assert "start again once it has finished" in r["log"] and "(error)" not in r["log"]
+
+
 def test_an_error_stops_and_the_ingest_window_waits(fake):
     r = _script(fake, ["1 error 0 0"], "discovery", "backlog", "triage", "--route", "subscription")
     assert r["code"] == 1 and "stop: zotwise exited 1 (error)" in r["log"]

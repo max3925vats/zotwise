@@ -77,6 +77,20 @@ def embeddings_line(r: RunReport) -> str:
     return "Embeddings: " + ("; ".join(r.embeddings) if r.embeddings else "not run")
 
 
+def _unreadable_part(render: Dict[str, Any]) -> str:
+    """The render line's note on records that would not read; a paper the corpus database held keeps its
+    concepts from it, so it is not simply skipped."""
+    unreadable = render.get("unreadable")
+    if not unreadable:
+        return ""
+    kept = len(render.get("unreadable_kept") or [])
+    if kept == len(unreadable):
+        return f"; {len(unreadable)} unreadable record(s), concepts kept from the database"
+    if kept:
+        return f"; {len(unreadable)} unreadable record(s), concepts of {kept} kept from the database"
+    return f"; {len(unreadable)} unreadable record(s) skipped"
+
+
 def render_line(render: Optional[Dict[str, Any]]) -> str:
     if render is None:
         return "Render: not needed (no corpus JSON or note-relevant Zotero field changed since the last render)"
@@ -87,7 +101,7 @@ def render_line(render: Optional[Dict[str, Any]]) -> str:
             f"renamed {len(render['hubs_renamed'])}, moved {len(render.get('hubs_moved') or [])}, orphans deleted {len(render['hubs_deleted'])}, "
             f"parked {len(render['hubs_parked'])}; index +{len(render['concepts_added'])} "
             f"-{len(render['concepts_removed'])} concepts"
-            + (f"; {len(render['unreadable'])} unreadable record(s) skipped" if render.get("unreadable") else "")
+            + _unreadable_part(render)
             + (f"; {len(render['failed'])} failed" if render.get("failed") else ""))
 
 

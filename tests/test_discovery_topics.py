@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from zotwise.discovery import topics as tp
 from zotwise.discovery.library_oa import ids_due
-from zotwise.discovery.store import library_openalex_ids, open_store, store_path
+from zotwise.discovery.store import SCHEMA_VERSION, library_openalex_ids, open_store, store_path
 
 NOW = datetime(2026, 11, 22, tzinfo=timezone.utc)
 
@@ -129,7 +129,7 @@ def test_migration_from_a_version_2_store(tmp_path):
     raw.executescript(V2)
     raw.close()
     conn = open_store(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     cols = {r[1] for r in conn.execute("PRAGMA table_info(candidates)")}
     assert {"library_cites", "enriched_at"} <= cols
     assert "openalex_id" in {r[1] for r in conn.execute("PRAGMA table_info(library_topics)")}
@@ -180,3 +180,7 @@ def test_plain_topics_reads_the_store_read_only_and_takes_no_lock(tmp_path, monk
         assert command.discovery_main(["topics"], out) == 0
     assert "Topic list of 2026-11-22" in out.getvalue()
     assert store_path(cfg.data_dir).read_bytes() == before
+    # It reads only, as `discovery status` and `backlog status` do: no run log.
+    runs = cfg.data_dir / "logs" / "runs"
+    assert not runs.exists() or not any(runs.iterdir()), list(runs.iterdir())
+    assert "Log: " not in out.getvalue()

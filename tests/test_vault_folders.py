@@ -72,15 +72,20 @@ def test_briefing_folder_never_written_whatever_it_is_set_to(env):
     assert code == 0 and _tree(briefing) == before
 
 
-def test_renamed_paper_dir_stops_the_run_before_writing(env):
+def test_renamed_paper_dir_stops_the_run_before_writing(env, capsys):
     tmp, z, cfg = env
     assert _run(cfg, z)[0] == 0
     vault = cfg.vault_root
     before = _tree(vault)
     moved = dataclasses.replace(cfg, layout=_layout("Papers", "Literature/Connections/Concepts", "Concepts"))
     z.item("K2")
-    code, text = _run(moved, z)
-    assert code == 1 and "paper_dir" in text and "move the folder first, in Obsidian" in text
+    capsys.readouterr()
+    # Output to the process's own streams, so the stream the error goes to is the one asserted.
+    code = run_ingest(moved, Options(), fetch=z, extractor=FakeExtractor(),
+                      refs_clients=Clients(FakeCrossref(), FakeOpenAlex()))
+    got = capsys.readouterr()
+    assert code == 1 and "paper_dir" in got.err and "move the folder first, in Obsidian" in got.err
+    assert got.out == ""
     assert not (vault / "Papers").exists() and _tree(vault) == before
     # Stopped before the queue: K2 was not extracted.
     assert not (cfg.data_dir / "out" / CURRENT / "K2.json").exists()

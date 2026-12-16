@@ -11,7 +11,9 @@ and not finished (a stop or a crash) is finished first on the next run.
 Queue: the window's candidates (windows.queue), highest score first under the cold version the window was ranked
 under (windows.ranked_version); the bar is not applied. Every batch records that version, so the notes find each
 member's score. A member with no score under it is not queued: it waits for `backlog rank` or `backfill rank`, the
-result line counts it (`waiting_rerank`), and the window is not done while any wait. After each ranked
+result line counts it (`waiting_rerank`), and the window is not done while any wait. A member a rank under that
+version tried and could not score is not waited for: it is never triaged and the result line counts it
+(`could_not_score`). After each ranked
 batch the rule (stop.py) reads the window's last two ranked batches pooled; when it fires, the stop point is the
 score of the last ranked candidate, and a uniform sample of 300 below it is triaged as check batches. Recall at
 0.90 or more ends the window; under it ranked batches resume and the rule and check repeat with a new sample.
@@ -33,13 +35,13 @@ from ...ingest.extract import Extractor, run_claude
 from ..triage.apirun import CONFIG_CAP, Spend
 from ..triage.batch import BatchRoute
 from ..triage.context import Context
-from ..triage.prices import CACHE_WRITE_MULTIPLIER_1H, UnknownModel, cost
+from ..triage.prices import CACHE_WRITE_MULTIPLIER_1H, PRICES, UnknownModel, cost
 from ..triage.run import BATCH_API, EXIT_LIMIT, EXIT_OK, EXIT_STOP, Totals, TriageOptions, triage
 from ..triage.store import FAILS_TO_GIVE_UP
 from . import stop
 from .windows import (BACKFILL, CHECK, CHECKING, DONE, OPEN, RANKED, STOPPED, Batch, Window, add_spend, finish_batch,
                       new_batch, open_batch, queue, ranked_history, save_window, set_state, state, still_to_triage,
-                      verdict_counts, waiting_rerank)
+                      could_not_score, unscored_split, verdict_counts, waiting_rerank)
 
 RESULT_PREFIX = "backlog-triage-result: "
 BACKFILL_RESULT_PREFIX = "backfill-triage-result: "      # the same fields
@@ -67,27 +69,31 @@ class Outcome:
     code: int = EXIT_OK
     queue_left: int = 0
     waiting_rerank: int = 0          # members with no score under the window's version, left for a re-rank
+    could_not_score: int = 0         # members a rank under that version tried and could not score; never triaged
     batches: List[str] = field(default_factory=list)
 
     def result_line(self) -> str:
         data = {"window_id": self.window.window_id, "route": self.route, "triaged": self.triaged,
                 "usd_spent": round(self.usd, 4), "queue_left": self.queue_left, "window_status": self.window.status,
-                "exit_reason": self.exit_reason, "waiting_rerank": self.waiting_rerank}
+                "exit_reason": self.exit_reason, "waiting_rerank": self.waiting_rerank,
+                "could_not_score": self.could_not_score}
         prefix = BACKFILL_RESULT_PREFIX if self.window.source == BACKFILL else RESULT_PREFIX
         return prefix + json.dumps(data, sort_keys=True)
 
 
 def _usd(t: Totals) -> float:
     """What the run's Batch API requests cost, each model's share at its own price: a request a refusal model
-    answered is priced at that model, not at triage_model."""
+    answered is priced at that model, not at triage_model. A model with no price (a batch submitted under an older
+    prices table) is priced at the dearest known model: an upper bound, so the spend caps never count it free."""
     total = 0.0
     for (route, model, _), stats in t.cache.items():
         if route != BATCH_API:
             continue
+        use = stats.usage.as_dict()
         try:
-            total += cost(model, stats.usage.as_dict(), write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
+            total += cost(model, use, write_multiplier=CACHE_WRITE_MULTIPLIER_1H)
         except UnknownModel:
-            continue
+            total += max(cost(m, use, write_multiplier=CACHE_WRITE_MULTIPLIER_1H) for m in PRICES)
     return total
 
 
@@ -131,7 +137,8 @@ class Runner:
         while self._step():
             pass
         unfinished = open_batch(self.conn, self.w)
-        self.o.waiting_rerank = waiting_rerank(self.conn, self.w, self.version, self.ctx.skip)
+        self.o.waiting_rerank, self.o.could_not_score = unscored_split(self.conn, self.w, self.version,
+                                                                       self.ctx.skip)
         self.o.queue_left = len(self._queue()) + (
             len(still_to_triage(self.conn, unfinished.batch_no, self.version, self.phash)) if unfinished else 0)
         return self.o
@@ -178,7 +185,9 @@ class Runner:
             if not q:
                 self.w.status = DONE
                 save_window(self.conn, self.w)
-                say(f"{self.w.command} triage: window {self.w.label} has no candidate left to triage; done", self.out)
+                unscored = could_not_score(self.conn, self.w, self.version, self.ctx.skip)
+                say(f"{self.w.command} triage: window {self.w.label} has no candidate left to triage; done"
+                    + (f" ({unscored} could not be scored)" if unscored else ""), self.out)
                 return None
             return new_batch(self.conn, self.w, RANKED, q[:self._size(left)], self.run_id, self.phash, self.version,
                              self.opts.route, stamp)

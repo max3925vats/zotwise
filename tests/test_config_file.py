@@ -185,6 +185,21 @@ def test_apply_keeps_a_backup_in_the_data_folder_and_writes_through_a_link(files
     assert config.is_symlink() and "ingest_limit = 7" in real.read_text()
 
 
+def test_two_writes_in_one_second_keep_two_backups(files: tuple[Path, Path], tmp_path: Path) -> None:
+    config, example = files
+    backups = tmp_path / "data" / "config-backups"
+    at = datetime(2026, 12, 8, 15, 2, tzinfo=timezone.utc)
+    first_text = config.read_text()
+    first = apply(plan(first_text, "ingest_limit", "7", example.read_text()), config, backups, at)
+    second_text = config.read_text()
+    second = apply(plan(second_text, "ingest_limit", "9", example.read_text()), config, backups, at)
+    third = apply(plan(config.read_text(), "ingest_limit", "11", example.read_text()), config, backups, at)
+    assert len({first, second, third}) == 3
+    # Each copy is the file as it was just before its own write; none was overwritten.
+    assert first.read_text() == first_text and second.read_text() == second_text
+    assert "ingest_limit = 9" in third.read_text()
+
+
 def test_set_apply_backs_up_into_data_dir_and_says_the_copy_holds_the_keys(files: tuple[Path, Path]) -> None:
     config, _ = files
     code, text = _run(["set", "ingest_limit", "8", "--apply"], files)
@@ -266,8 +281,11 @@ def test_show_writes_no_probe_file_and_still_flags_a_folder_it_cannot_write(file
     config, _ = files
     folders = [config.parent / "vault", config.parent / "data"]
     before = [f.stat().st_mtime_ns for f in folders]
+    # The listings too: a probe file made and removed within the clock's resolution would leave the time as it was.
+    listed = [sorted(p.name for p in f.iterdir()) for f in [config.parent, *folders]]
     code, text = _run(["show", "--json"], files)
     assert code == 0 and [f.stat().st_mtime_ns for f in folders] == before
+    assert [sorted(p.name for p in f.iterdir()) for f in [config.parent, *folders]] == listed
     assert {r["key"]: r for r in json.loads(text)["keys"]}["data_dir"]["verdict"] == "ok"
     folders[1].chmod(0o555)
     try:
@@ -289,12 +307,14 @@ def test_set_without_apply_builds_its_diff_in_memory_and_writes_no_copy(files: t
         monkeypatch.setattr(tempfile, name, no_temp)
     config, _ = files
     folder_before = config.parent.stat().st_mtime_ns
+    listed = sorted(p.name for p in config.parent.iterdir())
     text_before = config.read_text()
     code, text = _run(["set", "ingest_limit", "7"], files)
     assert code == 0 and "ingest_limit = 7" in text
     code, text = _run(["set", "ingest_limit", "0"], files)
     assert code == 1
     assert config.read_text() == text_before and config.parent.stat().st_mtime_ns == folder_before
+    assert sorted(p.name for p in config.parent.iterdir()) == listed
 
 
 def test_a_config_error_fails_only_the_key_it_names() -> None:
@@ -326,3 +346,18 @@ def test_a_config_error_fails_the_keys_its_list_names_and_no_other() -> None:
                "held or sent on")
     assert _verdict("model", True, False, extract, None, "current") == "ok"
     assert _verdict("extract_refusal_models", True, False, extract, None, "current").startswith("fail:")
+
+
+def test_a_bad_value_in_a_table_fails_that_keys_row_and_not_the_others() -> None:
+    from zotwise.config_file.show import _verdict
+    control = "/c/config.toml: [control] ask_max must be a whole number from 1 to 100000, got 0"
+    assert _verdict("control.ask_max", True, False, control, None, "current").startswith("fail:")
+    assert _verdict("control.other_cap", True, False, control, None, "current") == "ok"
+    usage = "/c/config.toml: [usage.ingest] five_hour_max must be a percent from 0 to 100, got 200"
+    assert _verdict("usage.ingest.five_hour_max", True, False, usage, None, "current").startswith("fail:")
+    assert _verdict("usage.ingest.weekly_max", True, False, usage, None, "current") == "ok"
+    assert _verdict("usage.triage.five_hour_max", True, False, usage, None, "current") == "ok"
+    # An unknown key listed after the table names it, and only it.
+    unknown = "/c/config.toml: unknown key(s) in [control]: foo; the keys are a, b"
+    assert _verdict("control.foo", True, False, unknown, None, "unknown").startswith("fail:")
+    assert _verdict("control.a", True, False, unknown, None, "current") == "ok"

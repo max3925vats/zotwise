@@ -10,6 +10,7 @@ stream watching is tested with a small Python script standing in for the `claude
 import io
 import json
 import sqlite3
+import signal
 import subprocess
 import sys
 import time
@@ -233,7 +234,7 @@ def test_the_session_is_stopped_at_the_first_fallback_event(tmp_path, fake_claud
     log, written = tmp_path / "s.log", tmp_path / "fallback.json"
     started = time.monotonic()
     code = run_claude([sys.executable, str(fake_claude), "fallback", str(written)], tmp_path, log)
-    assert time.monotonic() - started < 10 and code != 0
+    assert time.monotonic() - started < 10 and code == -signal.SIGTERM
     text = log.read_text()
     t = read_transcript(text)
     assert t.refusal is not None and "to claude-opus-5" in t.refusal
@@ -248,7 +249,7 @@ def test_a_session_that_ignores_sigterm_is_killed(tmp_path, fake_claude, monkeyp
     log, written = tmp_path / "s.log", tmp_path / "fallback.json"
     started = time.monotonic()
     code = run_claude([sys.executable, str(fake_claude), "stubborn", str(written)], tmp_path, log)
-    assert time.monotonic() - started < 10 and code != 0 and not written.exists()
+    assert time.monotonic() - started < 10 and code == -signal.SIGKILL and not written.exists()
 
 
 def test_a_clean_session_runs_to_its_end(tmp_path, fake_claude):

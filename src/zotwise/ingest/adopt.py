@@ -113,7 +113,9 @@ def _extracted_at(pick: Pick) -> Optional[str]:
 
 
 def _adopt_one(conn, cfg: Config, pick: Pick, version: str, run_id: str, origin: str,
-               out: Optional[TextIO] = None) -> Path:
+               out: Optional[TextIO] = None, committed: Optional[List[str]] = None) -> Path:
+    """Copy one run's JSON into the corpus and record it. `committed` collects the key once the row is
+    committed, so a caller that sees an error afterwards knows whether the pair was kept."""
     line = pick.line or {}
     dest = cfg.out_dir / version / f"{pick.key}.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -132,6 +134,8 @@ def _adopt_one(conn, cfg: Config, pick: Pick, version: str, run_id: str, origin:
         # Committed before the log line, as ingest records a paper: a failed commit then leaves no `adopted` line
         # for a paper with no row and no JSON.
         conn.commit()
+        if committed is not None:
+            committed.append(pick.key)
     except BaseException:
         # The copy above made this file (it never overwrites), so removing it cannot lose anyone else's JSON; left
         # in place, it would be a current-version JSON with no extractions row behind it.
@@ -185,14 +189,18 @@ def run_adopt(cfg: Config, experiment: str, arm: str, pairs: Sequence[str], out:
                 return 1
             conn = st.connect(cfg.data_dir / "state.sqlite")
             done = 0
+            committed: List[str] = []
             try:
                 for p in picks:
                     try:
-                        dest = _adopt_one(conn, cfg, p, version, run_id, f"{experiment}/{arm}", out)
+                        dest = _adopt_one(conn, cfg, p, version, run_id, f"{experiment}/{arm}", out, committed)
                     except BaseException:
-                        # The pairs before this one stay adopted (each is whole: JSON, row and log line).
-                        alert(f"Stopped at {p.key}={p.repeat}: {done} of {len(picks)} pairs adopted; nothing of "
-                            "that pair was kept.", out)
+                        # The pairs before this one stay adopted (each has its JSON and row, and a log line
+                        # unless writing it failed). This pair is kept when the error came after its commit.
+                        kept = p.key in committed
+                        alert(f"Stopped at {p.key}={p.repeat}: {done + kept} of {len(picks)} pairs adopted; "
+                              + ("its JSON and row were kept (the error came before its run log line)" if kept
+                                 else "nothing of that pair was kept") + ".", out)
                         raise
                     done += 1
                     say(f"adopted {p.key}={p.repeat} -> {dest.parent.name}/{dest.name}", out)

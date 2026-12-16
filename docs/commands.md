@@ -20,8 +20,12 @@ nothing.
 | `-q`, `--quiet` | Only the start line of model work, a live progress line and one result line; a status or report command keeps the last line of its listing |
 | `-h`, `--help` | The command's help, with examples |
 
-Every run writes its full log to `data/logs/runs/<run id>.log` whatever the verbosity, and the default output ends
-with that path. `check calibrate` is the exception: it writes only its two report files.
+Every run that does work writes its full log to `data/logs/runs/<run id>.log` whatever the verbosity, and the default
+output ends with that path. The commands that only read or report keep none: `check calibrate` (it writes only its two
+report files), `doctor`, `control`, `config`, `mcp`, the status commands (`ingest status`, `summaries status`,
+`equations status`, `discovery backlog status`, `discovery backfill status`, `discovery alerts status`,
+`discovery alerts rematch --status`), `discovery alerts fixture`, `sample-score` and `review-sheet`, plain
+`discovery topics` (without `--recompute`), `--version`, and the explore `list` and `show`.
 
 Errors and alerts go to stderr, under `--quiet` too, so a caller that pipes or captures stdout still sees them
 (capture `2>&1` to keep both). The command's own lines and its result line stay on stdout.
@@ -99,7 +103,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery run` | The discovery run: first adds the ticked papers to Zotero (into `discovery_add_collection`; one Crossref request each), then feeds, score, triage, note. Its last line gives the outcome in parts, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. By hand it stops at a usage cap with exit 3 and no note (the fetched papers are stored); only the scheduled run (`--scheduled`, which the launchd agent's `scripts/discovery_run.sh --scheduled` passes) waits | **model** |
 | `zotwise discovery run --plan` | The requests a run would make; sends none | |
 | `zotwise discovery run -n` | Check that a run would work: config, keys, locks, the store, Zotero, one small request per service, to arXiv and PubMed too when the keyword or s2_similar feed is on (a failed arXiv or PubMed request is a warning, not a failed check); writes nothing | |
-| `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note (what the nightly collect runs) | |
+| `zotwise discovery run --collect-only` | Fetch, store and score; triage nothing, write no note, leave the window where it is (what the nightly collect runs). The papers it brings are due for `discovery triage` as a real run's are | |
 | `zotwise discovery triage` | Triage the due candidates; `--route`, `--usd-total` (Batch API: at most this much this run, on its route or a fallback, held to `api_usd_cap_per_run`) | **model** |
 | `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; its footer ("These papers") describes the papers it lists, and it is recorded as the last discovery run's note; no network, no model; with no discovery store yet it writes nothing and creates none; `-n` lists what it would write | |
 | `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
@@ -140,6 +144,7 @@ See [Control from chat and the terminal](control.md).
 
 | Command | What it does | |
 |---|---|---|
+| `zotwise --version` | The version and the commit this checkout is at | |
 | `zotwise doctor` | Is this install ready: one line per check | |
 | `zotwise doctor --no-zotero` | The same without the Zotero checks, which show as `skipped`; the claude sign-in is still checked (`--offline` still works) | |
 | `zotwise logs status` | Log sizes, and what slimming transcripts would save | |
@@ -150,9 +155,9 @@ See [Control from chat and the terminal](control.md).
 
 | Script | What it does |
 |---|---|
-| `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now (typed in a terminal it first checks ingest's usage caps and stops with exit 3 at one, starting nothing, as the app does; the scheduled run lets each step check its own), `--install` and `--uninstall` the schedule |
-| `scripts/discovery_run.sh` | The discovery run; `-n` a check that probes Zotero (opens nothing), sends one small request to each service (arXiv and PubMed too when their feeds are on; a failure there is a warning) and writes nothing, reports a failed Claude login check and goes on with the dry run, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect; typed or started from the app it stops at once at a usage cap, and only `--scheduled` (the agent's start) waits |
-| `scripts/auto_run.sh` | Any model step in batches within the usage caps; `--check` shows the reading and the plan |
+| `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now (typed in a terminal it first checks ingest's usage caps and stops with exit 3 at one, starting nothing, as the app does; the scheduled run lets each step check its own), `--install` and `--uninstall` the schedule (while the scheduled run is going they refuse with exit 5; `--force` stops it, waits for it to end, then goes on). A run stopped by a signal writes its note and exits 143 (SIGTERM), 129 (SIGHUP) or 130 (SIGINT) |
+| `scripts/discovery_run.sh` | The discovery run; `-n` a check that probes Zotero (opens nothing), sends one small request to each service (arXiv and PubMed too when their feeds are on; a failure there is a warning) and writes nothing, reports a failed Claude login check and goes on with the dry run, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect (each install option refuses with exit 5 while that agent's run is going; `--force` stops it and waits for it to end); typed or started from the app it stops at once at a usage cap, and only `--scheduled` (the agent's start) waits |
+| `scripts/auto_run.sh` | Any model step in batches within the usage caps; `--check` shows the reading and the plan. A signal is passed on to the running batch, whose result is logged, and the run exits 143, 129 or 130 |
 
 ## Exit codes
 
@@ -161,7 +166,7 @@ Every command uses the same numbers, so the scheduled scripts and the app can ac
 | Code | Meaning |
 |---|---|
 | 0 | Finished, or nothing to do; also a run that gave way to a scheduled run (it says so, and the same command resumes) |
-| 1 | Any other stop, or an error (an unstable Zotero read included, in `zotero inventory`, ingest, `discovery add-ticked` and `discovery run`: Zotero answered) |
+| 1 | Any other stop, or an error (an unstable Zotero read included, in `zotero inventory`, ingest, `discovery add-ticked` and `discovery run`: Zotero answered); also a Batch API experiment run (`experiment api` and the experiment arms) in which any paper or unit failed or was refused |
 | 2 | Zotero or Claude Code unreachable (the `claude` command not on the PATH included), or not signed in (in `experiment api`, the experiment arms on the Batch API and the PaperQA bench, the Anthropic API key missing, expired or rejected); also arguments refused, Python's own argument errors included |
 | 3 | A usage cap or a usage limit, in every command that starts model work (`ask eval` at the weekly run's window included); also a dollar cap that stops a run before its work is done (the PaperQA bench, an explore triage run at its whole-run cap). A per-run cap that leaves the rest queued for the next run (backlog and backfill triage, the Batch API routes) is a normal finish, 0, with the reason in the run's lines |
 | 4 | The integrity-check thresholds are not set |

@@ -202,7 +202,13 @@ falls below 1%. Its results go to notes grouped by concept. It keeps the cold sc
 score version it was ranked under, so a refit of the cold score never stalls it, and `backfill rank` run again moves
 it to the newest version. A paper in a window with no score under its version (one fetched after the last rank) waits
 for the next `backfill rank` (`backlog rank` for the alerts backlog): triage, `backfill status` and `backlog status`
-say how many wait, and the window is not done while any do.
+say how many wait, and the window is not done while any do. A paper an enriching rank tried and could not score (it
+has no title to embed) is not waited for (a rank with `--no-enrich` only counts such papers, as "not scored", since
+it fetched nothing for them): it is never triaged, the window finishes without it, and triage's result,
+`backfill status`, `backlog status`, the notes line after triage and a "Could not be scored" line at the top of the
+`Other` note count it as "could not be scored". If such a paper later gains a title or abstract, it waits for the
+next rank again. The spend of a resumed Batch API batch whose model has no price in zotwise's price table is counted
+at the dearest known price, so a cap may stop a little early but is never passed.
 
 There is also `zotwise discovery backlog`, a one-time catch-up tool for old Scholar Alert emails. It is still in
 development.

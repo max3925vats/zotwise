@@ -146,6 +146,35 @@ def test_marked_equations_go_straight_to_the_first_model_they_are_not_marked_on(
     assert _stored_models(cfg)[f"{B}#1"] == (SONNET, "medium")
 
 
+def test_a_batch_dry_run_says_the_straight_to_fallback_requests_are_not_priced(env):
+    cfg, skill = env
+    conn = connect(cfg.equations_path)
+    mark_refused(conn, [(B, 1, EXTRACTED_AT, "Unnumbered eq. 1")], MAIN, "earlier")
+    conn.commit()
+    conn.close()
+    listed = _with(cfg, (OPUS5, "high"))
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), dry_run=True, route="batch_api")
+    assert "going straight to the fallback: 1" in text
+    assert "not in the price above: 1 sent straight to a refusal model" in text
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), dry_run=True)
+    assert "not in the price above" not in text
+
+
+def test_a_batch_dry_run_with_only_straight_to_fallback_requests_has_no_price_to_point_at(env):
+    cfg, skill = env
+    from zotwise.equations.due import plan
+    every = [(d.eq.item_key, d.eq.position, d.eq.extracted_at, d.eq.label) for d in plan(cfg, MAIN, (), False).due]
+    conn = connect(cfg.equations_path)
+    for model in (MAIN, OPUS5):
+        mark_refused(conn, every, model, "earlier")
+    conn.commit()
+    conn.close()
+    code, text = _run(_with(cfg, (OPUS5, "high"), (SONNET, "medium")), skill, ByModel(cfg.data_dir, {}),
+                      dry_run=True, route="batch_api")
+    assert code == EXIT_OK and "Route: batch_api" not in text, text
+    assert f"not priced: {len(every)} would go straight to a refusal model" in text and "price above" not in text
+
+
 def test_no_fallback_turns_it_off_for_one_run(env):
     cfg, skill = env
     fake = ByModel(cfg.data_dir, {MAIN: {A}})

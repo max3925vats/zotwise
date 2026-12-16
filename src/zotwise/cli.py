@@ -122,6 +122,11 @@ COMMANDS = ("ingest", "refs", "experiment", "consolidate", "merges", "map", "sum
 
 
 def _dispatch(argv: List[str]) -> int:
+    if argv[:1] == ["--version"]:
+        # The version and the commit this checkout is at, so a bug report or the app can say which code ran.
+        from .control.versions import REPO_ROOT, package_version, read_commit, short
+        print(f"zotwise {package_version()} ({short(read_commit(REPO_ROOT))})")
+        return 0
     if argv[:1] == ["ingest"]:
         # Ingest has its own subcommands and flags.
         from .ingest.command import ingest_main
@@ -324,7 +329,11 @@ def _passes(args: argparse.Namespace, cfg: Config, vault: Path, target: Path, in
         corpus, held = split(paths, snapshot, cfg.state_path) if in_corpus else (paths, {})
         # A corpus JSON that will not parse keeps its concepts and hub rows from the corpus database, as the
         # ingest render does, so this render does not delete or park the hubs only it carried.
-        stand_ins = (stand_in_records(cfg.corpus_db_path, [Path(n).stem for n in unreadable_records(corpus)])
+        unreadable = unreadable_records(paths) if in_corpus else {}
+        for name, why in sorted(unreadable.items()):
+            logger.error("render: skipped %s: %s", name, why)
+        in_held = {p.name for p in corpus}
+        stand_ins = (stand_in_records(cfg.corpus_db_path, [Path(n).stem for n in unreadable if n in in_held])
                      if in_corpus else {})
         if held:
             step(f"Held out of the corpus: {len(held)} (" + ", ".join(f"{k} {WHY[w]}" for k, w in
@@ -351,7 +360,9 @@ def _passes(args: argparse.Namespace, cfg: Config, vault: Path, target: Path, in
             status = 0 if db.ok else 1
             related = related_context(cfg, snapshot)
         if args.command in ("render", "all"):
-            notes = render_notes(paths, vault, index_dir, snapshot, refs, related, cfg.layout,
+            # An unreadable record keeps its note as it is, as in the ingest render: it is not a failed note.
+            readable = [p for p in paths if p.name not in unreadable]
+            notes = render_notes(readable, vault, index_dir, snapshot, refs, related, cfg.layout,
                                  read_fills(cfg.equations_path), held, current_outcomes(cfg.checks_path))
             step(f"Notes: {notes.rendered} rendered, {len(notes.changed)} changed, {notes.renamed} renamed, "
                  f"{len(notes.failed)} failed" + (f" ({', '.join(notes.failed)})" if notes.failed else ""))

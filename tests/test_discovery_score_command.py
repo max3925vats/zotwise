@@ -144,7 +144,7 @@ def test_dry_run_scores_and_shows_above_bar_then_report_and_status(tmp_path, mon
     status = io.StringIO()
     assert command.discovery_main(["status"], status) == 0
     model = [ln for ln in status.getvalue().splitlines() if ln.startswith("Cold model cold-")]
-    assert len(model) == 1 and "bar title and abstract 0." in model[0]
+    assert len(model) == 1 and "(in use): bar title and abstract 0." in model[0], model
     assert "  candidates scored 4, above the bar " in status.getvalue() and ", unscored 0" in status.getvalue()
 
     # The key never travels in a URL and never reaches the output or a run log.

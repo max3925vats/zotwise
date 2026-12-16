@@ -130,6 +130,21 @@ def test_the_usage_caps_keep_the_main_session_from_starting(env):
     assert last_run(cfg) is None
 
 
+def test_the_real_consolidate_cap_in_config_keeps_the_main_session_from_starting(env):
+    # No injected reading: the rule built from `[usage.consolidate]` reads the usage log, as a hand run does.
+    from pathlib import Path
+    from zotwise.usage_caps import parse_usage
+    from test_usage_caps_runs import usage_log
+    cfg, skill, names = env
+    cfg = dataclasses.replace(cfg, usage=parse_usage({"usage": {"consolidate": {"weekly_max": 40}}}, Path("c.toml")))
+    usage_log(cfg.data_dir, 0.2, 0.45)
+    fake = ByModel({MAIN: "ok"}, {})
+    code, text = _run(cfg, skill, fake, usage=None)      # None: the run builds its own rule from the config
+    assert code == 3 and fake.calls == [], text
+    assert "weekly 45% >= 40%" in text
+    assert last_run(cfg) is None
+
+
 def test_a_usage_limit_in_the_fallback_run_stops_as_today(env):
     cfg, skill, names = env
     fake = ByModel({MAIN: "refused", OPUS5: "limit"}, {})

@@ -114,6 +114,25 @@ def test_the_migration_line_counts_held_papers_under_the_bar_in_use(tmp_path, ca
     assert "held for explore" not in err
 
 
+def test_the_migration_line_takes_the_centered_bar_when_the_last_run_had_the_centered_cut(tmp_path, capsys):
+    # The same store with the centered cut on in the last run: the centered bar is in use, and one held paper is
+    # above it. The newest raw bar must not be taken.
+    conn = _version_12(tmp_path)
+    _run(conn, "r1", "run", "2026-11-27")
+    conn.execute("UPDATE runs SET counts = json_set(counts, '$.cuts', json('[\"centered\"]')) WHERE run_id = 'r1'")
+    cids = [_paper(conn, f"Old citer {i}", "citation", "r1", pub_date="2025-03-02") for i in range(3)]
+    _bar(conn, "cold-x-c0123abcd", "cold", "2026-12-01T00:00:00+00:00")
+    _bar(conn, VERSION, "cold", "2026-12-02T00:00:00+00:00")
+    for i, cid in enumerate(cids):
+        _score(conn, cid, VERSION, True, "2026-12-01T00:00:00+00:00")
+        _score(conn, cid, "cold-x-c0123abcd", i == 0, "2026-12-12T00:00:00+00:00")
+    conn.commit()
+    conn.close()
+    _store(tmp_path)
+    err = capsys.readouterr().err
+    assert "held out of weekly triage: 3 papers" in err and "(1 above the bar cold-x-c0123abcd" in err, err
+
+
 def test_the_migration_line_takes_the_learned_bar_in_use(tmp_path, capsys):
     conn = _version_12(tmp_path)
     _run(conn, "r1", "run", "2026-11-27")

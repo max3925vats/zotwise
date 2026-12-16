@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict
@@ -273,6 +274,26 @@ def test_a_batch_paper_collected_after_a_consolidate_run_counts_from_its_collect
     assert collected_at(tmp_path / "none.sqlite") == {}
 
 
+def test_a_batch_paper_written_during_a_consolidate_run_is_new_by_its_write_time(tmp_path: Path):
+    """The collecting run started before a hand consolidate and wrote the JSON while it ran, so the run's start
+    is earlier than the consolidate's; the file's write time is the one that counts."""
+    from zotwise.consolidate.inputs import _appeared, collected_at
+    built = "2026-10-01T09:00:00+00:00"
+    path = tmp_path / "out" / "0.6.1" / "K1.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{}")
+    wrote = datetime(2026, 10, 5, 12, 30, tzinfo=timezone.utc)
+    os.utime(path, (wrote.timestamp(), wrote.timestamp()))
+    db = tmp_path / "state.sqlite"
+    conn = st.connect(db)
+    st.record_extraction(conn, {"run_id": "20261005T120000Z", "item_key": "K1", "json_path": str(path),
+                                "models_served": [], "extracted_at": built, "outcome": "ok"})
+    conn.close()
+    consolidate_started = datetime(2026, 10, 5, 12, 10, tzinfo=timezone.utc)
+    got = _appeared(path, {"source": {"extracted_at": built}}, collected_at(db).get("K1"))
+    assert got == wrote and got > consolidate_started
+
+
 def test_pending_round_trip_accept_reject_revert(env):
     cfg, z, skill = env
     _run(cfg, skill)
@@ -325,7 +346,7 @@ def test_revert_also_takes_the_run_pending_entries_out(env):
     assert revert(cfg, run_id, io.StringIO()) == 1
 
 
-def test_accept_rechecks_against_decisions_as_they_stand(env):
+def test_accept_rechecks_against_decisions_as_they_stand(env, capsys):
     cfg, z, skill = env
     _run(cfg, skill)
     run_id = read_entries(cfg.merges_path)[0]["decided_by"].removeprefix("pass2-")
@@ -333,8 +354,11 @@ def test_accept_rechecks_against_decisions_as_they_stand(env):
     # owner by first name; the pending relate now repeats it.
     with cfg.merges_path.open("a") as fh:
         fh.write("- relate: [mean field theory, gradient lattice salt model]\n  decided_by: alex\n")
-    out = io.StringIO()
-    assert accept(cfg, [f"{run_id}-2"], out) == 1 and "Kept pending" in out.getvalue()
+    capsys.readouterr()
+    assert accept(cfg, [f"{run_id}-2"], sys.stdout) == 1
+    got = capsys.readouterr()
+    # The line that explains the exit code goes to stderr, where a piped caller sees it.
+    assert "Kept pending" in got.err and "Kept pending" not in got.out
     assert [p["id"] for p in read_entries(review_path(cfg))] == [f"{run_id}-1", f"{run_id}-2"]
 
 

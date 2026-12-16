@@ -347,6 +347,9 @@ dialog h2{margin:0 0 8px;font-size:1.2rem}
 
 <script type="module">
 {
+// The commit and date this page was published from, written by scripts/app_stamp.py into the copy that is
+// published; empty in the repository's own copy.
+const APP_BUILD = { commit: "", date: "", app_sha256: "" };
 // ---------- small helpers: every value from zotwise is set as text, never as markup ----------
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -403,7 +406,7 @@ const HELP = {
   corpus: "How many papers are extracted, waiting or held, and what the concept layer and discovery have queued. Hover a number to see exactly what it counts. A count zotwise did not return shows n/a, with the reason on hover.",
   holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
   usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The mark on each ring is the cap at which zotwise starts no new session for the weekly run's extraction. With no recent reading the dial stays grey: nothing is shown as 0.",
-  runs: "The latest weekly run, discovery run and auto run, and the jobs started from this app, a chat or the terminal, newest first. Open note opens the run's note in Obsidian and Open log shows its log; a button is greyed out when the run has none.",
+  runs: "The latest weekly run, discovery run and auto run, and the jobs started from this app or the terminal (a chat only looks and dry-runs), newest first. Open note opens the run's note in Obsidian and Open log shows its log; a button is greyed out when the run has none.",
   regroup: "A regroup groups the concept hubs again from scratch (Propose regroup under Concepts and hubs). Nothing in the concept map changes until you accept: the proposal lists the groups that would appear, split, merge or retire and the hubs that would move. Groups you renamed or moved, pins and exclusions are kept either way. New groups get names when Name the concept map's groups runs.",
   merges: "Concept merges the consolidate step was not sure of wait here for you, medium confidence first, then low; the buttons above the list show one kind at a time. Hover a row for its id and full reason. Accept or reject each after the review that opens; it changes the concept hubs at the next render.",
   consolidate: "Each consolidate run that applied merges on its own (the ones it was sure of), newest first. Revert takes all of one run's applied merges back out; the hubs change at the next render.",
@@ -725,19 +728,28 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 
 // The lock holders the weekly run's steps write ("pid <n> <command> ..."): add ticked, ingest, consolidate,
 // summaries, equations, the checks and the render.
+// An open weekly block older than this is a dead run's: no weekly run lasts two days, waits included.
+const WEEKLY_OPEN_MAX_MS = 48 * 3600 * 1000;
 const WEEKLY_STEP = /^pid \d+ (discovery add-ticked|ingest run|consolidate|summaries|equations fill|check|all \(render\))(\s|$)/;
 function running() {
   const [jobs] = part("jobs"); const [locks] = part("locks"); const [runs] = part("last_runs");
   const out = [];
   for (const j of jobs || []) out.push({ job: j, label: j.action, started: j.started, by: j.caller });
-  // A weekly block with no end line is running only while the library lock is held or its job is alive: a stopped
-  // or killed run writes no end line, and must not show as running until the next one.
+  // A weekly block with no end line is running only while its process lives: the status reads the process id its
+  // start line names (state running, or stopped once a restart or logout killed it). A block from before the
+  // script named its process (state unknown, or a zotwise too old to say) counts only while one of its steps holds
+  // the library lock and it is under two days old, since no weekly run lasts that long.
   const w = runs?.weekly;
   const weeklyJob = (jobs || []).some((j) => String(j.action || "").startsWith("weekly_run"));
+  // A weekly run waiting for usage or a lock is shown by its waiting line below, once.
+  const weeklyWaits = (runs?.waiting || []).some((v) => v.run === "weekly run");
   // The weekly run holds no lock itself; each of its steps takes the library lock under its own command. Any other
   // holder (an ask eval, a map build) is that holder, shown as a held lock below, not the weekly run.
   const stepHolds = WEEKLY_STEP.test(String(locks?.library?.holder || ""));
-  if (w && w.started && !w.ended && stepHolds && !weeklyJob) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
+  const young = !!toDate(w?.started) && Date.now() - toDate(w.started).getTime() <= WEEKLY_OPEN_MAX_MS;
+  const live = !w || !w.started || w.ended ? false : w.state === "running" ? true
+    : (!w.state || w.state === "unknown") && stepHolds && young;
+  if (live && !weeklyJob && !weeklyWaits) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
   // A scheduled run waiting for the 5-hour usage window lets go of its locks, so no lock shows it; the status
   // reads the wait from the run's own log. Waiting is not idle.
   // kind "lock": the weekly run waiting at its start for another run's library lock.
@@ -791,10 +803,15 @@ function renderNow() {
     last ? el("span", { class: "small", style: "margin-left:auto" }, `Last: ${last[0]} ${rel(last[1].started)}, ${runOutcome(last[1])}`) : null);
 }
 // A run's outcome as people should read it: a discovery run in parts (feeds, triage, note), since its own outcome
-// field is the feeds' alone; a weekly run with no end line is running or stopped.
+// field is the feeds' alone; a weekly run with no end line is running, or stopped (killed from outside), with its
+// last line's time and the command that runs it again, since nothing resumes it; one stopped by a signal gives
+// that command too.
 function runOutcome(r) {
   if (r?.parts?.text) return r.parts.text;
-  return r?.outcome || "running or stopped (no end line)";
+  if (r?.state === "stopped") return `${r.outcome || "stopped (no end line)"}${r.last_line_at ? `, last line ${when(r.last_line_at)}` : ""}; ${r.fix ? `run ${r.fix}` : "start the weekly run again"}`;
+  if (r?.state === "running") return "running";
+  // A run stopped by a signal has its end line, and nothing resumes it either.
+  return `${r?.outcome || "running or stopped (no end line)"}${r?.fix ? `; run ${r.fix}` : ""}`;
 }
 function nowJob(r) {
   const prog = el("span", { class: "small muted" });
@@ -960,7 +977,8 @@ function renderUsage() {
           : u.state === "none" ? "No session log holds a usage reading yet." : `No recent reading: the newest was ${readAt(src)}, past its reset.`));
 }
 
-// "read 8 h ago from a map log": a reading's age and what wrote it, as the status line words it.
+// "from a map log last written 8 h ago": what wrote the reading and when that log was last written (the reading
+// itself has no time), as the status line words it.
 function ago(hours) {
   if (typeof hours !== "number") return "at an unknown time";
   if (hours < 1) return `${Math.max(Math.round(hours * 60), 0)} min ago`;
@@ -969,7 +987,7 @@ function ago(hours) {
 }
 function readAt(src) {
   const what = src?.source || src?.kind || "session";
-  return `read ${ago(src?.age_hours)} from ${/^[aeiou]/.test(what) ? "an" : "a"} ${what} log`;
+  return `from ${/^[aeiou]/.test(what) ? "an" : "a"} ${what} log last written ${ago(src?.age_hours)}`;
 }
 
 // ---------- history ----------
@@ -1036,7 +1054,8 @@ function dangerButton(label, action, params) { return el("button", { class: "btn
 function confirmStop(j) {
   openDialog(true, el("h2", {}, `Stop ${plainName(j.action).toLowerCase()}?`),
     el("p", {}, "zotwise sends the job a stop signal; it finishes or abandons the paper or step it is on, and everything it completed is kept. A stopped run can be started again later."),
-    /^(weekly_run|discovery_run)/.test(String(j.action || "")) ? el("p", { class: "warnline" }, "A stopped weekly or discovery run writes no note and no notification: its results stay in the stores and its log, and the next run picks up what it left.") : null,
+    /^weekly_run/.test(String(j.action || "")) ? el("p", { class: "warnline" }, "A stopped weekly run writes its note and a notification saying it was stopped; its results stay in the stores and its log, and the next run picks up what it left.")
+      : /^discovery_run/.test(String(j.action || "")) ? el("p", { class: "warnline" }, "A stopped discovery run writes no note and no notification: its results stay in the stores and its log, and the next run picks up what it left.") : null,
     el("pre", { class: "cmd", text: `zotwise control stop ${j.id}` }),
     el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Cancel"),
       el("button", { class: "btn danger primary", onclick: async (e) => { e.target.disabled = true; const r = await call.stop(j.id).catch((x) => ({ message: x.message })); fill($("#dlg-in"), el("h2", {}, "Stop"), el("p", { text: r.message || r.outcome || "" }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Close"))); refresh(); } }, "Stop")));
@@ -1421,10 +1440,13 @@ function ticksFirstLine() {
   return `It first adds the papers ticked in Discovery notes to Zotero${into ? ` (into "${into}")` : ""}, then runs.`;
 }
 async function review(a, card, given) {
-  if (!S.config) S.config = await call.configShow().catch(() => null);
+  // Read again for every review: whether a start is paid follows config.toml as it is now, a hand edit made while
+  // the app is open included; the copy read before stands in only when this read fails.
+  S.config = await call.configShow().catch(() => S.config);
   const params = { ...(given || readParams(a, card)) };
   // A fallback to the Batch API may spend as much as the route itself, so it counts as a paid start too: one the
-  // start chooses, or one config.toml sets for this task (triage_fallback), which the start would otherwise turn off.
+  // start chooses, or one config.toml sets for this task (extract_fallback, summary_fallback, equations_fallback,
+  // triage_fallback), which a start without the Batch API allowed would turn off.
   const configFallback = !!a.fallback_key && configValue(a.fallback_key) === "batch_api";
   const fallback = (params.fallback === "batch_api" || configFallback) && params.route !== "batch_api";
   const batch = params.route === "batch_api" || fallback || a.paid === "always" || (a.paid === "config" && !!card && !!$("[data-allow-batch]", card)?.checked);
@@ -1667,13 +1689,31 @@ function renderSettings() {
       el("button", { class: "btn", onclick: () => S.desktop.permissions.manage().catch(console.error) }, "Permissions")),
     runBox,
     note,
-    el("p", { class: "small muted", text: "Quitting the app (Cmd+Q) stops its refresh and removes the menu bar item. Jobs started from it keep running: they are separate from the app, and the dashboard shows them again when it opens." }));
+    el("p", { class: "small muted", text: "Quitting the app (Cmd+Q) stops its refresh and removes the menu bar item. Jobs started from it keep running: they are separate from the app, and the dashboard shows them again when it opens." }),
+    versionLine());
+}
+// Which app and which zotwise: short commits, the full hashes and dates on hover. When the page itself changed
+// since this app was published (its hash then and now differ; a commit elsewhere does not count), or
+// zotwise's process runs older code than the repository, the line says which is behind and what fixes it, in
+// the muted warning colour: nothing is broken, something is stale.
+function versionLine() {
+  const [z] = part("zotwise");
+  const cut = (c) => (c ? String(c).slice(0, 7) : "unknown");
+  const app = APP_BUILD.commit ? `App ${String(APP_BUILD.date).slice(0, 10)} (${cut(APP_BUILD.commit)})` : "App not stamped";
+  const repo = z?.commit || z?.loaded_commit || null;
+  const behind = [];
+  if (APP_BUILD.app_sha256 && z?.app_sha256 && APP_BUILD.app_sha256 !== z.app_sha256) behind.push("The app's page changed since it was published: republish the app.");
+  if (z?.behind) behind.push(`zotwise runs ${cut(z.loaded_commit)}, older than the repository's ${cut(z.commit)}: restart the Claude app.`);
+  const tip = [`App build: ${APP_BUILD.commit ? `${APP_BUILD.commit}, published ${APP_BUILD.date}` : "not stamped (published without scripts/app_stamp.py)"}`,
+    z ? `zotwise ${z.version}: repository at ${z.commit || "no commit"}, loaded ${z.loaded_commit || "no commit"}${z.app_sha256 && APP_BUILD.app_sha256 ? (z.app_sha256 === APP_BUILD.app_sha256 ? ", page as published" : ", page changed since publishing") : ""}` : "zotwise did not say its version (an older zotwise)"].join("; ");
+  return el("p", { class: behind.length ? "small warn" : "small muted", id: "version-line", "data-tip": tip },
+    `${app} · zotwise ${z ? cut(repo) : "unknown"}`, behind.length ? ` ${behind.join(" ")}` : "");
 }
 
 // The Batch API fallbacks and the refusal-fallback model lists live in config.toml. Each change is saved through
 // `config set --apply`, so the checks that load config.toml refuse a bad value here too.
 const FALLBACK_KEYS = [["extract_fallback", "Ingest"], ["summary_fallback", "Summaries"], ["equations_fallback", "Equations fill"], ["triage_fallback", "Discovery triage"]];
-const REFUSAL_KEYS = [["extract_refusal_models", "Ingest"], ["summary_refusal_models", "Summaries"], ["equations_refusal_models", "Equations fill"], ["consolidate_refusal_models", "Consolidate"], ["triage_refusal_models", "Discovery triage"]];
+const REFUSAL_KEYS = [["extract_refusal_models", "Ingest"], ["summary_refusal_models", "Summaries"], ["equations_refusal_models", "Equations fill"], ["consolidate_refusal_models", "Consolidate"], ["triage_refusal_models", "Discovery triage"], ["map_refusal_models", "Concept map naming"]];
 async function renderRunSettings(holder) {
   if (!S.config) S.config = await call.configShow().catch(() => null);
   if (!S.config?.keys) { fill(holder, el("p", { class: "small muted", text: "config.toml could not be read, so the fallbacks cannot be shown. Setup says why." })); return; }
@@ -1684,7 +1724,7 @@ async function renderRunSettings(holder) {
   const said = (node, r) => { node.className = r.code === 0 ? "small ok" : "small fail"; node.textContent = (r.stdout + r.stderr).trim().split("\n").pop() || (r.code === 0 ? "Saved." : "Not saved."); };
   const switches = FALLBACK_KEYS.map(([key, label]) => {
     const line = el("div", { class: "small" });
-    const tell = (on) => { line.className = on ? "small warn" : "small muted"; line.textContent = on ? `On: after a real usage limit, what is left may go to the Batch API and spend money, within ${capText}. A stop at a usage cap never goes.` : "Off: a stop leaves what is left for the next run."; };
+    const tell = (on) => { line.className = on ? "small warn" : "small muted"; line.textContent = on ? `On: after a real usage limit, what is left may go to the Batch API and spend money, within ${capText}, in scheduled runs, terminal runs and starts from this app alike; a start here then asks for a dollar limit. A stop at a usage cap never goes.` : "Off: a stop leaves what is left for the next run."; };
     const box = el("input", { type: "checkbox", checked: configValue(key) === "batch_api" });
     box.addEventListener("change", async () => {
       const on = box.checked; tell(on);
@@ -1944,7 +1984,7 @@ async function renderSchedules() {
     // launchd keeps the time an agent was installed with until it is installed again.
     const drift = s?.installed && s.installed_when && s.installed_when !== s.when;
     return el("div", { class: "group" }, el("h3", {}, el("span", { class: `dot ${!s?.installed || drift ? "warn" : "ok"}` }), label),
-      el("p", { class: "small", style: "margin:2px 0 8px" }, `${s?.when || ""}${s?.source === "weekly run" ? " (follows the weekly run)" : ""}: `, s?.installed ? `installed, next ${when(s.next)}` : "not installed"),
+      el("p", { class: "small", style: "margin:2px 0 8px" }, `${s?.when || ""}${s?.source === "weekly run" ? " (follows the weekly run)" : ""}: `, s?.installed ? `installed, next ${s.next ? when(s.next) : "unknown (install it again)"}` : "not installed"),
       drift ? el("p", { class: "small warn", style: "margin:0 0 8px" }, `Installed for ${s.installed_when}, config says ${s.when}: install it again to move it.`) : null, extra,
       el("div", { class: "push" }, el("button", { class: `btn sm${drift ? " primary" : ""}`, onclick: () => reviewDirect(inst, {}) }, drift ? "Install again" : "Install"), el("button", { class: "btn sm", onclick: () => reviewDirect(uninst, {}) }, "Remove")));
   };

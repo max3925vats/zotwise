@@ -164,7 +164,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback (one this start chooses, or the step's fallback in config.toml): at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -188,7 +188,7 @@
    "long": true,
    "route": true,
    "paid": "route",
-   "fallback_key": "",
+   "fallback_key": "extract_fallback",
    "network": false,
    "chat": false,
    "dry_run": false,
@@ -398,7 +398,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback (one this start chooses, or the step's fallback in config.toml): at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -422,7 +422,7 @@
    "long": true,
    "route": true,
    "paid": "route",
-   "fallback_key": "",
+   "fallback_key": "extract_fallback",
    "network": false,
    "chat": false,
    "dry_run": false,
@@ -587,7 +587,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback (one this start chooses, or the step's fallback in config.toml): at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -611,7 +611,7 @@
    "long": true,
    "route": true,
    "paid": "route",
-   "fallback_key": "",
+   "fallback_key": "extract_fallback",
    "network": false,
    "chat": false,
    "dry_run": false,
@@ -767,7 +767,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback (one this start chooses, or the step's fallback in config.toml): at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -791,7 +791,7 @@
    "long": true,
    "route": true,
    "paid": "route",
-   "fallback_key": "",
+   "fallback_key": "extract_fallback",
    "network": false,
    "chat": false,
    "dry_run": false,
@@ -947,7 +947,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback (one this start chooses, or the step's fallback in config.toml): at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -971,7 +971,7 @@
    "long": true,
    "route": true,
    "paid": "route",
-   "fallback_key": "",
+   "fallback_key": "extract_fallback",
    "network": false,
    "chat": false,
    "dry_run": false,
@@ -1682,7 +1682,7 @@
    "line": "Build the concept map from scratch",
    "help": "Groups the concept hubs by the papers they share, keeps every group you renamed, moved, pinned or excluded, names the new groups in one model session (the map-concepts skill) and writes the map notes. Takes a few minutes.",
    "kind": "destructive",
-   "warning": "Machine groups are regrouped at once, without a proposal: groups that no longer hold together are retired and new ones appear. Your own groups, pins and exclusions are kept. Propose regroup shows the changes first.",
+   "warning": "Machine groups are regrouped at once, without a proposal: groups that no longer hold together are retired and new ones appear, and a retired group's map note is deleted, or moved to _orphaned when you edited it. Your own groups, pins and exclusions are kept. Propose regroup shows the changes first.",
    "params": [
     {
      "name": "no_name",
@@ -2458,7 +2458,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback (one this start chooses, or the step's fallback in config.toml): at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -2500,7 +2500,7 @@
    "long": true,
    "route": true,
    "paid": "route",
-   "fallback_key": "",
+   "fallback_key": "summary_fallback",
    "network": false,
    "chat": false,
    "dry_run": false,
@@ -2714,7 +2714,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback (one this start chooses, or the step's fallback in config.toml): at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -2747,7 +2747,7 @@
    "long": true,
    "route": true,
    "paid": "route",
-   "fallback_key": "",
+   "fallback_key": "equations_fallback",
    "network": false,
    "chat": false,
    "dry_run": false,
@@ -3307,7 +3307,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback (one this start chooses, or the step's fallback in config.toml): at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -3438,7 +3438,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend on its route: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -4182,7 +4182,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend, on its route or a fallback (one this start chooses, or the step's fallback in config.toml): at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
@@ -8001,6 +8001,28 @@
      "many": false,
      "default": null,
      "prefill": ""
+    },
+    {
+     "name": "five_hour_max",
+     "kind": "float",
+     "help": "No new session at or over this 5-hour usage percent; default the task's cap.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 0,
+     "maximum": 100
+    },
+    {
+     "name": "weekly_max",
+     "kind": "float",
+     "help": "No new session at or over this weekly usage percent; default the task's cap.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 0,
+     "maximum": 100
     }
    ],
    "locks": "library",
@@ -8015,7 +8037,7 @@
    "dry_run": false,
    "one_of": [],
    "parked": "",
-   "command": "zotwise experiment consolidate <name> <repeats> <report_only> <model> <effort> <skill_dir>"
+   "command": "zotwise experiment consolidate <name> <repeats> <report_only> <model> <effort> <skill_dir> <five_hour_max> <weekly_max>"
   },
   {
    "name": "experiment.consolidate.dry_run",
@@ -8179,13 +8201,35 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend on its route: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
      "prefill": "api_usd_cap_per_run",
      "minimum": 0.01,
      "maximum": 500
+    },
+    {
+     "name": "five_hour_max",
+     "kind": "float",
+     "help": "No new session at or over this 5-hour usage percent; default the task's cap.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 0,
+     "maximum": 100
+    },
+    {
+     "name": "weekly_max",
+     "kind": "float",
+     "help": "No new session at or over this weekly usage percent; default the task's cap.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 0,
+     "maximum": 100
     }
    ],
    "locks": "library",
@@ -8200,7 +8244,7 @@
    "dry_run": false,
    "one_of": [],
    "parked": "",
-   "command": "zotwise experiment summaries <name> <concepts> <repeats> <report_only> <model> <effort> <skill_dir> <route> <usd_total>"
+   "command": "zotwise experiment summaries <name> <concepts> <repeats> <report_only> <model> <effort> <skill_dir> <route> <usd_total> <five_hour_max> <weekly_max>"
   },
   {
    "name": "experiment.summaries.dry_run",
@@ -8227,6 +8271,17 @@
      "many": true,
      "default": null,
      "prefill": ""
+    },
+    {
+     "name": "repeats",
+     "kind": "int",
+     "help": "Runs per paper or batch.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 1,
+     "maximum": 20
     },
     {
      "name": "model",
@@ -8288,7 +8343,7 @@
    "dry_run": true,
    "one_of": [],
    "parked": "",
-   "command": "zotwise experiment summaries --dry-run <name> <concepts> <model> <effort> <skill_dir> <route>"
+   "command": "zotwise experiment summaries --dry-run <name> <concepts> <repeats> <model> <effort> <skill_dir> <route>"
   },
   {
    "name": "experiment.equations",
@@ -8386,13 +8441,35 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API spend, on its route or a fallback: at most this many US dollars in this run.",
+     "help": "Batch API spend on its route: at most this many US dollars in this run.",
      "required": false,
      "many": false,
      "default": null,
      "prefill": "api_usd_cap_per_run",
      "minimum": 0.01,
      "maximum": 500
+    },
+    {
+     "name": "five_hour_max",
+     "kind": "float",
+     "help": "No new session at or over this 5-hour usage percent; default the task's cap.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 0,
+     "maximum": 100
+    },
+    {
+     "name": "weekly_max",
+     "kind": "float",
+     "help": "No new session at or over this weekly usage percent; default the task's cap.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 0,
+     "maximum": 100
     }
    ],
    "locks": "library",
@@ -8407,7 +8484,7 @@
    "dry_run": false,
    "one_of": [],
    "parked": "",
-   "command": "zotwise experiment equations <name> <keys> <repeats> <model> <effort> <skill_dir> <reference> <route> <usd_total>"
+   "command": "zotwise experiment equations <name> <keys> <repeats> <model> <effort> <skill_dir> <reference> <route> <usd_total> <five_hour_max> <weekly_max>"
   },
   {
    "name": "experiment.equations.dry_run",
@@ -8434,6 +8511,17 @@
      "many": true,
      "default": null,
      "prefill": ""
+    },
+    {
+     "name": "repeats",
+     "kind": "int",
+     "help": "Runs per paper or batch.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 1,
+     "maximum": 20
     },
     {
      "name": "model",
@@ -8495,7 +8583,7 @@
    "dry_run": true,
    "one_of": [],
    "parked": "",
-   "command": "zotwise experiment equations --dry-run <name> <keys> <model> <effort> <skill_dir> <route>"
+   "command": "zotwise experiment equations --dry-run <name> <keys> <repeats> <model> <effort> <skill_dir> <route>"
   },
   {
    "name": "ask.eval",
