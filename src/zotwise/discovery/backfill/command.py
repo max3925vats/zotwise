@@ -27,6 +27,7 @@ from ...net.services import crossref_client, europepmc_client, openalex_client
 from ..backlog.command import Deps, triage_source, window_lines
 from ..backlog.notes import write_backlog_notes
 from ..backlog.windows import BACKFILL, spend
+from ..queue import cut_ids
 from ..feeds import Clients
 from ..lists import ListError, lists_dir, load_lists
 from ..store import backfill_only, open_store, open_store_readonly, store_path
@@ -121,7 +122,7 @@ def status_lines(cfg: Config) -> List[str]:
                 again = f", to fetch again {undone - failed}" if undone > failed else ""
                 lines.append(f"  {feed}: months done {int(r[1]) - undone} ({r[2]} to {r[3]}), failed {failed}{again}")
         lines += candidate_lines(conn)
-        lines += window_lines(conn, BACKFILL)
+        lines += window_lines(conn, BACKFILL, cut_ids(cfg, conn))
         total = spend(conn, BACKFILL)
         if total:
             lines.append(f"  Batch API spend, all backfill runs: ${total:.2f}")

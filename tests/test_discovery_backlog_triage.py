@@ -142,7 +142,7 @@ def test_queue_order_filters_and_the_bar_ignored(env):
     seen = [r["cand_id"] for b in fake.batches for r in b]
     assert seen == [ids[0], ids[1], ids[3], ids[4], ids[5]]     # best first, below-bar ones in, library out
     assert res == {"window_id": 1, "route": "subscription", "triaged": 5, "usd_spent": 0.0, "queue_left": 0,
-                   "window_status": "done", "exit_reason": "done"}
+                   "window_status": "done", "exit_reason": "done", "waiting_rerank": 0}
 
 
 def test_window_membership_from_alone_and_overlaps(env):
@@ -357,18 +357,42 @@ def test_a_re_rank_moves_the_window_to_the_newest_version(env):
     assert {r[0] for r in conn.execute("SELECT model_version FROM backlog_batches")} == {"cold-newer-0000abcd"}
 
 
-def test_a_window_with_only_some_members_scored_under_the_newer_bar_queues_every_member(env):
-    # Another path (an explore pull, say) scored one member under a newer cold bar before any re-rank: each member
-    # is queued by its own newest score, so none drops out of the window without a word.
-    ids = _seed(env, 3)
-    _refit(env, "cold-newer-0000abcd", NOW + timedelta(days=1), scored=ids[:1])
-    fake = FakeTriage(write=_writer(()))
+def test_a_window_stays_on_the_version_it_was_ranked_under_and_counts_who_waits_for_a_re_rank(env):
+    # The window was ranked under VERSION. Since then another path (an explore pull, say) scored one member under a
+    # newer cold bar, and one member came in after the rank, scored only under the newer bar. The window stays on
+    # VERSION: its members are queued by their VERSION scores alone, the newcomer waits for a re-rank and is
+    # counted, and the window is not done while it waits.
+    from zotwise.discovery.backlog import notes as backlog_notes
+    ids = _seed(env, 4)
+    _refit(env, "cold-newer-0000abcd", NOW + timedelta(days=1), scored=[ids[0], ids[3]])
+    conn = _store(env)
+    conn.execute("DELETE FROM scores WHERE cand_id = ? AND model_version = ?", (ids[3], VERSION))
+    conn.commit()
+    conn.close()
+    fake = FakeTriage(write=_writer(set(ids)))
     code, text, res = _run(["--route", "subscription"], fake)
     assert code == 0, text
-    assert sorted(r["cand_id"] for b in fake.batches for r in b) == sorted(ids)
-    # Highest score first, whichever bar each score is under: 0.5 under the newer bar is the lowest here.
-    assert [r["cand_id"] for b in fake.batches for r in b] == [ids[1], ids[2], ids[0]]
-    assert res["triaged"] == 3 and res["window_status"] == "done"
+    # Highest VERSION score first; the newer bar's scores play no part.
+    assert [r["cand_id"] for b in fake.batches for r in b] == ids[:3]
+    assert res["triaged"] == 3 and res["waiting_rerank"] == 1, res
+    assert res["window_status"] != "done" and res["exit_reason"] == "waiting_rerank", res
+    assert "1 waiting for a re-rank (`zotwise discovery backlog rank`)" in text, text
+    conn = _store(env)
+    assert {r[0] for r in conn.execute("SELECT model_version FROM backlog_batches")} == {VERSION}
+    # The notes find each triaged member's score under the batch's version (their query, once the items are
+    # unlisted again: the run already wrote them).
+    conn.execute("DELETE FROM shown")
+    got = {int(r["cand_id"]): r["score"] for r in conn.execute(backlog_notes._DUE, ("alerts",))}
+    assert set(got) == set(ids[:3]) and all(v is not None for v in got.values()), got
+    conn.close()
+    # Status says the same.
+    status = "\n".join(command_status(env))
+    assert "1 waiting for a re-rank" in status, status
+
+
+def command_status(cfg):
+    from zotwise.discovery.backlog.command import status_lines
+    return status_lines(cfg)
 
 
 def test_a_run_that_fails_at_once_opens_no_window(env, monkeypatch):

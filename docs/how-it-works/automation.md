@@ -31,7 +31,7 @@ Each model step is skipped when its weekly cap is already reached, and a stopped
 it; the render runs whatever happened before it. A step whose route key is `batch_api` reads no subscription usage:
 it runs within `api_usd_cap_per_run` even when the subscription caps are reached, and runs after any earlier step
 that stopped on subscription usage (the weekly cap, a 5-hour limit past `max_wait_hours`, a usage limit, or
-consolidate's exit 3); its line in the note says why the earlier step stopped. Any other stop still skips it. Adding the ticked papers never stops the run: when Zotero cannot
+consolidate's exit 3, also when it had applied some of its parts first); its line in the note says why the earlier step stopped. Any other stop still skips it. Adding the ticked papers never stops the run: when Zotero cannot
 take them, the step is marked failed and the ticks wait for the next run. The note,
 `Literature/Runs/Weekly run YYYY-MM-DD.md`, lists each step's status (the add-ticked step with how many papers it
 added, how many were already in Zotero and how many it skipped for want of an identifier; it asks Crossref once
@@ -95,11 +95,12 @@ reads your current usage from the last session's own report:
 | `max_wait_hours` | 6 | Scripts only: the longest they wait for a 5-hour window to reset |
 
 Each task can have its own caps (`[usage.ingest]`, `[usage.summaries]`, `[usage.triage]` and so on). A command you
-type stops at a cap with exit code 3, after the sessions already running finish. The scripts instead wait for the
-5-hour window to reset (plus two minutes) and stop at the weekly cap. `-H` and `-W` override the caps for one run.
+type stops at a cap with exit code 3, after the sessions already running finish. A scheduled run instead waits
+for the 5-hour window to reset (plus two minutes) and stops at the weekly cap; a script you start by hand (for
+example `scripts/weekly_run.sh --now` in a terminal) stops at a cap with exit code 3, as a command you type does. `-H` and `-W` override the caps for one run.
 A wait comes only between sessions, and a scheduled run holds no lock while it waits, so a command you start
 meanwhile is not blocked. Before its next session it takes its locks again; if another run took one meanwhile, it
-waits for it as at its start (up to 2 hours), then gives up with the reason.
+waits for it as at its start (up to 2 hours per lock), then gives up with the reason.
 
 ```mermaid
 flowchart LR

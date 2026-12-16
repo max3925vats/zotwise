@@ -3,9 +3,9 @@ backlog-only candidate with the current cold-start score, under the current mode
 
 The scorer is prefilter's, restricted to the backlog-only candidates (`only`), so the bar and its centering
 means are the weekly ones and the cuts that are on remove candidates as usual. A later model version (the library
-changed) makes `rank` rescore them. Triage reads the scores of the newest version the window's candidates were
-ranked under (windows.ranked_version), so a cold refit leaves a window on its version and a re-rank moves it to the
-newest. Rerunning scores nothing new.
+changed) makes `rank` rescore them. Triage reads the scores of the one version the window was ranked under
+(windows.ranked_version), so a cold refit leaves a window on its version and a re-rank moves it to the newest; a
+member with no score under it waits for the next rank. Rerunning scores nothing new.
 """
 
 import sqlite3

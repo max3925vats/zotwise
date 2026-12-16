@@ -158,3 +158,21 @@ def test_a_failed_repeat_exits_1(env):
                                     FakeTranscribe(modes=["bad_yaml", "bad_yaml"]), out, FakeRenderer())
     assert code == 1, out.getvalue()
     assert "2 of 2 repeats failed" in out.getvalue()
+
+
+def test_a_session_usage_limit_stops_with_exit_3_and_a_manifest_row(env):
+    # The second repeat's session meets a usage limit: the run stops there (exit 3, as at a cap), the session is
+    # in the manifest as usage_limit, and the same command resumes it.
+    import json
+    from zotwise.experiment.equations import MANIFEST
+    cfg, skill, ref = env
+    fake, out = FakeTranscribe(make=make, modes=["ok", "limit"]), io.StringIO()
+    code = run_equations_experiment(cfg, EquationsOptions("eqlimit", ("AAAA0001", "BBBB0002"), 2, skill_dir=skill),
+                                    fake, out, FakeRenderer())
+    assert code == 3, out.getvalue()
+    rows = [json.loads(x) for x in (cfg.data_dir / "experiments" / "eqlimit" / MANIFEST).read_text().splitlines()]
+    assert [(r["repeat"], r["outcome"]) for r in rows] == [(1, "ok"), (2, "usage_limit")]
+    again = FakeTranscribe(make=make)
+    assert run_equations_experiment(cfg, EquationsOptions("eqlimit", ("AAAA0001", "BBBB0002"), 2, skill_dir=skill),
+                                    again, io.StringIO(), FakeRenderer()) == 0
+    assert len(again.calls) == 1

@@ -240,7 +240,8 @@ def code_step(step: str, code: int, said: str = "") -> Dict[str, str]:
 def consolidate_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
     """code_step for consolidate, and `partial` when its run since `since` applied some parts but not all:
     `parts 4 of 10 applied; part 5 refused`, with the session's
-    reason. A partial step stops the later model steps as a stopped one does."""
+    reason. A partial step stops the later model steps as a stopped one does. One that ended at a usage limit or cap
+    (exit 3) keeps the cap mark: it is a subscription stop, so a Batch API step later in the run still runs."""
     step = code_step("consolidate", code)
     runs = [e for e in weekly_note.read_lines(cfg.data_dir / "run_log.jsonl")
             if e.get("type") == "consolidate" and str(e.get("started") or "") >= since]
@@ -251,7 +252,10 @@ def consolidate_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
     if not (0 < applied < total):
         return step
     reason = line.get("reason")
-    return {"status": "partial", "why": f"{line.get('parts')}" + (f" ({reason})" if reason else "")}
+    out = {"status": "partial", "why": f"{line.get('parts')}" + (f" ({reason})" if reason else "")}
+    if code == 3:
+        out["cap"] = "1"
+    return out
 
 
 # `zotwise discovery add-ticked` exit codes other than 0, as the note says them.

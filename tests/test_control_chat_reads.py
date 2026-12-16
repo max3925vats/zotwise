@@ -92,6 +92,15 @@ def _library(tmp_path: Path) -> Path:
     inv["collections"] = [{"key": "CHROM001", "name": "Chromatography", "parent_key": None}]
     inv["items"][0]["collections"] = ["CHROM001"]
     inventory.write_text(json.dumps(inv), encoding="utf-8")
+    # One extraction JSON, of the inventory's first paper, in a version folder: the hubs dry run gets past its
+    # corpus check and runs as far as this fixture lets it.
+    record = json.loads((Path(__file__).parent / "fixtures" / "hand_made_0.6.0" / "TEST0103.json").read_text(
+        encoding="utf-8"))
+    key = inv["items"][0]["item_key"]
+    record["source"]["item_key"] = key
+    version_dir = data / "out" / "0.6.0"
+    version_dir.mkdir(parents=True, exist_ok=True)
+    (version_dir / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
     run = data / "ask_eval" / "first"
     run.mkdir(parents=True)
     (run / "run.json").write_text(json.dumps({"name": "first", "model": "claude-opus-5-5", "questions": []}),
@@ -117,11 +126,11 @@ STOPS: Dict[str, Tuple[int, str]] = {
     "ingest.rerun_model.dry_run": (2, "no answer from http://127.0.0.1:23119"),
     "explore.estimate.dry_run": (1, "no seed in the collection Chromatography"),
     # The fixture's corpus.sqlite has only the tables the citation checks read, and no concept index is built.
-    "hubs.dry_run": (2, "there is no single-file index or hub render"),
     "db.status": (1, "no such table: meta"),
     "map.build.dry_run": (1, "no such table: concepts"),
     "map.name.dry_run": (1, "no such table: concepts"),
     "map.place.dry_run": (1, "no such table: concepts"),
+    "hubs.dry_run": (1, "concepts.yaml missing"),
     "consolidate.dry_run": (1, "concepts.yaml missing"),
     "summaries.dry_run": (1, "concepts.yaml missing"),
     "summaries.status": (1, "concepts.yaml missing"),
@@ -171,6 +180,11 @@ def test_a_chat_action_leaves_the_library_as_it_was(action: Any, tmp_path: Path,
     for fn in (doctor_command.run_checks, doctor_command.doctor_main):
         defaults = tuple(config if d == config_module.CONFIG_PATH else d for d in fn.__defaults__ or ())
         monkeypatch.setattr(fn, "__defaults__", defaults)
+    # The equations actions look for poppler's pdftoppm before anything else; CI's runner has none. A path that is
+    # never run (no child process may start below) lets them reach the stop this fixture is known to reach.
+    from zotwise.equations import pages as equation_pages, run as equations_run
+    monkeypatch.setattr(equation_pages, "find_pdftoppm", lambda: Path("/nonexistent/pdftoppm"))
+    monkeypatch.setattr(equations_run, "find_pdftoppm", lambda: Path("/nonexistent/pdftoppm"))
     # No network and no child process (claude, Zotero, git): a chat action must not need them to stay a read.
     monkeypatch.setattr(socket.socket, "connect", _refuse)
     monkeypatch.setattr(socket.socket, "connect_ex", _refuse)

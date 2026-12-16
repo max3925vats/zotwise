@@ -13,12 +13,16 @@ zotero_up() {
 # account, and this line goes into the run log, the run note and the notification.
 claude_check() {
   command -v claude >/dev/null || { echo "claude command not found (install Claude Code or fix PATH)"; return 1; }
-  local out flag
-  # A failed command, output that is not JSON, or a flag that is not the boolean true all read as not signed in,
-  # so an unknown or changed output format never passes as logged in. plutil (part of macOS) reads JSON on stdin.
+  local out repo
+  # The project's Python reads the JSON, through uv as the scripts' helpers are run: it is there on macOS and on
+  # Linux alike (plutil is macOS only), and a bare python3 can be the Xcode stub under launchd. A failed command,
+  # output that is not JSON, a missing flag, or a flag that is not the boolean true (the string "true" included)
+  # all read as not signed in, so an unknown or changed output format never passes as logged in.
+  repo="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
   if out="$(claude auth status --json 2>/dev/null)" \
-     && flag="$(printf '%s' "$out" | plutil -extract loggedIn raw -expect bool -o - - 2>/dev/null)" \
-     && [[ "$flag" == true ]]; then
+     && printf '%s' "$out" | uv run --project "$repo" python -c \
+       'import json, sys; d = json.load(sys.stdin); sys.exit(0 if isinstance(d, dict) and d.get("loggedIn") is True else 1)' \
+       >/dev/null 2>&1; then
     return 0
   fi
   echo "Claude is not signed in (run claude, then /login)"

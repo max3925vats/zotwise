@@ -32,7 +32,7 @@ NIGHTLY_LABEL = "com.zotwise.collect"
 # `zotwise discovery run` exit codes, as command.py and triage/run.py give them.
 WHY_BY_CODE = {2: "claude is not logged in, Zotero did not answer, or the API key failed",
                3: "usage limit reached during triage",
-               5: "the library or discovery lock was still held after 2 hours"}
+               5: "the library or discovery lock was still held after waiting up to 2 hours per lock"}
 
 
 def settings(cfg: Config) -> Dict[str, Any]:
@@ -125,13 +125,16 @@ def _parts(run: Dict[str, Any]) -> str:
 
 # `zotwise discovery run`'s exit code at a usage cap or limit during triage: by hand the expected stop, not a failure.
 USAGE_STOP = 3
+# Its exit code for a held lock. With a triage stop recorded, it is the scheduled run that waited for the 5-hour
+# window and then could not take its locks back: triage so far is stored, and the run waits to be finished.
+LOCK_STOP = 5
 # What finishes a run stopped before its note: the fetched papers are already stored.
 FINISH_LATER = "run `zotwise discovery triage` later, then `zotwise discovery note`"
 
 
 def notification(run: Optional[Dict[str, Any]], code: int) -> Dict[str, str]:
     """The notification line and the outcome: ok, stopped (at a usage cap or limit during triage, the expected stop
-    of a run started by hand) or failed. A run that still wrote a note says both."""
+    of a run started by hand, or locks not taken back after the usage wait) or failed. A run that still wrote a note says both."""
     counts = (run or {}).get("counts") or {}
     if run is not None and code == 0 and counts.get("note"):
         # A triage skipped at a usage cap is no failure; the triage part says it was skipped and why.
@@ -146,6 +149,13 @@ def notification(run: Optional[Dict[str, Any]], code: int) -> Dict[str, str]:
     if code == USAGE_STOP and not outcome.startswith("failed"):
         # The feeds did their part and triage stopped on usage: the run waits to be finished, nothing broke.
         text = f"Discovery run stopped at a usage cap: {stopped or WHY_BY_CODE[USAGE_STOP]}"
+        if run is not None:
+            text += f" ({_parts(run)})"
+        if not counts.get("note"):
+            text += f"; {FINISH_LATER}"
+        return {"outcome": "stopped", "notification": text}
+    if code == LOCK_STOP and stopped and not outcome.startswith("failed"):
+        text = f"Discovery run stopped: {stopped}"
         if run is not None:
             text += f" ({_parts(run)})"
         if not counts.get("note"):

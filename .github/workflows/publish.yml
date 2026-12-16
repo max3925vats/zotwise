@@ -1,0 +1,29 @@
+name: Publish
+
+# A published GitHub release uploads the wheel and sdist to PyPI through trusted publishing: PyPI trusts this
+# workflow file in this repository and the pypi environment, so no token is stored anywhere.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    # The private repository shares this file; only the public one owns the PyPI project.
+    if: github.repository == 'max3925vats/zotwise'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/zotwise
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build
+        run: uv build
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1

@@ -32,6 +32,17 @@ if [[ "$code" == *c ]]; then
   echo "/x/config.toml: alert_page_hosts must be a list of host names"
   code=${code%c}
 fi
+# A code with a "w" (1w) prints the warning an old config key gives on every load (stderr, captured in the log),
+# then stops as an ordinary pass does: not a config error.
+if [[ "$code" == *w ]]; then
+  echo "warning: config.toml: [weekly_run] five_hour_max has moved to five_hour_max in [usage]; it is used there until you move it" >&2
+  code=${code%w}
+fi
+# A code with a "t" (1t) is an uncaught crash: Python's traceback, then exit 1.
+if [[ "$code" == *t ]]; then
+  printf 'Traceback (most recent call last):\n  File "/x/zotwise/discovery/alerts/rematch.py", line 1, in run\nKeyError: %s\n' "'doi'" >&2
+  code=${code%t}
+fi
 # A code with a "g" (0g) is a pass that gave way to a scheduled run waiting for the discovery lock.
 if [[ "$code" == *g ]]; then
   echo "Gave way to a scheduled run waiting for the discovery lock; run again to carry on"
@@ -95,6 +106,21 @@ def test_a_config_error_stops_with_a_line_naming_it_instead_of_retrying(fake):
     r = _run(fake, codes=["1c", 0])
     assert r["code"] == 1 and len(r["calls"]) == 1 and r["sleeps"] == []
     assert "stop: config error" in r["out"] and "alert_page_hosts must be a list of host names" in r["out"]
+
+
+def test_an_old_key_warning_is_no_config_error_and_the_pass_is_retried(fake):
+    # The warning names config.toml, but it is a warning: the ordinary exit 1 after it waits and tries again.
+    r = _run(fake, "--wait-minutes", "5", codes=["1w", 0])
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery alerts rematch"] * 2 and len(r["sleeps"]) == 1
+    assert "config error" not in r["out"]
+
+
+def test_an_uncaught_crash_stops_at_once_and_says_so(fake):
+    # A traceback will come back on every pass: retrying hourly for days would only hide it.
+    r = _run(fake, "--wait-minutes", "5", codes=["1t", 0])
+    assert r["code"] == 1 and len(r["calls"]) == 1 and r["sleeps"] == [], r["out"]
+    assert "stop: zotwise crashed" in r["out"] and "KeyError: 'doi'" in r["out"]
 
 
 @pytest.mark.parametrize("line", ["/x y/config.toml not found: copy config.example.toml to config.toml and set its paths",

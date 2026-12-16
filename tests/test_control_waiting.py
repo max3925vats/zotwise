@@ -45,6 +45,30 @@ def test_the_weekly_run_waiting_before_consolidate_is_waiting_for_usage(cfg: Con
     assert waits[0]["message"] == "5-hour 95% >= 90%, sleeping until 21:12 EST" and waits[0]["until"]
     text = _text(cfg)
     assert "Waiting for usage (weekly run)" in text and "locks: free" in text
+    assert waits[0]["kind"] == "usage"
+
+
+def test_the_weekly_scripts_own_lock_wait_reads_as_waiting_for_a_lock(cfg: Config) -> None:
+    # The line scripts/weekly_run.sh writes while another run holds the library lock: the run is waiting, not idle.
+    (cfg.data_dir / "weekly_run.log").write_text(
+        f"{_at(30)} start: weekly run\n"
+        f"{_at(5)} wait: the library lock is held (pid 4242 ingest); waited 25 of 120 minutes\n")
+    waits = _waits(cfg)
+    assert [(w["run"], w["kind"]) for w in waits] == [("weekly run", "lock")], waits
+    assert waits[0]["message"] == "the library lock is held (pid 4242 ingest)" and waits[0]["until"]
+    assert "Waiting for a lock (weekly run)" in _text(cfg)
+    # Past the 2-hour wait with nothing after it, the run gave up or was killed: not waiting.
+    (cfg.data_dir / "weekly_run.log").write_text(
+        f"{_at(300)} start: weekly run\n"
+        f"{_at(200)} wait: the library lock is held (pid 4242 ingest); waited 115 of 120 minutes\n")
+    assert _waits(cfg) == []
+
+
+def test_the_weekly_lock_wait_line_is_the_one_the_script_writes() -> None:
+    # The status reads the script's own line: the two stay joined.
+    from zotwise.config import REPO_ROOT
+    script = (REPO_ROOT / "scripts" / "weekly_run.sh").read_text()
+    assert 'say "wait: the $L_name is held ($L_holder); waited $(( waited / 60 )) of 120 minutes"' in script
 
 
 def test_the_weekly_runs_ingest_step_waits_in_the_auto_run_log(cfg: Config) -> None:

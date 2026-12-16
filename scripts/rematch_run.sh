@@ -114,10 +114,20 @@ while :; do
     say "stop: zotwise exited $CODE; see $LOG"
     exit 1
   fi
+  # An uncaught crash (Python's traceback in the pass's lines) will come back on every pass, so retrying for days
+  # would only hide it: stop and name the exception, the traceback's last unindented line.
+  CRASH_LINE="$(tail -n "+$(( BEFORE + 1 ))" "$LOG" \
+    | awk '/^Traceback \(most recent call last\):/ { tb = 1; next } tb && /^[^ \t]/ { last = $0 } END { print last }')"
+  if [[ $CODE -eq 1 && -n "$CRASH_LINE" ]]; then
+    say "stop: zotwise crashed, not retrying: $CRASH_LINE; see $LOG"
+    exit 1
+  fi
   # A config error (the command prints the message, which names config.toml) will fail the same way every time, so waiting and
-  # trying again would only burn the days: stop and say which line it was. Budget stops and incomplete passes
-  # have their own lines and still retry.
-  CONFIG_LINE="$(tail -n "+$(( BEFORE + 1 ))" "$LOG" | grep -E '^(ERROR )?.*\.toml(:| not found| unreadable)' | head -n 1 || true)"
+  # trying again would only burn the days: stop and say which line it was. Only error lines count: a `warning:`
+  # line (an old key's, printed on every load) names config.toml too, but the pass did not stop on it. Budget
+  # stops and incomplete passes have their own lines and still retry.
+  CONFIG_LINE="$(tail -n "+$(( BEFORE + 1 ))" "$LOG" | grep -v -E '^(warning:|WARNING )' \
+    | grep -E '^(ERROR )?.*\.toml(:| not found| unreadable)' | head -n 1 || true)"
   if [[ $CODE -eq 1 && -n "$CONFIG_LINE" ]]; then
     say "stop: config error, not retrying: ${CONFIG_LINE#ERROR }; fix config.toml and run the script again"
     exit 1

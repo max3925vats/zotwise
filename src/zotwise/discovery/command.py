@@ -18,7 +18,7 @@
 - `enrich --refresh primary-topic | language`: OpenAlex primary topics, or languages, for stored
   candidates without one.
   Resumable; stops when the OpenAlex budget runs low.
-- `run` (no `--dry-run` or `--collect-only`): under the library and discovery locks, waiting up to 2 hours for it: refresh the Zotero
+- `run` (no `--dry-run` or `--collect-only`): under the library and discovery locks, waiting up to 2 hours for each: refresh the Zotero
   inventory, add the ticked papers to Zotero (adds/), labels sync, past notes, then the dry run's steps recorded as kind `run`, triage and the
   Sunday note; sunday.py.
 - `labels sync`: refresh the inventory and write the labels; sunday.py.

@@ -109,8 +109,8 @@ def test_the_cli_takes_files_only_for_sample_score():
 
 # Re-scored under the title rule from the store, read-only.
 
-CHAPTER = "Untangling the complexity of binding across biomolecular interfaces in protein chromatography resins"
-PIECE = "Untangling the complexity of binding across biomolecular"
+CHAPTER = "Unravelling the nature of adsorption across charged ligand surfaces in mixed mode exchange media"
+PIECE = "Unravelling the nature of adsorption across charged ligand"
 PAPER = "Mass transfer in multimodal resins under overloaded conditions"
 STORED = [  # (alert title, Crossref title, label): coverage off / the title rule reject?
     (PAPER, PAPER, "correct"),                                              # no / no

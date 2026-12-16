@@ -154,8 +154,9 @@ whole run finished. The next run's window moves once the feeds finish without er
 the note: the fetched papers are stored, and what triage did not reach stays due. A run that stops before its note says
 what to run next (`zotwise discovery triage`, then `zotwise discovery note`) and whether the window moved: after a
 feed failed it did not, and the next run fetches that time again. A scheduled run that waited for the 5-hour window
-and then cannot take its locks back (another run kept one past the 2-hour lock wait) stops the same way, with exit
-5, its triage so far recorded and no note. While it waits for those locks the screens show it running, not stopped. The notification names the note
+and then cannot take its locks back (another run kept one past the lock wait, up to 2 hours per lock, so up to 4
+hours for the two) stops the same way, with exit 5, its triage so far recorded and no note; the notification says
+"Discovery run stopped: could not take the locks back" and what to run next. While it waits for those locks the screens show it running, not stopped. The notification names the note
 the run itself wrote (or says "no note") and counts its sections: read, preprints, Scholar Alerts when there are
 any, could not triage, and the papers added to the library.
 
@@ -199,7 +200,9 @@ like them, each run with an estimate first, its own note and its own triage. See
 preprint feeds, oldest first and resumable, triaged until the share of read papers in recent batches
 falls below 1%. Its results go to notes grouped by concept. It keeps the cold score: a window is triaged under the
 score version it was ranked under, so a refit of the cold score never stalls it, and `backfill rank` run again moves
-it to the newest version.
+it to the newest version. A paper in a window with no score under its version (one fetched after the last rank) waits
+for the next `backfill rank` (`backlog rank` for the alerts backlog): triage, `backfill status` and `backlog status`
+say how many wait, and the window is not done while any do.
 
 There is also `zotwise discovery backlog`, a one-time catch-up tool for old Scholar Alert emails. It is still in
 development.

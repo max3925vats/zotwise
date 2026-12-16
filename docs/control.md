@@ -42,7 +42,8 @@ What the status lines mean, where people misread them most:
   "stopped" after.
 - **Waiting for usage (weekly run)**, or discovery run or auto run: a scheduled run waiting for the 5-hour usage
   window. It lets go of its locks while it waits, so it shows under no lock and no job; the line comes from the
-  run's own log, says until when, and the run goes on by itself.
+  run's own log, says until when, and the run goes on by itself. **Waiting for a lock (weekly run)** is the weekly
+  run at its start waiting, up to 2 hours, for another run to let go of the library lock.
 - **Waiting for triage** is the weekly triage queue itself, the number `zotwise discovery status` prints. Papers held
   out of weekly triage (and the explore run they belong to), explore-only papers and backlog or backfill papers have
   lines of their own. "Above the bar" always means the bar in use.
@@ -85,8 +86,13 @@ Every command takes `--json` for one JSON object. For example:
 uv run zotwise control help ingest
 uv run zotwise control start ingest --param limit=5          # prints what would run
 uv run zotwise control start ingest --param limit=5 --yes    # runs it, as a job
+uv run zotwise control start weekly_run.dry_run --yes --foreground   # a read or dry run, to its end, here
 uv run zotwise control jobs
 ```
+
+`--foreground` runs a read action or dry run to its end in the terminal and prints what it printed, never as a job;
+the app's review uses it to show a long dry run (the weekly run's) before you confirm. A start that changes things
+is refused with it.
 
 A parameter that takes several values takes `--param` once per value. Keys and ids may also come in one value,
 separated by spaces or commas; concept names, which hold both, are one per line and never split on a space or a

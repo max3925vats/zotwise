@@ -178,6 +178,22 @@ def test_a_usage_limit_in_a_fallback_session_stops_as_today(env):
     assert SONNET not in [c[0] for c in fake.calls]
 
 
+def test_a_usage_reading_over_the_cap_before_a_fallback_session_stops_with_exit_3(env):
+    # The run's own session leaves a reading over the weekly cap (60% by default): no fallback session starts for
+    # the refused batch's concepts, and the run stops as at a usage limit.
+    from test_usage_caps_runs import usage_log
+    cfg, z, skill = env
+    base = ByModel(cfg.data_dir, {MAIN: (1,)})
+
+    def fake(argv, cwd, log_path):
+        got = base(argv, cwd, log_path)
+        usage_log(cfg.data_dir, 0.2, 0.7)
+        return got
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, fake)
+    assert code == EXIT_LIMIT, text
+    assert [c[0] for c in base.calls] == [MAIN], base.calls
+
+
 # Batch API route.
 
 def _make(folder):

@@ -9,7 +9,9 @@ not fit what is left, the run stops there with one line and the queue waits (the
 and not finished (a stop or a crash) is finished first on the next run.
 
 Queue: the window's candidates (windows.queue), highest score first under the cold version the window was ranked
-under (windows.ranked_version); the bar is not applied. After each ranked
+under (windows.ranked_version); the bar is not applied. Every batch records that version, so the notes find each
+member's score. A member with no score under it is not queued: it waits for `backlog rank` or `backfill rank`, the
+result line counts it (`waiting_rerank`), and the window is not done while any wait. After each ranked
 batch the rule (stop.py) reads the window's last two ranked batches pooled; when it fires, the stop point is the
 score of the last ranked candidate, and a uniform sample of 300 below it is triaged as check batches. Recall at
 0.90 or more ends the window; under it ranked batches resume and the rule and check repeat with a new sample.
@@ -37,7 +39,7 @@ from ..triage.store import FAILS_TO_GIVE_UP
 from . import stop
 from .windows import (BACKFILL, CHECK, CHECKING, DONE, OPEN, RANKED, STOPPED, Batch, Window, add_spend, finish_batch,
                       new_batch, open_batch, queue, ranked_history, save_window, set_state, state, still_to_triage,
-                      verdict_counts)
+                      verdict_counts, waiting_rerank)
 
 RESULT_PREFIX = "backlog-triage-result: "
 BACKFILL_RESULT_PREFIX = "backfill-triage-result: "      # the same fields
@@ -64,12 +66,13 @@ class Outcome:
     exit_reason: str = "done"
     code: int = EXIT_OK
     queue_left: int = 0
+    waiting_rerank: int = 0          # members with no score under the window's version, left for a re-rank
     batches: List[str] = field(default_factory=list)
 
     def result_line(self) -> str:
         data = {"window_id": self.window.window_id, "route": self.route, "triaged": self.triaged,
                 "usd_spent": round(self.usd, 4), "queue_left": self.queue_left, "window_status": self.window.status,
-                "exit_reason": self.exit_reason}
+                "exit_reason": self.exit_reason, "waiting_rerank": self.waiting_rerank}
         prefix = BACKFILL_RESULT_PREFIX if self.window.source == BACKFILL else RESULT_PREFIX
         return prefix + json.dumps(data, sort_keys=True)
 
@@ -118,6 +121,7 @@ class Runner:
         self.spend = Spend(opts.usd_cap, name=opts.cap_name)
         self.version, self.phash = ctx.bar.model_version, ctx.phash
         self.o = Outcome(w, opts.route)
+        self._halt = False               # the queue is empty but members wait for a re-rank: end this run
 
     # The queue below the current point, for counts and the check sample.
     def _queue(self) -> List[sqlite3.Row]:
@@ -127,6 +131,7 @@ class Runner:
         while self._step():
             pass
         unfinished = open_batch(self.conn, self.w)
+        self.o.waiting_rerank = waiting_rerank(self.conn, self.w, self.version, self.ctx.skip)
         self.o.queue_left = len(self._queue()) + (
             len(still_to_triage(self.conn, unfinished.batch_no, self.version, self.phash)) if unfinished else 0)
         return self.o
@@ -147,6 +152,8 @@ class Runner:
         if b is None:
             b = self._next_batch(left)
             if b is None:
+                if self._halt:
+                    return False
                 return self.w.status != DONE or self._done()
         return self._run_batch(b)
 
@@ -162,6 +169,12 @@ class Runner:
         stamp = self.now()
         if self.w.status == OPEN:
             q = self._queue()
+            if not q and (waiting := waiting_rerank(self.conn, self.w, self.version, self.ctx.skip)):
+                # Not done: those members are in the window but scored only under another version.
+                self.o.exit_reason, self._halt = "waiting_rerank", True
+                say(f"{self.w.command} triage: window {self.w.label} has nothing left scored under {self.version}; "
+                    f"{waiting} waiting for a re-rank (`zotwise discovery {self.w.command} rank`)", self.out)
+                return None
             if not q:
                 self.w.status = DONE
                 save_window(self.conn, self.w)

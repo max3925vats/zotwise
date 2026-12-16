@@ -130,10 +130,25 @@ def test_a_failed_feed_with_a_usage_stop_is_still_a_failure():
 
 
 def test_a_run_that_stopped_before_recording_says_why_from_its_exit_code(fake):
-    # A lock still held after the 2-hour wait is exit 5, as in every command.
+    # A lock still held after the wait (up to 2 hours per lock) is exit 5, as in every command.
     (fake["dir"] / "run_code").write_text("5")
     r = _run(fake)
-    assert r["code"] == 1 and "Discovery run failed: the library or discovery lock was still held after 2 hours" in r["osascript"][0]
+    assert r["code"] == 1 and ("Discovery run failed: the library or discovery lock was still held after waiting up "
+                               "to 2 hours per lock") in r["osascript"][0]
+
+
+def test_locks_not_taken_back_after_the_usage_wait_is_a_stop_with_the_next_step():
+    # Triage waited for the 5-hour window, then could not take its locks back: exit 5 with its triage recorded, no
+    # note. The run waits to be finished, as at a usage cap, so it is stopped, not failed.
+    from zotwise.discovery.sunday_usage import LOCKS_NOT_BACK
+    held = "the discovery lock is held by pid 4242 (discovery backlog triage)"
+    counts = {"feeds": {"crossref": 4}, "triage": {"code": 5, "stopped": f"{LOCKS_NOT_BACK} ({held})"}}
+    got = dr.notification({"outcome": "ok", "counts": counts}, 5)
+    assert got["outcome"] == "stopped", got
+    text = got["notification"]
+    assert text.startswith(f"Discovery run stopped: could not take the locks back after the usage wait ({held})"), text
+    assert text.endswith("; run `zotwise discovery triage` later, then `zotwise discovery note`"), text
+    assert "failed" not in text
 
 
 def test_the_script_does_not_wait_for_the_lock_itself(fake):

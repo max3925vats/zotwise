@@ -442,6 +442,22 @@ def test_a_consolidate_that_applied_some_parts_is_partial_and_stops_the_run(tmp_
     assert wr.consolidate_step(cfg, 0, SINCE) == {"status": "ok", "why": ""}
 
 
+def test_a_partial_consolidate_at_a_usage_limit_keeps_the_cap_mark(tmp_path):
+    # Exit 3 after some parts: a subscription stop, so a Batch API step later in the run still runs; the note keeps
+    # the parts. A partial that ended on a refusal or an error (exit 1) carries no cap mark.
+    cfg = _cfg(tmp_path)
+    (tmp_path / "data").mkdir()
+    line = {"type": "consolidate", "started": "2026-11-25T00:40:00Z", "outcome": "usage_limit", "reason": None,
+            "parts_total": 10, "parts_applied": [f"part-0{n}.yaml" for n in range(1, 5)],
+            "parts": "parts 4 of 10 applied; part 5 usage limit"}
+    (tmp_path / "data" / "run_log.jsonl").write_text(json.dumps(line) + "\n")
+    step = wr.consolidate_step(cfg, 3, SINCE)
+    assert step == {"status": "partial", "why": "parts 4 of 10 applied; part 5 usage limit", "cap": "1"}
+    assert "- Consolidate: partial (parts 4 of 10 applied; part 5 usage limit" in wn.note_text(
+        SINCE, SINCE, {**STEPS_OK, "consolidate": step}, wn.Week(), {}, [], {}, {}, [])
+    assert "cap" not in wr.consolidate_step(cfg, 1, SINCE)
+
+
 # The refusal fallback's lines in the note, one per step and model, only when one ran.
 
 def test_the_note_has_a_refusal_fallback_line_per_step_only_when_one_ran():
@@ -634,3 +650,12 @@ def test_refused_reads_the_summaries_store_when_no_facts_are_given(tmp_path, mon
     got = wr.refused(cfg, [run_id])
     assert got["count"] == 3 and any("summaries" in line for line in got["lines"]), got
     assert wr.refused(cfg, ["another-run"]) == {"count": 0, "lines": []}
+
+
+def test_the_check_refusal_the_weekly_run_reads_is_the_one_check_prints():
+    # The weekly run tells a refused `check --items` from a failure by the start of the command's own line; the
+    # weekly run's fake check prints that line in full.
+    from zotwise.checks.run import ITEMS_REFUSED
+    from test_weekly_run import FAKE_ZOTWISE
+    assert ITEMS_REFUSED.startswith(wr.CHECK_REFUSED)
+    assert ITEMS_REFUSED.replace("`", "\\`") in FAKE_ZOTWISE

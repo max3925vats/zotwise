@@ -263,3 +263,16 @@ def test_a_build_that_skips_stores_no_fingerprint_and_logs_the_keys(cfg, monkeyp
     meta = dict(_rows(cfg, "SELECT key, value FROM meta"))
     assert meta["corpus_fingerprint"] == "fingerprint-1" and json.loads(meta["skipped_records"]) == []
     assert [line["skipped"] for line in _db_lines(cfg)] == [["BBBB0002"], []]
+
+
+def test_db_status_after_a_build_that_skipped_a_record_names_it_and_promises_no_rebuild(cfg, monkeypatch, capsys):
+    # A rebuild skips the broken JSON again, so status must not say the next render fixes it.
+    from zotwise.db import command as db_command
+    assert _build(cfg).ok
+    (cfg.out_dir / "0.6.0" / "BBBB0002.json").write_text("{cut")
+    assert _build(cfg, index=False).ok
+    monkeypatch.setattr(db_command, "current_fingerprint", lambda c: "fingerprint-1")
+    assert db_command.run_status(cfg, __import__("sys").stdout) == 0
+    got = capsys.readouterr()
+    assert "incomplete: 1 records skipped (BBBB0002); fix or remove those JSONs" in got.out, got.out
+    assert "rebuilt by the next render" not in got.out

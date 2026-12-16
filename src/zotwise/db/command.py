@@ -19,7 +19,7 @@ from ..refs.graph import RefsView, load_view
 from ..render.corpus import newest_per_key
 from ..render.errors import RenderError
 from ..render.zotero_meta import Snapshot, load_snapshot
-from .build import build_database
+from .build import build_database, skipped_records
 from .schema import COLUMNS, SCHEMA_VERSION
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,16 @@ def run_build(cfg: Config, out: TextIO) -> int:
         return 0 if result.ok else 1
 
 
+def _match_words(matches: Optional[bool], skipped: List[str]) -> str:
+    """Whether the database is current. A build that skipped records stores no fingerprint, and every rebuild skips
+    the same broken JSONs again, so that case names them instead of promising that a rebuild fixes it."""
+    if skipped:
+        shown = ", ".join(skipped[:5]) + (f", +{len(skipped) - 5} more" if len(skipped) > 5 else "")
+        return f"incomplete: {len(skipped)} records skipped ({shown}); fix or remove those JSONs"
+    return {True: "yes", False: "no (rebuilt by the next render or `zotwise db build`)",
+            None: "unknown (no Zotero snapshot)"}[matches]
+
+
 def run_status(cfg: Config, out: TextIO) -> int:
     path = cfg.corpus_db_path
     if not path.exists():
@@ -83,9 +93,7 @@ def run_status(cfg: Config, out: TextIO) -> int:
         f"Schema version {meta.get('schema_version')}"
         + ("" if meta.get("schema_version") == SCHEMA_VERSION else f" (code expects {SCHEMA_VERSION}: rebuild)"),
         f"Built {meta.get('built_at')}",
-        "Matches the current corpus fingerprint: "
-        + {True: "yes", False: "no (rebuilt by the next render or `zotwise db build`)",
-           None: "unknown (no Zotero snapshot)"}[matches],
+        "Matches the current corpus fingerprint: " + _match_words(matches, skipped_records(path)),
         f"Embedding model: {meta.get('embedding_model') or 'none configured'}",
         # The table sizes are detail: one line of the main ones by default, every table with --verbose.
         *(["Rows per table:", *(f"  {t:<15} {n}" for t, n in rows.items())] if verbose_now() else

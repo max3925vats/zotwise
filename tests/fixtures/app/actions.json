@@ -1609,12 +1609,12 @@
     {
      "name": "sample",
      "kind": "int",
-     "help": "Papers sampled (default all).",
+     "help": "Papers sampled (default all; at least 2).",
      "required": false,
      "many": false,
      "default": null,
      "prefill": "",
-     "minimum": 1,
+     "minimum": 2,
      "maximum": 5000
     }
    ],

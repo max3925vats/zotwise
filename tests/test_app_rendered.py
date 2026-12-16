@@ -111,6 +111,13 @@ def test_a_scheduled_run_waiting_for_usage_is_waiting_not_idle(snap: Dict[str, A
     assert "Waiting for usage (weekly run)" in now and "Idle." not in now
     tray = calls(got)["tray"]
     assert tray and tray[-1].startswith("Waiting for usage")
+    # The weekly script waiting at its start for another run's library lock: waiting for a lock, not for usage.
+    s["last_runs"]["value"]["waiting"] = [{"run": "weekly run", "since": "2026-12-08T18:31-05:00",
+                                           "until": "2026-12-08T20:31-05:00", "kind": "lock",
+                                           "message": "the library lock is held (pid 4242 ingest)",
+                                           "log": "/home/example/zotwise/data/weekly_run.log"}]
+    now = text_of(render(s), "now")
+    assert "Waiting for a lock (weekly run)" in now and "Idle." not in now and "usage" not in now
 
 
 def test_a_status_of_an_older_schema_asks_for_a_newer_zotwise(snap: Dict[str, Any]) -> None:
@@ -344,3 +351,12 @@ def test_a_missing_dollar_limit_names_the_field_the_task_has():
     got = _review("backlog.triage", "backlog", {"limit": "10", "route": "batch_api", "usd_cap": ""})
     assert got["starts"] == [] and "A dollar limit is needed" in got["dialog"]
     assert "needs usd cap" in got["dialog"] and "usd total" not in got["dialog"]
+
+
+def test_the_review_of_the_weekly_run_shows_its_dry_run_in_the_foreground_not_as_a_job():
+    # The dry run shown in the review is the long weekly_run.dry_run: started as a job, its text would never reach
+    # the review, and a detached run would be left going.
+    # With the Batch API box ticked the start is paid, so the review is the red one that shows the dry run.
+    got = _review("weekly_run.now", "weekly run", {}, extra='form.querySelector("[data-allow-batch]").checked = true;')
+    dry = [" ".join(c) for c in got["starts"] if "weekly_run.dry_run" in c]
+    assert dry and all("--yes" in w and "--foreground" in w for w in dry), got["starts"]

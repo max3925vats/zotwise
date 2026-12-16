@@ -34,7 +34,9 @@ DESCRIBE: Dict[str, str] = {
     "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
     "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run, discovery run, "
                          "or auto run when one was started on its own), read from the run's own log: its waiting "
-                         "line, since, until and its message. A run that waits holds no lock, so it shows under no "
+                         "line, since, until and its message. kind is usage, or lock when the weekly run waits at "
+                         "its start for another run's library lock (until is then the end of its 2-hour lock wait). "
+                         "A run that waits holds no lock, so it shows under no "
                          "lock and no job; it is not idle, and goes on by itself at until.",
     "usage.state": "current: a subscription usage reading at least one of whose windows resets in the future. "
                    "stale: every window of the newest reading has passed its reset time, so it says nothing about "

@@ -174,12 +174,14 @@ def _log(cfg: Config, caller: str, action: str, params: Mapping[str, Any], outco
 
 def start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow_batch: bool = False,
           execute: bool = True, launch: Optional[Launch] = None, now: Optional[datetime] = None,
-          record: bool = True) -> Outcome:
+          record: bool = True, foreground: bool = False) -> Outcome:
     """Check one start and, with `execute`, run it. Never raises for a refusal: the Outcome says why.
 
     Without `execute` it is a check: nothing is written, not even the action log. Without `record` (the chat's
     dry run, which must stay read-only) it runs the action to its end in the foreground, a long one too, and
-    writes no action line and no job record."""
+    writes no action line and no job record. With `foreground` (the app's review, showing a dry-run twin's text) a
+    read action runs to its end in the foreground, a long one too, with its action line and no job; a write action
+    is refused, since only a job can be watched and stopped."""
     launch = launch or Launch()
     when = now or _now()
     if not (execute and record):
@@ -188,6 +190,18 @@ def start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow_
         records.prune_actions(cfg.data_dir, when)
     except OSError:
         pass
+    if foreground:
+        try:
+            kind = find(name).kind
+        except ActionError:
+            kind = "read"           # _start refuses an unknown name with its own message
+        if kind != "read":
+            result = Outcome("refused", f"{name} changes things, so it starts as a job, not in the foreground; "
+                                        f"only a read action or dry run runs in the foreground", name)
+        else:
+            result = _start(cfg, name, params, caller, allow_batch, execute, launch, when, detach=False)
+        _log(cfg, caller, name, params, result, when)
+        return result
     result = _start(cfg, name, params, caller, allow_batch, execute, launch, when)
     _log(cfg, caller, name, params, result, when)
     return result

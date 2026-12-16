@@ -402,9 +402,9 @@ else
   set -e
   step_result "${HELPER[@]}" code-step --step consolidate --code "$CODE" --since "$STARTED"
   record consolidate "$R_status" "$R_why"
-  # partial: some parts applied, not all; it stops the model steps as stopped does.
-  [[ $R_status == stopped ]] && stopped_here consolidate
-  [[ $R_status == partial ]] && MODEL_STOP=1 HARD_STOP=1
+  # partial: some parts applied, not all; it stops the model steps as stopped does. Exit 3 marks it a cap stop
+  # (R_cap), so a step on the Batch API route still runs; a partial on a refusal or an error stops them all.
+  if [[ $R_status == stopped || $R_status == partial ]]; then stopped_here consolidate; fi
   # Applied merges change what is due: read the summaries gate again.
   [[ $HARD_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
 fi

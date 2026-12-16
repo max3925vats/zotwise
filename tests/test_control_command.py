@@ -145,3 +145,15 @@ def test_a_timed_out_start_prints_its_own_line_and_exits_1(cfg: Config, monkeypa
         "timed_out", "db.status timed out after 120 s; the command ran partly", "db.status"))
     code, text = _run(["start", "db.status", "--yes"])
     assert code == 1 and "timed out" in text and "ran partly" in text
+
+
+def test_the_calibrate_sample_is_refused_below_two_as_the_command_refuses_it() -> None:
+    # `zotwise check calibrate --sample 1` is refused (the random pair needs another paper), so the catalogue must
+    # not offer 1: the app would start a run that fails at once.
+    from zotwise.control.actions import find
+    from zotwise.control.model import ParamError
+    action = find("check.calibrate")
+    with pytest.raises(ParamError):
+        action.argv({"sample": 1}, {}, [])
+    argv, _ = action.argv({"sample": 2}, {}, [])
+    assert argv[-2:] == ["--sample", "2"]

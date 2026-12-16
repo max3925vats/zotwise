@@ -239,3 +239,13 @@ def test_arxiv_mailto_is_its_own_key_and_empty_by_default(tmp_path):
 def test_arxiv_mailto_must_be_a_string(tmp_path):
     with pytest.raises(ConfigError, match="arxiv_mailto must be a string"):
         load_config(_write(tmp_path, 'vault_root = "v"\ndata_dir = "d"\narxiv_mailto = 3\n'))
+
+
+def test_every_fallback_is_none_when_config_sets_none(tmp_path):
+    # A config.toml with no fallback key at all: no step sends anything to the Batch API by itself.
+    path = tmp_path / "config.toml"
+    path.write_text(f'vault_root = "{tmp_path / "vault"}"\ndata_dir = "{tmp_path / "data"}"\n')
+    cfg = load_config(path)
+    fallbacks = {name: getattr(cfg, name) for name in dir(cfg) if name.endswith("_fallback")}
+    assert set(fallbacks) >= {"extract_fallback", "summary_fallback", "equations_fallback", "triage_fallback"}
+    assert set(fallbacks.values()) == {"none"}, fallbacks

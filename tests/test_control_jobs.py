@@ -3,6 +3,7 @@
 No real zotwise command runs: the launch prefixes point at a fake that prints its argv and environment, sleeps
 and exits as told."""
 
+import io
 import json
 import os
 import subprocess
@@ -386,3 +387,35 @@ def test_a_timed_out_run_takes_its_children_with_it_and_keeps_what_it_printed(cf
     finally:
         if not gone():
             os.kill(child, 9)
+
+
+def test_the_review_dry_run_of_the_weekly_run_runs_in_the_foreground_and_starts_no_job(cfg: Config,
+                                                                                        launch: Launch) -> None:
+    # The review before "The weekly run, now" shows its dry-run twin's text; a long read action would otherwise
+    # start as a detached job the review never shows.
+    out = start(cfg, "weekly_run.dry_run", {}, "app", launch=launch, foreground=True)
+    assert out.outcome == "ran" and out.code == 0 and out.job_id is None, out
+    assert "--dry-run" in json.loads(out.stdout)["argv"]
+    assert not records.job_dir(cfg.data_dir).exists() or not any(records.job_dir(cfg.data_dir).iterdir())
+    # Only a read action runs this way: a write action in the foreground is refused, never run.
+    refused = start(cfg, "weekly_run.now", {}, "app", launch=launch, foreground=True)
+    assert refused.outcome == "refused" and "foreground" in refused.message
+
+
+def test_control_start_takes_foreground(cfg: Config, launch: Launch, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zotwise.control import command as control_command
+    seen = {}
+
+    def fake_start(*args, **kwargs):  # type: ignore[no-untyped-def]
+        seen.update(kwargs)
+        return jobs_mod_outcome()
+    monkeypatch.setattr(control_command.jobs_mod, "start", fake_start)
+    monkeypatch.setattr(control_command, "load_config", lambda: cfg)
+    out = io.StringIO()
+    control_command.control_main(["start", "weekly_run.dry_run", "--yes", "--foreground", "--json"], out)
+    assert seen.get("foreground") is True
+
+
+def jobs_mod_outcome():  # type: ignore[no-untyped-def]
+    from zotwise.control.jobs import Outcome
+    return Outcome("ran", "ran", "weekly_run.dry_run", code=0)

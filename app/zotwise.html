@@ -464,16 +464,19 @@ const call = {
   configInit: () => lv(["config", "init"]),
 };
 // A start: the action's name and its typed parameters, nothing else. Without --yes it only checks and plans.
-function startWords(name, params, allowBatch, yes) {
+function startWords(name, params, allowBatch, yes, foreground) {
   const words = ["control", "start", name];
   for (const [k, v] of Object.entries(params)) for (const one of [].concat(v)) words.push("--param", `${k}=${one}`);
   if (allowBatch) words.push("--allow-batch");
   if (yes) words.push("--yes");
+  if (foreground) words.push("--foreground");
   words.push("--json");
   return words;
 }
 const plan = (name, params, allowBatch) => lvJson(startWords(name, params, allowBatch, false));
 const runStart = (name, params, allowBatch) => lvJson(startWords(name, params, allowBatch, true), 600000);
+// A dry run whose text the review shows: run to its end here, never as a job (a long one would start detached).
+const runForeground = (name, params) => lvJson(startWords(name, params, false, true, true), 600000);
 // Opening things the person asked to open: an app, a Zotero item, an obsidian:// link, a log file.
 const openThing = (target) => spawnCollect("/usr/bin/open", [target]);
 const openApp = (name) => spawnCollect("/usr/bin/open", ["-a", name]);
@@ -737,7 +740,8 @@ function running() {
   if (w && w.started && !w.ended && stepHolds && !weeklyJob) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
   // A scheduled run waiting for the 5-hour usage window lets go of its locks, so no lock shows it; the status
   // reads the wait from the run's own log. Waiting is not idle.
-  for (const v of runs?.waiting || []) out.push({ label: `Waiting for usage (${v.run})`, started: v.since, by: "the schedule", wait: v });
+  // kind "lock": the weekly run waiting at its start for another run's library lock.
+  for (const v of runs?.waiting || []) out.push({ label: `Waiting for ${v.kind === "lock" ? "a lock" : "usage"} (${v.run})`, started: v.since, by: "the schedule", wait: v });
   if (!out.length) for (const [d, v] of Object.entries(locks || {})) if (v && v.holder) out.push({ label: `${d} lock held`, started: v.since, by: v.holder });
   return out;
 }
@@ -1428,7 +1432,7 @@ async function review(a, card, given) {
   // used (the route, or a fallback the start or config.toml chooses).
   if (!batch && a.params.some((p) => p.name === "route")) { delete params.usd_total; delete params.usd_cap; }
   let overCap = "";
-  // An action whose command takes no dollar number (the triage trial) is held to api_usd_cap_per_run by the command.
+  // An action whose command takes no dollar number is held to api_usd_cap_per_run by the command.
   const dollarField = a.params.some((p) => p.name === "usd_total" || p.name === "usd_cap");
   if (batch && a.paid !== "config" && dollarField) {
     // An auto run's usd total is the whole run's, any amount; its usd cap (per batch) is its own. A one-off run's
@@ -1486,12 +1490,12 @@ async function review(a, card, given) {
   if (twin) {
     fill(dryBox, el("p", { class: "small muted", text: `What the dry run (${twin.name}) reports:` }), el("pre", { class: "log", text: "running the dry run" }));
     const keep = Object.fromEntries(Object.entries(params).filter(([k]) => twin.params.some((p) => p.name === k)));
-    runStart(twin.name, keep, false).then((r) => { $("pre", dryBox).textContent = [r.stdout, r.stderr, r.message].filter(Boolean).join("\n").trim() || "(no output)"; })
+    runForeground(twin.name, keep).then((r) => { $("pre", dryBox).textContent = [r.stdout, r.stderr, r.message].filter(Boolean).join("\n").trim() || "(no output)"; })
       .catch((e) => { $("pre", dryBox).textContent = e.message; });
   }
 }
 // What the red dialog says a Batch API start may spend, worded for the start: the dollar number it was given, or
-// the config cap when it was given none (a config-paid run, the trial).
+// the config cap when it was given none (a config-paid run).
 function batchLine(a, params, fallback, configFallback, dollarField) {
   const cap = configValue("api_usd_cap_per_run");
   const capText = cap !== undefined && cap !== null && cap !== "" ? `api_usd_cap_per_run ($${cap})` : "api_usd_cap_per_run in config.toml";

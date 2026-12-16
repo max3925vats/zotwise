@@ -18,7 +18,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, List, Optional, Sequence, Set, Tuple
 
 from ..labels import READ_LIKE
 from ..store import BACKFILL_MONTH, alert_backlog_only, backfill_only
@@ -144,19 +144,23 @@ def members(conn: sqlite3.Connection, w: Window) -> Set[int]:
 
 
 def ranked_version(conn: sqlite3.Connection, w: Window) -> Optional[str]:
-    """The cold version the window was last ranked under: the newest cold bar any of its members has a score
-    under. A cold refit makes a newer bar the weekly run scores under, but only `backlog rank` or `backfill rank`
-    scores the backlog's candidates under it, so the window stays on the version it was ranked under until a
-    re-rank moves it. None when no member is scored (triage then uses the newest cold bar)."""
+    """The cold version the window was ranked under: the cold version that scores the most of its members, the
+    newest on a tie. `backlog rank` and `backfill rank` score every member under the newest cold bar, so after a
+    re-rank that version wins; a cold refit with no re-rank leaves the window on its version, and a few members
+    scored under a newer bar by another path (an explore pull) do not move it. None when no member is scored
+    (triage then uses the newest cold bar)."""
     ours = members(conn, w)
     if not ours:
         return None
+    best: Optional[str] = None
+    best_n = 0
     for (version,) in conn.execute("SELECT model_version FROM bars WHERE kind = 'cold' "
-                                   "ORDER BY computed_at DESC").fetchall():
+                                   "GROUP BY model_version ORDER BY MAX(computed_at) DESC").fetchall():
         scored = {int(r[0]) for r in conn.execute("SELECT cand_id FROM scores WHERE model_version = ?", (version,))}
-        if scored & ours:
-            return str(version)
-    return None
+        n = len(scored & ours)
+        if n > best_n:          # newest first, so a tie keeps the newer version
+            best, best_n = str(version), n
+    return best
 
 
 def _in_open_batches(conn: sqlite3.Connection) -> Set[int]:
@@ -164,41 +168,36 @@ def _in_open_batches(conn: sqlite3.Connection) -> Set[int]:
         "SELECT m.cand_id FROM backlog_members m JOIN backlog_batches b USING (batch_no) WHERE b.done_at IS NULL")}
 
 
-def _newest_versions(conn: sqlite3.Connection, ids: AbstractSet[int], version: str) -> Dict[int, str]:
-    """Each member's newest cold version it has a score under (`version` too, for a store with no cold bar row
-    for it). Only `backlog rank` and `backfill rank` score the whole window under a new cold bar; another path (an
-    explore pull) may score some of its members first, so one version for the whole window would drop the rest."""
-    order = [str(r[0]) for r in conn.execute("SELECT model_version FROM bars WHERE kind = 'cold' "
-                                             "GROUP BY model_version ORDER BY MAX(computed_at) DESC")]
-    if version not in order:
-        order.append(version)
-    rank = {v: i for i, v in enumerate(order)}
-    marks = ",".join("?" * len(order))
-    best: Dict[int, str] = {}
-    for cid, v in conn.execute(f"SELECT cand_id, model_version FROM scores WHERE model_version IN ({marks})", order):
-        cid = int(cid)
-        if cid in ids and (cid not in best or rank[str(v)] < rank[best[cid]]):
-            best[cid] = str(v)
-    return best
-
-
 def queue(conn: sqlite3.Connection, w: Window, version: str, phash: str, skip: AbstractSet[int]) -> List[sqlite3.Row]:
-    """The window's candidates still to triage, highest score first (the bar is not applied): each by its score
-    under the newest cold bar it is scored under (`version`, the window's, when there is none), not in the library,
-    not removed by a cut (`skip`), no triage row under any prompt hash, not failed twice under `phash`, and not in a
-    batch still open."""
+    """The window's candidates still to triage, highest score first (the bar is not applied): scored under
+    `version`, the one the window was ranked under, so one window's order and stopping rule read one version; not
+    in the library, not removed by a cut (`skip`), no triage row under any prompt hash, not failed twice under
+    `phash`, and not in a batch still open. A member with no score under `version` waits for a re-rank
+    (waiting_rerank)."""
     ids = members(conn, w) - set(skip) - _in_open_batches(conn)
-    chosen = _newest_versions(conn, ids, version)
-    out: List[sqlite3.Row] = []
-    for v in sorted(set(chosen.values())):
-        rows = conn.execute(
-            "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) "
-            "WHERE s.model_version = ? AND c.in_library = 0 "
-            "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
-            "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
-            "AND f.fails >= ?)", (v, phash, FAILS_TO_GIVE_UP)).fetchall()
-        out += [r for r in rows if chosen.get(int(r["cand_id"])) == v]
+    rows = conn.execute(
+        "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) "
+        "WHERE s.model_version = ? AND c.in_library = 0 "
+        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
+        "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
+        "AND f.fails >= ?)", (version, phash, FAILS_TO_GIVE_UP)).fetchall()
+    out = [r for r in rows if int(r["cand_id"]) in ids]
     return sorted(out, key=lambda r: (-float(r["score"] or 0.0), int(r["cand_id"])))
+
+
+def waiting_rerank(conn: sqlite3.Connection, w: Window, version: Optional[str], skip: AbstractSet[int]) -> int:
+    """The window's members still to triage that have no score under `version`: the queue leaves them out until
+    `backlog rank` or `backfill rank` scores them, so the lines count them rather than drop them without a word."""
+    if version is None:
+        return 0
+    ids = members(conn, w) - set(skip)
+    if not ids:
+        return 0
+    scored = {int(r[0]) for r in conn.execute("SELECT cand_id FROM scores WHERE model_version = ?", (version,))}
+    rows = conn.execute(
+        "SELECT c.cand_id FROM candidates c WHERE c.in_library = 0 "
+        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id)").fetchall()
+    return sum(1 for r in rows if int(r[0]) in ids and int(r[0]) not in scored)
 
 
 @dataclass
@@ -312,4 +311,5 @@ def set_state(conn: sqlite3.Connection, key: str, value: Any) -> None:
 
 __all__ = ["ALERTS", "BACKFILL", "CHECK", "CHECKING", "DONE", "OPEN", "RANKED", "STOPPED", "Batch", "Window", "WindowError", "batches",
            "find_window", "finish_batch", "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
-           "ranked_history", "ranked_version", "save_window", "spend", "still_to_triage", "verdict_counts", "windows"]
+           "ranked_history", "ranked_version", "save_window", "spend", "still_to_triage", "verdict_counts", "waiting_rerank",
+           "windows"]

@@ -74,7 +74,8 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
         out.append("jobs: " + (", ".join(f"{j['id']} (pid {j['pid']})" for j in running) or "none running"))
     # A scheduled run waiting for usage holds no lock and is no job, yet it is not idle.
     for w in (_section(snap, "last_runs") or {}).get("waiting") or []:
-        out.append(f"Waiting for usage ({w['run']}): until {str(w['until']).replace('T', ' ')[:16]}, {w['message']}")
+        what = "a lock" if w.get("kind") == "lock" else "usage"
+        out.append(f"Waiting for {what} ({w['run']}): until {str(w['until']).replace('T', ' ')[:16]}, {w['message']}")
     usage = _section(snap, "usage")
     if usage is not None:
         out += _usage(usage)

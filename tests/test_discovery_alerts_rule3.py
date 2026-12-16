@@ -5,8 +5,8 @@ from zotwise.discovery.alerts.match import (COVERAGE, FRAGMENT, NOTICE, PEER_REV
 from zotwise.discovery.store import Candidate
 
 RULE3 = TitleRule()
-CHAPTER = "Untangling the complexity of binding across biomolecular interfaces in protein chromatography resins"
-PIECE = "Untangling the complexity of binding across biomolecular"
+CHAPTER = "Unravelling the nature of adsorption across charged ligand surfaces in mixed mode exchange media"
+PIECE = "Unravelling the nature of adsorption across charged ligand"
 PAPER = "Mass transfer in multimodal resins under overloaded conditions"
 
 
@@ -46,9 +46,9 @@ def test_a_two_word_fragment_is_rejected():
 
 
 def test_words_out_of_order_or_with_a_gap_are_no_fragment():
-    assert is_fragment("binding across biomolecular interfaces", CHAPTER)
-    assert not is_fragment("binding across interfaces biomolecular", CHAPTER)
-    assert not is_fragment("complexity of binding biomolecular", CHAPTER)
+    assert is_fragment("adsorption across charged ligand surfaces", CHAPTER)
+    assert not is_fragment("adsorption across ligand surfaces charged", CHAPTER)
+    assert not is_fragment("nature of adsorption charged ligand", CHAPTER)
 
 
 def test_a_fragment_with_an_ellipsis_is_still_a_fragment():

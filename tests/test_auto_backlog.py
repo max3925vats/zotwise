@@ -111,13 +111,14 @@ if [[ "$1 $3" == "discovery status" ]]; then echo "discovery $2 status (fake)"; 
 for a in "$@"; do [[ "$a" == --left ]] && { echo "arm (fake): 0 of 500 judged, 500 left"; exit 0; }; done
 echo "$*" >> "$FAKE_DIR/calls"
 n=$(wc -l < "$FAKE_DIR/calls" | tr -d ' ')
-read -r code reason triaged usd < <(sed -n "${n}p" "$FAKE_DIR/plan")
+read -r code reason triaged usd waiting < <(sed -n "${n}p" "$FAKE_DIR/plan")
+waiting=${waiting:-0}
 mkdir -p "$FAKE_DATA/logs/runs"
 log="$FAKE_DATA/logs/runs/2026112${n}T000000Z-discovery-$2-triage.log"
 prefix="$2"
 # A trial arm logs as discovery-triage-trial, under its own prefix.
 if [[ "$2" == triage-trial ]]; then log="$FAKE_DATA/logs/runs/2026112${n}T000000Z-discovery-triage-trial.log"; prefix=trial; fi
-line=$(printf "$prefix"'-triage-result: {"exit_reason": "%s", "queue_left": 10, "route": "x", "triaged": %s, "usd_spent": %s, "window_id": 1, "window_status": "open"}' "$reason" "$triaged" "$usd")
+line=$(printf "$prefix"'-triage-result: {"exit_reason": "%s", "queue_left": 10, "route": "x", "triaged": %s, "usd_spent": %s, "waiting_rerank": %s, "window_id": 1, "window_status": "open"}' "$reason" "$triaged" "$usd" "$waiting")
 echo "$line" | tee "$log"
 echo "Log: $log"
 exit "$code"
@@ -195,6 +196,17 @@ def test_subscription_stops_when_the_window_is_done_and_respects_total(fake):
                 "--route", "subscription")
     assert r["code"] == 0 and "done: --total 250 reached" in r["log"]
     assert [c.split("--limit ")[1] for c in r["calls"][-3:]] == ["100", "100", "50"]
+
+
+@pytest.mark.parametrize("kind", ["backlog", "backfill"])
+def test_members_waiting_for_a_re_rank_end_the_script_with_the_rank_command(fake, kind):
+    # Nothing left scored under the window's version, 7 members scored only under another: a re-rank is the next
+    # step, so the loop ends there instead of calling it an error or the window done.
+    r = _script(fake, ["0 limit 200 0", "0 waiting_rerank 3 0 7"], "discovery", kind, "triage", "--route",
+                "subscription")
+    assert r["code"] == 0 and len(r["calls"]) == 2, r["out"]
+    assert f"done: 7 waiting for a re-rank; run `zotwise discovery {kind} rank`, then this again" in r["log"], r["log"]
+    assert "the window is done" not in r["log"]
 
 
 def test_an_error_stops_and_the_ingest_window_waits(fake):

@@ -253,7 +253,7 @@ while true; do
     ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   CODE=$?
   set -e
-  RES_found=0 RES_triaged=0 RES_usd_spent=0 RES_exit_reason="" RES_queue_left="" RES_window_status=""
+  RES_found=0 RES_triaged=0 RES_usd_spent=0 RES_exit_reason="" RES_queue_left="" RES_window_status="" RES_waiting_rerank=0
   read_into RES backlog-result --since "$((SINCE - 1))" --kind "$KIND"
   if [[ "$RES_found" -ne 1 ]]; then
     say "stop: zotwise exited ${CODE} with no ${KIND}-triage-result line; see the newest log in ${RUN_LOGS}"
@@ -264,6 +264,8 @@ while true; do
   say "batch result: exit ${CODE}, ${RES_exit_reason}: triaged ${RES_triaged} (${DONE} in all), \$${RES_usd_spent} (\$${SPENT} in all); queue left ${RES_queue_left}; window ${RES_window_status}"
   case "$RES_exit_reason" in
     done) say "done: $([[ $KIND == trial ]] && echo "the arm has judged its whole sample" || echo "the window is done")"; exit 0 ;;
+    # Nothing left scored under the window's version; the rest are scored only under another until a re-rank.
+    waiting_rerank) say "done: ${RES_waiting_rerank} waiting for a re-rank; run \`zotwise discovery ${KIND} rank\`, then this again"; exit 0 ;;
     limit) ;;
     cap)
       if [[ "$RES_triaged" -eq 0 ]]; then say "stop: the cap left no room for one request; nothing triaged"; exit 1; fi ;;

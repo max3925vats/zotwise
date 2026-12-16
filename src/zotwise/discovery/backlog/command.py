@@ -19,13 +19,14 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, TextIO
 
 from ...config import Config
 from ...console import alert, is_verbose, result, say
 from ...run_lines import result_line, start_line, usage_line
 from ..alerts.match import MATCHED_KINDS
 from ..alerts.verify import REASONS
+from ..queue import cut_ids
 from ..store import alert_backlog_only, open_store, open_store_readonly, store_path
 from ...net.services import crossref_client, openalex_client
 from ...related.embeddings import EmbedderFactory
@@ -44,8 +45,8 @@ from .notes import write_backlog_notes
 from .rank import rank, rank_lines
 from .triage import DEFAULT_BATCH as TRIAGE_BATCH
 from .triage import BACKFILL_RESULT_PREFIX, RESULT_PREFIX, BacklogOptions, Outcome, Runner
-from .windows import (ALERTS, BACKFILL, OPEN, Window, WindowError, batches, find_window, normalize, open_window,
-                      ranked_version, spend, windows)
+from .windows import (ALERTS, BACKFILL, DONE, OPEN, Window, WindowError, batches, find_window, normalize, open_window,
+                      ranked_version, spend, waiting_rerank, windows)
 
 WHATS = ("harvest", "match", "link", "rank", "triage", "calibrate", "notes", "status")
 _MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -263,7 +264,10 @@ def totals_lines(conn: Any, w: Any, o: Outcome) -> List[str]:
     adjacent = sum(int(r["adjacent"] or 0) for r in mine)
     # `close` holds read verdicts; `adjacent` only batches judged before paper-triage 0.3.0.
     lines = [f"This run: triaged {o.triaged}, ${o.usd:.2f}; window {w.label}: {len(mine)} batches, read {close}"
-             + (f", adjacent {adjacent}" if adjacent else "") + f"; queue left {o.queue_left}; status {w.status}; all {w.command} runs ${all_usd:.2f}"]
+             + (f", adjacent {adjacent}" if adjacent else "") + f"; queue left {o.queue_left}"
+             + (f"; {o.waiting_rerank} waiting for a re-rank (`zotwise discovery {w.command} rank`)"
+                if o.waiting_rerank else "")
+             + f"; status {w.status}; all {w.command} runs ${all_usd:.2f}"]
     if w.stop_score is not None:
         lines.append(f"  stop point score {w.stop_score:.3f}; recall estimates "
                      + (", ".join(f"{r:.3f}" for r in w.recall) or "none yet"))
@@ -304,14 +308,14 @@ def status_lines(cfg: Config) -> List[str]:
     try:
         lines = ["discovery backlog status"]
         lines += month_table(conn, is_verbose()) or ["  harvest: not started"]
-        lines += _extra_status(conn)
+        lines += _extra_status(conn, cut_ids(cfg, conn))
         return lines
     finally:
         conn.close()
 
 
-def _extra_status(conn: Any) -> List[str]:
-    """Match progress, backlog candidates, then rank and window lines."""
+def _extra_status(conn: Any, skip: AbstractSet[int] = frozenset()) -> List[str]:
+    """Match progress, backlog candidates, then rank and window lines (`skip`: the cuts that are on)."""
     m = conn.execute("SELECT COUNT(*), SUM(l.match IS NULL), SUM(l.match IN (?, ?, ?, ?)), "
                      "SUM(l.match = 'unmatched'), SUM(l.match = 'ignored') FROM alert_listings l "
                      "JOIN alert_messages a USING (msg_uid) WHERE a.status = 'parsed'", MATCHED_KINDS).fetchone()
@@ -320,24 +324,27 @@ def _extra_status(conn: Any) -> List[str]:
              f"{int(m[4] or 0)}, still to match {int(m[1] or 0)}",
              f"  link: {runs} backlog run(s); backlog-only candidates {len(alert_backlog_only(conn))}"]
     total = spend(conn, ALERTS)
-    lines += window_lines(conn, ALERTS)
+    lines += window_lines(conn, ALERTS, skip)
     if total:
         lines.append(f"  Batch API spend, all backlog runs: ${total:.2f}")
     return lines
 
 
-def window_lines(conn: Any, source: str) -> List[str]:
-    """One line per window of this source: status, batches, verdicts, spend, stop point and recall."""
+def window_lines(conn: Any, source: str, skip: AbstractSet[int] = frozenset()) -> List[str]:
+    """One line per window of this source: status, batches, verdicts, spend, stop point, recall, and the members
+    waiting for a re-rank (scored only under another version than the window's; `skip`: the cuts that are on)."""
     lines: List[str] = []
     for w in windows(conn, source):
         mine = batches(conn, w.window_id)
+        waiting = waiting_rerank(conn, w, ranked_version(conn, w), skip) if w.status != DONE else 0
         lines.append(f"  window {w.window_id} {w.label}: {w.status}; batches {len(mine)}, triaged "
                      f"{sum(int(r['close'] or 0) + int(r['adjacent'] or 0) + int(r['not_'] or 0) for r in mine)}, "
                      f"read {sum(int(r['close'] or 0) for r in mine)}"
                      + (f", adjacent {adj}" if (adj := sum(int(r['adjacent'] or 0) for r in mine)) else "")
                      + f", ${sum(float(r['usd'] or 0) for r in mine):.2f}"
                      + (f"; stop point {w.stop_score:.3f}" if w.stop_score is not None else "")
-                     + (f"; recall {', '.join(f'{r:.3f}' for r in w.recall)}" if w.recall else ""))
+                     + (f"; recall {', '.join(f'{r:.3f}' for r in w.recall)}" if w.recall else "")
+                     + (f"; {waiting} waiting for a re-rank (`zotwise discovery {w.command} rank`)" if waiting else ""))
     return lines
 
 

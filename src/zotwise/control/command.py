@@ -124,12 +124,15 @@ def _start(cfg: Config, rest: List[str], out: TextIO) -> int:
     p.add_argument("--allow-batch", action="store_true",
                    help="let it use the Batch API (costs money); without it model work stays on the subscription")
     p.add_argument("--yes", action="store_true", help="run it; without it, only what would run is printed")
+    p.add_argument("--foreground", action="store_true",
+                   help="a read action or dry run only: run it to its end here and print its output, never as a job")
     args = p.parse_args(rest)
     try:
         given = _params(args.param)
     except ValueError as exc:
         p.error(str(exc))
-    done = jobs_mod.start(cfg, args.action, given, "cli", allow_batch=args.allow_batch, execute=args.yes)
+    done = jobs_mod.start(cfg, args.action, given, "cli", allow_batch=args.allow_batch, execute=args.yes,
+                          foreground=args.foreground)
     if args.json:
         _emit(done.as_dict(), out)
     elif done.outcome == "refused":

@@ -30,6 +30,11 @@ WEEKLY_START = " start: weekly run"
 _STAMP = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
 _WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:,\d+)? (?:\w+ [\w.]+: )?(?:consolidate: )?"
                    r"wait (\d+) s: (.*)$")
+# scripts/weekly_run.sh waiting for the library lock at its start, one line a poll:
+# `2026-12-11 10:45:34 wait: the library lock is held (pid 42 ingest); waited 25 of 120 minutes`. It holds no lock
+# while it waits, so without this line the screens would call it idle.
+_LOCK_WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) wait: (the \S+ lock is held .*); waited (\d+) of (\d+) "
+                        r"minutes$")
 # scripts/auto_backlog.sh also waits in auto_run.log, to keep the weekly run's usage window free: not a wait for
 # usage, and that script holds no reading to wait on.
 NOT_USAGE = "the weekly run's usage window"
@@ -59,13 +64,26 @@ def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts).astimezone().isoformat(timespec="minutes")
 
 
+def _wait_line(line: str) -> Optional[Dict[str, Any]]:
+    """A waiting line: its stamp, the seconds left from it, its message and its kind (usage or lock); else None."""
+    match = _WAIT.match(line)
+    if match is not None:
+        return {"stamp": match.group(1), "seconds": int(match.group(2)), "message": match.group(3), "kind": "usage"}
+    match = _LOCK_WAIT.match(line)
+    if match is not None:
+        left = max(int(match.group(4)) - int(match.group(3)), 0) * 60
+        return {"stamp": match.group(1), "seconds": left, "message": match.group(2), "kind": "lock"}
+    return None
+
+
 def log_wait(lines: Sequence[str], now: float) -> Optional[Dict[str, Any]]:
-    """The wait the log's lines end on: {"since", "until", "message"}, or None when they do not end on one."""
+    """The wait the log's lines end on: {"since", "until", "message", "kind"} (kind: usage, or lock for the weekly
+    script's own lock wait), or None when they do not end on one."""
     for i in range(len(lines) - 1, -1, -1):
-        match = _WAIT.match(lines[i])
-        if match is None:
+        found = _wait_line(lines[i])
+        if found is None:
             continue
-        since = _when(match.group(1))
+        since = _when(found["stamp"])
         if since is None:
             return None
         for later in lines[i + 1:]:
@@ -73,12 +91,13 @@ def log_wait(lines: Sequence[str], now: float) -> Optional[Dict[str, Any]]:
             at = _when(stamp.group(1)) if stamp else None
             if at is not None and at > since + SAME_MOMENT_S:
                 return None          # the run went on after its wait
-        if match.group(3).startswith(NOT_USAGE):
+        if found["message"].startswith(NOT_USAGE):
             return None
-        until = since + int(match.group(2))
+        until = since + found["seconds"]
         if now > until + MARGIN_S:
             return None              # the wait's time ran out with nothing after it: the run was stopped
-        return {"since": _iso(since), "until": _iso(until), "message": match.group(3).strip()}
+        return {"since": _iso(since), "until": _iso(until), "message": found["message"].strip(),
+                "kind": found["kind"]}
     return None
 
 
@@ -129,7 +148,8 @@ def _weekly_block_start(lines: Sequence[str], now: float) -> Optional[float]:
 def waiting_runs(data_dir: Path, discovery_log: Optional[Path], now: float) -> List[Dict[str, Any]]:
     """Every run waiting for usage now: the weekly run (its consolidate step in weekly_run.log, its ingest,
     summaries and equations steps in auto_run.log), an auto run started on its own, and the discovery run (its
-    run log). Each {"run", "since", "until", "message", "log"}."""
+    run log), or the weekly script waiting for the library lock at its start. Each {"run", "since", "until",
+    "message", "kind", "log"}."""
     out: List[Dict[str, Any]] = []
     weekly_log, auto_log = data_dir / "weekly_run.log", data_dir / "auto_run.log"
     weekly_lines = _tail(weekly_log)

@@ -28,7 +28,8 @@ FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 #   ingest_plan:    <exit> <5-hour> <weekly> <ok keys|-> <failed keys|-> <refused keys|->
 #   summaries_plan: <exit> <5-hour> <weekly> <summaries written> <refused batches>
 #   equations_plan: <exit> <5-hour> <weekly> <transcribed high> <ambiguous>
-# A command past the end of its plan finds nothing to do. consolidate exits $FAKE_DIR/consolidate_code (0);
+# A command past the end of its plan finds nothing to do. consolidate exits $FAKE_DIR/consolidate_code (0) and
+# writes its parts from $FAKE_DIR/consolidate_parts;
 # discovery add-ticked exits $FAKE_DIR/add_ticked_code (0). check refuses (exit 1, the refusal line on stderr) while
 # $FAKE_DIR/check_refuses exists.
 set -euo pipefail
@@ -80,7 +81,15 @@ case "$cmd" in
     exit "$code" ;;
   consolidate)
     code=$(cat "$FAKE_DIR/consolidate_code" 2>/dev/null || echo 0)
-    printf '{"type": "consolidate", "run_id": "%s", "started": "%s", "applied": 2, "pending": []}\n' "$run_id" "$started" >> "$FAKE_DATA/run_log.jsonl"
+    # The parts as production writes them: $FAKE_DIR/consolidate_parts holds <total> <applied> <outcome>
+    # (default: one part, applied, ok).
+    read -r ptotal papplied poutcome < "$FAKE_DIR/consolidate_parts" 2>/dev/null || true
+    ptotal=${ptotal:-1} papplied=${papplied:-1} poutcome=${poutcome:-ok}
+    plist=$(for ((i = 1; i <= papplied; i++)); do printf '%s"part-%02d.yaml"' "$([[ $i -gt 1 ]] && echo ', ')" "$i"; done)
+    pwhy=""
+    [[ $papplied -lt $ptotal ]] && pwhy="; part $(( papplied + 1 )) ${poutcome//_/ }"
+    printf '{"type": "consolidate", "run_id": "%s", "started": "%s", "outcome": "%s", "reason": null, "applied": 2, "pending": [], "parts_total": %s, "parts_written": %s, "parts_applied": [%s], "parts": "parts %s of %s applied%s"}\n' \
+      "$run_id" "$started" "$poutcome" "$ptotal" "$papplied" "$plist" "$papplied" "$ptotal" "$pwhy" >> "$FAKE_DATA/run_log.jsonl"
     exit "$code" ;;
   check)
     if [[ -f "$FAKE_DIR/check_refuses" ]]; then
@@ -744,6 +753,28 @@ def test_a_batch_api_summaries_step_is_still_skipped_after_a_stop_that_is_no_usa
     _ok(r)
     assert r["code"] == 1 and not any(c.startswith("summaries") for c in r["calls"]), r["calls"]
     assert "- Summaries: skipped (an earlier step stopped)" in r["note"]
+
+
+@pytest.mark.parametrize("code,outcome,runs", [(3, "usage_limit", True), (1, "refused", False)])
+def test_a_partial_consolidate_lets_a_batch_api_step_run_only_after_a_usage_stop(fake, code, outcome, runs):
+    # Some parts applied, then exit 3: a subscription stop, so the Batch API summaries still run. Then exit 1 (a
+    # refusal): the later model steps stop, the Batch API one included.
+    _batch_summaries(fake)
+    _facts(fake, summaries_due=3, consolidate_new=2)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "consolidate_code").write_text(str(code))
+    (fake["dir"] / "consolidate_parts").write_text(f"10 4 {outcome}\n")
+    _plan(fake, "summaries_plan", ["0 0 0 5 0"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1, r["out"]
+    assert "- Consolidate: partial (parts 4 of 10 applied; part 5 " in r["note"], r["note"]
+    ran = any(c.startswith("summaries") for c in r["calls"])
+    assert ran is runs, (r["calls"], r["log"])
+    if runs:
+        assert "on the Batch API route after consolidate stopped: " in _summaries_line(r["note"])
+    else:
+        assert "- Summaries: skipped (an earlier step stopped)" in r["note"]
 
 
 # A check refused because the thresholds or match rules changed is a stop with the command that clears it.

@@ -146,6 +146,9 @@ def test_trial_configs_help_names_the_real_default(capsys):
 def test_explore_triage_prints_the_triage_report_lines(tmp_path, monkeypatch):
     """A stop (here no Anthropic key on the Batch API route) still prints triage's own report lines."""
     from zotwise.discovery.explore import command as explore_command
+    from zotwise.discovery.explore import triage as explore_triage
+    # Outside the weekly run's window whatever the wall clock says: inside it triage would not start at all.
+    monkeypatch.setattr(explore_triage, "weekly_window", lambda cfg, now: None)
     seen: List[str] = []
     monkeypatch.setattr(explore_command, "report_lines",
                         lambda *a, **k: seen.append("asked") or ["REPORT LINE FROM TRIAGE"])

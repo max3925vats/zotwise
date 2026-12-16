@@ -21,7 +21,8 @@ is still in the logs and the terminal output.
 - **Dashboard.** A slim Now strip at the top: grey with the next scheduled run when nothing runs, green with what
   runs in plain words ("Extracting papers"), a progress count where its log has one, and Stop (the task name and how
   long it has run are on hover). A scheduled run waiting for the 5-hour usage window shows as
-  `Waiting for usage (weekly run)` with when it goes on, never as idle, though it holds no lock while it waits. Below it the corpus (papers extracted, waiting and on hold; the other counts under
+  `Waiting for usage (weekly run)` with when it goes on, never as idle, though it holds no lock while it waits;
+  one waiting at its start for another run's library lock shows as `Waiting for a lock (weekly run)`. Below it the corpus (papers extracted, waiting and on hold; the other counts under
   More; hover a number for what it counts), holds and refusals by paper title with a one-word reason (the key and
   the full reason on hover; click a title to open the item in Zotero), and the two
   usage windows as rings with the cap marked on each (this card starts folded; its title line gives both readings;
@@ -63,8 +64,8 @@ is still in the logs and the terminal output.
   cap, the cap per batch, prefilled with `api_usd_cap_per_run`; a one-off run asks for its own usd total, prefilled
   the same way and held to that cap (discovery triage and explore triage too, on the Batch API route). A one-off
   backlog or backfill triage's usd cap is that run's own cap, prefilled the same way, and may go above
-  `api_usd_cap_per_run`, as on the command line; the review then says so in red. The triage trial takes no dollar
-  number: on the Batch API it is held to `api_usd_cap_per_run`, and its review says so. A route left at "your
+  `api_usd_cap_per_run`, as on the command line; the review then says so in red. The triage trial asks for its usd
+  total on the Batch API route like the other one-off runs, prefilled and held the same way. A route left at "your
   subscription" is sent as `--route subscription`, and a start that cannot reach the Batch API sends no dollar
   number (a prefilled one means nothing on the subscription). A missing dollar number is asked for by the field's
   own name. A start whose fallback is the Batch API counts as a paid start
@@ -72,7 +73,7 @@ is still in the logs and the terminal output.
   API, and a discovery or explore triage on your subscription while `triage_fallback = "batch_api"` is set in
   `config.toml` (so that setting takes effect; a start without Batch API permission runs with it off). The red
   dialog says what the start may spend: the dollar number it was given, or `api_usd_cap_per_run` for a start that
-  takes none (the weekly and discovery runs with their Batch API box ticked, the trial). The weekly run now checks
+  takes none (the weekly and discovery runs with their Batch API box ticked). The weekly run now checks
   your usage caps before it starts, and its dialog says it starts model sessions. A discovery run is not refused at the triage caps: it fetches and scores, and its
   triage stops at the cap and names it. The review before a discovery or weekly run says it first adds the papers ticked
   in Discovery notes to Zotero. Stopping a weekly or discovery run from the running panel ends it without a note
