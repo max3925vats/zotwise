@@ -230,9 +230,11 @@ def _fill(conn: sqlite3.Connection, cfg: Config, snapshot: Snapshot, paths: Sequ
             at = source.get("extracted_at") if isinstance(source, dict) else None
             rows = paper_rows(path.stem, path.parent.name, record, snapshot, notenames, index, view,
                               cfg.layout.paper_dir, fills, for_extraction(checks, path.stem, at))
-        except (OSError, ValueError) as exc:
-            # One record that cannot be read or parsed fails alone. Any other error is a bug in the code, which
-            # would hit every record: it fails the build, and the previous database stays.
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            # One record that cannot be read or parsed, or whose field has a shape the row builders cannot read
+            # (a hand-edited or old record, say `concepts` as a list), fails alone. A bug in these builders would
+            # show as every record skipped and named. Anything outside the per-record rows still fails the
+            # build, and the previous database stays.
             skipped[path.name] = f"{type(exc).__name__}: {exc}"
             logger.error("corpus database: skipped %s: %s", path.name, skipped[path.name])
             continue

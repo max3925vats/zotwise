@@ -65,12 +65,13 @@ def _failed(snap: Dict[str, Any]) -> List[str]:
 
 
 def _zotwise_line(v: Dict[str, Any]) -> str:
-    """The version and commit; when the repository moved on since this process started, both commits and the fix."""
+    """The version and commit; when the code under src/ or scripts/ changed since this process started, both
+    commits and the fix."""
     loaded, now = v.get("loaded_commit"), v.get("commit")
     line = f"zotwise {v.get('version')} ({(loaded or 'no commit')[:7]})"
     if v.get("behind"):
-        line += (f"; the repository is at {str(now)[:7]}: this server runs older code, restart the Claude app to "
-                 "load it")
+        line += (f"; the repository is at {str(now)[:7]}, whose code (src/ or scripts/) changed since this server "
+                 "started: restart the Claude app to load it")
     return line
 
 

@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# The commands and waits of scripts/weekly_run.sh and scripts/auto_run.sh, run in the background so a trapped
-# signal is acted on at once: bash runs a trap only after a command in the foreground has ended. Sourced, never run.
+# The commands and waits of scripts/weekly_run.sh, scripts/auto_run.sh and scripts/discovery_run.sh, run in the
+# background so a trapped signal is acted on at once: bash runs a trap only after a command in the foreground has
+# ended. Sourced, never run.
 
 # A trap may run between starting a background job and recording its process id (bash runs a pending trap between
 # two commands, even on one line), so PAUSING and RUNNING are set before the job starts: while PAUSE or CHILD is
@@ -54,7 +55,9 @@ end_pause() {
 }
 
 # Passes signal $1 (a name without SIG) on to the command under way. A command started in the background ignores
-# SIGINT, so Ctrl-C reaches it as SIGTERM, which every zotwise command and auto_run.sh end cleanly on.
+# SIGINT, so Ctrl-C reaches it as SIGTERM, which every zotwise command and auto_run.sh end cleanly on: zotwise ends
+# its claude sessions (they run in sessions of their own, out of reach of any signal sent here), lets go of its
+# locks and exits 143. Only the command can do that; the script cannot reach its sessions.
 pass_on() {
   local p
   p="$(child_pid)"

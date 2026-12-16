@@ -10,6 +10,7 @@ import pytest
 
 from zotwise.config import REPO_ROOT
 
+import script_procs
 from test_weekly_run import FAKES, REAL_POPEN
 
 SCRIPT = REPO_ROOT / "scripts" / "rematch_run.sh"
@@ -20,6 +21,14 @@ echo "$*" >> "$FAKE_DIR/calls"
 [[ "$1 $2 $3" == "discovery alerts rematch" ]] || { echo "fake zotwise: unexpected $*" >&2; exit 9; }
 if [[ "${4:-}" == "--status" ]]; then echo "rematch: 300 of 95,347 listings (0.3%)"; exit 0; fi
 code=$(head -n 1 "$FAKE_DIR/codes"); sed -i.bak '1d' "$FAKE_DIR/codes"
+# A code with an "e" (1be) is a pass that handled one odd listing on the way: the console prints the ERROR record
+# with its traceback on stderr (logger.exception), and the pass goes on to its summary lines.
+if [[ "$code" == *e ]]; then
+  printf 'ERROR alert listing 4412 #3: unexpected error, left unmatched\nTraceback (most recent call last):\n  File "/x/zotwise/discovery/alerts/matching.py", line 210, in _one\n    res = resolver.finish(res)\nKeyError: %s\n' "'doi'" >&2
+  echo "discovery alerts rematch: 1,200 listings this pass in 58.0 min: matched 1,150, unmatched 50"
+  echo "  time waiting per service: crossref 3.1 min, openalex 20.4 min"
+  code=${code%e}
+fi
 echo "discovery alerts rematch: a pass (exit $code)"
 # A code with a "b" (1b) is a pass stopped by the OpenAlex budget, 600 seconds before its reset.
 if [[ "$code" == *b ]]; then
@@ -69,9 +78,10 @@ def fake(tmp_path):
 
 def _run(fake, *args: str, codes: List[Any] = ()) -> Dict[str, Any]:
     (fake["dir"] / "codes").write_text("".join(f"{c}\n" for c in codes))
-    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT, text=True)
-    out, _ = proc.communicate(timeout=120)
+    # In a session of its own, killed as a group once read, so a hung pass never outlives the test.
+    proc = script_procs.start(["bash", str(SCRIPT), *args], env=fake["env"], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+    out, _ = script_procs.finish(proc, timeout=120)
 
     def read(name: str) -> List[str]:
         path = fake["dir"] / name
@@ -121,6 +131,29 @@ def test_an_uncaught_crash_stops_at_once_and_says_so(fake):
     r = _run(fake, "--wait-minutes", "5", codes=["1t", 0])
     assert r["code"] == 1 and len(r["calls"]) == 1 and r["sleeps"] == [], r["out"]
     assert "stop: zotwise crashed" in r["out"] and "KeyError: 'doi'" in r["out"]
+
+
+def test_a_handled_error_mid_pass_then_a_budget_stop_is_no_crash_and_waits_for_the_reset(fake):
+    # One odd listing is logged with its traceback and left unmatched; the pass goes on and then stops on the
+    # OpenAlex budget (exit 1). That is a budget stop, retried after the reset, not a crash that ends the days.
+    r = _run(fake, codes=["1be", 0])
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery alerts rematch"] * 2 and r["sleeps"] == ["900"], r["out"]
+    assert "crashed" not in r["out"] and "next one after its reset, in 15 min" in r["out"]
+
+
+def test_a_handled_error_mid_pass_then_an_incomplete_pass_is_retried(fake):
+    r = _run(fake, "--wait-minutes", "5", codes=["1e", 0])
+    assert r["code"] == 0, r["out"]
+    assert r["calls"] == ["discovery alerts rematch"] * 2 and len(r["sleeps"]) == 1
+    assert "crashed" not in r["out"]
+
+
+def test_a_crash_after_a_handled_error_still_stops_and_names_the_crash(fake):
+    # The pass's output ends in a traceback: that one is uncaught, whatever was handled before it.
+    r = _run(fake, "--wait-minutes", "5", codes=["1te", 0])
+    assert r["code"] == 1 and len(r["calls"]) == 1 and r["sleeps"] == [], r["out"]
+    assert "stop: zotwise crashed, not retrying: KeyError: 'doi'" in r["out"]
 
 
 @pytest.mark.parametrize("line", ["/x y/config.toml not found: copy config.example.toml to config.toml and set its paths",

@@ -104,7 +104,7 @@ def test_doctor_and_status_report_the_nightly_agent(tmp_path, monkeypatch):
     import plistlib
     from zotwise.control.status import nightly_schedule
     from zotwise.doctor.checks import OK, WARN, nightly
-    from zotwise.launch_agents import agent_path
+    from zotwise.launch_agents import STOP_GRACE_SECONDS, agent_path
     from datetime import datetime as dt
     cfg = _setup(tmp_path, monkeypatch, FakeWeb({}))
     home = tmp_path / "home"
@@ -113,7 +113,8 @@ def test_doctor_and_status_report_the_nightly_agent(tmp_path, monkeypatch):
     assert checks[0].status == WARN and "--install-nightly" in checks[0].detail
     plist = agent_path(home, "com.zotwise.collect")
     plist.parent.mkdir(parents=True)
-    plist.write_bytes(plistlib.dumps({"StartCalendarInterval": {"Hour": 2, "Minute": 30}}))
+    plist.write_bytes(plistlib.dumps({"StartCalendarInterval": {"Hour": 2, "Minute": 30},
+                                      "ExitTimeOut": STOP_GRACE_SECONDS}))      # as the install writes it
     assert [c.status for c in nightly(cfg, home)] == [OK]
     state = cfg.data_dir / "discovery" / "collect_nightly.txt"
     state.parent.mkdir(parents=True, exist_ok=True)

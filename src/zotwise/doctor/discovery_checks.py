@@ -12,6 +12,7 @@ from ..zotero.localwrite import KEYCHAIN_SERVICE, LocalWriteError, local_root
 from .checks import FAIL, OK, SKIPPED, WARN, Check, Probes
 
 AUTHORIZE = "zotwise zotero authorize"
+INVENTORY = "zotwise zotero inventory"
 
 
 def _inventory(cfg: Config) -> Dict[str, Any]:
@@ -71,7 +72,13 @@ def add_collection(cfg: Config, p: Probes, offline: bool) -> List[Check]:
     found = [c for c in collections if c.get("name") == name and c.get("key")]
     key = str(found[0]["key"]) if found else ""
     out = []
-    if collections and not found:
+    if not collections:
+        # Nothing to look it up in: say so, rather than pass over it as though it had been checked. The snapshot is
+        # a file; Zotero itself is never asked here.
+        out.append(Check(WARN, "add ticked", f"{name!r} not checked: no Zotero snapshot to look it up in "
+                                             "(`zotwise zotero inventory` writes one, then this check can run)",
+                         INVENTORY))
+    elif not found:
         # Add-ticked creates a missing collection, so a typo here would quietly start a second one: say so.
         out.append(Check(OK, "add ticked", f'add collection "{name}" not found; add-ticked will create it'))
     if key and cfg.discovery_reference_collections and _covered(cfg.discovery_reference_collections,
@@ -82,7 +89,7 @@ def add_collection(cfg: Config, p: Probes, offline: bool) -> List[Check]:
                                            f"PDF arrives, move it out of {name!r} into a collection of your own "
                                            "and discovery learns from it (a paper in any Reference collection "
                                            "stays a Reference paper, whatever else it is in)"))
-    if cfg.scope_collections and not (key and _covered(cfg.scope_collections, collections, key)):
+    if collections and cfg.scope_collections and not (key and _covered(cfg.scope_collections, collections, key)):
         out.append(Check(WARN, "add ticked", f"{name!r} is not inside scope_collections: ingest will not extract "
                                              "the papers added there"))
     out.append(_writes(cfg, p, offline))

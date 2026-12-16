@@ -62,6 +62,23 @@ def last_ok_start(conn: Optional[sqlite3.Connection]) -> Optional[datetime]:
     return datetime.fromisoformat(row[0]) if row else None
 
 
+def start_row(conn: sqlite3.Connection, run_id: str, now: datetime) -> None:
+    """A real run's `runs` row as it starts: kind `run`, outcome empty until the feeds end and fill it in.
+
+    Written at once, so a run that dies before its feeds end (a crash, a stop, a restart) leaves a row the screens
+    read as stopped before the feeds finished, not the run before as the last run. The empty outcome is never "ok",
+    so the window, the learned fit's week and every other reader of the last finished run pass it by."""
+    conn.execute('INSERT OR IGNORE INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
+                 (run_id, RUN, now.isoformat(), None, "", "{}"))
+    conn.commit()
+
+
+def drop_start_row(conn: sqlite3.Connection, run_id: str) -> None:
+    """Removes a real run's start row while its feeds have not begun: for a run that stopped before anything ran."""
+    conn.execute("DELETE FROM runs WHERE run_id = ? AND kind = ? AND COALESCE(outcome, '') = ''", (run_id, RUN))
+    conn.commit()
+
+
 def window_for(conn: Optional[sqlite3.Connection], today: date, overlap_days: int,
                since: Optional[date] = None) -> Window:
     if since is not None:

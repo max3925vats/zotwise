@@ -143,13 +143,25 @@ def members(conn: sqlite3.Connection, w: Window) -> Set[int]:
     return {int(r[0]) for r in rows} & alert_backlog_only(conn)
 
 
-def ranked_version(conn: sqlite3.Connection, w: Window) -> Optional[str]:
-    """The cold version the window was ranked under: the cold version that scores the most of its members, the
-    newest on a tie. `backlog rank` and `backfill rank` score every member under the newest cold bar, so after a
-    re-rank that version wins; a cold refit with no re-rank leaves the window on its version, and a few members
-    scored under a newer bar by another path (an explore pull) do not move it. None when no member is scored
+def in_play(conn: sqlite3.Connection, ids: AbstractSet[int], skip: AbstractSet[int]) -> Set[int]:
+    """The candidates among `ids` a rank still scores: not in the library and not removed by a cut that is on
+    (`skip`), the same test the scorer applies, so a window counts its members the way a rank sees them."""
+    ids = set(ids) - set(skip)
+    if not ids:
+        return set()
+    library = {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 1")}
+    return ids - library
+
+
+def ranked_version(conn: sqlite3.Connection, w: Window, skip: AbstractSet[int]) -> Optional[str]:
+    """The cold version the window was ranked under: the cold version that scores the most of its members still in
+    play (`in_play`; `skip`: the cuts that are on), the newest on a tie. `backlog rank` and `backfill rank` score
+    every member in play under the newest cold bar, so after a re-rank that version wins, however many members
+    have since been saved to the library or cut (they keep their old scores and would otherwise pin the window to
+    the old version); a cold refit with no re-rank leaves the window on its version, and a few members scored
+    under a newer bar by another path (an explore pull) do not move it. None when no member in play is scored
     (triage then uses the newest cold bar)."""
-    ours = members(conn, w)
+    ours = in_play(conn, members(conn, w), skip)
     if not ours:
         return None
     best: Optional[str] = None
@@ -209,18 +221,15 @@ def unscored_marks(conn: sqlite3.Connection, version: str) -> Set[int]:
 
 
 def _unscored(conn: sqlite3.Connection, w: Window, version: Optional[str], skip: AbstractSet[int]) -> Set[int]:
-    """The window's members still to triage (not cut, not in the library, no triage row) with no score under
-    `version`."""
+    """The window's members still to triage (in play, no triage row) with no score under `version`."""
     if version is None:
         return set()
-    ids = members(conn, w) - set(skip)
+    ids = in_play(conn, members(conn, w), skip)
     if not ids:
         return set()
     scored = {int(r[0]) for r in conn.execute("SELECT cand_id FROM scores WHERE model_version = ?", (version,))}
-    rows = conn.execute(
-        "SELECT c.cand_id FROM candidates c WHERE c.in_library = 0 "
-        "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id)").fetchall()
-    return {int(r[0]) for r in rows if int(r[0]) in ids and int(r[0]) not in scored}
+    triaged = {int(r[0]) for r in conn.execute("SELECT DISTINCT cand_id FROM triage")}
+    return ids - scored - triaged
 
 
 def unscored_split(conn: sqlite3.Connection, w: Window, version: Optional[str],
@@ -241,12 +250,19 @@ def waiting_rerank(conn: sqlite3.Connection, w: Window, version: Optional[str], 
     return len(_unscored(conn, w, version, skip) - unscored_marks(conn, version))
 
 
-def could_not_score(conn: sqlite3.Connection, w: Window, version: Optional[str], skip: AbstractSet[int]) -> int:
+def could_not_score_ids(conn: sqlite3.Connection, w: Window, version: Optional[str],
+                        skip: AbstractSet[int]) -> Set[int]:
     """The window's members still to triage that a rank under `version` tried and could not score (nothing to
-    embed): never triaged, and no reason to keep the window open, since another rank would fail the same way."""
+    embed): never triaged, and no reason to keep the window open, since another rank would fail the same way.
+    Ids, so a count over windows that overlap can take each paper once."""
     if version is None:
-        return 0
-    return len(_unscored(conn, w, version, skip) & unscored_marks(conn, version))
+        return set()
+    return _unscored(conn, w, version, skip) & unscored_marks(conn, version)
+
+
+def could_not_score(conn: sqlite3.Connection, w: Window, version: Optional[str], skip: AbstractSet[int]) -> int:
+    """How many of the window's members could not be scored (could_not_score_ids)."""
+    return len(could_not_score_ids(conn, w, version, skip))
 
 
 @dataclass
@@ -359,7 +375,7 @@ def set_state(conn: sqlite3.Connection, key: str, value: Any) -> None:
 
 
 __all__ = ["ALERTS", "BACKFILL", "CHECK", "CHECKING", "DONE", "OPEN", "RANKED", "STOPPED", "Batch", "Window",
-           "WindowError", "batches", "could_not_score", "find_window", "finish_batch", "mark_unscored",
-           "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
+           "WindowError", "batches", "could_not_score", "could_not_score_ids", "find_window", "finish_batch",
+           "in_play", "mark_unscored", "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
            "ranked_history", "ranked_version", "save_window", "spend", "still_to_triage", "unscored_marks",
            "unscored_split", "verdict_counts", "waiting_rerank", "windows"]

@@ -107,11 +107,12 @@ def api_round(route: BatchRoute, conn: Any, template: BatchRecord, system: List[
     intent = replace(template, batch_id=INTENT_PREFIX + new_intent_id(), cand_ids=sent,
                      aliases={alias_of[c]: c for c in sent})
     record_intent(conn, intent, now_iso())
-    with deferred_signals():
+    with deferred_signals() as deferred:
         batch_id = route.submit(template.model, template.effort, system, messages[:k],
                                 output_schema(verdicts_for(template.skill_version)))
         rnd.record = replace(intent, batch_id=batch_id)
         settle_intent(conn, intent.batch_id, batch_id, now_iso())
+        deferred.recorded = batch_id
     spend.committed += rnd.estimate.ceiling_usd
     rnd.submitted = k
     say(f"Batch API: submitted {k} requests, batch {batch_id}; polling every {minutes(route.poll_minutes)} for up "

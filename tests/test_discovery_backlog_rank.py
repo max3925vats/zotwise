@@ -101,7 +101,7 @@ def test_rank_marks_the_members_it_tried_and_could_not_score_under_its_version(t
         conn.execute("INSERT OR IGNORE INTO alert_messages (msg_uid, account, status, alert_date) VALUES (?,?,?,?)",
                      (f"m{i}", "a", "parsed", "2026-03-10T08:00:00+00:00"))
     w = open_window(conn, *normalize("2026-03", "2026-03"), NOW)
-    assert ranked_version(conn, w) == version
+    assert ranked_version(conn, w, set()) == version
     assert unscored_split(conn, w, version, set()) == (0, 1)
 
 

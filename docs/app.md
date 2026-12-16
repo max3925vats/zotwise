@@ -22,7 +22,9 @@ is still in the logs and the terminal output.
   runs in plain words ("Extracting papers"), a progress count where its log has one, and Stop (the task name and how
   long it has run are on hover). A scheduled run waiting for the 5-hour usage window shows as
   `Waiting for usage (weekly run)` with when it goes on, never as idle, though it holds no lock while it waits;
-  one waiting at its start for another run's library lock shows as `Waiting for a lock (weekly run)`. Below it the corpus (papers extracted, waiting and on hold; the other counts under
+  one waiting at its start for another run's library lock shows as `Waiting for a lock (weekly run)`, and an auto
+  run waiting for a lock another run took during its usage wait as `Waiting for a lock (auto run)`. A run stopped
+  during its wait, or killed by a restart since the wait began, no longer shows as waiting. Below it the corpus (papers extracted, waiting and on hold; the other counts under
   More; hover a number for what it counts), holds and refusals by paper title with a one-word reason (the key and
   the full reason on hover; click a title to open the item in Zotero), and the two
   usage windows as rings with the cap marked on each (this card starts folded; its title line gives both readings;
@@ -44,7 +46,8 @@ is still in the logs and the terminal output.
   command that runs it again, `scripts/weekly_run.sh --now`, since nothing resumes it. A run stopped by a signal (an
   unload, a logout, a stop from the app) has its end line, "stopped (SIGTERM)" or the like, and shows the same
   command. A weekly run from before the
-  script named its process shows "running or stopped" and counts as running only while one of its steps holds the
+  script named its process shows the same "stopped (no end line)" at once when it began before the Mac last
+  booted; one that began after shows "running or stopped" and counts as running only while one of its steps holds the
   library lock (add ticked, ingest, consolidate, summaries, equations, the checks or the render; any other holder
   shows as the held lock) and it started less than two days ago; the merges
   waiting for review, medium confidence first, then low, with a filter by confidence when both are there (accept or
@@ -119,15 +122,19 @@ is still in the logs and the terminal output.
   left to the Batch API, which spends money within `api_usd_cap_per_run`; a stop at a usage cap never does. The five
   refusal-fallback model lists (ingest, summaries, equations, consolidate, triage) are ordered `model:effort` lists,
   picked from the models zotwise knows or typed for a newer one; empty means none. A fallback switch also governs
-  starts from the app: turned on, an ingest, summaries, equations or triage start on your subscription counts as
-  paid and asks for a dollar limit. Each change is saved with `zotwise config set KEY VALUE --apply`, so a value
+  the one-off starts from the app: turned on, an ingest, summaries, equations or triage start on your subscription
+  counts as paid and asks for a dollar limit. Auto runs, and the weekly and discovery runs, started from the app
+  ignore the switches: they stop at a usage limit unless you let them use the Batch API when you start them (the
+  Batch API route, or their Batch API box), and with that box ticked the review names the per-run cap,
+  `api_usd_cap_per_run`, each of their Batch API steps stops at. The switch line says the same. Each change is saved with `zotwise config set KEY VALUE --apply`, so a value
   that loading `config.toml` would refuse is refused here. A switch or a Save here writes `config.toml` at once,
   with no diff shown first, and keeps a copy of the old file in `<data_dir>/config-backups/`, which git ignores;
   that copy holds your keys, so do not share it. Settings ends with one muted line, "App <date> (<commit>) ·
   zotwise <commit>", the full hashes and dates on hover. When `app/zotwise.html` itself has changed since the app was
   published (its hash then and now differ; commits that leave the page alone do not count), it says so and
-  to republish the app; when zotwise's own process runs older code than the
-  folder, to restart the Claude app; both in the muted warning colour, never red. "App not stamped" is a copy
+  to republish the app, in the muted warning colour, never red. It never says to restart the Claude app: the app
+  reads a fresh status each time, so it cannot see a chat server running older code; the chat's own `status`
+  says that. "App not stamped" is a copy
   published without the stamp step below.
 
 Everything refreshes every 30 seconds while the window is shown and every 5 minutes while it is hidden. If the

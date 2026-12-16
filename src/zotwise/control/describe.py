@@ -16,8 +16,9 @@ DESCRIBE: Dict[str, str] = {
     "zotwise.loaded_commit": "The commit this process loaded when it started (a chat's tool server keeps it until "
                              "the Claude app is restarted); null outside a git checkout.",
     "zotwise.commit": "The repository's commit now; null outside a git checkout.",
-    "zotwise.behind": "True when the repository has moved on from loaded_commit: this process runs older code, "
-                      "and restarting it (the Claude app, for a chat) loads the new.",
+    "zotwise.behind": "True when src/ or scripts/ differ between loaded_commit and commit: this process runs "
+                      "older code, and restarting it (the Claude app, for a chat) loads the new. A commit that "
+                      "changes only specs or docs leaves it false; changes not yet committed do not count.",
     "zotwise.app_sha256": "The sha256 of app/zotwise.html in the repository now; null when there is none. The app "
                           "compares it with the hash of the page it was published from: only a change to the page "
                           "itself means the app should be republished.",
@@ -37,7 +38,8 @@ DESCRIBE: Dict[str, str] = {
                         "last_line_at gives its last line's time, and fix is 'scripts/weekly_run.sh --now', since "
                         "nothing resumes it on its own; a run whose end line says a signal stopped it, 'stopped (SIGTERM)' or "
                         "the like, has that fix too), or unknown (a run from before the start line named its "
-                        "process, less than two days old: running, or killed; older, it reads stopped). A run that "
+                        "process, started after the Mac last booted and less than two days old: running, or killed; "
+                        "older, or started before the boot, it reads stopped). A run that "
                         "stopped at a step still writes its note, so a stopped run may still have a note. note is "
                         "null when the file the log names is no longer there; note_gone is then true.",
     "last_runs.sunday": "The newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone "
@@ -46,14 +48,16 @@ DESCRIBE: Dict[str, str] = {
                         "triage stopped at 72 of 310, no note). With no triage record yet, triage reads 'not "
                         "finished' only while the run holds its lock or waits for usage, and 'stopped' after; "
                         "triaged then counts the verdicts stored so far. note "
-                        "is this run's own note, null when it wrote none; log is its run log. A run still "
-                        "fetching its feeds (it holds the discovery lock and has no row yet) is the last run, with "
-                        "outcome empty and parts.text reading feeds running.",
+                        "is this run's own note, null when it wrote none; log is its run log. A run writes "
+                        "its row as it starts, with outcome empty: parts.text reads feeds running while it holds the "
+                        "discovery lock, and stopped before the feeds finished once its process is gone.",
     "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
     "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run, discovery run, "
                          "or auto run when one was started on its own), read from the run's own log: its waiting "
                          "line, since, until and its message. kind is usage, or lock when the weekly run waits at "
-                         "its start for another run's library lock (until is then the end of its 2-hour lock wait). "
+                         "its start for another run's library lock, or an auto run waits for a lock another run took "
+                         "during its usage wait (until is then the end of its 2-hour lock wait). A wait followed by "
+                         "the run's end line, or begun before the Mac last booted, is over and not listed. "
                          "A run that waits holds no lock, so it shows under no "
                          "lock and no job; it is not idle, and goes on by itself at until.",
     "usage.state": "current: a subscription usage reading at least one of whose windows resets in the future. "

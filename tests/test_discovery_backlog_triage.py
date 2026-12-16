@@ -522,7 +522,7 @@ def test_a_schema_16_store_with_windows_moves_to_17_keeping_its_data(env):
     # Read-only, before the step: the missing table reads as no marks.
     ro = open_store_readonly(store_path(env.data_dir))
     (w,) = windows(ro)
-    v = ranked_version(ro, w)
+    v = ranked_version(ro, w, set())
     assert waiting_rerank(ro, w, v, set()) == 1 and could_not_score(ro, w, v, set()) == 0
     ro.close()
     conn = _store(env)
@@ -530,7 +530,7 @@ def test_a_schema_16_store_with_windows_moves_to_17_keeping_its_data(env):
     assert conn.execute("SELECT COUNT(*) FROM rank_unscored").fetchone()[0] == 0
     assert {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in counts} == counts
     (w,) = windows(conn)
-    assert waiting_rerank(conn, w, ranked_version(conn, w), set()) == 1
+    assert waiting_rerank(conn, w, ranked_version(conn, w, set()), set()) == 1
     conn.close()
 
 
@@ -550,3 +550,158 @@ def test_a_mark_lapses_when_the_member_gains_text_so_it_waits_for_a_rank_again(e
     conn.commit()
     assert unscored_split(conn, w, VERSION, set()) == (1, 0)
     conn.close()
+
+
+NEWER = "cold-newer-0000abcd"
+
+
+@pytest.mark.parametrize("left_by", ["library", "cut"])
+def test_a_re_rank_moves_a_window_whose_members_left_play_to_the_newest_version(env, monkeypatch, left_by):
+    # Ranked under VERSION, then two of three members left play: saved to the library, or removed by a cut that is
+    # on. A real re-rank scores only members still in play, so the newer version scores just the third. Members out
+    # of play no longer count toward a version, so the re-rank moves the window to the newest one, as a re-rank
+    # always should.
+    from dataclasses import replace
+    ids = _seed(env, 3)
+    conn = _store(env)
+    if left_by == "library":
+        conn.execute(f"UPDATE candidates SET in_library = 1 WHERE cand_id IN ({ids[0]}, {ids[1]})")
+    else:
+        conn.execute(f"UPDATE candidates SET doi = NULL WHERE cand_id IN ({ids[0]}, {ids[1]})")
+        monkeypatch.setattr(command, "load_config", lambda: replace(env, discovery_cuts=("no_identifier",)))
+    conn.commit()
+    conn.close()
+    _refit(env, NEWER, NOW + timedelta(days=1), scored=[ids[2]])
+    fake = FakeTriage(write=_writer(()))
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0, text
+    assert [r["cand_id"] for b in fake.batches for r in b] == [ids[2]]
+    conn = _store(env)
+    assert {r[0] for r in conn.execute("SELECT model_version FROM backlog_batches")} == {NEWER}
+    assert res["waiting_rerank"] == 0 and res["window_status"] == "done", res
+
+
+def test_a_version_tie_among_members_in_play_goes_to_the_newer_version(env):
+    from zotwise.discovery.backlog.windows import open_window, ranked_version, windows
+    ids = _seed(env, 3)
+    _refit(env, NEWER, NOW + timedelta(days=1), scored=[ids[2]])
+    conn = _store(env)
+    open_window(conn, *normalize("2026-03", "2026-03"), NOW)
+    (w,) = windows(conn)
+    assert ranked_version(conn, w, set()) == VERSION                  # 3 against 1
+    assert ranked_version(conn, w, {ids[0], ids[1]}) == NEWER         # 1 against 1: the newer
+    conn.close()
+
+
+def _wait_for_rerank(cfg, cid):
+    """`cid` keeps no score under VERSION and gets one under a newer bar only: it waits for a re-rank."""
+    conn = _store(cfg)
+    conn.execute("DELETE FROM scores WHERE cand_id = ? AND model_version = ?", (cid, VERSION))
+    conn.commit()
+    conn.close()
+    _refit(cfg, NEWER, NOW + timedelta(days=1), scored=[cid])
+
+
+def test_the_recall_check_keeps_a_window_open_while_a_member_waits_for_a_re_rank(env):
+    # 900 members ranked and checked as in the plain stop test, and one more scored only under a newer bar. The
+    # check alone would end the window, but a member waiting may score above the stop point: the window is not
+    # done, the run ends with waiting_rerank (exit 0) and names the rank, and running it again spends nothing.
+    ids = _seed(env, 901)
+    _wait_for_rerank(env, ids[900])
+    fake = FakeTriage(write=_writer(set(ids[:20])))
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0, text
+    assert "Recall check 1" in text and sum(len(b) for b in fake.batches) == 900, text
+    assert res["window_status"] != "done" and res["exit_reason"] == "waiting_rerank", res
+    assert res["waiting_rerank"] == 1, res
+    assert "1 waiting for a re-rank (`zotwise discovery backlog rank`)" in text, text
+    status = "\n".join(command_status(env))
+    assert "1 waiting for a re-rank (`zotwise discovery backlog rank`)" in status, status
+    seen = len(fake.batches)
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0 and len(fake.batches) == seen, text
+    assert res["window_status"] != "done" and res["exit_reason"] == "waiting_rerank", res
+    # The re-rank scores every member in play under the newer bar; the one that waited lands above the stop
+    # point, so it is triaged before the window is done.
+    conn = _store(env)
+    conn.execute("INSERT OR REPLACE INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
+                 "SELECT cand_id, ?, features, score, above_bar, scored_at FROM scores WHERE model_version = ?",
+                 (NEWER, VERSION))
+    conn.execute("UPDATE scores SET score = 0.995 WHERE cand_id = ? AND model_version = ?", (ids[900], NEWER))
+    conn.commit()
+    conn.close()
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0, text
+    assert [r["cand_id"] for r in fake.batches[-1]] == [ids[900]], text
+    assert res["window_status"] == "done" and res["waiting_rerank"] == 0, res
+
+
+def test_a_done_window_does_not_send_a_waiting_member_to_a_rank_but_status_counts_it(env):
+    # A member that joined after the window was done, scored only under a newer bar: no rank reopens a done
+    # window, so triage does not say to run one; status still shows the count on every window.
+    ids = _seed(env, 3)
+    code, text, res = _run(["--route", "subscription"])
+    assert res["window_status"] == "done", res
+    conn = _store(env)
+    late = int(conn.execute("INSERT INTO candidates (title, doi, abstract, abstract_source, title_only, authors, "
+                            "in_library, venue, year) VALUES ('Late', '10.9/late', 'Late.', 'crossref', 0, '[]', 0, "
+                            "'J', 2026)").lastrowid)
+    conn.execute("INSERT INTO sightings (cand_id, feed, detail, first_seen, run_id) VALUES "
+                 "(?, 'scholar_alert', 'm0', 't', 'backlog-1')", (late,))
+    conn.commit()
+    conn.close()
+    _refit(env, NEWER, NOW + timedelta(days=1), scored=[late])
+    code, text, res = _run(["--route", "subscription"])
+    assert code == 0 and res["exit_reason"] == "done", text
+    assert "rank`)" not in text, text
+    status = "\n".join(command_status(env))
+    assert "1 waiting for a re-rank" in status and "rank`)" not in status, status
+    assert ids
+
+
+def test_overlapping_windows_count_a_member_that_could_not_be_scored_once(env):
+    # Both windows hold the member; the note's line and the triage summary count papers, not window memberships.
+    from zotwise.discovery.backlog import notes as backlog_notes
+    from zotwise.discovery.backlog.windows import EARLIEST, LATEST, mark_unscored, open_window
+    ids = _seed(env, 2)
+    conn = _store(env)
+    conn.execute("DELETE FROM scores WHERE cand_id = ?", (ids[1],))
+    mark_unscored(conn, [ids[1]], VERSION, NOW)
+    open_window(conn, *normalize("2026-03", "2026-03"), NOW)
+    open_window(conn, EARLIEST, LATEST, NOW)
+    conn.commit()
+    assert backlog_notes.unscored_count(conn, "alerts", set()) == 1
+    line = backlog_notes.write_backlog_notes(env, conn, NOW)
+    conn.close()
+    assert "1 backlog candidates could not be scored" in line, line
+
+
+def _no_key_in_keychain():
+    """The production client with the Keychain answering as it does when no key is stored."""
+    import subprocess
+    from zotwise.discovery.triage.apikey import keychain_key
+    from zotwise.discovery.triage.batch import default_client
+
+    def security(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 44, stdout="", stderr="item not found")
+    return default_client(lambda: keychain_key(runner=security))
+
+
+@pytest.mark.parametrize("what", ["missing", "refused"])
+def test_a_missing_or_refused_api_key_exits_2_as_not_signed_in(env, what):
+    from zotwise.discovery.triage.apikey import MISSING, REJECTED
+    _seed(env, 3)
+    if what == "missing":
+        factory = _no_key_in_keychain
+    else:
+        client = FakeClient(fail=("count_tokens", 401))
+        factory = lambda: client       # noqa: E731
+    out = io.StringIO()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(["backlog", "triage", "--route", "batch_api"], out,
+                                      extractor=FakeTriage(), client_factory=factory)
+    text = out.getvalue() + err.getvalue()
+    assert code == 2, text
+    assert (MISSING if what == "missing" else REJECTED) in text
+    res = json.loads([x for x in out.getvalue().splitlines() if x.startswith(RESULT)][0][len(RESULT):])
+    assert res["exit_reason"] == "error" and res["triaged"] == 0, res

@@ -306,6 +306,17 @@ def test_repeats_writing_parts_are_joined_and_the_report_counts_the_parts(tmp_pa
     assert f"| 1 | ok | {n} | {n} | {n} | 0 |" in report and f"| 2 | refused | {n} | 2 | 0 | {n - 2} |" in report
 
 
+def test_a_refused_only_run_exits_1(tmp_path: Path):
+    # A refused session is no clean run: a script or the app reads the exit code alone.
+    cfg, z, skill = library(tmp_path)
+    out = io.StringIO()
+    code = run_consolidate_experiment(cfg, ConsolidateOptions("cons3", 1, skill_dir=skill),
+                                      extractor=FakeConsolidate(mode="refused"), out=out)
+    assert code == 1, out.getvalue()
+    lines = [json.loads(x) for x in (cfg.data_dir / "experiments" / "cons3" / MANIFEST).read_text().splitlines()]
+    assert [x["outcome"] for x in lines] == ["refused"]
+
+
 def test_a_skill_before_0_2_0_has_no_parts_table(tmp_path: Path):
     cfg, z, skill = library(tmp_path)
     run_consolidate_experiment(cfg, ConsolidateOptions("cons3", 1, skill_dir=skill), extractor=FakeConsolidate(R1),

@@ -127,12 +127,13 @@ def collected_at(state_path: Path) -> Dict[str, Tuple[str, datetime]]:
 
 
 def _appeared(path: Path, record: Dict[str, Any], collected: Optional[Tuple[str, datetime]] = None) -> datetime:
-    """When the paper's newest JSON entered the vocabulary. The record's own stamp, so a JSON copied back from a
-    backup keeps its old time; the file time only for a record without one. When the state database recorded
-    this same stamp under a later run (a Batch API reply collected after its request was built), the time the
-    file was written counts instead: a run that polled while a hand consolidate ran writes the file after that
-    consolidate started, though the run itself started before it. A plain copy of the JSON resets that time, so a
-    restored Batch JSON reads as new; only a JSON the state database recorded under the same stamp is affected."""
+    """When the paper's newest JSON entered the vocabulary: the record's own extraction stamp, so a JSON copied back
+    from a backup keeps its old time and does not open the weekly consolidate gate; the file time only for a record
+    without one. The one exception is a Batch API reply collected by a later run: the state database recorded this
+    same stamp under a run that started after it, because the request was built (and stamped) by an earlier run.
+    Its concepts arrived when that later run wrote the file, which may be after a consolidate run that started in
+    between, so the later of the collecting run's start and the file's write time counts. A JSON written by the run
+    that stamped it (every session, and a reply its own run collected) keeps its stamp, whatever its file time."""
     source = record.get("source")
     stamp = source.get("extracted_at") if isinstance(source, dict) else None
     if isinstance(stamp, str):
@@ -142,7 +143,7 @@ def _appeared(path: Path, record: Dict[str, Any], collected: Optional[Tuple[str,
             pass
         else:
             at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
-            if collected is not None and collected[0] == stamp:
+            if collected is not None and collected[0] == stamp and collected[1] > at:
                 try:
                     written = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
                 except OSError:

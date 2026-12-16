@@ -151,7 +151,7 @@ class BatchStore:
     def submit(self, client: Any, requests: Sequence[Request], extra: Optional[Dict[str, Any]] = None) -> str:
         """Intent, then the submit and its record with signals deferred: a Ctrl-C waits for the record."""
         intent = self.intend(requests, extra)
-        with deferred_signals():
+        with deferred_signals() as deferred:
             try:
                 batch_id = submit(client, requests)
             except Exception as exc:   # noqa: BLE001  (re-raised; only the intent's settling depends on it)
@@ -159,6 +159,7 @@ class BatchStore:
                     self._append({"intent": intent, "status": ABANDONED, "at": utc_iso()})
                 raise
             self.record(batch_id, requests, extra, intent)
+            deferred.recorded = batch_id
         return batch_id
 
     def reconcile(self, client: Any) -> List[str]:

@@ -70,7 +70,7 @@ from .ingest.render_step import fingerprint_for, related_context, summary_contex
 from .render import last_render
 from .conceptmap.model import MapError
 from .conceptmap.step import MapStep, prepare as map_prepare, write as map_write
-from .lock import LIBRARY, LockHeld, locks
+from .lock import LIBRARY, Interrupted, LockHeld, locks, signals_raise
 from .exit_codes import EXIT_LOCK
 from .migrate import run_migrate
 from .output_flags import LastLine, refuse_both
@@ -102,8 +102,28 @@ def main(argv: List[str] | None = None) -> int:
     taken = take_flags(sys.argv[1:] if argv is None else argv)
     if taken is None:
         return refuse_both()
-    if not is_quiet() or taken[:1] == ["mcp"] or "-h" in taken or "--help" in taken or "--json" in taken:
-        # The ask server's stdout is its protocol channel, and --json output is one object: neither is cut down.
+    if taken[:1] == ["mcp"]:
+        # The tool servers are long-lived and started by the Claude app, which ends them with a signal: they keep
+        # Python's default ending, and their stdout is the protocol channel, never cut down.
+        return _dispatch(taken)
+    # A stop (SIGTERM from a script, the app or launchd; SIGHUP from a closed terminal) unwinds like Ctrl-C:
+    # every `finally` runs, so the command's claude sessions are killed (they run in a session of their own, which
+    # no signal to this process or its group reaches), its locks released and its temp folders removed, and the
+    # run console writes an interrupted line to the run log.
+    try:
+        with signals_raise():
+            return _dispatch_output(taken)
+    except Interrupted as exc:
+        _stopped(f"Interrupted ({exc})", exc.detail)
+        return 128 + exc.signum
+    except KeyboardInterrupt:
+        _stopped("Interrupted (Ctrl-C)", "")
+        return 130
+
+
+def _dispatch_output(taken: List[str]) -> int:
+    if not is_quiet() or "-h" in taken or "--help" in taken or "--json" in taken:
+        # --json output is one object: never cut down.
         return _dispatch(taken)
     # --quiet: what bypasses a run's console is kept, and only its last line printed at the end.
     sink = LastLine(sys.stdout)
@@ -113,6 +133,16 @@ def main(argv: List[str] | None = None) -> int:
     finally:
         sys.stdout = sink.real
         sink.finish()
+
+
+def _stopped(head: str, detail: str) -> None:
+    """The one stop line, on stderr, where a caller keeping only stdout's last line still sees it."""
+    tail = f"; {detail}" if detail else ""
+    try:
+        sys.stderr.write(f"{head}: no session of this run is left running, its locks are released{tail}.\n")
+        sys.stderr.flush()
+    except (OSError, ValueError):   # the terminal that sent SIGHUP may be gone
+        pass
 
 
 # Every first word zotwise takes.

@@ -263,7 +263,9 @@ def _run(cfg: Config, arm: Arm, chosen: List[Candidate], repeats: int, root: Pat
         return EXIT_UNREACHABLE     # not logged in, as for a missing `claude`
     if stopped and (capped or counts.get(USAGE_LIMIT)):
         return EXIT_LIMIT           # a cap or a usage limit: the same command resumes once usage allows
-    return EXIT_STOP if stopped or counts.get(FAILED) else EXIT_OK
+    # A refused session is no failure for the stop rule, but the run is not clean: a script or the app reads the
+    # exit code alone, and every experiment arm exits 1 when any unit failed or was refused.
+    return EXIT_STOP if stopped or counts.get(FAILED) or counts.get(REFUSED) else EXIT_OK
 
 
 

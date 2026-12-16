@@ -196,7 +196,24 @@ def test_a_record_that_fails_is_skipped_named_and_keeps_its_previous_rows(cfg, m
     assert _rows(cfg, "SELECT count(*) FROM papers") == [(2,)]
 
 
-def test_a_code_error_in_the_rows_fails_the_build_and_keeps_the_previous_database(cfg, monkeypatch):
+def test_a_record_with_a_wrong_shaped_field_is_skipped_and_keeps_its_previous_rows(cfg):
+    assert _build(cfg).ok
+    before = _rows_of(cfg, "BBBB0002")
+    path = cfg.out_dir / "0.6.0" / "BBBB0002.json"
+    record = json.loads(path.read_text())
+    # Parses as JSON, but a hand edit left `concepts` a list where the row builders read an object.
+    record["concepts"] = ["a list where an object belongs"]
+    path.write_text(json.dumps(record))
+    result = _build(cfg, index=False)
+    # The real row builders meet the field: one record's problem, not the library's.
+    assert result.ok, result.reason
+    assert list(result.skipped) == ["BBBB0002.json"] and "AttributeError" in result.skipped["BBBB0002.json"]
+    assert "BBBB0002.json" in result.line()
+    assert _rows_of(cfg, "BBBB0002") == before
+    assert _rows(cfg, "SELECT count(*) FROM papers") == [(2,)]
+
+
+def test_a_code_error_outside_the_record_rows_fails_the_build_and_keeps_the_previous_database(cfg, monkeypatch):
     assert _build(cfg).ok
     before = _rows_of(cfg, "BBBB0002")
     from zotwise.db import build
@@ -204,9 +221,9 @@ def test_a_code_error_in_the_rows_fails_the_build_and_keeps_the_previous_databas
     def broken(*args, **kwargs):
         raise AttributeError("'NoneType' object has no attribute 'get'")
 
-    monkeypatch.setattr(build, "paper_rows", broken)
+    monkeypatch.setattr(build, "cooccurrence_rows", broken)
     result = _build(cfg, index=False)
-    # A bug that hits every record is not a skipped record: the build fails and the last database stays.
+    # Not one record's problem: the build fails and the last database stays.
     assert not result.ok and "AttributeError" in result.reason
     assert _rows_of(cfg, "BBBB0002") == before
 

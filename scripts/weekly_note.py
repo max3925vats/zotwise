@@ -9,6 +9,7 @@ from a command's terminal output.
 import json
 import re
 import sqlite3
+import time
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -321,6 +322,30 @@ def check_line(w: Week) -> str:
 SIGNAL_WHY = "stopped by SIG"
 # What resumes a run a signal stopped: nothing does on its own.
 RESUME = "run `scripts/weekly_run.sh --now`"
+# A signal during the note step, after every step had its result: the run counts as it stands.
+DURING_NOTE = "stopped during the note"
+
+
+def during_note_line(sig: str) -> str:
+    """The note's line under its outcome after a signal during the note step."""
+    return (f"Stopped during the note by {sig}: every step had its result, so the outcome stands and nothing needs "
+            "running again.")
+
+
+def during_note_notification(text: str, sig: str) -> str:
+    return f"{text}; {DURING_NOTE} ({sig})"
+
+
+def mark_during_note(text: str, sig: str) -> str:
+    """The note with the line after its outcome line (once); at the end when it has none."""
+    line = during_note_line(sig)
+    if line in text:
+        return text
+    lines = text.split("\n")
+    for i, said in enumerate(lines):
+        if said.startswith("Outcome: "):
+            return "\n".join(lines[:i + 1] + [line] + lines[i + 1:])
+    return text.rstrip("\n") + "\n\n" + line + "\n"
 
 
 def outcome(steps: Dict[str, Dict[str, str]]) -> Dict[str, Optional[str]]:
@@ -466,13 +491,19 @@ _LOG_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$")
 _PID = re.compile(r"; pid (\d+)$")
 WEEKLY_START = "start: weekly run"
 
+# A block with no pid and no end line, started after the last boot, may still be a live run until it is this old:
+# no weekly run lasts two days, waits included. The status reads it the same way.
+OPEN_MAX_S = 48 * 3600
+
 
 def previous_without_end(lines: Sequence[str], alive: Callable[[int], bool],
-                         booted: Optional[float] = None) -> Optional[Dict[str, str]]:
-    """The last run in these weekly_run.log lines, when its block has no end line and the process its start line
-    names is gone, or it started before the machine last booted (`booted`, seconds since the epoch: a restart
-    killed it, and a new process may hold its pid), as the status reads it: {"started", "last_line_at"}, local
-    times as the log writes them. None when it ended, is still running, or there is none."""
+                         booted: Optional[float] = None, now: Optional[float] = None) -> Optional[Dict[str, str]]:
+    """The last run in these weekly_run.log lines, when its block has no end line and it is certainly stopped, as
+    the status reads it: it started before the machine last booted (`booted`, seconds since the epoch: a restart
+    killed it, and a new process may hold its pid), or the process its start line names is gone, or its start line
+    names none (written before the script recorded it) and it began over two days before `now` (default: now).
+    {"started", "last_line_at"}, local times as the log writes them. None when it ended, may still be running, or
+    there is none."""
     starts = [i for i, line in enumerate(lines) if (m := _LOG_LINE.match(line)) and m.group(2).startswith(WEEKLY_START)]
     if not starts:
         return None
@@ -481,7 +512,10 @@ def previous_without_end(lines: Sequence[str], alive: Callable[[int], bool],
         return None
     pid = _PID.search(block[0].group(2))
     started = datetime.strptime(block[0].group(1), "%Y-%m-%d %H:%M:%S").timestamp()
-    before_boot = booted is not None and started < booted
-    if pid and not before_boot and alive(int(pid.group(1))):
-        return None
-    return {"started": block[0].group(1), "last_line_at": block[-1].group(1)}
+    named = {"started": block[0].group(1), "last_line_at": block[-1].group(1)}
+    if booted is not None and started < booted:
+        return named
+    if pid is None:
+        at = time.time() if now is None else now
+        return named if at - started > OPEN_MAX_S else None
+    return None if alive(int(pid.group(1))) else named

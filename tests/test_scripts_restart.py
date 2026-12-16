@@ -1,7 +1,8 @@
 """Keeping the Mac awake. The scripts that restart themselves under caffeinate do it through bash, so a copy without
 the executable bit (a fresh checkout, a zip, a file synced without modes) still restarts instead of failing with
-permission denied. The weekly run and auto_run.sh instead start caffeinate beside themselves, watching their own
-process, so they stay the process a signal reaches (tests/test_weekly_run.py runs that one)."""
+permission denied. The weekly run, the discovery run and auto_run.sh instead start caffeinate beside themselves,
+watching their own process, so they stay the process a signal reaches (tests/test_weekly_run.py and
+tests/test_discovery_run_script.py run those)."""
 
 import re
 
@@ -9,8 +10,8 @@ import pytest
 
 from zotwise.config import REPO_ROOT
 
-RESTARTED = ["auto_backlog.sh", "discovery_run.sh", "rematch_run.sh"]
-WATCHED = ["auto_run.sh", "weekly_run.sh"]
+RESTARTED = ["auto_backlog.sh", "rematch_run.sh"]
+WATCHED = ["auto_run.sh", "discovery_run.sh", "weekly_run.sh"]
 
 
 @pytest.mark.parametrize("name", RESTARTED)

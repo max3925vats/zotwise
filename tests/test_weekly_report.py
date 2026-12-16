@@ -721,6 +721,21 @@ def test_a_signal_stop_is_the_outcome_and_the_notification_says_how_to_resume():
     assert "Nothing resumes it on its own: run `scripts/weekly_run.sh --now`." in text
 
 
+
+def test_a_signal_during_the_note_is_said_under_the_outcome_once_and_in_the_notification(tmp_path):
+    text = wn.note_text(SINCE, SINCE, STEPS_OK, wn.Week(ok=["AAAA1111"]), {}, [], {}, {}, [])
+    note = tmp_path / "Weekly run.md"
+    note.write_text(text)
+    got = wr.during_note(note, "SIGTERM", "Weekly run: 1 papers, 0 summaries")
+    assert got == {"notification": "Weekly run: 1 papers, 0 summaries; stopped during the note (SIGTERM)"}
+    lines = note.read_text().splitlines()
+    at = lines.index("Outcome: completed.")
+    assert lines[at + 1] == wn.during_note_line("SIGTERM") and "--now" not in lines[at + 1]
+    wr.during_note(note, "SIGTERM", "x")
+    assert note.read_text().count("Stopped during the note") == 1
+    # No note written (the report never got that far): only the notification says it.
+    assert wr.during_note(tmp_path / "none written", "SIGHUP", "y") == {"notification": "y; stopped during the note (SIGHUP)"}
+
 START = "2026-12-15 18:30:00 start: weekly run (max papers 40); usage 5-hour 3%, weekly 2%; pid 4321"
 
 
@@ -777,3 +792,21 @@ def test_the_run_log_line_comes_before_the_note(tmp_path, monkeypatch):
 def test_the_plist_gives_launchd_a_minute_to_stop_the_run(tmp_path):
     got = plistlib.loads(wr.plist(_cfg(tmp_path), Path("/repo"), "/usr/bin"))
     assert got["ExitTimeOut"] == 60
+
+
+NO_PID = "2026-12-15 18:30:00 start: weekly run (max papers 40); usage 5-hour 3%, weekly 2%"
+
+
+def test_a_previous_run_with_no_pid_reads_as_the_status_reads_it():
+    from datetime import datetime
+    lines = [NO_PID, "2026-12-15 20:26:39 add_ticked: ok"]
+    named = {"started": "2026-12-15 18:30:00", "last_line_at": "2026-12-15 20:26:39"}
+    started = datetime(2026, 12, 15, 18, 30).timestamp()
+    # Started before the last boot: a restart killed it, so it is named at once.
+    assert wn.previous_without_end(lines, lambda pid: True, booted=started + 3600, now=started + 7200) == named
+    # Started after the boot and under two days old: it may still be going, so nothing is said.
+    assert wn.previous_without_end(lines, lambda pid: True, booted=started - 3600, now=started + 7200) is None
+    assert wn.previous_without_end(lines, lambda pid: True, booted=None, now=started + 7200) is None
+    # Past two days with no end line: stopped.
+    assert wn.previous_without_end(lines, lambda pid: True, booted=started - 3600,
+                                   now=started + 3 * 24 * 3600) == named

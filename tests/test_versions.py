@@ -221,3 +221,94 @@ def test_the_app_page_hash_follows_the_page_alone(tmp_path: Path) -> None:
     # No page there (an installed copy): none, never an error.
     assert versions.section(tmp_path / "nowhere")["app_sha256"] is None
 
+
+
+# Behind only when the code a process loads changed: `src/` or `scripts/` differ between the loaded commit and the
+# repository's, read from git's own object files (loose, or packed as deltas), never by running git.
+
+def _git(root: Path, *args: str) -> str:
+    import subprocess as sp
+    from conftest import _POPEN_FOR_PIDS
+    proc = _POPEN_FOR_PIDS(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                            "-c", "commit.gpgsign=false", *args], stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+    out, err = proc.communicate(timeout=60)
+    assert proc.returncode == 0, err
+    return out.strip()
+
+
+def _commit(root: Path, files: dict) -> str:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "x")
+    return _git(root, "rev-parse", "HEAD")
+
+
+def _real_repo(tmp_path: Path) -> Path:
+    import shutil
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    root = tmp_path / "real"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    # Long enough that a later change is stored as a delta once packed.
+    body = "".join(f"line {i}\n" for i in range(400))
+    # Many top-level entries, so that once packed the root tree of a later commit is stored as a delta too.
+    _commit(root, {"src/zotwise/a.py": body, "scripts/run.sh": body, "notes/plan.md": body, "docs/d.md": body,
+                   **{f"file_{i:03d}_with_a_long_name.txt": str(i) for i in range(120)}})
+    return root
+
+
+def _repack(root: Path) -> None:
+    _git(root, "repack", "-a", "-d", "-f", "-q")
+    assert not list((root / ".git" / "objects").glob("??/*"))       # every object is in the pack now
+    # The pack stores a tree as a delta against another, so reading it goes through the delta path.
+    listed = _git(root, "verify-pack", "-v", *map(str, (root / ".git" / "objects" / "pack").glob("*.idx")))
+    assert any(len(x.split()) >= 7 and x.split()[1] == "tree" for x in listed.splitlines()), listed
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_a_commit_that_touches_only_specs_or_docs_is_not_behind(tmp_path: Path, packed: bool) -> None:
+    root = _real_repo(tmp_path)
+    loaded = versions.section(root)["loaded_commit"]
+    body = "".join(f"line {i}\n" for i in range(400))
+    later = _commit(root, {"notes/plan.md": body + "decided\n", "docs/d.md": body + "more\n"})
+    if packed:
+        _repack(root)
+    found = versions.section(root)
+    assert found["loaded_commit"] == loaded and found["commit"] == later and found["behind"] is False
+
+
+@pytest.mark.parametrize("packed", [False, True])
+@pytest.mark.parametrize("path", ["src/zotwise/a.py", "scripts/run.sh", "src/zotwise/new.py"])
+def test_a_commit_that_changes_src_or_scripts_is_behind(tmp_path: Path, packed: bool, path: str) -> None:
+    root = _real_repo(tmp_path)
+    versions.section(root)
+    body = "".join(f"line {i}\n" for i in range(400))
+    _commit(root, {path: body + "changed\n"})
+    if packed:
+        _repack(root)
+    assert versions.section(root)["behind"] is True
+
+
+def test_the_code_comparison_runs_no_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The suite's guard refuses every process this test does not start itself: the status reads files only.
+    import subprocess
+    root = _real_repo(tmp_path)
+    versions.section(root)
+    _commit(root, {"src/zotwise/a.py": "changed\n"})
+    _git(root, "repack", "-a", "-d", "-q")
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the status started a process")
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    assert versions.section(root)["behind"] is True
+
+
+def test_commits_whose_objects_cannot_be_read_count_as_behind_when_they_differ(tmp_path: Path) -> None:
+    # A ref with no objects behind it (as in a damaged or shallow copy): the code may have changed, so say so.
+    root = _repo(tmp_path / "repo", A)
+    versions.section(root)
+    _repo(root, B)
+    assert versions.section(root)["behind"] is True

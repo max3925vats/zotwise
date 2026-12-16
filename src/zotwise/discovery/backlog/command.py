@@ -221,10 +221,11 @@ def _triage_window(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], args
     # The context first: a run that cannot start leaves no new window behind. Membership, and so the version
     # the window was ranked under, needs only its dates and source, not its row.
     known = find_window(conn, lo, hi, source)
+    cuts = cut_ids(cfg, conn)
     try:
         # The version the window was ranked under, so a cold refit since does not leave it with nothing scored.
         ctx = load_context(cfg, conn, items, TRIAGE_SKILL_DIR,
-                           version=ranked_version(conn, known or Window(0, lo, hi, OPEN, source=source)))
+                           version=ranked_version(conn, known or Window(0, lo, hi, OPEN, source=source), cuts))
     except TriageError as exc:
         alert(str(exc), out)
         say(Outcome(known, opts.route, exit_reason="error", code=1).result_line() if known is not None
@@ -247,7 +248,7 @@ def _triage_window(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], args
         outcome.code = EXIT_UNREACHABLE if isinstance(exc, KeyFailure) else EXIT_STOP
     for line in totals_lines(conn, w, outcome):
         say(line, out)
-    notes = write_backlog_notes(cfg, conn, now, source, ctx.skip)
+    notes = write_backlog_notes(cfg, conn, now, source, cuts)
     if notes:
         say(notes, out)
     if opts.route != "batch_api" and (usage := usage_line(cfg.data_dir)) is not None:
@@ -268,8 +269,7 @@ def totals_lines(conn: Any, w: Any, o: Outcome) -> List[str]:
     # `close` holds read verdicts; `adjacent` only batches judged before paper-triage 0.3.0.
     lines = [f"This run: triaged {o.triaged}, ${o.usd:.2f}; window {w.label}: {len(mine)} batches, read {close}"
              + (f", adjacent {adjacent}" if adjacent else "") + f"; queue left {o.queue_left}"
-             + (f"; {o.waiting_rerank} waiting for a re-rank (`zotwise discovery {w.command} rank`)"
-                if o.waiting_rerank else "")
+             + waiting_text(w, o.waiting_rerank)
              + (f"; {o.could_not_score} could not be scored (never triaged)" if o.could_not_score else "")
              + f"; status {w.status}; all {w.command} runs ${all_usd:.2f}"]
     if w.stop_score is not None:
@@ -334,6 +334,16 @@ def _extra_status(conn: Any, skip: AbstractSet[int] = frozenset()) -> List[str]:
     return lines
 
 
+def waiting_text(w: Window, waiting: int) -> str:
+    """The waiting count for a window's lines, on every window. An open window names the rank that scores them;
+    a done window is never triaged again and no rank reopens it, so it names none."""
+    if not waiting:
+        return ""
+    if w.status == DONE:
+        return f"; {waiting} waiting for a re-rank (the window is done: never triaged)"
+    return f"; {waiting} waiting for a re-rank (`zotwise discovery {w.command} rank`)"
+
+
 def window_lines(conn: Any, source: str, skip: AbstractSet[int] = frozenset()) -> List[str]:
     """One line per window of this source: status, batches, verdicts, spend, stop point, recall, the members
     waiting for a re-rank (scored only under another version than the window's, or not yet) and those a rank tried
@@ -341,9 +351,7 @@ def window_lines(conn: Any, source: str, skip: AbstractSet[int] = frozenset()) -
     lines: List[str] = []
     for w in windows(conn, source):
         mine = batches(conn, w.window_id)
-        version = ranked_version(conn, w)
-        waiting, unscored = unscored_split(conn, w, version, skip)
-        waiting = waiting if w.status != DONE else 0
+        waiting, unscored = unscored_split(conn, w, ranked_version(conn, w, skip), skip)
         lines.append(f"  window {w.window_id} {w.label}: {w.status}; batches {len(mine)}, triaged "
                      f"{sum(int(r['close'] or 0) + int(r['adjacent'] or 0) + int(r['not_'] or 0) for r in mine)}, "
                      f"read {sum(int(r['close'] or 0) for r in mine)}"
@@ -351,7 +359,7 @@ def window_lines(conn: Any, source: str, skip: AbstractSet[int] = frozenset()) -
                      + f", ${sum(float(r['usd'] or 0) for r in mine):.2f}"
                      + (f"; stop point {w.stop_score:.3f}" if w.stop_score is not None else "")
                      + (f"; recall {', '.join(f'{r:.3f}' for r in w.recall)}" if w.recall else "")
-                     + (f"; {waiting} waiting for a re-rank (`zotwise discovery {w.command} rank`)" if waiting else "")
+                     + waiting_text(w, waiting)
                      + (f"; {unscored} could not be scored" if unscored else ""))
     return lines
 

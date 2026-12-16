@@ -115,10 +115,15 @@ while :; do
     say "stop: zotwise exited $CODE; see $LOG"
     exit 1
   fi
-  # An uncaught crash (Python's traceback in the pass's lines) will come back on every pass, so retrying for days
-  # would only hide it: stop and name the exception, the traceback's last unindented line.
+  # An uncaught crash will come back on every pass, so retrying for days would only hide it: stop and name the
+  # exception. Python prints an uncaught one's traceback as the process ends, so only a pass whose lines end in a
+  # traceback crashed: the exception line (the first unindented line after the last `Traceback` line) with no
+  # unindented line after it. A listing the pass handled is logged with its traceback too, and the pass goes on to
+  # its summary and its stop line (the OpenAlex budget, an incomplete pass): that is no crash, and it retries.
   CRASH_LINE="$(tail -n "+$(( BEFORE + 1 ))" "$LOG" \
-    | awk '/^Traceback \(most recent call last\):/ { tb = 1; next } tb && /^[^ \t]/ { last = $0 } END { print last }')"
+    | awk '/^Traceback \(most recent call last\):/ { tb = 1; exc = ""; next }
+           tb && /^[^ \t]/ { if (exc == "") { exc = $0 } else { tb = 0; exc = "" } }
+           END { print exc }')"
   if [[ $CODE -eq 1 && -n "$CRASH_LINE" ]]; then
     say "stop: zotwise crashed, not retrying: $CRASH_LINE; see $LOG"
     exit 1

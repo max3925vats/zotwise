@@ -25,10 +25,10 @@ fetched are stored, and `zotwise discovery triage` then `zotwise discovery note`
   --install        write and load the launchd agent at the day and time of [discovery_run] in config.toml
                    (empty keys follow the weekly run: two days before it, at 06:00); install again after
                    changing them, or the weekly run's day while discovery follows it
-  --uninstall      unload the agent and remove its plist
+  --uninstall      remove the agent's plist and unload it
   --install-nightly    write and load the nightly collect agent (com.zotwise.collect) at
                        discovery_collect_time; refused while discovery_collect_nightly is false
-  --uninstall-nightly  unload the nightly agent and remove its plist
+  --uninstall-nightly  remove the nightly agent's plist and unload it
   --force          with an install or uninstall: go on while that agent's run is running, which stops it
   --scheduled      how the launchd agent starts it: at the 5-hour cap it waits for the reset (up to
                    max_wait_hours), at the weekly cap it skips triage and still writes the note
@@ -40,8 +40,15 @@ Examples:
   scripts/discovery_run.sh -n
   scripts/discovery_run.sh --install
 
+A signal (SIGTERM from launchd, a logout, a restart or the app's Stop; SIGHUP; Ctrl-C) ends the run cleanly:
+`end: stopped (SIGTERM)` first, then zotwise is told to stop (it ends its sessions and lets go of its locks) and
+given up to 30 seconds. No notification and no note: what it stored stays, and zotwise discovery triage then
+zotwise discovery note finish it later. A stopped nightly collect logs `collect: stopped (SIGTERM)` and keeps the
+last night's result. An uninstall removes the plist before it stops a run, so the agent is gone whatever happens.
+
 Exit: 0 completed; 1 stopped, failed, or no run line was written; 2 bad arguments; 5 an install or uninstall
-refused while that agent's run is running (pass --force to stop it).
+refused while that agent's run is running (pass --force to stop it); 143, 129 or 130 stopped by SIGTERM, SIGHUP
+or SIGINT.
 EOF
 }
 
@@ -76,10 +83,13 @@ check_output_flags
 # An agent installed before --scheduled existed starts the script bare; launchd names it in XPC_SERVICE_NAME.
 [[ ${XPC_SERVICE_NAME:-} == com.zotwise.discovery ]] && SCHEDULED=1
 
-# macOS: keep the Mac from idle sleep for the whole run, the lock wait included.
+# macOS: keep the Mac from idle sleep for the whole run, the lock wait included. caffeinate watches this process
+# rather than running it, so this script stays the process launchd starts and signals, and its trap below writes
+# the end line.
 if [[ $MODE == now && -z "${DISCOVERY_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
   export DISCOVERY_RUN_CAFFEINATED=1
-  exec caffeinate -i bash "$0" "$@"
+  # In a subshell, so it is no job of this script and a signal passed on to zotwise never reaches it.
+  ( caffeinate -i -w "$$" >/dev/null 2>&1 & )
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -146,8 +156,10 @@ if [[ $MODE == install_nightly ]]; then
 fi
 if [[ $MODE == uninstall_nightly ]]; then
   guard_agent "$NIGHTLY_LABEL" "the nightly collect" discovery_run.sh --uninstall-nightly
-  unload_agent "$NIGHTLY_LABEL" discovery_run.sh --uninstall-nightly
+  # The plist goes first, so the agent is gone (launchd loads no plist at the next login) whatever happens to the
+  # stop of a run still going; the same for --uninstall below.
   if [[ -f "$NIGHTLY_PLIST" ]]; then rm "$NIGHTLY_PLIST"; echo "removed $NIGHTLY_PLIST"; else echo "not installed: no $NIGHTLY_PLIST"; fi
+  unload_agent "$NIGHTLY_LABEL" discovery_run.sh --uninstall-nightly
   exit 0
 fi
 
@@ -166,9 +178,9 @@ if [[ $MODE == install ]]; then
 fi
 if [[ $MODE == uninstall ]]; then
   guard_agent "$LABEL" "the discovery run" discovery_run.sh --uninstall
+  if [[ -f "$PLIST" ]]; then rm "$PLIST"; echo "removed $PLIST"; else echo "not installed: no $PLIST"; fi
   unload_agent "$LABEL" discovery_run.sh --uninstall
   remove_old_agent
-  if [[ -f "$PLIST" ]]; then rm "$PLIST"; echo "removed $PLIST"; else echo "not installed: no $PLIST"; fi
   exit 0
 fi
 
@@ -176,7 +188,8 @@ ZOTERO_URL="$S_zotero_api/items/top?format=json&limit=1"
 say() {
   local line
   line="$(date '+%Y-%m-%d %H:%M:%S') $*"
-  if to_terminal "$line"; then echo "$line"; fi
+  # A terminal gone with a SIGHUP must not end the script before its end line's turn.
+  if to_terminal "$line"; then echo "$line" 2>/dev/null || true; fi
 }
 
 notify() {
@@ -185,6 +198,35 @@ notify() {
   say "notification: $text"
   osascript -e "display notification \"$text\" with title \"Literature vault\"" >/dev/null 2>&1 \
     || say "the notification could not be shown (osascript failed)"
+}
+
+# Seconds zotwise gets to end after the signal is passed on (it ends its sessions and lets go of its locks);
+# launchd's 60 seconds bound the whole.
+CHILD_GRACE=30
+# The line a signal writes first: the run's end line, or the nightly collect's one line a night.
+STOP_LINE="end: stopped"
+# SIGTERM (launchd unloading the job, a logout or a restart, the app's Stop), SIGHUP or SIGINT: the end line first,
+# then the signal passed on to the zotwise command under way and up to CHILD_GRACE seconds for it to end, or the
+# Zotero wait ended. No notification and no note: what the run stored stays, `zotwise discovery triage` then
+# `zotwise discovery note` finish it later, and status reads it as stopped once zotwise has let go of its lock. The
+# nightly collect's state file keeps the last night that ended: a stop is not a failure.
+on_signal() {   # $1 the signal's name without SIG, $2 the exit code
+  # A restart sends every process a signal, so a second one may follow: it must not cut this short.
+  trap '' TERM HUP INT PIPE
+  local child
+  child="$(child_pid)"
+  end_pause
+  pass_on "$1"
+  say "$STOP_LINE (SIG$1)"
+  if [[ -n "$child" ]] && ! wait_children "$CHILD_GRACE" "$child"; then
+    say "zotwise (pid $child) still running $CHILD_GRACE s after SIG$1"
+  fi
+  exit "$2"
+}
+trap_signals() {
+  trap 'on_signal TERM 143' TERM
+  trap 'on_signal HUP 129' HUP
+  trap 'on_signal INT 130' INT
 }
 
 # The nightly collect: quiet, one line a night (launchd sends it to collect_launchd.log), the run's own log in
@@ -201,14 +243,19 @@ if [[ $MODE == nightly ]]; then
   [[ -f "$STATE" ]] && FAILURES="$(sed -n 's/^failures=//p' "$STATE")"
   [[ "$FAILURES" =~ ^[0-9]+$ ]] || FAILURES=0
   CODE=0 RESULT=""
+  STOP_LINE="collect: stopped"
+  NIGHT_OUT="$(mktemp "${TMPDIR:-/tmp}/discovery_nightly.XXXXXX")"
+  trap 'rm -f "$NIGHT_OUT"' EXIT
+  trap_signals
   if ! zotero_ensure >/dev/null; then
     CODE=1 RESULT="stopped: $ZOTERO_WHY"
   else
-    set +e
-    OUT="$("${ZOTWISE[@]}" discovery run --collect-only -q 2>&1)"
-    CODE=$?
-    set -e
-    RESULT="$(printf '%s\n' "$OUT" | awk 'NF { last = $0 } END { print last }')"
+    # In the background (run_child), so a signal is acted on at once; its output is read once it has ended. The
+    # redirection is the job's own (exec, so the job is zotwise itself): one around run_child would take the
+    # trap's line too.
+    collect_quietly() { exec "${ZOTWISE[@]}" discovery run --collect-only -q > "$NIGHT_OUT" 2>&1; }
+    run_child collect_quietly
+    RESULT="$(awk 'NF { last = $0 } END { print last }' "$NIGHT_OUT")"
   fi
   if [[ $CODE -eq 0 ]]; then FAILURES=0; else FAILURES=$((FAILURES + 1)); fi
   mkdir -p "$(dirname "$STATE")"
@@ -227,6 +274,8 @@ fi
 
 STARTED="$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')"
 say "start: discovery run$([[ $MODE == dry ]] && echo " (dry run)")$([[ $MODE == collect ]] && echo " (collect only)")"
+# From the start line on, a signal ends the run with its end line.
+trap_signals
 if [[ $MODE == dry ]]; then
   say "schedule: every $S_weekday at $S_time ($S_source; $([[ -f "$PLIST" ]] && echo installed || echo not installed))"
 fi
@@ -291,31 +340,23 @@ if [[ $MODE == dry ]]; then
   else
     say "triage caps: cannot read them from config.toml"
   fi
-  set +e
-  "${ZOTWISE[@]}" discovery run --dry-run ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
-  CODE=$?
-  set -e
+  # In the background (run_child), so a signal is acted on at once; CODE is its exit code.
+  run_child "${ZOTWISE[@]}" discovery run --dry-run ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   say "end: zotwise discovery run --dry-run exited $CODE"
   [[ $CODE -eq 0 ]] && exit 0
   exit 1
 fi
 
 if [[ $MODE == collect ]]; then
-  set +e
-  "${ZOTWISE[@]}" discovery run --collect-only ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
-  CODE=$?
-  set -e
+  run_child "${ZOTWISE[@]}" discovery run --collect-only ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   say "end: zotwise discovery run --collect-only exited $CODE"
   [[ $CODE -eq 0 ]] && exit 0
   exit 1
 fi
 
-set +e
 # Only the launchd run passes --scheduled: it waits out a 5-hour usage cap and skips triage at the weekly one. A
 # run typed in a terminal or started from the app stops at once at either cap, holding no lock while you wait.
-"${ZOTWISE[@]}" discovery run ${SCHEDULED:+--scheduled} ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
-CODE=$?
-set -e
+run_child "${ZOTWISE[@]}" discovery run ${SCHEDULED:+--scheduled} ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
 # Preset, so a helper that prints nothing still notifies and ends the run as failed instead of stopping it under
 # set -u.
 N_outcome=failed N_notification="Discovery run: the report could not be read; see its run log"

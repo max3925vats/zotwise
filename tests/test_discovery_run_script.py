@@ -10,8 +10,9 @@ import os
 import plistlib
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 import pytest
 
@@ -20,7 +21,7 @@ import script_procs
 from zotwise.config import REPO_ROOT
 from zotwise.legacy_names import OLD_AGENT_LABELS
 
-from test_weekly_run import FAKES
+from test_weekly_run import FAKES, _dead_pid
 
 SCRIPT = REPO_ROOT / "scripts" / "discovery_run.sh"
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -31,10 +32,44 @@ _spec.loader.exec_module(dr)
 FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 # Fake zotwise: `discovery run [--dry-run | --collect-only]` only. A real run exits $FAKE_DIR/run_code (0) and, when
 # $FAKE_DIR/run_counts exists, records a `runs` row of kind run with those counts, as sunday.py does.
+# With $FAKE_DIR/block, a real or collect-only run holds the discovery lock under its run id, with its `runs` row
+# written, starts a stand-in for a claude session in a session of its own (script_procs.SESSION_PY), touches
+# $FAKE_DIR/blocked and runs until a signal. By default it ends as every zotwise command does on SIGTERM or
+# SIGHUP: the first one is recorded in $FAKE_DIR/signals, ends the session, releases the lock and exits 128 + the
+# signal (after a second with $FAKE_DIR/slow_stop, as sessions take a moment to end), and a later one is ignored.
+# With $FAKE_DIR/no_handler it has no handler: the signal kills it at once,
+# its lock file stays with its dead pid and the session runs on, out of reach.
 set -euo pipefail
 echo "$*" >> "$FAKE_DIR/calls"
 [[ "$1 $2" == "discovery run" ]] || { echo "fake zotwise: unexpected $*" >&2; exit 9; }
 [[ "${3:-}" == "--dry-run" ]] && exit 0
+if [[ -f "$FAKE_DIR/block" ]]; then
+  stop() {
+    trap '' TERM HUP
+    echo "$1" >> "$FAKE_DIR/signals"
+    kill "$(cat "$FAKE_DIR/session_pid")" 2>/dev/null || true
+    rm -f "$FAKE_DATA/discovery.lock"
+    [[ ! -f "$FAKE_DIR/slow_stop" ]] || { touch "$FAKE_DIR/stopping"; /bin/sleep 1; }
+    exit "$2"
+  }
+  if [[ ! -f "$FAKE_DIR/no_handler" ]]; then
+    trap 'stop TERM 143' TERM
+    trap 'stop HUP 129' HUP
+  fi
+  python3 - "$FAKE_DATA/discovery/discovery.sqlite" <<'EOF'
+import os, sqlite3, sys
+os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)
+c = sqlite3.connect(sys.argv[1])
+c.execute('CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, kind TEXT, start TEXT, "end" TEXT, outcome TEXT, counts TEXT)')
+c.execute("INSERT INTO runs VALUES (?,?,?,?,?,?)", ("20261216T060000Z-discovery-run", "run",
+          "2026-12-16T06:00:00+00:00", "", "ok", "{}"))
+c.commit()
+EOF
+  echo "pid $$ discovery run 20261216T060000Z-discovery-run" > "$FAKE_DATA/discovery.lock"
+@START_SESSION@
+  touch "$FAKE_DIR/blocked"
+  while :; do /bin/sleep 0.1; done
+fi
 if [[ "${3:-}" == "--collect-only" ]]; then
   echo "collect only: 12 new, 40 seen again"
   exit "$(cat "$FAKE_DIR/collect_code" 2>/dev/null || echo 0)"
@@ -52,7 +87,7 @@ c.commit()
 EOF
 fi
 exit "$code"
-"""
+""".replace("@START_SESSION@", script_procs.START_SESSION)
 
 COUNTS = {"note": {"name": "2026-11-22 Discovery", "file": "Literature/Discovery/2026-11-22 Discovery.md",
                    "read": 5, "preprint": 3, "could_not_triage": 1, "top_not": 4},
@@ -78,12 +113,15 @@ def fake(tmp_path):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     (fake_dir / "zotero_up").touch()
+    (fake_dir / "session.py").write_text(script_procs.SESSION_PY)
     config = tmp_path / "config.toml"
     config.write_text(f'vault_root = "{tmp_path / "vault"}"\ndata_dir = "{data}"\n'
                       'zotero_api = "http://zotero.test/api/users/0"\n')
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake_dir), "FAKE_DATA": str(data),
            "AUTO_RUN_CONFIG": str(config), "DISCOVERY_RUN_CAFFEINATED": "1", "HOME": str(home)}
-    return {"dir": fake_dir, "data": data, "home": home, "env": env}
+    yield {"dir": fake_dir, "data": data, "home": home, "env": env, "config": config}
+    # A session stand-in a handler-less fake left running ends with the test, whatever happened.
+    script_procs.end_session(fake_dir)
 
 
 def _run(fake, *args: str) -> Dict[str, Any]:
@@ -528,3 +566,174 @@ def test_installs_refuse_while_that_agents_run_is_running(fake, mode, label, cal
 def test_force_goes_only_with_an_install(fake):
     r = _run(fake, "--collect-only", "--force")
     assert r["code"] == 2 and r["calls"] == [] and "--force goes with" in r["out"]
+
+
+@pytest.mark.parametrize("mode,name", [("--uninstall", "com.zotwise.discovery"),
+                                       ("--uninstall-nightly", "com.zotwise.collect")])
+def test_uninstall_with_force_removes_the_plist_before_it_stops_the_run(fake, mode, name):
+    # The agent is gone whatever happens to the stop: a run that outlives the wait leaves no plist for launchd to
+    # load again at the next login.
+    plist = fake["home"] / "Library" / "LaunchAgents" / f"{name}.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/>")
+    (fake["dir"] / "agent_pid").write_text(str(_dead_pid()))       # launchd keeps naming it: it never ends
+    fake["env"]["AGENT_STOP_WAIT"] = "3"
+    r = _run(fake, mode, "--force")
+    assert r["code"] == 1, r["out"]
+    assert not plist.exists()
+    out = r["out"]
+    assert out.index(f"removed {plist}") < out.index("waiting for pid"), out
+    assert "still running after 3 s; the agent is removed, so it does not start again" in out, out
+
+
+# A run stopped from outside: launchd (an unload, a logout, a restart), the app's Stop (the whole group) or Ctrl-C.
+
+def _sunday(fake) -> Dict[str, Any]:
+    """The last discovery run as status reads it."""
+    from zotwise.config import load_config
+    from zotwise.control.status import _sunday_run
+    got = _sunday_run(load_config(fake["config"]))
+    assert got is not None
+    return got
+
+
+def _signalled(fake, signum: int, *args: str, group: bool = False, second: int = 0,
+               before: Optional[Callable[[], None]] = None) -> Dict[str, Any]:
+    """Starts the script, waits for the fake to say it is blocked, and sends the signal: to the script alone, as
+    launchd does, or with `group` to its whole process group, as the app's Stop does (the script leads its group,
+    from script_procs.start). `second`: once the fake is stopping (it says so with $FAKE_DIR/slow_stop), that
+    signal the same way, as a restart may send while the run cleans up. `before` runs while the run is blocked."""
+    import signal as _signal
+    proc = script_procs.start(["bash", str(SCRIPT), *args], env=fake["env"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def send(sig: int) -> None:
+        if group:
+            os.killpg(proc.pid, _signal.Signals(sig))
+        else:
+            proc.send_signal(_signal.Signals(sig))
+    def wait_for(name: str) -> None:
+        end = time.time() + 90
+        while not (fake["dir"] / name).exists():
+            if proc.poll() is not None or time.time() >= end:
+                # Read only once the group is gone, so nothing left holding the pipe keeps the read waiting.
+                script_procs.kill_group(proc)
+                raise AssertionError(f"never {name}: " + proc.communicate(timeout=10)[0])
+            time.sleep(0.05)
+    try:
+        wait_for("blocked")
+        if before is not None:
+            before()
+        send(signum)
+        if second:
+            wait_for("stopping")
+            send(second)
+        # The script's own end, then whatever it left in its group killed before the read: a command it did not
+        # stop would hold the pipe and keep the read waiting.
+        proc.wait(timeout=90)
+    finally:
+        script_procs.kill_group(proc)
+    out = proc.communicate(timeout=10)[0]
+
+    def read(name: str) -> List[str]:
+        path = fake["dir"] / name
+        return path.read_text().splitlines() if path.exists() else []
+    lines = [x.split(" ", 2)[2] for x in out.splitlines() if x[:2] == "20"]
+    return {"code": proc.returncode, "out": out, "lines": lines, "calls": read("calls"), "signals": read("signals"),
+            "osascript": read("osascript")}
+
+
+@pytest.mark.parametrize("signum,sig,code,passed", [(15, "SIGTERM", 143, "TERM"), (1, "SIGHUP", 129, "HUP"),
+                                                    (2, "SIGINT", 130, "TERM")])
+def test_a_signal_during_the_run_ends_it_with_its_end_line_and_zotwise_told(fake, signum, sig, code, passed):
+    (fake["dir"] / "block").touch()
+    seen: Dict[str, Any] = {}
+    r = _signalled(fake, signum, before=lambda: seen.update(_sunday(fake)))
+    assert r["code"] == code, r["out"]
+    assert f"end: stopped ({sig})" in r["lines"], r["out"]
+    # The signal reached zotwise (a Ctrl-C as SIGTERM, since a command started in the background ignores SIGINT),
+    # which ended its session and let go of its lock.
+    assert r["signals"] == [passed]
+    assert script_procs.session_gone(fake["dir"])
+    assert not (fake["data"] / "discovery.lock").exists()
+    # No notification and no note: a stopped run is finished later by hand.
+    assert r["osascript"] == []
+    # Status read it as running while it held its lock, and reads it stopped now.
+    assert seen["parts"]["triage"] == "not finished"
+    assert _sunday(fake)["parts"]["triage"] == "stopped"
+    assert "\u2014" not in r["out"]
+
+
+def test_a_stop_of_the_whole_group_and_a_second_signal_end_the_run_once(fake):
+    # The app's Stop reaches the script and zotwise together; a SIGHUP lands while zotwise is still stopping.
+    (fake["dir"] / "block").touch()
+    (fake["dir"] / "slow_stop").touch()
+    r = _signalled(fake, 15, group=True, second=1)
+    assert r["code"] == 143, r["out"]
+    assert [x for x in r["lines"] if x.startswith("end: ")] == ["end: stopped (SIGTERM)"], r["out"]
+    assert r["signals"] == ["TERM"] and script_procs.session_gone(fake["dir"])
+    assert _sunday(fake)["parts"]["triage"] == "stopped"
+
+
+def test_a_command_with_no_handler_dies_and_its_session_is_out_of_the_scripts_reach(fake):
+    # Every zotwise command ends its sessions and lets go of its locks on SIGTERM. One that did not would die at
+    # once: the script still ends with its end line, and status still reads the run as stopped (its lock file names
+    # a dead process), but the session, in a session of its own, runs on. Only the command's own handler can end it.
+    (fake["dir"] / "block").touch()
+    (fake["dir"] / "no_handler").touch()
+    r = _signalled(fake, 15, group=True)
+    assert r["code"] == 143 and "end: stopped (SIGTERM)" in r["lines"], r["out"]
+    assert r["signals"] == []
+    assert (fake["data"] / "discovery.lock").exists()
+    assert _sunday(fake)["parts"]["triage"] == "stopped"
+    assert script_procs.session_alive(fake["dir"])
+
+
+def test_a_signal_during_the_zotero_wait_ends_the_wait_at_once(fake):
+    (fake["dir"] / "zotero_up").unlink()
+    (fake["dir"] / "sleep_blocks").touch()
+    started = time.time()
+    r = _signalled(fake, 15)
+    assert r["code"] == 143 and r["lines"][-1] == "end: stopped (SIGTERM)", r["out"]
+    assert r["calls"] == [] and r["osascript"] == []
+    assert time.time() - started < 60
+
+
+def test_a_signal_during_a_collect_only_run_ends_it_the_same_way(fake):
+    (fake["dir"] / "block").touch()
+    r = _signalled(fake, 15, "--collect-only")
+    assert r["code"] == 143 and r["lines"][-1] == "end: stopped (SIGTERM)", r["out"]
+    assert r["calls"] == ["discovery run --collect-only"] and r["signals"] == ["TERM"]
+
+
+def test_on_macos_caffeinate_watches_the_runs_own_pid(fake):
+    # Not restarted under caffeinate: the script stays the process launchd starts and signals (its trap writes the
+    # end line), and caffeinate watches that pid.
+    bin_dir = Path(fake["env"]["PATH"].split(":")[0])
+    for name, body in (("uname", "#!/usr/bin/env bash\necho Darwin\n"),
+                       ("caffeinate", '#!/usr/bin/env bash\necho "$*" >> "$FAKE_DIR/caffeinate"\n')):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    fake["env"].pop("DISCOVERY_RUN_CAFFEINATED")
+    _counts(fake)
+    proc = script_procs.start(["bash", str(SCRIPT)], env=fake["env"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    out, _ = script_procs.finish(proc)
+    assert proc.returncode == 0, out
+    end = time.time() + 10
+    while not (fake["dir"] / "caffeinate").exists() and time.time() < end:
+        time.sleep(0.05)
+    assert (fake["dir"] / "caffeinate").read_text().splitlines() == [f"-i -w {proc.pid}"]
+    assert (fake["dir"] / "calls").read_text().splitlines() == ["discovery run"]
+
+
+def test_a_signal_during_the_nightly_collect_ends_it_and_keeps_the_last_nights_result(fake):
+    (fake["data"] / "discovery").mkdir(parents=True)
+    state = fake["data"] / "discovery" / "collect_nightly.txt"
+    state.write_text("last=2026-12-15T02:30:00+00:00\ncode=0\nfailures=0\nresult=collect only: 3 new\n")
+    (fake["dir"] / "block").touch()
+    r = _signalled(fake, 15, "--nightly")
+    assert r["code"] == 143 and r["lines"] == ["collect: stopped (SIGTERM)"], r["out"]
+    assert r["signals"] == ["TERM"] and r["osascript"] == []
+    # A stop is no failure: the last night's result stands.
+    assert state.read_text().startswith("last=2026-12-15T02:30:00+00:00\ncode=0\nfailures=0\n")

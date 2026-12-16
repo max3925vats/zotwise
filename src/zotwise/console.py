@@ -367,6 +367,14 @@ class Console:
         except Exception:
             logger.exception("run ended by an exception")
             raise
+        except BaseException as exc:
+            # A stop (Ctrl-C, or a signal turned into an exception by cli.main): the log's last line says so.
+            signum = getattr(exc, "signum", None)
+            if signum is not None or isinstance(exc, KeyboardInterrupt):
+                how = "Ctrl-C" if signum is None else str(exc)
+                detail = getattr(exc, "detail", "")
+                self.file_log.error("interrupted (%s)%s", how, f"; {detail}" if detail else "")
+            raise
         finally:
             self._stop.set()
             if ticker:

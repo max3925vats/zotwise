@@ -14,6 +14,7 @@ from zotwise.doctor import checks as c
 from zotwise.doctor.command import doctor_main, run_checks
 from zotwise.doctor.pins import PINNED_HASHES
 from zotwise.experiment.plan import skill_hash
+from zotwise.launch_agents import STOP_GRACE_SECONDS
 
 ADDRESS = "alerts@example.com"
 
@@ -205,11 +206,12 @@ def _install_agents_at_config_times(cfg, agents):
         day, hhmm = c.configured_when(cfg, key).split()
         hour, minute = (int(x) for x in hhmm.split(":"))
         interval = {"Weekday": WEEKDAYS.index(day), "Hour": hour, "Minute": minute}
-        (agents / f"{label}.plist").write_bytes(plistlib.dumps({"Label": label, "StartCalendarInterval": interval}))
+        (agents / f"{label}.plist").write_bytes(plistlib.dumps({"Label": label, "StartCalendarInterval": interval,
+                                                               "ExitTimeOut": STOP_GRACE_SECONDS}))
     hour, minute = (int(x) for x in cfg.discovery_collect_time.split(":"))
     label = c.NIGHTLY[1]
     (agents / f"{label}.plist").write_bytes(plistlib.dumps(
-        {"Label": label, "StartCalendarInterval": {"Hour": hour, "Minute": minute}}))
+        {"Label": label, "StartCalendarInterval": {"Hour": hour, "Minute": minute}, "ExitTimeOut": STOP_GRACE_SECONDS}))
 
 
 def test_checks_needing_a_config_are_skipped_without_one(tmp_path):
@@ -246,7 +248,8 @@ def test_an_agent_installed_at_another_time_than_the_config_warns(tmp_path):
         # Installed at the old fixed times: Tuesday 18:30 and Sunday 06:00.
         day, hour, minute = (2, 18, 30) if "weekly" in label else (0, 6, 0)
         (agents / f"{label}.plist").write_bytes(plistlib.dumps(
-            {"Label": label, "StartCalendarInterval": {"Weekday": day, "Hour": hour, "Minute": minute}}))
+            {"Label": label, "StartCalendarInterval": {"Weekday": day, "Hour": hour, "Minute": minute},
+             "ExitTimeOut": STOP_GRACE_SECONDS}))
     found = c.launchd(cfg, tmp_path / "home")
     assert [x.status for x in found] == [c.OK, c.WARN]
     assert found[1].detail == ("the discovery run installed for Sunday 06:00, config says Saturday 06:00: "
@@ -281,9 +284,10 @@ def test_add_collection_off_and_ok(tmp_path):
     found = _add_checks(tmp_path, 'discovery_add_collection = ""\n')
     assert [(x.status, x.name) for x in found] == [("ok", "add ticked")]
     # No Zotero snapshot yet: there is nothing to look the default add collection up in, so no "not found" line
-    # (add-ticked creates it when missing either way); only the writes line.
+    # (add-ticked creates it when missing either way); a line saying it was not checked, then the writes line.
     found = _add_checks(tmp_path, "")
-    assert [(x.status, x.detail) for x in found] == [("ok", "Zotero takes local writes and a key is in the Keychain (not tried)")]
+    assert not [x for x in found if "not found" in x.detail]
+    assert [(x.status, x.detail) for x in found][-1] == ("ok", "Zotero takes local writes and a key is in the Keychain (not tried)")
 
 
 def test_add_collection_inside_reference_is_an_ok_inbox_outside_scope_warns(tmp_path):
@@ -438,3 +442,74 @@ def test_the_reference_line_says_which_snapshot_it_counted(tmp_path):
     found = dc.reference(cfg)
     assert [x.status for x in found] == ["ok"]
     assert "1 of 2 library papers" in found[0].detail and "Zotero snapshot of 2026-12-10" in found[0].detail
+
+
+# An agent installed before its plist carried ExitTimeOut gets launchd's default grace (20 s) on a stop, which may
+# cut the run's note and notification: installing it again writes the 60 s.
+
+def _agents_without_grace(tmp_path, cfg, drop):
+    import plistlib
+    agents = tmp_path / "home" / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    _install_agents_at_config_times(cfg, agents)
+    for label in drop:
+        plist = agents / f"{label}.plist"
+        data = plistlib.loads(plist.read_bytes())
+        data.pop("ExitTimeOut")
+        plist.write_bytes(plistlib.dumps(data))
+
+
+def test_an_installed_agent_without_the_stop_grace_warns_with_the_install_command(tmp_path):
+    cfg = load_config(write_config(tmp_path, "discovery_collect_nightly = true\n"))
+    _agents_without_grace(tmp_path, cfg, ["com.zotwise.weekly"])
+    found = c.launchd(cfg, tmp_path / "home")
+    weekly = found[0]
+    assert weekly.status == c.WARN and weekly.fix == "scripts/weekly_run.sh --install"
+    assert "ExitTimeOut" in weekly.detail and "while no run is going" in weekly.detail
+    assert found[1].status == c.OK
+    assert all(x.status == c.OK for x in c.nightly(cfg, tmp_path / "home"))
+
+
+def test_the_discovery_and_nightly_agents_without_the_stop_grace_warn_too(tmp_path):
+    cfg = load_config(write_config(tmp_path, "discovery_collect_nightly = true\n"))
+    _agents_without_grace(tmp_path, cfg, ["com.zotwise.discovery", "com.zotwise.collect"])
+    found = c.launchd(cfg, tmp_path / "home") + c.nightly(cfg, tmp_path / "home")
+    assert [x.status for x in found] == [c.OK, c.WARN, c.WARN]
+    assert found[1].fix == "scripts/discovery_run.sh --install"
+    assert found[2].fix == "scripts/discovery_run.sh --install-nightly"
+
+
+def test_the_stop_grace_is_read_from_the_home_given_never_the_real_one(tmp_path):
+    cfg = load_config(write_config(tmp_path))
+    found = c.launchd(cfg, tmp_path / "home")
+    assert all("not installed" in x.detail for x in found if x.status == c.WARN)
+
+
+# With no Zotero snapshot, the add collection's place cannot be looked up: the check says it was not checked and
+# what makes it checkable, rather than staying silent. It never asks Zotero itself.
+
+def test_the_add_collection_with_no_snapshot_says_it_was_not_checked(tmp_path):
+    found = _add_checks(tmp_path, 'discovery_add_collection = "Pending Imports"\n')
+    note = [x for x in found if x.name == "add ticked"]
+    assert len(note) == 1 and note[0].status == c.WARN
+    assert "not checked" in note[0].detail and "zotwise zotero inventory" in note[0].detail
+    assert note[0].fix == "zotwise zotero inventory"
+
+
+def test_the_add_collection_with_no_snapshot_reads_no_zotero_under_no_zotero(tmp_path):
+    from zotwise.doctor import discovery_checks as dc
+    asked = []
+    p = dataclasses.replace(probes(tmp_path), local_writes=lambda root: asked.append(root) or "yes",
+                            http_ok=lambda url: asked.append(url) or True)
+    cfg = load_config(write_config(tmp_path, 'discovery_add_collection = "Pending Imports"\n'))
+    found = dc.add_collection(cfg, p, offline=True)
+    assert asked == []
+    assert [x.status for x in found] == [c.WARN, c.SKIPPED]
+    assert "not checked" in found[0].detail
+
+
+def test_with_no_snapshot_the_add_collection_is_not_called_outside_scope(tmp_path):
+    # Its place is unknown without a snapshot, so the scope warning, which needs it, is not given either.
+    found = _add_checks(tmp_path, 'discovery_add_collection = "Pending Imports"\nscope_collections = ["Work"]\n')
+    assert not [x for x in found if "scope_collections" in x.detail]
+    assert any("not checked" in x.detail for x in found)

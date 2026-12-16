@@ -16,7 +16,8 @@ version tried and could not score is not waited for: it is never triaged and the
 (`could_not_score`). After each ranked
 batch the rule (stop.py) reads the window's last two ranked batches pooled; when it fires, the stop point is the
 score of the last ranked candidate, and a uniform sample of 300 below it is triaged as check batches. Recall at
-0.90 or more ends the window; under it ranked batches resume and the rule and check repeat with a new sample.
+0.90 or more ends the window, unless a member waits for a re-rank (Runner._evaluate); under it ranked batches resume
+and the rule and check repeat with a new sample.
 
 `discovery backfill triage` is this runner over a backfill window; only its window's
 membership, its messages and its result line's prefix differ.
@@ -127,7 +128,7 @@ class Runner:
         self.spend = Spend(opts.usd_cap, name=opts.cap_name)
         self.version, self.phash = ctx.bar.model_version, ctx.phash
         self.o = Outcome(w, opts.route)
-        self._halt = False               # the queue is empty but members wait for a re-rank: end this run
+        self._halt = False               # members wait for a re-rank and nothing else can go on: end this run
 
     # The queue below the current point, for counts and the check sample.
     def _queue(self) -> List[sqlite3.Row]:
@@ -148,6 +149,8 @@ class Runner:
 
     def _step(self) -> bool:
         """One batch (or one state change). False when the invocation ends; `self.o` says why."""
+        if self._halt:
+            return False
         if self.w.status == DONE:
             self.o.exit_reason = "done"
             return False
@@ -205,17 +208,46 @@ class Runner:
         return f"check:{self.w.window_id}:{len(self.w.recall) + 1}"
 
     def _evaluate(self, check: dict) -> None:
-        """Every sampled candidate is judged (or failed): estimate recall, end the window or resume ranking."""
+        """Every sampled candidate is judged (or failed): estimate recall, end the window or resume ranking.
+
+        A window is never done while a member waits for a re-rank: such a member has no score under the window's
+        version, so it was neither ranked nor sampled and may belong above the stop point. A check that would end
+        the window then holds it (marked on the check, its estimate not yet recorded) and ends the run with
+        `waiting_rerank`; each later run reads the same check again, spending nothing, until the rank has scored
+        them. Once nothing waits, a held check resumes ranked triage when the rank put any member still to triage
+        above the stop point, so those are judged before the window ends; otherwise the window is done."""
         close, adjacent, not_, _ = verdict_counts(self.conn, check.get("ids", []), self.phash)
         found = sum(h for h, _ in ranked_history(self.conn, self.w))
         est = stop.recall(found, close + adjacent, close + adjacent + not_, int(check.get("below", 0)))
         value = 1.0 if est is None else est
+        head = (f"Recall check {len(self.w.recall) + 1}: found above {found}, sample {close + adjacent} of "
+                f"{close + adjacent + not_} relevant, below the stop point {check.get('below', 0)}: estimated recall "
+                f"{value:.3f}; ")
+        passed = value >= stop.RECALL_TARGET
+        if passed and (waiting := waiting_rerank(self.conn, self.w, self.version, self.ctx.skip)):
+            if not check.get("held"):
+                set_state(self.conn, self._check_key(), {**check, "held": True})
+            self.o.exit_reason, self._halt = "waiting_rerank", True
+            say(head + f"window not done: {waiting} waiting for a re-rank "
+                f"(`zotwise discovery {self.w.command} rank`)", self.out)
+            return
+        above = self._above_stop_point() if passed and check.get("held") else 0
         self.w.recall.append(round(value, 4))
-        self.w.status = DONE if value >= stop.RECALL_TARGET else OPEN
+        self.w.status = DONE if passed and not above else OPEN
         save_window(self.conn, self.w)
-        say(f"Recall check {len(self.w.recall)}: found above {found}, sample {close + adjacent} of "
-            f"{close + adjacent + not_} relevant, below the stop point {check.get('below', 0)}: estimated recall "
-            f"{value:.3f}; " + ("window done" if self.w.status == DONE else "ranked triage resumes"), self.out)
+        if self.w.status == DONE:
+            tail = "window done"
+        elif above:
+            tail = f"ranked triage resumes: the re-rank put {above} still to triage above the stop point"
+        else:
+            tail = "ranked triage resumes"
+        say(head + tail, self.out)
+
+    def _above_stop_point(self) -> int:
+        """How many members still to triage score above the window's stop point under its version now."""
+        if self.w.stop_score is None:
+            return 0
+        return sum(1 for r in self._queue() if float(r["score"] or 0.0) > self.w.stop_score)
 
     def _triage(self, rows: Sequence[Any]) -> Totals:
         return triage(self.ctx, self.cfg, self.run_id, TriageOptions(self.opts.route, SESSION_BATCH, None, head_as_item=True), self.out,

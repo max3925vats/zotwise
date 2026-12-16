@@ -71,6 +71,9 @@ summary, and the render line says how many such records there were and that thei
 database". Until the file is fixed the corpus database keeps that paper's previous rows and the index and hubs keep
 its concepts and hub rows from them, so no hub it carried is deleted or parked. A paper gone from Zotero is the
 exception: it leaves the corpus database, index and hubs like any gone paper, whatever its JSON says.
+The corpus database build treats a JSON that parses but has a field of the wrong shape (a hand edit that left
+`concepts` a list, say) the same way: the file is named and skipped, and the paper keeps its previous rows; one such
+record never fails the build.
 A paper the corpus database never had (a first extraction that will not parse) is left out of the database, the
 index and the hubs; the database build then stores no corpus fingerprint, so the next build tries it again (every ingest builds the
 database again while its last build skipped a record, even with nothing else changed), and

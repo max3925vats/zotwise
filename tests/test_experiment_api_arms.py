@@ -92,6 +92,38 @@ def test_an_equations_api_arm_sends_one_request_per_paper(tmp_path):
     assert (api_arm / "equations.1.yaml").is_file()
 
 
+def test_a_refused_only_equations_api_arm_exits_1(tmp_path):
+    # A refused unit is no clean run on the Batch route either: a script or the app reads the exit code alone.
+    cfg, skill = environment(tmp_path)
+    write_record(cfg, "AAAA0001", [equation("(1)")])
+    add_item(cfg, "AAAA0001")
+    assert run_equations_experiment(cfg, EquationsOptions("eq9", ("AAAA0001",), 1, skill_dir=skill),
+                                    FakeTranscribe(), io.StringIO(), FakeRenderer()) == 0
+    client = FakeSkillClient(lambda f: eq_dump([good(r) for r in eq_rows(f)]), cfg.equations_model,
+                             lambda f: "refusal")
+    out = io.StringIO()
+    code = run_equations_experiment(cfg, EquationsOptions("eq9", (), 1, skill_dir=skill, route="batch_api"),
+                                    out=out, renderer=FakeRenderer(), api=_api(client))
+    assert code == 1, out.getvalue()
+    root = cfg.data_dir / "experiments" / "eq9"
+    lines = [json.loads(x) for x in (root / "equations_manifest.jsonl").read_text().splitlines()]
+    assert [x["outcome"] for x in lines if x.get("route") == "batch_api"] == ["refused"]
+
+
+def test_a_refused_only_summaries_api_arm_exits_1(tmp_path):
+    cfg, z, skill = library(tmp_path)
+    assert run_summaries_experiment(cfg, SummariesOptions("sum9", NAMES[:1], 1, skill_dir=skill),
+                                    FakeSummarize(data_dir=cfg.data_dir), io.StringIO()) == 0
+    client = FakeSkillClient(_summaries_make, cfg.summary_model, lambda f: "refusal")
+    out = io.StringIO()
+    code = run_summaries_experiment(cfg, SummariesOptions("sum9", (), 1, skill_dir=skill, route="batch_api"),
+                                    out=out, api=_api(client))
+    assert code == 1, out.getvalue()
+    lines = [json.loads(x) for x in
+             (cfg.data_dir / "experiments" / "sum9" / "summaries_manifest.jsonl").read_text().splitlines()]
+    assert [x["outcome"] for x in lines if x.get("route") == "batch_api"] == ["refused"]
+
+
 def test_consolidate_has_no_batch_arm_and_its_dry_run_keeps_the_measurement(tmp_path):
     """Consolidate runs on the subscription only; the dry run still prints one request's size."""
     cfg, z, skill = library(tmp_path)

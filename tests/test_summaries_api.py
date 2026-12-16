@@ -118,12 +118,73 @@ def test_an_open_batch_is_skipped_meanwhile_and_collected_by_the_next_run(env):
     assert code == EXIT_OK and _line(cfg)["batches_open"] == ["msgbatch_1"]
     assert not cfg.summaries_path.exists() or read_current(cfg.summaries_path).keys() == []
     fake = FakeSummarize(data_dir=cfg.data_dir)
-    code, text = _run(cfg, skill, None, fake)                       # a subscription run meanwhile: nothing due
+    code, text = _run(cfg, skill, _api(client), fake)             # a subscription run meanwhile: nothing due
+    assert code == EXIT_OK, text
     assert fake.calls == [] and "In an open Batch API batch" in text
+    assert "0 concepts brought in" in text and len(client.messages.batches.created) == 1
     client.messages.batches.status = ["ended"]
     code, text = _run(cfg, skill, _api(client), route="batch_api")
     assert code == EXIT_OK and len(client.messages.batches.created) == 1
     assert len(read_current(cfg.summaries_path).keys()) == len(client.sent())
+
+
+def test_a_subscription_run_collects_an_ended_fallback_batch_at_start_without_a_new_request(env):
+    cfg, z, skill = env
+    cfg = cfg.__class__(**{**cfg.__dict__, "summary_fallback": "batch_api"})
+    # A usage limit sent the run to the Batch API, and the batch outlived the run's wait.
+    client = FakeSkillClient(make, cfg.summary_model, status=["in_progress"])
+    code, text = _run(cfg, skill, _api(client), FakeSummarize(mode="limit", data_dir=cfg.data_dir))
+    assert code == EXIT_OK, text
+    sent = len(client.sent())
+    assert sent > 0 and _line(cfg)["batches_open"] == ["msgbatch_1"]
+    assert not cfg.summaries_path.exists() or read_current(cfg.summaries_path).keys() == []
+    client.messages.batches.status = ["ended"]
+    fake = FakeSummarize(data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, _api(client), fake)             # the plain subscription run, no --route
+    assert code == EXIT_OK, text
+    # Collected and stored at the start: no new submit, and nothing left due for a session.
+    assert len(client.messages.batches.created) == 1 and fake.calls == []
+    assert len(read_current(cfg.summaries_path).keys()) == sent
+    assert f"{sent} concepts brought in" in text
+    assert "In an open Batch API batch" not in text
+    line = _line(cfg)
+    assert line["collected"] == sent and line["summaries"] > 0 and line["batches_open"] == []
+    assert "Render:" in text                                        # what was brought in reaches the hubs
+    from zotwise.summaries.api_route import open_keys
+    assert open_keys(cfg.data_dir) == set()
+
+
+def test_a_subscription_run_with_no_open_batch_never_reaches_the_api(env, monkeypatch):
+    cfg, z, skill = env
+    from zotwise.discovery.triage import batch as triage_batch
+
+    def no_key(*args, **kwargs):
+        raise AssertionError("a run with no open batch read the Keychain key")
+
+    monkeypatch.setattr(triage_batch, "default_client", no_key)
+    fake = FakeSummarize(data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, None, fake)                       # the real Batch API handle, no client given
+    assert code == EXIT_OK, text
+    assert fake.calls and "brought in" not in text
+
+
+def test_a_subscription_run_whose_key_fails_leaves_the_batch_open_and_runs_its_sessions(env):
+    from datetime import date
+    cfg, z, skill = env
+    client = FakeSkillClient(make, cfg.summary_model, status=["in_progress"])
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK and _line(cfg)["batches_open"] == ["msgbatch_1"]
+    client.messages.batches.status = ["ended"]
+    expired = ApiRun(cap=50.0, max_wait_hours=6, client=client, sleep=lambda s: None, clock=lambda: 0.0,
+                     today=date(2026, 12, 2), expires=date(2026, 12, 1))
+    fake = FakeSummarize(data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, expired, fake)
+    # The key is a Batch API matter: the subscription run goes on, and the batch waits for a run that can reach it.
+    assert code == EXIT_OK, text
+    assert "not collected" in text and "Stopped" not in text
+    from zotwise.summaries.api_route import open_keys
+    assert open_keys(cfg.data_dir)
+    assert not cfg.summaries_path.exists() or read_current(cfg.summaries_path).keys() == []
 
 
 def test_the_fallback_sends_what_a_usage_limit_left(env):

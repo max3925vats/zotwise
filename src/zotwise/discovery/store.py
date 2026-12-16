@@ -92,13 +92,14 @@ _NOT_WEEKLY_KINDS = "('backlog', 'backfill', 'explore')"
 BACKFILL_RUN_PREFIX = "backfill-"
 BACKFILL_MONTH = f"substr(g.run_id, {len(BACKFILL_RUN_PREFIX) + 1}, 7)"
 # A candidate (aliased `c`) with at least one sighting from a run that is not a backlog, backfill or explore run. A
-# sighting whose run row is not written yet (a weekly run writes its row at the end) counts as weekly.
+# sighting whose run row is missing (a run of an older zotwise wrote its row only when its feeds ended) counts as
+# weekly.
 WEEKLY_SIGHTING = ("EXISTS (SELECT 1 FROM sightings g_w LEFT JOIN runs r_w ON r_w.run_id = g_w.run_id "
                    "WHERE g_w.cand_id = c.cand_id AND COALESCE(r_w.kind, '') NOT IN " + _NOT_WEEKLY_KINDS + ")")
 # Dry runs store, score and report what they see, but from the cutover on they never make a paper due: a paper is
 # due only through a sighting of a real run, of a collect-only run (stored as kind `dry_run` with `collect` set in
 # its counts: the hand flow triages what it collected), of a dry run started before the cutover, or of a run whose
-# row is not written yet (a real run writes its row at the end, before triage reads this).
+# row is missing (a collect-only run writes its row when its feeds end; a real run writes its row at its start).
 DRY_RUN_CUTOVER = "dry_run_cutover"
 # When candidates started keeping identifiers other than the DOI: a DOI-less one first seen earlier may have one
 # its source gave and the store did not keep.

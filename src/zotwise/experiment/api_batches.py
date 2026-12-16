@@ -65,10 +65,11 @@ def submit(folder: Path, client: Any, requests: List[Dict[str, Any]], papers: Di
     intent = new_intent_id()
     append(folder / BATCHES, {"intent": intent, "status": SUBMITTING, "intended_at": utc_iso(),
                               "count": len(requests), "papers": papers})
-    with deferred_signals():
+    with deferred_signals() as deferred:
         batch_id = str(_get(guarded(client.messages.batches.create, requests=requests), "id"))
         row = {"batch_id": batch_id, "submitted_at": utc_iso(), "intent": intent, "papers": papers}
         append(folder / BATCHES, row)
+        deferred.recorded = batch_id
     return row
 
 

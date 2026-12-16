@@ -175,8 +175,9 @@ class FakeExtractor:
         out = Path(re.search(r'out="([^"]+)"', prompt).group(1))
         out = out if out.is_absolute() else cwd / out
         key = re.search(r"item_key=(\S+)", prompt).group(1)
-        # The skill records what the invocation gives it, as a real session does.
+        # The skill records what the invocation gives it, as a real session does: the hash and the stamp.
         sha = re.search(r"pdf_sha256=(\S+)", prompt).group(1)
+        stamp = re.search(r"extracted_at=(\S+)", prompt).group(1)
         mode = self.behaviour.get(key, "ok")
         # The model the session was asked for is the one it serves, unless the mode says otherwise.
         asked = argv[argv.index("--model") + 1]
@@ -185,6 +186,7 @@ class FakeExtractor:
         if mode in ("max_turns", "api_error", "killed", "exit_nonzero", "escape", "sigterm"):
             record = json.loads(FIXTURE_060.read_text())
             record["source"]["item_key"], record["source"]["pdf_sha256"] = key, sha
+            record["source"]["extracted_at"] = stamp
             out.write_text(json.dumps(record))
             lines.append(assistant(MODEL))
             code = 0
@@ -220,6 +222,7 @@ class FakeExtractor:
         if mode == "refused_json":
             record = json.loads(FIXTURE_060.read_text())
             record["source"]["item_key"], record["source"]["pdf_sha256"] = key, sha
+            record["source"]["extracted_at"] = stamp
             out.write_text(json.dumps(record))
             lines += [assistant(asked), _event("user", message={"role": "user", "content": [
                 {"type": "text", "text": "Your response above was stopped by a safety classifier. Do not produce "
@@ -254,6 +257,7 @@ class FakeExtractor:
             record["source"]["item_key"] = "ZZZZZZZZ" if mode == "wrong_key" else key
             # wrong_sha: the JSON records a hash other than the one given (failed).
             record["source"]["pdf_sha256"] = "0" * 64 if mode == "wrong_sha" else sha
+            record["source"]["extracted_at"] = stamp
             other = "claude-haiku-5-5" if asked == "claude-sonnet-5-5" else "claude-sonnet-5-5"
             served = other if mode == "mismatch" else "claude-opus-5" if mode == "opus5_fallback" else asked
             if mode == "ok":

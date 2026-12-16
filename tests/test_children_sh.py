@@ -7,6 +7,7 @@ the shell in exactly that state (the job started, its id not yet recorded) and c
 import os
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 from zotwise.config import REPO_ROOT
@@ -77,3 +78,62 @@ def test_nothing_is_signalled_outside_a_pause_or_a_command(tmp_path):
 def test_a_pause_and_a_command_still_clear_their_ids_when_done(tmp_path):
     r = _bash('pause 0\nrun_child true\necho "[$PAUSE][$CHILD][$PAUSING][$RUNNING][$CODE]"', tmp_path)
     assert r.stdout.strip() == "[][][0][0][0]", r.stdout + r.stderr
+
+
+# The order inside pause and run_child themselves: the flag a trap reads must be set before the job starts, as the
+# job may signal the shell (a restart signals every process) before the shell records its id. Each job here reads
+# the flags as it starts (it inherits the shell's variables) and then signals the shell from inside, so the trap
+# runs while the job is under way, before or after `$!` is recorded.
+
+def test_a_signal_from_inside_a_starting_command_reaches_it(tmp_path):
+    script = '''
+started() {
+  echo "RUNNING=$RUNNING CHILD=[$CHILD]" > flags
+  trap 'echo got TERM > got; exit 143' TERM
+  kill -TERM $$
+  while :; do /bin/sleep 0.1; done
+}
+on_term() {
+  trap '' TERM
+  local p
+  p="$(child_pid)"
+  pass_on TERM
+  wait_children 10 "$p" && echo ended || echo alive
+  exit 143
+}
+trap on_term TERM
+run_child started
+echo "not stopped"
+'''
+    r = _bash(script, tmp_path)
+    # The job started with RUNNING set (its id cannot be recorded yet), so a trap at any moment finds it.
+    assert (tmp_path / "flags").read_text().strip() == "RUNNING=1 CHILD=[]"
+    assert (r.returncode, r.stdout.strip()) == (143, "ended"), r.stdout + r.stderr
+    assert (tmp_path / "got").read_text().strip() == "got TERM"
+
+
+def test_a_signal_from_inside_a_starting_pause_ends_it(tmp_path):
+    # pause() starts `sleep`: here a function that reads the flags, signals the shell, then sleeps for real.
+    script = '''
+sleep() {
+  echo "PAUSING=$PAUSING PAUSE=[$PAUSE]" > flags
+  kill -TERM $$
+  exec /bin/sleep "$1"
+}
+on_term() { trap '' TERM; end_pause; echo stopped; exit 143; }
+trap on_term TERM
+pause 30
+echo "the pause ran out"
+'''
+    started = time.time()
+    r = _bash(script, tmp_path)
+    assert (tmp_path / "flags").read_text().strip() == "PAUSING=1 PAUSE=[]"
+    assert (r.returncode, r.stdout.strip()) == (143, "stopped"), r.stdout + r.stderr
+    assert time.time() - started < 10
+
+
+def test_the_weekly_check_sets_running_before_its_job_starts():
+    # The check step starts its pipeline itself (it needs tee), so it must keep run_child's order.
+    text = (REPO_ROOT / "scripts" / "weekly_run.sh").read_text()
+    block = text[text.index("begin check"):text.index("step_result \"${HELPER[@]}\" code-step --step check")]
+    assert block.index("RUNNING=1") < block.index('"${ZOTWISE[@]}" check')

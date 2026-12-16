@@ -151,8 +151,9 @@ _REAL_RUN_HOLDER = re.compile(r"discovery run ((\d{8}T\d{6}Z)-discovery-run)$")
 
 
 def fetching_run(conn: sqlite3.Connection, data_dir: Path) -> Optional[Tuple[str, str]]:
-    """(run id, local day) of a real run that holds the discovery lock and has no `runs` row yet: its row is
-    written only when its feeds end, so until then the newest row is the previous run's."""
+    """(run id, local day) of a real run that holds the discovery lock and has no `runs` row yet: a run writes its
+    row as it starts, just after taking its locks, so this covers that moment and a run of an older zotwise, whose
+    row came only when its feeds ended; until then the newest row is the previous run's."""
     holder = held_by(lock_path(data_dir, DISCOVERY))
     m = _REAL_RUN_HOLDER.search(holder or "")
     if m is None or conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (m.group(1),)).fetchone():
@@ -164,7 +165,8 @@ def fetching_run(conn: sqlite3.Connection, data_dir: Path) -> Optional[Tuple[str
 def last_run_line(conn: Optional[sqlite3.Connection], data_dir: Optional[Path] = None) -> str:
     """The newest real run's outcome in parts: the `runs` row's own outcome is written when the feeds end, so it
     says nothing about triage and the note. With `data_dir`, a run with no triage record reads "not finished"
-    only while it holds its lock or waits for usage, and "stopped" after."""
+    only while it holds its lock or waits for usage, and "stopped" after; a row with no outcome yet reads "feeds
+    running" while the run lives and "stopped before the feeds finished" after."""
     if conn is None:
         return "Last discovery run: none yet"
     fetching = None if data_dir is None else fetching_run(conn, data_dir)

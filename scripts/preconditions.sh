@@ -33,7 +33,8 @@ guard_agent() {
 # Unloads agent $1. After --force stopped a run, waits until its process has ended and launchd no longer names a pid
 # for it: its trap may take up to the agent's ExitTimeOut (60 s) to write its note, and a bootstrap while it ends
 # fails. launchd may stop naming a job as soon as it is booted out, so the process itself is followed too. Gives up
-# after AGENT_STOP_WAIT seconds (70), saying so, with exit 1. $2 the script, $3 the option given.
+# after AGENT_STOP_WAIT seconds (70), saying so, with exit 1. $2 the script, $3 the option given: an uninstall has
+# removed the plist before it gets here, so there is nothing to run again.
 FORCED_PID=""
 AGENT_STOP_WAIT="${AGENT_STOP_WAIT:-70}"
 unload_agent() {
@@ -43,7 +44,11 @@ unload_agent() {
   echo "$2: waiting for pid $FORCED_PID to end (up to $AGENT_STOP_WAIT s)"
   while kill -0 "$FORCED_PID" 2>/dev/null || [[ -n "$(agent_pid "$1")" ]]; do
     if [[ $waited -ge $AGENT_STOP_WAIT ]]; then
-      echo "$2: pid $FORCED_PID still running after $AGENT_STOP_WAIT s; run $3 again once it has ended" >&2
+      if [[ $3 == --uninstall* ]]; then
+        echo "$2: pid $FORCED_PID still running after $AGENT_STOP_WAIT s; the agent is removed, so it does not start again" >&2
+      else
+        echo "$2: pid $FORCED_PID still running after $AGENT_STOP_WAIT s; run $3 again once it has ended" >&2
+      fi
       exit 1
     fi
     pause 1

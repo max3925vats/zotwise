@@ -145,8 +145,8 @@ def _sunday_run(cfg: Config) -> Optional[Dict[str, Any]]:
     if conn is None:
         return None
     try:
-        # A run still fetching its feeds has no `runs` row yet (it is written when the feeds end), so the newest
-        # row is the previous run's; the discovery lock's holder names the run going on, as discovery status reads.
+        # A run writes its `runs` row as it starts; the discovery lock's holder names a run in the moment before
+        # that (or one an older zotwise started, which wrote its row when the feeds ended), as discovery status reads.
         fetching = fetching_run(conn, cfg.data_dir)
         row = conn.execute("SELECT run_id, start, outcome, counts FROM runs WHERE kind = 'run' "
                            "ORDER BY start DESC LIMIT 1").fetchone()

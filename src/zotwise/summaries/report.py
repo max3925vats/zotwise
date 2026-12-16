@@ -90,5 +90,7 @@ def report(cfg: Config, run_id: str, started: str, prov: Provenance, t: "RunTota
         "failed": t.failed, "refused": t.refused, "split": t.split, "stopped": t.stopped, "usage": dict(t.usage), "seconds": t.seconds,
         "render_failed": (render or {}).get("failed"), "render_skipped": render_skipped,
         **({"route": t.route, "usd_spent": round(t.usd_spent, 4), "batches_open": t.batches_open,
-            "over_cap": t.over_cap, "fell_back": t.fell_back} if t.route != "subscription" or t.fell_back else {}),
+            "over_cap": t.over_cap, "fell_back": t.fell_back}
+           if t.route != "subscription" or t.fell_back or t.collected else {}),
+        **({"collected": t.collected} if t.collected else {}),
         **({"refusal_fallback": t.fallback.as_log()} if t.fallback else {})})

@@ -391,8 +391,28 @@ def test_settings_show_each_batch_api_fallback_as_a_switch_saved_with_apply():
         assert key in got["text"]
     assert ["summary_fallback", "batch_api", "--apply"] in got["sets"]
     assert "after a real usage limit" in got["text"] and "api_usd_cap_per_run" in got["text"]
-    # The switch governs app starts too: a start from the app with it on asks for a dollar limit.
-    assert "starts from this app alike" in got["text"]
+    # The switch governs the one-off starts from the app too, which then ask for a dollar limit; auto runs and the
+    # weekly and discovery runs started here ignore it unless they are let use the Batch API.
+    assert "starts from this app alike" not in got["text"]
+    assert "one-off ingest, summaries, equations and triage starts from this app" in got["text"]
+    assert ("Auto runs, and the weekly and discovery runs, started from this app ignore it: they stop at a usage "
+            "limit unless you let them use the Batch API when you start them") in got["text"]
+
+
+def test_an_auto_run_start_ignores_the_config_fallback():
+    # An auto run started from the app on the subscription runs subscription-only whatever extract_fallback says,
+    # so its start is not paid and carries no Batch API permission, as the Settings line says.
+    got = _review("auto_run.ingest", "extract the papers due, in batches", {},
+                  config=_config_with(extract_fallback="batch_api"))
+    own = [c for c in got["starts"] if c[c.index("start") + 1] == "auto_run.ingest"]
+    assert len(own) == 1, got
+    assert "--allow-batch" not in own[0] and "I understand" not in got["dialog"]
+
+
+def test_a_weekly_run_let_use_the_batch_api_names_the_per_run_cap_it_stops_at():
+    tick = 'form.querySelector("[data-allow-batch]").checked = true;'
+    got = _review("weekly_run.now", "weekly run", {}, extra=tick)
+    assert "stops at the per-run cap, api_usd_cap_per_run ($20)" in got["dialog"], got["dialog"]
 
 
 def test_settings_edit_a_refusal_model_list_in_order_with_a_free_entry():
@@ -516,9 +536,17 @@ def test_an_app_whose_page_changed_since_it_was_published_says_to_republish_it(s
     assert line.startswith("App 2026-12-16 (1111111) · zotwise 2222222") and "republish the app" in line
     # The muted warning colour, never the failure red.
     assert 'class="small warn" id="version-line"' in dom or 'id="version-line" class="small warn"' in dom
-    # A zotwise process older than the repository: restart the Claude app.
-    dom = render(_version_status(snap, old, now), steps=_OPEN_SETTINGS, page=_stamped(tmp_path, now))
-    assert "restart the Claude app" in text_of(dom, "version-line")
+
+
+def test_the_app_never_asks_to_restart_the_claude_app(snap: Dict[str, Any], tmp_path: Path) -> None:
+    # The app reads status from a fresh process each time, which loaded the repository as it is: it can never see
+    # a chat server's older code, so it never says to restart the Claude app.
+    now = "2222222" + "b" * 33
+    dom = render(_version_status(snap, now, now), steps=_OPEN_SETTINGS, page=_stamped(tmp_path, now))
+    line = text_of(dom, "version-line")
+    assert "restart the Claude app" not in line and "older" not in line
+    page = (FIXTURES.parents[2] / "app" / "zotwise.html").read_text(encoding="utf-8")
+    assert "restart the Claude app" not in page
 
 
 def test_an_unstamped_app_says_so_without_a_warning(snap: Dict[str, Any]) -> None:

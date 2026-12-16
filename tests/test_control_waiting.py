@@ -23,6 +23,13 @@ def cfg(tmp_path: Path) -> Config:
     return Config(vault_root=tmp_path / "vault", data_dir=data)
 
 
+@pytest.fixture(autouse=True)
+def long_since_booted(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A test machine may have booted minutes ago (a fresh CI runner); these waits started within the last hours.
+    from zotwise import waiting
+    monkeypatch.setattr(waiting, "boot_time", lambda: datetime.now().timestamp() - 30 * 24 * 3600)
+
+
 def _at(minutes_ago: float) -> str:
     """A log line's local time stamp, `minutes_ago` before now."""
     return (datetime.now() - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S")
@@ -166,3 +173,81 @@ def test_a_discovery_run_still_fetching_its_feeds_is_the_last_run_not_the_one_be
     lock_path(cfg.data_dir, "discovery").write_text(
         f"pid {os.getppid()} discovery run 20261214T020000Z-discovery-collect\n")
     assert status.last_runs(cfg)["sunday"]["run_id"] == "20261207T110000Z-discovery-run"
+
+
+# A wait the run's own end line follows is over, however soon after it the line came: the run was stopped then
+# (Ctrl-C, the app's Stop, a logout), and nothing goes on by itself.
+
+@pytest.mark.parametrize("end", ["end: stopped (SIGINT)", "end: stopped (SIGTERM)", "stop: weekly usage 61% >= 60%"])
+def test_an_auto_run_stopped_within_a_minute_of_its_wait_is_not_waiting(cfg: Config, end: str) -> None:
+    (cfg.data_dir / "weekly_run.log").write_text(f"{_at(3000)} start: weekly run\n{_at(2900)} end: completed\n")
+    (cfg.data_dir / "auto_run.log").write_text(
+        f"{_at(5)} start: ingest (5-hour max 90%)\n{_at(1)} wait 9000 s: 5-hour 92% >= 90%, sleeping until x\n"
+        f"{_at(1)} {end}\n")
+    assert _waits(cfg) == []
+    assert "waiting for usage" not in _text(cfg)
+
+
+def test_a_discovery_run_interrupted_during_its_wait_is_not_waiting(cfg: Config) -> None:
+    from zotwise.waiting import discovery_run_live
+    run_id = "20261214T110000Z-discovery-run"
+    logs = cfg.data_dir / "logs" / "runs"
+    logs.mkdir(parents=True)
+    log = logs / f"{run_id}.log"
+    wait = (f"{_at(10)},200 INFO zotwise.run: wait 3600 s: 5-hour 90% >= 90%, sleeping until 11:12 EST\n"
+            f"{_at(10)},201 INFO zotwise.run: Both locks are let go while waiting; they are taken again before "
+            "triage goes on\n")
+    log.write_text(wait)
+    assert discovery_run_live(cfg.data_dir, run_id, datetime.now().timestamp())
+    # Stopped by a signal a moment later: the console's last line says so.
+    log.write_text(wait + f"{_at(10)},900 ERROR zotwise.run: interrupted (SIGTERM)\n")
+    assert not discovery_run_live(cfg.data_dir, run_id, datetime.now().timestamp())
+
+
+def test_a_usage_wait_from_before_the_last_boot_is_not_waiting(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A restart killed the run during its wait (no line after it): a process never outlives a boot.
+    from zotwise import waiting
+    run_id = "20261214T110000Z-discovery-run"
+    logs = cfg.data_dir / "logs" / "runs"
+    logs.mkdir(parents=True)
+    log = logs / f"{run_id}.log"
+    log.write_text(f"{_at(60)},200 INFO zotwise.run: wait 18000 s: 5-hour 90% >= 90%, sleeping until x\n")
+    (cfg.data_dir / "auto_run.log").write_text(f"{_at(60)} wait 18000 s: 5-hour 92% >= 90%, sleeping until x\n")
+    now = datetime.now().timestamp()
+    assert waiting.discovery_run_live(cfg.data_dir, run_id, now)
+    assert [w["run"] for w in waiting.waiting_runs(cfg.data_dir, log, now)] == ["auto run", "discovery run"]
+    monkeypatch.setattr(waiting, "boot_time", lambda: now - 30 * 60)
+    assert not waiting.discovery_run_live(cfg.data_dir, run_id, now)
+    assert waiting.waiting_runs(cfg.data_dir, log, now) == []
+    # No boot time to be had: the wait's own time decides, as before.
+    monkeypatch.setattr(waiting, "boot_time", lambda: None)
+    assert waiting.discovery_run_live(cfg.data_dir, run_id, now)
+
+
+# An auto run waiting for a lock another run took during its usage wait: its own poll line, read as the weekly
+# script's lock wait is.
+
+def test_an_auto_runs_lock_wait_reads_as_waiting_for_a_lock(cfg: Config) -> None:
+    (cfg.data_dir / "weekly_run.log").write_text(f"{_at(3000)} start: weekly run\n{_at(2900)} end: completed\n")
+    (cfg.data_dir / "auto_run.log").write_text(
+        f"{_at(90)} wait 3000 s: 5-hour 92% >= 90%, sleeping until x\n"
+        f"{_at(39)} batch result: exit 5\n"
+        f"{_at(5)} wait: a lock is held by another zotwise run, taken while this run waited for the 5-hour "
+        "window; waited 30 of 120 minutes, checking every 5 minutes\n")
+    waits = _waits(cfg)
+    assert [(w["run"], w["kind"]) for w in waits] == [("auto run", "lock")], waits
+    assert waits[0]["message"].startswith("a lock is held by another zotwise run")
+    assert "waiting for a lock (auto run)" in _text(cfg)
+    # Past its 2 hours with nothing after it: not waiting.
+    (cfg.data_dir / "auto_run.log").write_text(
+        f"{_at(200)} wait: a lock is held by another zotwise run, taken while this run waited for the 5-hour "
+        "window; waited 115 of 120 minutes, checking every 5 minutes\n")
+    assert _waits(cfg) == []
+
+
+def test_the_auto_run_lock_wait_line_is_the_one_the_script_writes() -> None:
+    from zotwise.config import REPO_ROOT
+    script = (REPO_ROOT / "scripts" / "auto_run.sh").read_text()
+    assert ('say "wait: a lock is held by another zotwise run, taken while this run waited for the 5-hour window; '
+            'waited $(( LOCK_WAITED / 60 )) of $(( LOCK_WAIT / 60 )) minutes, checking every $(( LOCK_POLL / 60 )) '
+            'minutes"') in script

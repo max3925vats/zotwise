@@ -25,6 +25,7 @@ import os
 import re
 import signal
 import sys
+import threading
 import time
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -57,9 +58,11 @@ class Interrupted(BaseException):
     """A termination signal arrived. A BaseException like KeyboardInterrupt, so every `finally`
     runs and no `except Exception` swallows it."""
 
-    def __init__(self, signum: int) -> None:
+    def __init__(self, signum: int, detail: str = "") -> None:
         super().__init__(signal.Signals(signum).name)
         self.signum = signum
+        # What the stop leaves that the stop line should name (a batch already submitted and recorded).
+        self.detail = detail
 
 
 def lock_path(data_dir: Path, domain: str) -> Path:
@@ -551,6 +554,11 @@ def run_locked(data_dir: Path, domains: Sequence[str], holder: str, body: Callab
         return EXIT_LOCK
 
 
+# The signal handlers of the outermost signals_raise block in force, so an inner block (ingest and `experiment
+# run` keep their own, for a call that does not come through cli.main) leaves them alone.
+_RAISING: List[bool] = []
+
+
 @contextmanager
 def signals_raise() -> Iterator[None]:
     """SIGTERM and SIGHUP raise Interrupted for the duration, so cleanup runs as for Ctrl-C; the
@@ -558,7 +566,14 @@ def signals_raise() -> Iterator[None]:
 
     Only the first signal raises. The scripts forward SIGTERM to their child, so a zotwise child can get it twice
     (through its process group and forwarded); a second raise would cut short the cleanup the first started, so
-    later signals are noted in the log and otherwise left alone until the block ends."""
+    later signals are noted in the log and otherwise left alone until the block ends.
+
+    Nested inside another such block, this does nothing: the outer block's handler already raises once, and a second
+    handler of its own would raise again during the outer cleanup. A signal a parent set to be ignored stays
+    ignored, and off the main thread, where handlers cannot be set, this does nothing."""
+    if _RAISING or threading.current_thread() is not threading.main_thread():
+        yield
+        return
     raised: List[int] = []
 
     def handler(signum: int, frame: object) -> None:
@@ -568,9 +583,14 @@ def signals_raise() -> Iterator[None]:
         raised.append(signum)
         raise Interrupted(signum)
 
-    previous = {s: signal.signal(s, handler) for s in (signal.SIGTERM, signal.SIGHUP)}
+    previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
+    for s, h in previous.items():
+        if h is not signal.SIG_IGN:
+            signal.signal(s, handler)
+    _RAISING.append(True)
     try:
         yield
     finally:
+        _RAISING.pop()
         for s, h in previous.items():
-            signal.signal(s, h)
+            signal.signal(s, h if h is not None else signal.SIG_DFL)

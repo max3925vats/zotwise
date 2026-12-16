@@ -18,7 +18,7 @@ Crossref once per added paper (for its metadata) as well as writing to Zotero.
   --now            run once now, in the foreground (what the launchd agent runs)
   -n, --dry-run    print what each step would do; run nothing, write nothing
   --install        write and load the launchd agent from [weekly_run] in config.toml
-  --uninstall      unload the agent and remove its plist
+  --uninstall      remove the agent's plist and unload it
   --force          with --install or --uninstall: go on while the scheduled run is running, which stops it
   -q, --quiet      the result lines only; passed on to every zotwise run
   -v, --verbose    passed on to every zotwise run
@@ -31,13 +31,17 @@ Examples:
 The library lock is waited for up to 2 hours at the start, and again before consolidate when that step first
 waited for the 5-hour window (no lock is held while waiting).
 
-A signal (SIGTERM from launchd, a logout or a restart; SIGHUP; Ctrl-C) ends the run cleanly: `end: stopped
-(SIGTERM)` first, the step it was in recorded as stopped, then the run log line, the note and the notification.
-No later step starts and nothing resumes it on its own: run scripts/weekly_run.sh --now.
+A signal (SIGTERM from launchd, a logout, a restart or the app's Stop; SIGHUP; Ctrl-C) ends the run cleanly:
+`end: stopped (SIGTERM)` first, the step it was in recorded as stopped (its zotwise command told to stop and
+given up to 30 seconds), then the run log line, the note and the notification. No later step starts and nothing
+resumes it on its own: run scripts/weekly_run.sh --now. A signal during the note, once every step has its
+result, stops nothing: the run counts as it stands, and the note, the notification and the end line (`end:
+completed; stopped during the note by SIGTERM`) say so. An uninstall removes the plist before it stops a run.
 
 Exit: 0 completed; 1 stopped at a step; 2 bad arguments; 3 --now typed in a terminal found a usage cap
 reached before its first step (nothing started); 5 --install or --uninstall refused while the scheduled run is
-running (pass --force to stop it); 143, 129 or 130 stopped by SIGTERM, SIGHUP or SIGINT. Lines go to
+running (pass --force to stop it); 143, 129 or 130 stopped by SIGTERM, SIGHUP or SIGINT (0 or 1, as for a run
+that ended, when the signal came during the note). Lines go to
 <data_dir>/weekly_run.log.
 EOF
 }
@@ -140,9 +144,11 @@ if [[ $MODE == install ]]; then
   exit 0
 fi
 if [[ $MODE == uninstall ]]; then
+  # The plist goes first, so the agent is gone (launchd loads no plist at the next login) whatever happens to the
+  # stop of a run still going.
+  if [[ -f "$PLIST" ]]; then rm "$PLIST"; echo "removed $PLIST"; else echo "not installed: no $PLIST"; fi
   unload_agent "$LABEL" weekly_run.sh --uninstall
   remove_old_agent
-  if [[ -f "$PLIST" ]]; then rm "$PLIST"; echo "removed $PLIST"; else echo "not installed: no $PLIST"; fi
   exit 0
 fi
 
@@ -313,13 +319,17 @@ mkdir -p "$DATA_DIR"
 
 STATE="$(mktemp "${TMPDIR:-/tmp}/weekly_run_state.XXXXXX")"
 CHECK_SAID=""
-trap 'rm -f "$STATE" ${CHECK_SAID:+"$CHECK_SAID"}' EXIT
+# What the report helper prints (step 7), kept in a file so a signal during it can wait for it and still read it.
+REPORT_OUT="$(mktemp "${TMPDIR:-/tmp}/weekly_run_report.XXXXXX")"
+trap 'rm -f "$STATE" "$REPORT_OUT" ${CHECK_SAID:+"$CHECK_SAID"}' EXIT
 
 # The step under way, recorded as stopped when a signal ends the run; empty between steps. REPORTING: step 7 began.
 CURRENT_STEP=""
 # The auto_run.log line the model step under way started at; empty outside ingest, summaries and equations.
 STEP_FROM=""
 REPORTING=0
+# How far step 7 got: 1 the report is being written, 2 its lines are in the log, 3 the notification was shown.
+REPORT_STAGE=0
 begin() { CURRENT_STEP="$1"; }
 # The first step with no result yet, the one a signal between two steps stopped.
 next_step() {
@@ -337,12 +347,12 @@ CHILD_GRACE=30
 on_signal() {   # $1 the signal's name without SIG, $2 the exit code
   # A restart sends every process a signal, so a second one may follow: it must not cut this short.
   trap '' TERM HUP INT PIPE
+  [[ $REPORTING -eq 0 ]] || during_note "$1"
   local sig="SIG$1" step="$CURRENT_STEP" child from="$STEP_FROM"
   child="$(child_pid)"
   end_pause
   pass_on "$1"
   say "end: stopped ($sig)"
-  [[ $REPORTING -eq 0 ]] || exit "$2"
   [[ -n "$step" ]] || step="$(next_step)"
   [[ -z "$step" ]] || record "$step" stopped "stopped by $sig (the Mac restarted or logged out, or the job was unloaded)"
   echo "signal=$sig" >> "$STATE"
@@ -353,15 +363,46 @@ on_signal() {   # $1 the signal's name without SIG, $2 the exit code
   report
   exit "$2"
 }
+# A signal during step 7: every step already had its result, so the run counts as it stands, stopped during the
+# note, and nothing needs running again (no step is recorded stopped, and no screen suggests --now). The report
+# under way is not told (it ignores the signal) but waited for; the note then gets a line saying so, and the
+# notification too unless it was already shown. The end line is the run's outcome with the stop after it.
+during_note() {   # $1 the signal's name without SIG
+  local sig="SIG$1" child
+  child="$(child_pid)"
+  [[ -z "$child" ]] || wait_children "$CHILD_GRACE" "$child" || true
+  [[ $REPORT_STAGE -ge 2 ]] || read_report
+  read_into N_ "${HELPER[@]}" during-note --note "$N_note" --signal "$sig" --notification "$N_notification"
+  [[ $REPORT_STAGE -ge 2 ]] || say "note: $N_note"
+  if [[ $REPORT_STAGE -lt 3 ]]; then
+    say "notification: $N_notification"
+    notify_report
+  fi
+  say "end: $N_outcome; stopped during the note by $sig"
+  [[ $N_outcome == completed ]] && exit 0
+  exit 1
+}
 # Step 7: the note and the notification, whatever happened (a stop by a signal included, through on_signal).
 # Preset, so a report that prints nothing still notifies and ends the run as failed instead of stopping it under
-# set -u.
+# set -u. The helper runs in the background (run_child), so a signal during it is acted on at once.
 report() {
   REPORTING=1
+  REPORT_STAGE=1
   N_note="none written" N_notification="Weekly run: the report could not be read; see weekly_run.log" N_outcome=failed
-  read_into N_ "${HELPER[@]}" report --state "$STATE"
+  run_child write_report
+  read_report
   say "note: $N_note"
   say "notification: $N_notification"
+  REPORT_STAGE=2
+  notify_report
+}
+# The job's own redirection (exec, so the job is the helper itself): one around run_child would take a trap's lines
+# too.
+write_report() { exec "${HELPER[@]}" report --state "$STATE" > "$REPORT_OUT"; }
+read_report() { read_into N_ cat "$REPORT_OUT"; }
+notify_report() {
+  # Counted as shown before it is: a signal while it shows must not show a second one.
+  REPORT_STAGE=3
   TEXT="${N_notification//\\/}"
   TEXT="${TEXT//\"/\'}"
   osascript -e "display notification \"$TEXT\" with title \"Literature vault\"" >/dev/null 2>&1 \
@@ -568,6 +609,8 @@ fi
 
 # Step 7: the note and the notification (report, above), whatever happened.
 report
+# The run is over: a signal from here on has nothing left to stop.
+trap '' TERM HUP INT
 say "end: $N_outcome"
 [[ $N_outcome == completed ]] && exit 0
 exit 1

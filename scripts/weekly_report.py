@@ -22,6 +22,7 @@ import json
 import os
 import plistlib
 import re
+import signal
 import sys
 import tempfile
 import time
@@ -433,9 +434,9 @@ def weekly_batch_spans(auto: List[str], state: Dict[str, str]) -> List[Tuple[dat
 
 
 def previous_without_end(cfg: Config, state: Dict[str, str]) -> Optional[Dict[str, str]]:
-    """The run before this one, when its block of weekly_run.log has no end line and its process is gone (it
-    was killed with no time to write one): its start and the time of its last line. Read from the lines the log
-    had when this run began (`log_from`)."""
+    """The run before this one, when its block of weekly_run.log has no end line and it is no longer running (its
+    process is gone, it started before the last boot, or it names no process and is too old to be running): its
+    start and the time of its last line. Read from the lines the log had when this run began (`log_from`)."""
     try:
         upto = int(state.get("log_from") or 0)
         lines = (cfg.data_dir / "weekly_run.log").read_text(encoding="utf-8", errors="replace").splitlines()[:upto]
@@ -498,6 +499,21 @@ def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
     out = weekly_note.outcome(steps)
     return {"note": str(note), "outcome": str(out["outcome"]), "ended": ended,
             "notification": weekly_note.notification(week, ref["count"], out)}
+
+
+def during_note(note: Path, sig: str, notification: str) -> Dict[str, str]:
+    """A signal during the note step: the note says so under its outcome (when it was written), and so does the
+    notification."""
+    if note.is_file():
+        note.write_text(weekly_note.mark_during_note(note.read_text(encoding="utf-8"), sig), encoding="utf-8")
+    return {"notification": weekly_note.during_note_notification(notification, sig)}
+
+
+def ignore_signals() -> None:
+    """The note and the run log line are written whatever signal comes: the weekly run waits for them (launchd's
+    ExitTimeOut bounds the whole), and the app's Stop reaches this process as well as the run."""
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, signal.SIG_IGN)
 
 
 def logs_line(cfg: Config) -> str:
@@ -576,9 +592,18 @@ def main(argv: List[str]) -> int:
     g.add_argument("--since", required=True, help="the weekly run's start, ISO UTC")
     r = sub.add_parser("report")
     r.add_argument("--state", type=Path, required=True)
+    d = sub.add_parser("during-note", help="a signal came during the note step: say so in the note and notification")
+    d.add_argument("--note", type=Path, required=True)
+    d.add_argument("--signal", required=True, help="its name, such as SIGTERM")
+    d.add_argument("--notification", required=True, help="the notification the report gave")
     args = parser.parse_args(argv)
+    if args.cmd in ("report", "during-note"):
+        ignore_signals()
     if args.cmd == "code-step" and not (args.step == "consolidate" and args.since):
         _print(code_step(args.step, args.code, _said(args.said)))
+        return 0
+    if args.cmd == "during-note":
+        _print(during_note(args.note, args.signal, args.notification))
         return 0
     try:
         cfg = config()

@@ -160,6 +160,16 @@ def test_a_failed_repeat_exits_1(env):
     assert "2 of 2 repeats failed" in out.getvalue()
 
 
+def test_a_refused_only_session_run_exits_1(env):
+    # A refused session is no clean run, as a failed one: a script or the app reads the exit code alone.
+    cfg, skill, _ = env
+    out = io.StringIO()
+    code = run_equations_experiment(cfg, EquationsOptions("e7", ("AAAA0001",), 1, skill_dir=skill),
+                                    FakeTranscribe(mode="refused"), out, FakeRenderer())
+    assert code == 1, out.getvalue()
+    assert "refused" in out.getvalue() and "1 of 1 repeats failed" in out.getvalue()
+
+
 def test_a_session_usage_limit_stops_with_exit_3_and_a_manifest_row(env):
     # The second repeat's session meets a usage limit: the run stops there (exit 3, as at a cap), the session is
     # in the manifest as usage_limit, and the same command resumes it.

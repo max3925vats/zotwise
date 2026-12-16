@@ -1521,7 +1521,7 @@ async function review(a, card, given) {
 function batchLine(a, params, fallback, configFallback, dollarField) {
   const cap = configValue("api_usd_cap_per_run");
   const capText = cap !== undefined && cap !== null && cap !== "" ? `api_usd_cap_per_run ($${cap})` : "api_usd_cap_per_run in config.toml";
-  if (a.paid === "config") return `This lets it send requests to the Anthropic Batch API where config.toml routes them there, billed to your API key; each Batch API step spends at most ${capText}.`;
+  if (a.paid === "config") return `This lets it send requests to the Anthropic Batch API where config.toml routes them there (a Batch API route, or a fallback switched on in Settings), billed to your API key; each of its Batch API steps stops at the per-run cap, ${capText}.`;
   const wholeRun = /auto_run/.test(a.command || "");
   const given = params.usd_total ?? params.usd_cap;
   const limit = !dollarField || given === undefined ? capText
@@ -1693,9 +1693,10 @@ function renderSettings() {
     versionLine());
 }
 // Which app and which zotwise: short commits, the full hashes and dates on hover. When the page itself changed
-// since this app was published (its hash then and now differ; a commit elsewhere does not count), or
-// zotwise's process runs older code than the repository, the line says which is behind and what fixes it, in
-// the muted warning colour: nothing is broken, something is stale.
+// since this app was published (its hash then and now differ; a commit elsewhere does not count), the line says
+// so and to republish the app, in the muted warning colour: nothing is broken, something is stale. Whether a chat
+// server runs older code is not said here: the status comes from a fresh process each time, which always loaded
+// the repository as it is, so that server cannot be seen from here (the chat's own status says).
 function versionLine() {
   const [z] = part("zotwise");
   const cut = (c) => (c ? String(c).slice(0, 7) : "unknown");
@@ -1703,7 +1704,6 @@ function versionLine() {
   const repo = z?.commit || z?.loaded_commit || null;
   const behind = [];
   if (APP_BUILD.app_sha256 && z?.app_sha256 && APP_BUILD.app_sha256 !== z.app_sha256) behind.push("The app's page changed since it was published: republish the app.");
-  if (z?.behind) behind.push(`zotwise runs ${cut(z.loaded_commit)}, older than the repository's ${cut(z.commit)}: restart the Claude app.`);
   const tip = [`App build: ${APP_BUILD.commit ? `${APP_BUILD.commit}, published ${APP_BUILD.date}` : "not stamped (published without scripts/app_stamp.py)"}`,
     z ? `zotwise ${z.version}: repository at ${z.commit || "no commit"}, loaded ${z.loaded_commit || "no commit"}${z.app_sha256 && APP_BUILD.app_sha256 ? (z.app_sha256 === APP_BUILD.app_sha256 ? ", page as published" : ", page changed since publishing") : ""}` : "zotwise did not say its version (an older zotwise)"].join("; ");
   return el("p", { class: behind.length ? "small warn" : "small muted", id: "version-line", "data-tip": tip },
@@ -1724,7 +1724,7 @@ async function renderRunSettings(holder) {
   const said = (node, r) => { node.className = r.code === 0 ? "small ok" : "small fail"; node.textContent = (r.stdout + r.stderr).trim().split("\n").pop() || (r.code === 0 ? "Saved." : "Not saved."); };
   const switches = FALLBACK_KEYS.map(([key, label]) => {
     const line = el("div", { class: "small" });
-    const tell = (on) => { line.className = on ? "small warn" : "small muted"; line.textContent = on ? `On: after a real usage limit, what is left may go to the Batch API and spend money, within ${capText}, in scheduled runs, terminal runs and starts from this app alike; a start here then asks for a dollar limit. A stop at a usage cap never goes.` : "Off: a stop leaves what is left for the next run."; };
+    const tell = (on) => { line.className = on ? "small warn" : "small muted"; line.textContent = on ? `On: after a real usage limit, what is left may go to the Batch API and spend money, within ${capText}. This covers scheduled runs, terminal runs and one-off ingest, summaries, equations and triage starts from this app, which then ask for a dollar limit. Auto runs, and the weekly and discovery runs, started from this app ignore it: they stop at a usage limit unless you let them use the Batch API when you start them. A stop at a usage cap never goes.` : "Off: a stop leaves what is left for the next run."; };
     const box = el("input", { type: "checkbox", checked: configValue(key) === "batch_api" });
     box.addEventListener("change", async () => {
       const on = box.checked; tell(on);

@@ -166,8 +166,9 @@ Every command uses the same numbers, so the scheduled scripts and the app can ac
 | Code | Meaning |
 |---|---|
 | 0 | Finished, or nothing to do; also a run that gave way to a scheduled run (it says so, and the same command resumes) |
-| 1 | Any other stop, or an error (an unstable Zotero read included, in `zotero inventory`, ingest, `discovery add-ticked` and `discovery run`: Zotero answered); also a Batch API experiment run (`experiment api` and the experiment arms) in which any paper or unit failed or was refused |
+| 1 | Any other stop, or an error (an unstable Zotero read included, in `zotero inventory`, ingest, `discovery add-ticked` and `discovery run`: Zotero answered); also an experiment run in which any paper or unit failed or was refused, in every arm (`experiment run`, `experiment api`, the `summaries` and `equations` arms on either route, and `consolidate`), a refused-only run included |
 | 2 | Zotero or Claude Code unreachable (the `claude` command not on the PATH included), or not signed in (in `experiment api`, the experiment arms on the Batch API and the PaperQA bench, the Anthropic API key missing, expired or rejected); also arguments refused, Python's own argument errors included |
 | 3 | A usage cap or a usage limit, in every command that starts model work (`ask eval` at the weekly run's window included); also a dollar cap that stops a run before its work is done (the PaperQA bench, an explore triage run at its whole-run cap). A per-run cap that leaves the rest queued for the next run (backlog and backfill triage, the Batch API routes) is a normal finish, 0, with the reason in the run's lines |
 | 4 | The integrity-check thresholds are not set |
 | 5 | Another zotwise run holds a lock this command needs |
+| 143, 129, 130 | Stopped by SIGTERM (a script, the app's Stop, launchd), SIGHUP (a closed terminal) or Ctrl-C. Every command ends the same way: its `claude` sessions are stopped, its locks released and its temp folders removed, its run log ends with an `interrupted` line, and one stop line on stderr says so (naming a Batch API batch already submitted, which the next run collects) |

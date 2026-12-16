@@ -9,6 +9,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -35,17 +36,28 @@ FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 # writes its parts from $FAKE_DIR/consolidate_parts;
 # discovery add-ticked exits $FAKE_DIR/add_ticked_code (0) and skips $FAKE_DIR/add_no_identifier papers (none) for
 # want of an identifier. check refuses (exit 1, the refusal line on stderr) while $FAKE_DIR/check_refuses exists.
-# A command named in $FAKE_DIR/block (one per line, `<command> [<call number>]`, every call when none) touches
-# $FAKE_DIR/blocked and runs until a SIGTERM or SIGHUP, which it records in $FAKE_DIR/signals and ends on with
-# 128 + the signal, as zotwise's own handlers do.
+# A command named in $FAKE_DIR/block (one per line, `<command> [<call number>]`, every call when none) starts a
+# stand-in for a claude session in a session of its own (script_procs.SESSION_PY), touches $FAKE_DIR/blocked and
+# runs until a signal. By default it ends as every zotwise command does on SIGTERM or SIGHUP: the first one is
+# recorded in $FAKE_DIR/signals, ends the session and exits 128 + the signal, and a later one is ignored. With
+# $FAKE_DIR/no_handler it has no handler: the signal kills it at once and the session runs on, out of reach.
 set -euo pipefail
 if [[ " $* " == *" --parse-only "* ]]; then exit 0; fi
 echo "$*" >> "$FAKE_DIR/calls"
 cmd="$1"
 n=$(grep -c "^$cmd" "$FAKE_DIR/calls" || true)
 if grep -qx "$cmd\( $n\)\{0,1\}" "$FAKE_DIR/block" 2>/dev/null; then
-  trap 'echo "$cmd TERM" >> "$FAKE_DIR/signals"; exit 143' TERM
-  trap 'echo "$cmd HUP" >> "$FAKE_DIR/signals"; exit 129' HUP
+  stop() {
+    trap '' TERM HUP
+    echo "$cmd $1" >> "$FAKE_DIR/signals"
+    kill "$(cat "$FAKE_DIR/session_pid")" 2>/dev/null || true
+    exit "$2"
+  }
+  if [[ ! -f "$FAKE_DIR/no_handler" ]]; then
+    trap 'stop TERM 143' TERM
+    trap 'stop HUP 129' HUP
+  fi
+@START_SESSION@
   # With $FAKE_DIR/signal_parent, it sends its parent a SIGTERM first, at once, as a restart would.
   [[ ! -f "$FAKE_DIR/signal_parent" ]] || kill -TERM "$PPID"
   touch "$FAKE_DIR/blocked"
@@ -132,7 +144,7 @@ case "$cmd" in
 esac
 echo "fake zotwise: unexpected command $*" >&2
 exit 9
-"""
+""".replace("@START_SESSION@", script_procs.START_SESSION)
 
 EVENT_PY = """import json, sys, time
 path, five, week = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
@@ -174,7 +186,11 @@ echo "$*" >> "$FAKE_DIR/open"
 [[ -f "$FAKE_DIR/zotero_starts" ]] && touch "$FAKE_DIR/zotero_up"
 exit 0
 """,
-    "osascript": "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$FAKE_DIR/osascript\"\n",
+    # With $FAKE_DIR/signal_in_notify, it sends its parent a SIGTERM once the notification is shown.
+    "osascript": r"""#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_DIR/osascript"
+if [[ -f "$FAKE_DIR/signal_in_notify" ]]; then rm "$FAKE_DIR/signal_in_notify"; kill -TERM "$PPID"; fi
+""",
     "launchctl": r"""#!/usr/bin/env bash
 echo "$*" >> "$FAKE_DIR/launchctl"
 # With $FAKE_DIR/forget_on_bootout, a bootout removes the job at once, as launchd may while its process still ends:
@@ -221,6 +237,7 @@ def fake(tmp_path):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     (fake_dir / "event.py").write_text(EVENT_PY)
+    (fake_dir / "session.py").write_text(script_procs.SESSION_PY)
     (fake_dir / "zotero_up").touch()
     config = tmp_path / "config.toml"
     config.write_text(f'vault_root = "{vault}"\ndata_dir = "{data}"\nzotero_api = "http://zotero.test/api/users/0"\n'
@@ -229,7 +246,9 @@ def fake(tmp_path):
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake_dir), "FAKE_DATA": str(data),
            "FAKE_VAULT": str(vault), "AUTO_RUN_CONFIG": str(config), "WEEKLY_RUN_FACTS": str(facts),
            "AUTO_RUN_CAFFEINATED": "1", "WEEKLY_RUN_CAFFEINATED": "1", "HOME": str(home)}
-    return {"dir": fake_dir, "data": data, "vault": vault, "home": home, "env": env, "facts": facts}
+    yield {"dir": fake_dir, "data": data, "vault": vault, "home": home, "env": env, "facts": facts}
+    # A session stand-in a handler-less fake left running ends with the test, whatever happened.
+    script_procs.end_session(fake_dir)
 
 
 def _facts(fake, consolidate_new: int = 0, summaries_due: int = 0, refused_lines: Optional[List[str]] = None,
@@ -904,7 +923,7 @@ def test_install_with_force_waits_for_the_process_itself_once_launchd_forgets_th
     shell = script_procs.start(["bash", "-c", "/bin/sleep 1.5 >/dev/null 2>&1 & echo $!"], stdout=subprocess.PIPE,
                                text=True)
     pid = int(shell.stdout.readline().strip())
-    shell.wait()
+    shell.wait(timeout=30)
     # The fake sleep returns at once, so the wait counts its rounds, not seconds: room for the process's 1.5 s.
     fake["env"]["AGENT_STOP_WAIT"] = "100000"
     try:
@@ -929,27 +948,69 @@ def test_install_with_force_gives_up_on_a_run_that_does_not_end(fake):
     assert not any(c.startswith("bootstrap") for c in r["launchctl"])
 
 
+
+def test_uninstall_with_force_removes_the_plist_before_it_stops_the_run(fake):
+    # The agent is gone whatever happens to the stop: a run that outlives the wait leaves no plist for launchd to
+    # load again at the next login.
+    plist = fake["home"] / "Library" / "LaunchAgents" / "com.zotwise.weekly.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/>")
+    (fake["dir"] / "agent_pid").write_text(str(_dead_pid()))       # launchd keeps naming it: it never ends
+    fake["env"]["AGENT_STOP_WAIT"] = "3"
+    r = _run(fake, "--uninstall", "--force")
+    assert r["code"] == 1, r["out"]
+    assert not plist.exists()
+    out = r["out"]
+    assert out.index(f"removed {plist}") < out.index("waiting for pid"), out
+    assert "still running after 3 s; the agent is removed, so it does not start again" in out, out
+    assert not any(c.startswith("bootstrap") for c in r["launchctl"])
+
 def test_force_goes_only_with_an_install(fake):
     r = _run(fake, "--now", "--force")
     assert r["code"] == 2 and r["calls"] == [] and "--force goes with --install or --uninstall" in r["out"]
 
 
-def _wait_for(path: Path, proc, seconds: float = 90) -> None:
+def _ended_early(proc) -> str:
+    """What a script that ended before the test was ready said: its group is killed first, so a process it left
+    holding the pipe cannot keep the read waiting."""
+    script_procs.kill_group(proc)
+    return proc.communicate(timeout=10)[0]
+
+
+def _wait_until(ready, proc, what: str, seconds: float = 90) -> None:
     end = time.time() + seconds
-    while not path.exists():
-        assert proc.poll() is None, proc.communicate()[0]
-        assert time.time() < end, f"{path.name} never appeared"
+    while not ready():
+        assert proc.poll() is None, _ended_early(proc)
+        assert time.time() < end, f"{what} never happened"
         time.sleep(0.05)
 
 
-def _signalled(fake, signum: int, *args: str) -> Dict[str, Any]:
-    """Starts `--now`, waits for the fake to say it is blocked, sends the signal to the script, and reads all."""
+def _wait_for(path: Path, proc, seconds: float = 90) -> None:
+    _wait_until(path.exists, proc, f"{path.name} appearing", seconds)
+
+
+def _signalled(fake, signum: int, *args: str, group: bool = False, again: bool = False) -> Dict[str, Any]:
+    """Starts `--now`, waits for the fake to say it is blocked, sends the signal, and reads all. To the script
+    alone, as launchd does, or with `group` to its whole process group, as the app's Stop does (the script leads
+    its group, from script_procs.start). `again`: once the end line is written, the same signal again, as a
+    restart may send while the run cleans up."""
     import signal as _signal
+    sig = _signal.Signals(signum)
     proc = script_procs.start(["bash", str(SCRIPT), "--now", *args], env=fake["env"], stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def send() -> None:
+        if group:
+            os.killpg(proc.pid, sig)
+        else:
+            proc.send_signal(sig)
+    log = fake["data"] / "weekly_run.log"
     try:
         _wait_for(fake["dir"] / "blocked", proc)
-        proc.send_signal(_signal.Signals(signum))
+        send()
+        if again:
+            _wait_until(lambda: log.exists() and " end: " in log.read_text(), proc, "the end line")
+            send()
     except BaseException:
         script_procs.kill_group(proc)
         raise
@@ -1047,6 +1108,116 @@ def test_a_signal_during_summaries_or_the_equations_fill_stops_that_step(fake, s
     assert "all" not in _commands(r), r["calls"]
     if step == "summaries":
         assert "equations" not in _commands(r), r["calls"]
+    # Its handler ended its session: nothing of the run is still working.
+    assert script_procs.session_gone(fake["dir"])
+
+
+
+# The app's Stop signals the run's whole process group, so the script and the step's command each get SIGTERM
+# twice (directly and passed on), and a restart may send another while the run cleans up: none of it may cut the
+# cleanup short or write anything twice.
+@pytest.mark.parametrize("again", [False, True])
+def test_a_stop_of_the_whole_group_ends_the_run_once_even_with_a_second_signal(fake, again):
+    from zotwise.waiting import stopped_by_signal, weekly_block
+    _facts(fake, summaries_due=2)
+    (fake["dir"] / "block").write_text("summaries\n")
+    r = _signalled(fake, 15, group=True, again=again)
+    assert r["code"] == 143, _runs_detail(r)
+    _assert_stopped(r, "SIGTERM", "summaries")
+    lines = r["log"].splitlines()
+    assert [x for x in lines if " end: " in x][0].endswith("end: stopped (SIGTERM)")
+    assert len([x for x in lines if " end: " in x]) == 1, r["log"]
+    assert len([x for x in lines if " note: " in x]) == 1 and len([x for x in lines if " summaries: " in x]) == 1
+    # The command's handler ran once; its session is gone.
+    assert r["signals"] == ["summaries TERM"]
+    assert script_procs.session_gone(fake["dir"])
+    auto_log = (fake["data"] / "auto_run.log").read_text().splitlines()
+    assert len([x for x in auto_log if " end: " in x]) == 1 and auto_log[-1].endswith("end: stopped (SIGTERM)")
+    # Every screen reads it as stopped by the signal, with nothing still running.
+    block = weekly_block(lines, time.time())
+    assert block["state"] == "ended" and block["end"] == "stopped (SIGTERM)" and stopped_by_signal(block["end"])
+
+
+
+# The scheduled runs find no zotwise on launchd's PATH and run `uv run --project <repo> zotwise`, so the command a
+# signal is passed on to is uv, which passes it on to zotwise and exits with its code.
+UV_STANDIN = r"""#!/usr/bin/env python3
+# uv for a test: `uv run ... zotwise ARGS` runs the fake zotwise as a child, as the real uv runs the project's:
+# SIGTERM, SIGHUP and SIGINT passed on to it, and its exit code as uv's own (128 + the signal when one killed
+# it). Each such call is recorded in $FAKE_DIR/uv_zotwise. Anything else is the real uv.
+import os, signal, subprocess, sys
+args = sys.argv[1:]
+if args[:1] == ["run"] and "zotwise" in args:
+    rest = args[args.index("zotwise") + 1:]
+    with open(os.path.join(os.environ["FAKE_DIR"], "uv_zotwise"), "a") as fh:
+        fh.write(" ".join(rest) + "\n")
+    child = subprocess.Popen([os.environ["FAKE_ZOTWISE"], *rest])
+
+    def forward(signum, frame):
+        try:
+            child.send_signal(signum)
+        except ProcessLookupError:
+            pass
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, forward)
+    code = child.wait()
+    sys.exit(128 - code if code < 0 else code)
+os.execv(os.environ["REAL_UV"], [os.environ["REAL_UV"], *args])
+"""
+
+
+def _through_uv(fake) -> None:
+    """No zotwise on PATH (the project's own folder left out too), and the uv stand-in first, as under launchd."""
+    real = shutil.which("uv")
+    assert real is not None
+    bin_dir = Path(fake["env"]["PATH"].split(":")[0])
+    fake_zotwise = fake["dir"] / "zotwise_fake"
+    (bin_dir / "zotwise").rename(fake_zotwise)
+    (bin_dir / "uv").write_text(UV_STANDIN)
+    (bin_dir / "uv").chmod(0o755)
+    rest = [d for d in fake["env"]["PATH"].split(":")[1:] if d and not (Path(d) / "zotwise").exists()]
+    fake["env"].update({"PATH": ":".join([str(bin_dir), *rest]), "REAL_UV": real, "FAKE_ZOTWISE": str(fake_zotwise)})
+
+
+@pytest.mark.parametrize("handler", [True, False])
+def test_a_signal_reaches_zotwise_through_uv_run_as_on_the_scheduled_path(fake, handler):
+    _through_uv(fake)
+    _facts(fake)
+    (fake["dir"] / "block").write_text("ingest\n")
+    if not handler:
+        (fake["dir"] / "no_handler").touch()
+    r = _signalled(fake, 15)
+    assert r["code"] == 143, _runs_detail(r)
+    _assert_stopped(r, "SIGTERM", "ingest")
+    # zotwise ran through uv; uv passed the signal on and gave its exit code back.
+    assert [x.split()[0] for x in (fake["dir"] / "uv_zotwise").read_text().splitlines()] == \
+        ["discovery", "ingest", "ingest"]
+    auto_log = (fake["data"] / "auto_run.log").read_text()
+    assert "batch result: exit 143, zotwise stopped by SIGTERM" in auto_log, auto_log
+    if handler:
+        assert r["signals"] == ["ingest TERM"] and script_procs.session_gone(fake["dir"])
+    else:
+        assert r["signals"] == [] and script_procs.session_alive(fake["dir"])
+
+# Every zotwise command a script runs ends its sessions on SIGTERM; a command with no handler at all would die at
+# once and leave its session running. The scripts still stop and say so, but cannot reach that session (it runs in
+# a session of its own): only the command's own handler can end it.
+@pytest.mark.parametrize("step", ["consolidate", "summaries", "equations"])
+def test_a_step_with_no_handler_dies_at_once_and_the_run_still_ends_stopped(fake, step):
+    _facts(fake, consolidate_new=3, summaries_due=2, equations_due=7)
+    (fake["dir"] / "block").write_text(f"{step}\n")
+    (fake["dir"] / "no_handler").touch()
+    r = _signalled(fake, 15)
+    assert r["code"] == 143, _runs_detail(r)
+    _assert_stopped(r, "SIGTERM", step)
+    assert r["signals"] == []                       # no handler ran
+    if step != "consolidate":
+        # auto_run.sh reads the killed command's exit as the signal's.
+        auto_log = (fake["data"] / "auto_run.log").read_text()
+        assert "batch result: exit 143, zotwise stopped by SIGTERM" in auto_log, auto_log
+        assert auto_log.rstrip().endswith("end: stopped (SIGTERM)"), auto_log
+    # The script and everything in its group are gone, and the session is not.
+    assert script_procs.session_alive(fake["dir"])
 
 
 def test_a_signal_during_the_check_stops_the_check(fake):
@@ -1073,6 +1244,56 @@ def test_a_signal_that_lands_as_a_step_starts_still_reaches_it(fake):
     assert (fake["dir"] / "signals").read_text().splitlines() == ["consolidate TERM"]
 
 
+
+# A signal during the note step (step 7), after every step had its result: the run counts as it stands.
+
+def _uv_signalling_the_report(fake) -> None:
+    """A `uv` first on PATH that sends the weekly run a SIGTERM as it starts the report (the note and the
+    notification), then runs the real uv: the signal lands while the report is being written."""
+    real = shutil.which("uv")
+    assert real is not None
+    bin_dir = Path(fake["env"]["PATH"].split(":")[0])
+    (bin_dir / "uv").write_text(f"""#!/usr/bin/env bash
+if [[ " $* " == *"/weekly_report.py report "* && -f "$FAKE_DIR/signal_in_report" ]]; then
+  rm "$FAKE_DIR/signal_in_report"
+  kill -TERM "$PPID"
+fi
+exec "{real}" "$@"
+""")
+    (bin_dir / "uv").chmod(0o755)
+
+
+@pytest.mark.parametrize("where", ["report", "notify"])
+def test_a_signal_during_the_note_counts_the_run_as_completed(fake, where):
+    from zotwise.config import load_config
+    from zotwise.control.status import last_runs
+    from zotwise.waiting import stopped_by_signal, weekly_block
+    _facts(fake)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    _uv_signalling_the_report(fake)
+    (fake["dir"] / f"signal_in_{where}").touch()
+    r = _run(fake, "--now")
+    assert r["code"] == 0, r["out"]
+    lines = [x.split(" ", 2)[2] for x in r["log"].splitlines() if x[:2] == "20"]
+    ends = [x for x in lines if x.startswith("end: ")]
+    assert ends == ["end: completed; stopped during the note by SIGTERM"], lines
+    assert lines[-1] == ends[0]
+    # Every step kept its result; none is recorded stopped by the signal.
+    assert not any("stopped by SIG" in x for x in lines), lines
+    assert len(r["weekly"]) == 1 and r["weekly"][0]["outcome"] == "completed"
+    assert "Outcome: completed." in r["note"], r["note"]
+    assert "Stopped during the note by SIGTERM" in r["note"] and "--now" not in r["note"], r["note"]
+    # One notification: said so when it was still to be shown, as it was shown otherwise.
+    assert len(r["osascript"]) == 1, r["osascript"]
+    assert ("stopped during the note (SIGTERM)" in r["osascript"][0]) == (where == "report"), r["osascript"]
+    assert "--now" not in r["osascript"][0]
+    # No screen suggests running the week again.
+    block = weekly_block(r["log"].splitlines(), time.time())
+    assert block["state"] == "ended" and not stopped_by_signal(block["end"])
+    weekly = last_runs(load_config(Path(fake["env"]["AUTO_RUN_CONFIG"])))["weekly"]
+    assert weekly["fix"] is None and weekly["outcome"] == "completed; stopped during the note by SIGTERM"
+    assert "\u2014" not in r["note"] + r["log"] + r["osascript"][0]
+
 def test_the_start_line_ends_with_the_scripts_pid(fake):
     _facts(fake)
     r = _run(fake, "--now")
@@ -1082,7 +1303,7 @@ def test_the_start_line_ends_with_the_scripts_pid(fake):
 
 def _dead_pid() -> int:
     proc = REAL_POPEN(["true"])
-    proc.wait()
+    proc.wait(timeout=30)
     return proc.pid
 
 

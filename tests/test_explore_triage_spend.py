@@ -179,3 +179,29 @@ def test_an_explore_triage_limit_below_one_is_refused(pulled, monkeypatch, limit
     code, text = _run(monkeypatch, fake, "--limit", limit)
     assert code == 2 and "--limit must be at least 1" in text
     assert fake.spends == []
+
+
+@pytest.mark.parametrize("what", ["missing", "refused"])
+def test_a_missing_or_refused_api_key_exits_2_as_not_signed_in(pulled, monkeypatch, what):  # noqa: F811
+    # The real triage on the Batch API route: a key the Keychain lacks, or one the API refuses, stops the run as
+    # not signed in (2), with the line that says how to store a new key.
+    import io
+    from zotwise.discovery import command
+    from zotwise.discovery.triage.apikey import MISSING, REJECTED
+    from related_fakes import FakeFactory
+    from triage_fakes import FakeClient, FakeTriage as FakeSessions
+    from test_discovery_backlog_triage import _no_key_in_keychain
+    monkeypatch.setattr(explore_triage.Gate, "stop", lambda self: None)
+    if what == "missing":
+        factory = _no_key_in_keychain
+    else:
+        client = FakeClient(fail=("count_tokens", 401))
+        factory = lambda: client       # noqa: E731
+    import contextlib
+    out = io.StringIO()
+    with contextlib.redirect_stderr(io.StringIO()) as err:     # alerts go to stderr
+        code = command.discovery_main(["explore", "triage", "MM", "-r", "batch_api"], out, factory=FakeFactory(),
+                                      extractor=FakeSessions(), client_factory=factory)
+    text = out.getvalue() + err.getvalue()
+    assert code == 2, text
+    assert (MISSING if what == "missing" else REJECTED) in text

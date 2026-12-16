@@ -13,6 +13,7 @@ from typing import Any, Dict, List
 
 import pytest
 
+import script_procs
 from zotwise.config import DEFAULT_API_USD_CAP, REPO_ROOT
 
 REAL_POPEN = subprocess.Popen
@@ -146,9 +147,10 @@ def fake(tmp_path):
 
 def _script(fake, plan: List[str], *args: str, env: Dict[str, str] = None) -> Dict[str, Any]:
     (fake["dir"] / "plan").write_text("".join(p + "\n" for p in plan))
-    proc = REAL_POPEN(["bash", str(SCRIPT), *args], env={**fake["env"], **(env or {})}, stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT, text=True)
-    out, _ = proc.communicate(timeout=120)
+    # In its own process group, killed once read, so a stuck fake never outlives the test.
+    proc = script_procs.start(["bash", str(SCRIPT), *args], env={**fake["env"], **(env or {})},
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    out, _ = script_procs.finish(proc, timeout=120)
 
     def read(name: str) -> List[str]:
         return (fake["dir"] / name).read_text().splitlines() if (fake["dir"] / name).exists() else []
@@ -207,6 +209,18 @@ def test_members_waiting_for_a_re_rank_end_the_script_with_the_rank_command(fake
     assert r["code"] == 0 and len(r["calls"]) == 2, r["out"]
     assert f"done: 7 waiting for a re-rank; run `zotwise discovery {kind} rank`, then this again" in r["log"], r["log"]
     assert "the window is done" not in r["log"]
+
+
+@pytest.mark.parametrize("route", ["subscription", "batch_api"])
+def test_not_signed_in_keeps_exit_2_and_says_how_to_sign_in(fake, route):
+    # zotwise exits 2 when claude is not logged in or the Anthropic API key is missing or refused (its arguments
+    # were checked before the loop): the script stops with that code and the way to fix it, not a bare 1.
+    more = ["--usd-total", "9"] if route == "batch_api" else []
+    r = _script(fake, ["2 error 0 0", "0 done 1 0"], *more, "discovery", "backlog", "triage", "--route", route)
+    assert r["code"] == 2 and len(r["calls"]) == 1, r["out"]
+    assert "stop: zotwise exited 2, not signed in" in r["log"], r["log"]
+    assert "run claude, then /login" in r["log"] and "Anthropic API key" in r["log"], r["log"]
+    assert "(error)" not in r["log"], r["log"]
 
 
 def test_a_held_lock_stops_with_a_line_that_says_so(fake):

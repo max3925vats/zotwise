@@ -7,9 +7,11 @@ starts a wait, `wait <seconds> s: <why>` (the weekly run's consolidate step puts
 zotwise run log puts its time and logger name before it), and nothing else until the wait ends, but the line
 about letting go of the locks written at the same moment. So a run is waiting while its log's last waiting line
 has only lines of that moment after it, and its seconds have not run out (with a margin: the next line comes
-when the run takes up again). A run killed during its wait reads as waiting until that time, never longer. After
-the wait the run takes its locks back, waiting for them when another run took them meanwhile; while it does, its
-`<lock>.wanted` file names it, so it is still running.
+when the run takes up again). A run stopped during its wait writes its end line (`end: stopped (SIGTERM)` from the
+scripts, `interrupted (SIGTERM)` from a zotwise run), which ends the wait however soon it came; a wait that began
+before the machine last booted is over, since no process outlives a boot; a run killed otherwise reads as waiting
+until the wait's time, never longer. After the wait the run takes its locks back, waiting for them when another
+run took them meanwhile; while it does, its `<lock>.wanted` file names it, so it is still running.
 
 Nothing here writes, locks or reaches the network.
 """
@@ -35,11 +37,16 @@ WEEKLY_START = " start: weekly run"
 _STAMP = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
 _WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:,\d+)? (?:\w+ [\w.]+: )?(?:consolidate: )?"
                    r"wait (\d+) s: (.*)$")
-# scripts/weekly_run.sh waiting for the library lock at its start, one line a poll:
-# `2026-12-11 10:45:34 wait: the library lock is held (pid 42 ingest); waited 25 of 120 minutes`. It holds no lock
-# while it waits, so without this line the screens would call it idle.
-_LOCK_WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) wait: (the \S+ lock is held .*); waited (\d+) of (\d+) "
-                        r"minutes$")
+# A script waiting for a lock, one line a poll: scripts/weekly_run.sh at its start,
+# `2026-12-11 10:45:34 wait: the library lock is held (pid 42 ingest); waited 25 of 120 minutes`, and
+# scripts/auto_run.sh after its usage wait when another run took a lock meanwhile,
+# `... wait: a lock is held by another zotwise run, taken while ...; waited 30 of 120 minutes, checking every 5
+# minutes`. Neither holds a lock while it waits, so without these lines the screens would call it idle.
+_LOCK_WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) wait: ((?:the \S+|a) lock is held .*?); waited (\d+) of "
+                        r"(\d+) minutes(?:, checking every \d+ minutes)?$")
+# The line a run writes as it ends: the scripts' `end: ...` (a signal's too), `stop: ...` and `done: ...` lines,
+# and a zotwise run log's `interrupted (...)` line on a signal. After one the run is not waiting, however soon.
+_ENDED = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:,\d+)? (?:\w+ [\w.]+: )?(?:end: |stop: |done: |interrupted \()")
 # scripts/auto_backlog.sh also waits in auto_run.log, to keep the weekly run's usage window free: not a wait for
 # usage, and that script holds no reading to wait on.
 NOT_USAGE = "the weekly run's usage window"
@@ -92,8 +99,8 @@ def _wait_line(line: str) -> Optional[Dict[str, Any]]:
 
 
 def log_wait(lines: Sequence[str], now: float) -> Optional[Dict[str, Any]]:
-    """The wait the log's lines end on: {"since", "until", "message", "kind"} (kind: usage, or lock for the weekly
-    script's own lock wait), or None when they do not end on one."""
+    """The wait the log's lines end on: {"since", "until", "message", "kind"} (kind: usage, or lock for a script's
+    own lock wait), or None when they do not end on one."""
     for i in range(len(lines) - 1, -1, -1):
         found = _wait_line(lines[i])
         if found is None:
@@ -102,12 +109,17 @@ def log_wait(lines: Sequence[str], now: float) -> Optional[Dict[str, Any]]:
         if since is None:
             return None
         for later in lines[i + 1:]:
+            if _ENDED.match(later):
+                return None          # the run ended (stopped by a signal, or at a cap) during or after its wait
             stamp = _STAMP.match(later)
             at = _when(stamp.group(1)) if stamp else None
             if at is not None and at > since + SAME_MOMENT_S:
                 return None          # the run went on after its wait
         if found["message"].startswith(NOT_USAGE):
             return None
+        booted = boot_time()
+        if booted is not None and since < booted:
+            return None              # a restart since the wait began killed the run
         until = since + found["seconds"]
         if now > until + MARGIN_S:
             return None              # the wait's time ran out with nothing after it: the run was stopped
@@ -183,9 +195,9 @@ def weekly_block(lines: Sequence[str], now: float,
     state is "ended" when the block has its end line (a run stopped by a signal writes one too); with none,
     "running" while the process its start line names lives, whatever the block's age, and "stopped" once it is
     gone (killed from outside: a restart, a logout). A block that started before the machine last booted is
-    "stopped" though its process id may be alive: the restart killed the run, and a new process holds the id. A
-    block whose start line names no process (written before the script recorded it) is "unknown" while it is
-    younger than two days and "stopped" after."""
+    "stopped" though its process id may be alive: the restart killed the run, and a new process holds the id; so is
+    one whose start line names no process (written before the script recorded it). Such a block started after the
+    boot is "unknown" while it is younger than two days and "stopped" after."""
     starts = [i for i, line in enumerate(lines) if WEEKLY_START in line]
     if not starts:
         return None
@@ -199,12 +211,12 @@ def weekly_block(lines: Sequence[str], now: float,
     ends = [line.split(" end: ", 1)[1].strip() for line in block if " end: " in line]
     if ends:
         return {**out, "state": "ended", "end": ends[-1]}
-    if pid is None:
-        young = since is not None and now - since <= WEEKLY_OPEN_MAX_S
-        return {**out, "state": "unknown" if young else "stopped"}
     booted = boot_time()
     if since is not None and booted is not None and since < booted:
         return {**out, "state": "stopped"}
+    if pid is None:
+        young = since is not None and now - since <= WEEKLY_OPEN_MAX_S
+        return {**out, "state": "unknown" if young else "stopped"}
     return {**out, "state": "running" if is_alive(pid) else "stopped"}
 
 

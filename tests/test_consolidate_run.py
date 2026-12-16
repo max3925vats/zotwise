@@ -14,7 +14,7 @@ from typing import Any, Dict
 import pytest
 
 from zotwise.consolidate.apply import accept, reject, revert, review
-from zotwise.consolidate.inputs import INPUT_FILES, new_entries
+from zotwise.consolidate.inputs import INPUT_FILES, collected_at, new_entries
 from zotwise.consolidate.run import LAST_RUN, last_run, run_consolidate
 from zotwise.consolidate.store import append_entries, read_entries, rejected_path, review_path, reverted_path
 from zotwise.ingest import extract as extract_mod
@@ -225,6 +225,45 @@ def test_a_restored_json_does_not_make_its_concepts_new(env):
     _run(cfg, skill, fake)
     vocab = fake.seen[0]["vocabulary.tsv"]
     assert all(not line.endswith("\tnew") for line in vocab.splitlines()[1:])
+
+
+def _weekly_report():
+    import importlib.util
+    from zotwise.config import REPO_ROOT
+    spec = importlib.util.spec_from_file_location("weekly_report", REPO_ROOT / "scripts" / "weekly_report.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(REPO_ROOT / "scripts"))
+    return module
+
+
+def test_a_restored_copy_does_not_open_the_weekly_consolidate_gate(env):
+    # The JSONs carry the stamp their invocation gave them, which the state database recorded under the run that
+    # wrote them, as on a real library. A plain copy back from a backup only moves the file times.
+    cfg, z, skill = env
+    _run(cfg, skill)
+    gate = _weekly_report()._consolidate_new
+    later = datetime.now(timezone.utc).timestamp() + 3600
+    paths = list(cfg.out_dir.rglob("*.json"))
+    assert paths
+    for path in paths:
+        record = json.loads(path.read_text())
+        rows = collected_at(cfg.state_path)
+        assert rows[path.stem][0] == record["source"]["extracted_at"]     # the stamps agree
+        path.write_text(path.read_text())                                  # copied back
+        os.utime(path, (later, later))
+    assert gate(cfg) == 0
+    # The same files, had they been Batch API replies collected by a run after their stamps, are new by their
+    # write time, so the gate is not blind to arrivals.
+    conn = st.connect(cfg.state_path)
+    collector = datetime.fromtimestamp(later - 60, tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    conn.execute("UPDATE extractions SET run_id = ?", (collector,))
+    conn.commit()
+    conn.close()
+    assert gate(cfg) > 0
 
 
 def test_a_json_gone_while_the_inputs_are_built_stops_with_its_name(env, monkeypatch):

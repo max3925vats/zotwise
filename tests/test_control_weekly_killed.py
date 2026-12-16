@@ -182,3 +182,40 @@ def test_the_boot_time_is_read_and_in_the_past() -> None:
 def test_a_pid_that_cannot_be_a_process_is_not_alive(pid: int) -> None:
     from zotwise.lock import alive
     assert alive(pid) is False
+
+
+def test_a_block_with_no_pid_started_before_the_last_boot_reads_stopped_at_once(
+        cfg: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A run from before the script wrote its process id, killed by a restart an hour into it: a process never
+    # outlives a boot, so it is stopped now, not "running or stopped" for two days.
+    from zotwise import waiting
+    last = _at(50)
+    _write(cfg, _start(60) + f"{last} ingest: started\n")
+    monkeypatch.setattr(waiting, "boot_time", lambda: datetime.now().timestamp() - 30 * 60)
+    weekly = status.last_runs(cfg)["weekly"]
+    assert weekly["state"] == "stopped" and weekly["outcome"] == "stopped (no end line)"
+    assert weekly["last_line_at"] == last and weekly["fix"] == FIX
+    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if x.startswith("last weekly run"))
+    assert "stopped (no end line)" in line and FIX in line and "running or stopped" not in line
+    found = c.weekly_run(cfg, _probes(tmp_path, alive=True))
+    assert found.status == c.WARN and found.fix == FIX and "stopped (no end line)" in found.detail
+    # Nor does it claim an auto run's wait as the weekly run's.
+    (cfg.data_dir / "auto_run.log").write_text(f"{_at(5)} wait 3600 s: 5-hour 95% >= 90%\n")
+    assert [w["run"] for w in status.last_runs(cfg)["waiting"]] == ["auto run"]
+
+
+def test_an_auto_run_wait_under_a_live_weekly_run_is_the_weekly_runs(cfg: Config, live_pid: int) -> None:
+    # The weekly run's model steps run through the auto run, which logs its waits in its own file.
+    _write(cfg, _start(60, live_pid) + f"{_at(50)} ingest: started\n")
+    (cfg.data_dir / "auto_run.log").write_text(
+        f"{_at(50)} start: ingest (5-hour max 90%)\n{_at(5)} wait 3600 s: 5-hour 95% >= 90%\n")
+    assert [w["run"] for w in status.last_runs(cfg)["waiting"]] == ["weekly run"]
+
+
+def test_a_weekly_run_stopped_by_ctrl_c_during_its_ingest_wait_is_not_waiting(cfg: Config, dead_pid: int) -> None:
+    # Ctrl-C a moment after the auto run's wait line: both scripts write their end lines within the minute.
+    _write(cfg, _start(60, dead_pid) + f"{_at(1)} end: stopped (SIGINT)\n")
+    (cfg.data_dir / "auto_run.log").write_text(
+        f"{_at(50)} start: ingest (5-hour max 90%)\n{_at(1)} wait 9000 s: 5-hour 95% >= 90%\n"
+        f"{_at(1)} end: stopped (SIGINT)\n")
+    assert status.last_runs(cfg)["waiting"] == []

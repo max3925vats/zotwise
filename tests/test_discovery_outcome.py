@@ -93,3 +93,11 @@ def test_a_run_still_fetching_its_feeds_is_the_last_run_on_the_status_screen(tmp
     assert line.endswith("feeds running · triage not started · no note"), line
     assert "2026-12-14" in line
     assert run_outcome(None, {})["text"] == "feeds running · triage not started · no note"
+
+
+def test_a_row_with_no_outcome_is_a_run_in_its_feeds_while_it_lives_and_stopped_before_them_after() -> None:
+    # A real run writes its row at its start with an empty outcome; the feeds fill it in when they end.
+    assert run_outcome("", {}, live=True)["text"] == "feeds running · triage not started · no note"
+    out = run_outcome("", {}, triaged_now=0, live=False)
+    assert out["feeds"] == "stopped" and out["triage"] == "not started"
+    assert out["text"] == "stopped before the feeds finished · triage not started · no note"

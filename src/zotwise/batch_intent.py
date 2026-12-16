@@ -61,12 +61,22 @@ def parse_time(value: Any) -> Optional[datetime]:
     return None
 
 
+class Deferred:
+    """What a deferred block recorded: the batch id once its submitted record is written, for the stop line."""
+
+    def __init__(self) -> None:
+        self.recorded: Optional[str] = None
+
+
 @contextmanager
-def deferred_signals() -> Iterator[None]:
+def deferred_signals() -> Iterator[Deferred]:
     """SIGINT, SIGTERM and SIGHUP are remembered, not acted on, for the duration; the first one is raised as
-    `Interrupted` once the block has finished. Off the main thread, where handlers cannot be set, this does nothing."""
+    `Interrupted` once the block has finished, naming the batch the block recorded (`Deferred.recorded`) so the
+    stop line can say the next run collects it. Off the main thread, where handlers cannot be set, this does
+    nothing."""
+    done = Deferred()
     if threading.current_thread() is not threading.main_thread():
-        yield
+        yield done
         return
     got: List[int] = []
 
@@ -75,12 +85,14 @@ def deferred_signals() -> Iterator[None]:
 
     previous = {s: signal.signal(s, remember) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
-        yield
+        yield done
     finally:
         for s, h in previous.items():
             signal.signal(s, h)
     if got:
-        raise Interrupted(got[0])
+        detail = (f"batch {done.recorded} was submitted and recorded, and the next run collects it"
+                  if done.recorded else "")
+        raise Interrupted(got[0], detail)
 
 
 def _get(obj: Any, name: str, default: Any = None) -> Any:

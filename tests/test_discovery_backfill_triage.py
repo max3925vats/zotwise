@@ -179,3 +179,24 @@ def test_status_lists_backfill_windows(env):  # noqa: F811
     out = io.StringIO()
     assert command.discovery_main(["backlog", "status"], out) == 0
     assert "window 1" not in out.getvalue()
+
+
+@pytest.mark.parametrize("what", ["missing", "refused"])
+def test_a_missing_or_refused_api_key_exits_2_as_not_signed_in(env, what):  # noqa: F811
+    from test_discovery_backlog_triage import _no_key_in_keychain
+    from zotwise.discovery.triage.apikey import MISSING, REJECTED
+    _seed(env, 3)
+    if what == "missing":
+        factory = _no_key_in_keychain
+    else:
+        client = FakeClient(fail=("count_tokens", 401))
+        factory = lambda: client       # noqa: E731
+    out = io.StringIO()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        code = command.discovery_main(["backfill", "triage", "--route", "batch_api"], out,
+                                      extractor=FakeTriage(), client_factory=factory)
+    text = out.getvalue() + err.getvalue()
+    assert code == 2, text
+    assert (MISSING if what == "missing" else REJECTED) in text
+    res = json.loads([x for x in out.getvalue().splitlines() if x.startswith(RESULT)][0][len(RESULT):])
+    assert res["exit_reason"] == "error" and res["triaged"] == 0, res

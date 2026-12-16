@@ -90,7 +90,7 @@ from .title_refresh import summary_lines as title_summary
 from .refresh import due as refresh_due
 from .report import report_lines, topic_names
 from .findpapers_feed import LazyEngine
-from .run import RUN, SeedFeeds, choose_feeds, dry_run, window_for
+from .run import RUN, SeedFeeds, choose_feeds, drop_start_row, dry_run, start_row, window_for
 from .store import open_store, open_store_readonly, store_path
 from .status import status_lines
 from .topics import topics_command
@@ -432,6 +432,17 @@ def _preprint_step(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[s
     return lines + again.lines(f"Preprints rechecked (last looked up over {cfg.preprint_recheck_days} days ago)")
 
 
+def _start_row(cfg: Config, run_id: str, drop: bool) -> None:
+    conn = open_store(store_path(cfg.data_dir))
+    try:
+        if drop:
+            drop_start_row(conn, run_id)
+        else:
+            start_row(conn, run_id, datetime.now(timezone.utc))
+    finally:
+        conn.close()
+
+
 def _real_run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
               factory: Optional[EmbedderFactory], extractor: Extractor, client_factory: Optional[Any]) -> int:
     """`discovery run` without --dry-run: the whole run under the library and discovery locks, waited for up to 2
@@ -447,9 +458,14 @@ def _real_run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Names
     try:
         held.take(wait=LOCK_WAIT_SECONDS)
         try:
+            # The run's row first, so a run that dies from here on reads as stopped before its feeds finished.
+            _start_row(cfg, args.run_id, drop=False)
             try:
                 items = sunday.refresh_inventory(cfg)
             except sunday.InventoryError as exc:
+                # Zotero did not answer, or the library could not be read: nothing ran and nothing is written, as
+                # when the locks are not to be had, so the run leaves no row.
+                _start_row(cfg, args.run_id, drop=True)
                 alert(str(exc), out)
                 return exc.code
             # Ticked papers first: what is added is in Zotero before anything else reads the library.

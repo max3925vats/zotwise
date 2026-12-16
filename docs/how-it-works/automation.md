@@ -27,6 +27,11 @@ flowchart TD
     R --> N[Weekly note in the vault,<br/>macOS notification]
 ```
 
+A concept name is new when no merge decision names it and its first paper arrived after the last consolidate run.
+A paper arrives when it was extracted (its record's stamp), so JSONs copied back from a backup do not count as new
+and do not start consolidate; a Batch API reply collected by a later run than the one that sent it arrives when that
+run wrote it.
+
 Each model step is skipped when its weekly cap is already reached, and a stopped model step skips the ones after
 it; the render runs whatever happened before it. A step whose route key is `batch_api` reads no subscription usage:
 it runs within `api_usd_cap_per_run` even when the subscription caps are reached, and runs after any earlier step
@@ -48,21 +53,26 @@ signed in, never what claude printed (the status names the account). A discovery
 left no run row is reported as `no_run_row` in the Sunday report, not as success.
 
 The start line in `data/weekly_run.log` ends with the run's process id (`; pid 12345`), the one launchd reports.
-A signal (launchd's SIGTERM when the Mac restarts or logs out or the job is unloaded, a SIGHUP, or Ctrl-C) ends the
-run cleanly: the command under way is told to stop and given up to 30 seconds, the log gets `end: stopped
-(SIGTERM)`, the step shows as stopped "by SIGTERM (the Mac restarted or logged out, or the job was unloaded)",
-then come the note and one notification. No later step starts and nothing resumes it on its own: run
-`scripts/weekly_run.sh --now`. The exit code is 143 (SIGTERM), 129 (SIGHUP) or 130 (Ctrl-C); `scripts/auto_run.sh`
-does the same, ending its log with the batch's result and its own end line. The agents give a run 60 seconds
-(`ExitTimeOut`) to do this before launchd kills it; agents installed before have launchd's 20, so install them
-again. When a run still ends without its end line (a crash, a power cut), the next run's note says so, with the
-time of the last line it wrote.
+A signal (launchd's SIGTERM when the Mac restarts or logs out or the job is unloaded, the app's Stop, a SIGHUP, or
+Ctrl-C) ends the run cleanly: the log gets `end: stopped (SIGTERM)` first, the command under way is told to stop
+and given up to 30 seconds, the step shows as stopped "by SIGTERM (the Mac restarted or logged out, or the job was
+unloaded)", then come the note and one notification. Every zotwise command ends the same way on that signal: it
+stops its `claude` sessions, lets go of its locks and removes its temp folders, so "stopped" means nothing of the
+run is still working. No later step starts and nothing resumes it on its own: run `scripts/weekly_run.sh --now`.
+The exit code is 143 (SIGTERM), 129 (SIGHUP) or 130 (Ctrl-C); `scripts/auto_run.sh` does the same, ending its log
+with the batch's result and its own end line. A signal during the note, once every step has its result, stops
+nothing: the run counts as it stands, the note and the notification say "stopped during the note", the end line is
+`end: completed; stopped during the note by SIGTERM`, and nothing suggests running it again. The agents give a run
+60 seconds (`ExitTimeOut`) to do this before launchd kills it; agents installed before have launchd's 20, so
+install them again. When a run still ends without its end line (a crash, a power cut), the next run's note says
+so, with the time of the last line it wrote.
 
 `--install` and `--uninstall` (and the discovery run's four install options) ask launchd first: while that agent's
 run is going they refuse with exit 5, naming its pid; wait for it to end, or pass `--force`, which unloads the agent
 and so stops the run, says so, and waits up to 70 seconds for the run to end before loading the agent again (exit 1
-if it is still running then). A dry run says when the check step would be refused because the thresholds or
-match rules changed since the stored results.
+if it is still running then). An uninstall removes the plist before it stops the run, so the agent is gone, and
+does not load again at the next login, even when the run outlives the wait. A dry run says when the check step
+would be refused because the thresholds or match rules changed since the stored results.
 
 ## The discovery run
 
@@ -80,6 +90,13 @@ now, stop at once at either cap and name it; the papers fetched are stored, and 
 `zotwise discovery note` finish it later. Such a stop is notified as "Discovery run stopped at a usage cap" and
 logged `end: stopped`, not as a failure. An agent installed before this still counts as the scheduled run; install
 it again to write the flag into its plist.
+
+A signal stops it as it stops the weekly run (launchd, a logout or a restart, the app's Stop, a SIGHUP, or
+Ctrl-C): `end: stopped (SIGTERM)` first, then `zotwise discovery run` is told to stop (its sessions end and its locks
+are let go) and given up to 30 seconds; the exit code is 143, 129 or 130. A stopped discovery run writes no note and
+no notification: what it stored stays, `zotwise discovery triage` then `zotwise discovery note` finish it later,
+and every screen reads it as stopped. A stopped nightly collect logs `collect: stopped (SIGTERM)` and keeps the last
+night's result.
 
 ## The nightly collect
 
@@ -149,7 +166,10 @@ Every model step except consolidate and the ask evaluation has two routes:
 A Batch API run is priced before it is sent (its dry run reads each queued PDF in place to count pages and run the attachment gate, so it writes nothing but is slower than a subscription dry run) and refused above `api_usd_cap_per_run` or a lower `--usd-total`.
 Each step can also send what a usage limit leaves over to the Batch API (`extract_fallback`, `summary_fallback`,
 `equations_fallback`, `triage_fallback`), only after a real usage-limit rejection, never at a usage cap; all four
-are off by default. A step moves to `batch_api` only after a
+are off by default. A summaries or equations fallback batch that is still open when its run's wait ends is
+collected by the next run of that step on either route: a subscription run looks at its open batches once at the
+start, stores what has ended with no new request and no new cost, and says how many items they brought in; a batch
+still running stays open, its items skipped meanwhile. A step moves to `batch_api` only after a
 trial (`zotwise experiment ... --route batch_api`) shows the same quality as its sessions.
 
 ## Parallel sessions

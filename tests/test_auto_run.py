@@ -250,10 +250,21 @@ if [[ " $* " == *" --parse-only "* ]]; then
 fi
 echo "$*" >> "$FAKE_DIR/calls"
 n=$(wc -l < "$FAKE_DIR/calls" | tr -d ' ')
-# $FAKE_DIR/block: this call touches $FAKE_DIR/blocked and runs until a SIGTERM, which it records in
-# $FAKE_DIR/signals and ends on with 143, as zotwise's own handler does.
+# $FAKE_DIR/block: this call starts a stand-in for a claude session in a session of its own
+# (script_procs.SESSION_PY), touches $FAKE_DIR/blocked and runs until a signal. By default it ends as every zotwise
+# command does on SIGTERM: the first one is recorded in $FAKE_DIR/signals, ends the session and exits 143 (after a
+# second with $FAKE_DIR/slow_stop, as sessions take a moment to end), and a later one is ignored. With
+# $FAKE_DIR/no_handler it has no handler: the signal kills it at once and the session runs on, out of reach.
 if [[ -f "$FAKE_DIR/block" ]]; then
-  trap 'echo TERM >> "$FAKE_DIR/signals"; exit 143' TERM
+  stop() {
+    trap '' TERM HUP
+    echo TERM >> "$FAKE_DIR/signals"
+    kill "$(cat "$FAKE_DIR/session_pid")" 2>/dev/null || true
+    [[ ! -f "$FAKE_DIR/slow_stop" ]] || { touch "$FAKE_DIR/stopping"; /bin/sleep 1; }
+    exit 143
+  }
+  [[ -f "$FAKE_DIR/no_handler" ]] || trap stop TERM
+@START_SESSION@
   touch "$FAKE_DIR/blocked"
   while :; do /bin/sleep 0.1; done
 fi
@@ -302,7 +313,7 @@ fi
 if [[ -t 1 ]]; then echo terminal >> "$FAKE_DIR/stdout"; else echo "not a terminal" >> "$FAKE_DIR/stdout"; fi
 echo "Log: $run_log"
 exit "$code"
-"""
+""".replace("@START_SESSION@", script_procs.START_SESSION)
 
 FAKE_SLEEP = r"""#!/usr/bin/env bash
 # Fake sleep: records the seconds and returns at once; the window has "reset" by the time it returns.
@@ -331,11 +342,14 @@ def fake(tmp_path):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     (fake_dir / "event.py").write_text(EVENT_PY)
+    (fake_dir / "session.py").write_text(script_procs.SESSION_PY)
     config = tmp_path / "config.toml"
     config.write_text(f'data_dir = "{data}"\n')
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake_dir),
            "FAKE_DATA": str(data), "AUTO_RUN_CONFIG": str(config), "AUTO_RUN_CAFFEINATED": "1"}
-    return {"dir": fake_dir, "data": data, "env": env}
+    yield {"dir": fake_dir, "data": data, "env": env}
+    # A session stand-in a handler-less fake left running ends with the test, whatever happened.
+    script_procs.end_session(fake_dir)
 
 
 def _start(fake, five: float, week: float, five_reset_in: int = 3600, status: str = "allowed") -> None:
@@ -479,7 +493,9 @@ def _script_on_a_terminal(fake, plan: List[str], *args: str) -> Dict[str, Any]:
     proc = script_procs.start(["bash", str(SCRIPT), *args], env=fake["env"], stdout=slave, stderr=slave)
     os.close(slave)
     chunks: List[bytes] = []
-    while True:
+    # Bounded, as every wait here is: a script that never ends fails the test instead of hanging it.
+    deadline = time.time() + script_procs.TIMEOUT
+    while time.time() < deadline:
         # Drain as it runs, or a full pty buffer would block the script.
         ready, _, _ = select.select([master], [], [], 0.2)
         if ready:
@@ -493,10 +509,10 @@ def _script_on_a_terminal(fake, plan: List[str], *args: str) -> Dict[str, Any]:
         elif proc.poll() is not None:
             break
     try:
-        proc.wait(timeout=script_procs.TIMEOUT)
+        proc.wait(timeout=10)
     finally:
         script_procs.kill_group(proc)
-    os.close(master)
+        os.close(master)
     log = fake["data"] / "auto_run.log"
     return {"code": proc.returncode, "out": b"".join(chunks).decode(), "log": log.read_text() if log.exists() else ""}
 
@@ -1117,7 +1133,7 @@ def test_a_lock_taken_during_a_usage_wait_is_waited_for(fake):
     r = _script(fake, ["5 0 0.1 0.3", "5 0 0.1 0.3", "0 1 0.1 0.3", "0 0 0.1 0.3"], "--", "ingest")
     assert r["code"] == 0, r["log"]
     assert len(r["calls"]) == 4 and r["sleeps"][1:] == ["300", "300"]
-    assert "took a lock while this run waited" in r["log"]
+    assert "wait: a lock is held by another zotwise run, taken while this run waited" in r["log"]
 
 
 def test_a_lock_still_held_after_two_hours_ends_the_run(fake):
@@ -1151,29 +1167,91 @@ def test_the_run_log_is_named_where_stat_is_gnu_stat(fake):
     assert r["code"] == 1 and f"stop: zotwise exited 1; its full output: {run_log}" in r["log"]
 
 
-@pytest.mark.parametrize("signum,sig,code", [(15, "SIGTERM", 143), (2, "SIGINT", 130)])
-def test_a_signal_is_passed_on_and_the_log_ends_with_the_childs_result_and_an_end_line(fake, signum, sig, code):
+def _signalled(fake, signum: int, group: bool = False, again: str = "", second: int = 0) -> Dict[str, Any]:
+    """Runs one ingest batch that blocks, and sends the signal once the fake says it is blocked: to the script
+    alone, as launchd does, or with `group` to its whole process group, as the app's Stop does (the script leads
+    its group, from script_procs.start). `again`: a file the fake writes while it stops; once it is there, signal
+    `second` the same way, as a restart may send while the run cleans up."""
     import signal as _signal
+    sig = _signal.Signals(signum)
     _start(fake, five=0.1, week=0.3)
     (fake["dir"] / "plan").write_text("0 1 0.1 0.3\n")
     (fake["dir"] / "block").touch()
     proc = script_procs.start(["bash", str(SCRIPT), "ingest"], env=fake["env"], stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    end = time.time() + 90
-    try:
-        while not (fake["dir"] / "blocked").exists():
-            assert proc.poll() is None and time.time() < end, proc.communicate()[0]
+
+    def wait_for(path: Path) -> None:
+        end = time.time() + 90
+        while not path.exists():
+            if proc.poll() is not None or time.time() >= end:
+                # Read only once the group is gone, so nothing left holding the pipe keeps the read waiting.
+                script_procs.kill_group(proc)
+                raise AssertionError(f"{path.name} never appeared: " + proc.communicate(timeout=10)[0])
             time.sleep(0.05)
-        proc.send_signal(_signal.Signals(signum))
+
+    def send(sig: int) -> None:
+        if group:
+            os.killpg(proc.pid, sig)
+        else:
+            proc.send_signal(sig)
+    try:
+        wait_for(fake["dir"] / "blocked")
+        send(sig)
+        if again:
+            wait_for(fake["dir"] / again)
+            send(_signal.Signals(second))
     except BaseException:
         script_procs.kill_group(proc)
         raise
     out, _ = script_procs.finish(proc)
-    assert proc.returncode == code, out
+    signals = fake["dir"] / "signals"
+    return {"code": proc.returncode, "out": out, "signals": signals.read_text().splitlines() if signals.exists() else [],
+            "lines": [x.split(" ", 2)[2] for x in (fake["data"] / "auto_run.log").read_text().splitlines()],
+            "calls": (fake["dir"] / "calls").read_text().splitlines()}
+
+
+@pytest.mark.parametrize("signum,sig,code", [(15, "SIGTERM", 143), (2, "SIGINT", 130)])
+def test_a_signal_is_passed_on_and_the_log_ends_with_the_childs_result_and_an_end_line(fake, signum, sig, code):
+    r = _signalled(fake, signum)
+    assert r["code"] == code, r["out"]
     # SIGINT reaches zotwise as SIGTERM: a command started in the background ignores SIGINT.
-    assert (fake["dir"] / "signals").read_text().splitlines() == ["TERM"]
-    lines = [x.split(" ", 2)[2] for x in (fake["data"] / "auto_run.log").read_text().splitlines()]
+    assert r["signals"] == ["TERM"]
     # The result line names the signal zotwise was sent; the end line the one this script got.
     sent = "SIGTERM" if sig == "SIGTERM" else "SIGTERM (passed on for SIGINT)"
-    assert lines[-2:] == [f"batch result: exit 143, zotwise stopped by {sent}; 0 in all", f"end: stopped ({sig})"], lines
-    assert len((fake["dir"] / "calls").read_text().splitlines()) == 1             # no further batch
+    assert r["lines"][-2:] == [f"batch result: exit 143, zotwise stopped by {sent}; 0 in all",
+                               f"end: stopped ({sig})"], r["lines"]
+    assert len(r["calls"]) == 1             # no further batch
+    # zotwise's handler ended its session.
+    assert script_procs.session_gone(fake["dir"])
+
+
+# A stop of the whole group reaches zotwise and the script together, so zotwise may have ended before the script's
+# trap reads its code; bash 4 and later (Linux) have then collected it already, and the line says the code is not
+# known. bash 3.2 (macOS's, which the scheduled runs use) still reads it.
+_GROUP_STOPPED = ["batch result: exit 143, zotwise stopped by SIGTERM; 0 in all", "end: stopped (SIGTERM)"]
+_GROUP_STOPPED_UNKNOWN = ["batch result: exit unknown, zotwise stopped by SIGTERM; 0 in all", "end: stopped (SIGTERM)"]
+
+
+def test_a_stop_of_the_whole_group_and_a_second_signal_during_the_cleanup_end_the_run_once(fake):
+    # The app's Stop reaches the script and zotwise together; the second signal lands while zotwise is still
+    # stopping and the script waits for it. Neither may cut the cleanup short or write a line twice. (A second
+    # SIGTERM would wait for the first one's trap anyway; a SIGHUP would not, were it not ignored.)
+    (fake["dir"] / "slow_stop").touch()
+    r = _signalled(fake, 15, group=True, again="stopping", second=1)
+    assert r["code"] == 143, r["out"]
+    assert r["signals"] == ["TERM"]
+    assert r["lines"][-2:] in (_GROUP_STOPPED, _GROUP_STOPPED_UNKNOWN), r["lines"]
+    assert len([x for x in r["lines"] if x.startswith(("end: ", "batch result: "))]) == 2, r["lines"]
+    assert script_procs.session_gone(fake["dir"])
+
+
+def test_a_command_with_no_handler_dies_at_once_and_its_session_is_out_of_the_scripts_reach(fake):
+    # Every zotwise command ends its sessions on SIGTERM. One that did not would die at once: the script still
+    # logs its result and its end line, but the session, in a session of its own, runs on. Only the command's own
+    # handler can end it.
+    (fake["dir"] / "no_handler").touch()
+    r = _signalled(fake, 15, group=True)
+    assert r["code"] == 143, r["out"]
+    assert r["signals"] == []
+    assert r["lines"][-2:] in (_GROUP_STOPPED, _GROUP_STOPPED_UNKNOWN), r["lines"]
+    assert script_procs.session_alive(fake["dir"])

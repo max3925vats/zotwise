@@ -95,6 +95,14 @@ def test_a_failed_repeat_exits_1_and_a_rerun_tries_it_again(tmp_path: Path):
     assert _run(cfg, skill, fake)[0] == 0 and len(fake.calls) == 1
 
 
+def test_a_refused_only_session_run_exits_1(tmp_path: Path):
+    # A refused session is no clean run, as a failed one: a script or the app reads the exit code alone.
+    cfg, z, skill = library(tmp_path)
+    code, text = _run(cfg, skill, FakeSummarize(mode="refused", data_dir=cfg.data_dir), repeats=1)
+    assert code == 1, text
+    assert "refused" in text and "1 of 1 repeats failed" in text
+
+
 def test_two_repeats_citing_nothing_are_not_counted_as_agreeing():
     from zotwise.experiment.summaries_report import cited_agreement
     # Nothing cited by either repeat says nothing about agreement: that pair is left out of the mean.

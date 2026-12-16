@@ -362,8 +362,12 @@ on_signal() {   # $1 the signal's name without SIG, $2 the exit code
   if [[ -n "$child" ]]; then
     if wait_children 20 "$child"; then
       wait "$child" || code=$?
+      # bash 4 and later may already have collected a job that ended before this trap ran (a stop sent to the
+      # whole group can end it first), and then reports 127 for it: its code is not known.
+      local shown="exit ${code}"
+      [[ $code -ne 127 ]] || shown="exit unknown"
       # Named as zotwise got it: a command started in the background ignores SIGINT, so pass_on sends SIGTERM.
-      say "batch result: exit ${code}, zotwise stopped by $([[ $1 == INT ]] && echo "SIGTERM (passed on for SIGINT)" || echo "$sig"); ${DONE:-0} in all"
+      say "batch result: ${shown}, zotwise stopped by $([[ $1 == INT ]] && echo "SIGTERM (passed on for SIGINT)" || echo "$sig"); ${DONE:-0} in all"
     else
       say "batch result: zotwise (pid ${child}) still running 20 s after ${sig}; ${DONE:-0} in all"
     fi
@@ -508,7 +512,8 @@ while true; do
       # for the 5-hour window, it is waited for; otherwise waiting here could block that run's next step, so stop
       # on every route. Nothing of this batch ran either way.
       if [[ $USAGE_WAITED -eq 1 && $LOCK_WAITED -lt $LOCK_WAIT ]]; then
-        say "another zotwise run took a lock while this run waited for the 5-hour window; waited $(( LOCK_WAITED / 60 )) of $(( LOCK_WAIT / 60 )) minutes, checking every $(( LOCK_POLL / 60 )) minutes"
+        # The `wait:` form of the weekly script's own lock wait: the screens read it as waiting for a lock.
+        say "wait: a lock is held by another zotwise run, taken while this run waited for the 5-hour window; waited $(( LOCK_WAITED / 60 )) of $(( LOCK_WAIT / 60 )) minutes, checking every $(( LOCK_POLL / 60 )) minutes"
         pause "$LOCK_POLL"
         LOCK_WAITED=$(( LOCK_WAITED + LOCK_POLL ))
         continue

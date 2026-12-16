@@ -24,17 +24,23 @@ running server keeps the code it started with until then.
 
 To tell whether the chat tools and the app are current: `zotwise --version` prints the version and the commit your
 zotwise folder is at. The status (the chat's `status` and `zotwise control status`) begins with a `zotwise` section:
-the version, the commit the process loaded when it started and the folder's commit now; when they differ, the
-server runs older code, and the text line says to restart the Claude app. The status also gives `app_sha256`, the hash of
-`app/zotwise.html` as it is in the folder now. The app's Settings ends with the commit it was published from
-beside zotwise's, says to republish the app only when the page itself changed since then, and to restart the
-Claude app when the server runs older code.
+the version, the commit the process loaded when it started and the folder's commit now. When `src/` or `scripts/`
+differ between the two, the server runs older code, and the text line says to restart the Claude app; a commit
+that changes only specs or docs does not count, nor do changes not yet committed. The status also gives
+`app_sha256`, the hash of `app/zotwise.html` as it is in the folder now. The app's Settings ends with the commit it
+was published from beside zotwise's, and says to republish the app only when the page itself changed since then.
+It never says to restart the Claude app: the app reads a fresh status each time, from a process that loaded the
+folder as it is, so it cannot see a chat server's older code; ask the chat for its `status` to see that.
 
 A weekly run killed from outside (a restart or logout during the run) leaves no end line in `weekly_run.log`. The
 status reads the process id the run's start line names: while it lives the run is running, unless the Mac booted after the run began (the
 restart killed it, and another process has the id); once it is gone the last weekly run reads "stopped (no end line)", with its last line's time and `scripts/weekly_run.sh --now` to run
-it again, since nothing resumes it. A run stopped by a signal (an unload, a logout, a stop from the app) writes its
+it again, since nothing resumes it. A run from before the script wrote its process id reads the same at once when
+it began before the Mac last booted; one that began after reads "running or stopped" for two days, then stopped. A run stopped by a signal (an unload, a logout, a stop from the app) writes its
 end line, "stopped (SIGTERM)" or the like, and gets the same command. `zotwise doctor` warns of both the same way.
+That end line, the note and the notification need the 60-second stop grace (`ExitTimeOut`) the install writes into
+the schedule; a schedule installed before it was written has launchd's 20 seconds, and doctor warns of it with the
+install command (`scripts/weekly_run.sh --install`, run while no run is going).
 
 A chat then has these tools:
 
@@ -56,8 +62,10 @@ What the status lines mean, where people misread them most:
   "stopped" after.
 - **Waiting for usage (weekly run)**, or discovery run or auto run: a scheduled run waiting for the 5-hour usage
   window. It lets go of its locks while it waits, so it shows under no lock and no job; the line comes from the
-  run's own log, says until when, and the run goes on by itself. **Waiting for a lock (weekly run)** is the weekly
-  run at its start waiting, up to 2 hours, for another run to let go of the library lock.
+  run's own log, says until when, and the run goes on by itself. A run stopped during its wait (its end line, or a
+  restart since the wait began) no longer shows. **Waiting for a lock (weekly run)** is the weekly run at its start
+  waiting, up to 2 hours, for another run to let go of the library lock; **Waiting for a lock (auto run)** is an auto
+  run whose lock another run took while it waited for usage, waiting up to 2 hours for it.
 - **Waiting for triage** is the weekly triage queue itself, the number `zotwise discovery status` prints. Papers held
   out of weekly triage (and the explore run they belong to), explore-only papers and backlog or backfill papers have
   lines of their own. "Above the bar" always means the bar in use.

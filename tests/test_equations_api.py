@@ -101,12 +101,67 @@ def test_an_open_batch_waits_and_the_next_run_collects_it(env):
     code, text = _run(cfg, skill, _api(client), route="batch_api")
     assert code == EXIT_OK and _line(cfg)["batches_open"] == ["msgbatch_1"]
     fake = FakeTranscribe(data_dir=cfg.data_dir)
-    code, text = _run(cfg, skill, None, fake)
+    code, text = _run(cfg, skill, _api(client), fake)              # a subscription run meanwhile: nothing due
+    assert code == EXIT_OK, text
     assert fake.calls == [] and "In an open Batch API batch" in text
+    assert "0 equations brought in" in text and len(client.messages.batches.created) == 1
     client.messages.batches.status = ["ended"]
     code, text = _run(cfg, skill, _api(client), route="batch_api")
     assert code == EXIT_OK and len(client.messages.batches.created) == 1
     assert len(read_current(cfg.equations_path).rows) == 3
+
+
+def test_a_subscription_run_collects_an_ended_fallback_batch_at_start_without_a_new_request(env):
+    cfg, skill = env
+    cfg = cfg.__class__(**{**cfg.__dict__, "equations_fallback": "batch_api"})
+    # A usage limit sent the run to the Batch API, and the batch outlived the run's wait.
+    client = FakeSkillClient(make, cfg.equations_model, status=["in_progress"])
+    code, text = _run(cfg, skill, _api(client), FakeTranscribe(mode="limit", data_dir=cfg.data_dir))
+    assert code == EXIT_OK, text
+    assert _line(cfg)["batches_open"] == ["msgbatch_1"] and read_current(cfg.equations_path).rows == {}
+    client.messages.batches.status = ["ended"]
+    fake = FakeTranscribe(data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, _api(client), fake)              # the plain subscription run, no --route
+    assert code == EXIT_OK, text
+    # Collected and stored at the start: no new submit, and nothing left due for a session.
+    assert len(client.messages.batches.created) == 1 and fake.calls == []
+    assert len(read_current(cfg.equations_path).rows) == 3
+    assert "3 equations brought in" in text and "In an open Batch API batch" not in text
+    line = _line(cfg)
+    assert line["collected"] == 3 and line["equations_ok"] == 3 and line["batches_open"] == []
+    from zotwise.equations.api_route import open_ids
+    assert open_ids(cfg.data_dir) == set()
+
+
+def test_a_subscription_run_with_no_open_batch_never_reaches_the_api(env, monkeypatch):
+    cfg, skill = env
+    from zotwise.discovery.triage import batch as triage_batch
+
+    def no_key(*args, **kwargs):
+        raise AssertionError("a run with no open batch read the Keychain key")
+
+    monkeypatch.setattr(triage_batch, "default_client", no_key)
+    fake = FakeTranscribe(data_dir=cfg.data_dir)
+    code, text = _run(cfg, skill, None, fake)                       # the real Batch API handle, no client given
+    assert code == EXIT_OK, text
+    assert fake.calls and "brought in" not in text
+
+
+def test_a_subscription_run_whose_key_fails_leaves_the_batch_open_and_runs_its_sessions(env):
+    from datetime import date
+    cfg, skill = env
+    client = FakeSkillClient(make, cfg.equations_model, status=["in_progress"])
+    code, text = _run(cfg, skill, _api(client), route="batch_api")
+    assert code == EXIT_OK and _line(cfg)["batches_open"] == ["msgbatch_1"]
+    client.messages.batches.status = ["ended"]
+    expired = ApiRun(cap=50.0, max_wait_hours=6, client=client, sleep=lambda s: None, clock=lambda: 0.0,
+                     today=date(2026, 12, 2), expires=date(2026, 12, 1))
+    code, text = _run(cfg, skill, expired, FakeTranscribe(data_dir=cfg.data_dir))
+    # The key is a Batch API matter: the subscription run goes on, and the batch waits for a run that can reach it.
+    assert code == EXIT_OK, text
+    assert "not collected" in text and "Stopped" not in text
+    from zotwise.equations.api_route import open_ids
+    assert open_ids(cfg.data_dir) and read_current(cfg.equations_path).rows == {}
 
 
 def test_a_paper_past_one_requests_limits_is_split_and_said(env, monkeypatch):
@@ -159,6 +214,7 @@ def _open_batch(cfg, skill):
     client = FakeSkillClient(make, cfg.equations_model, status=["in_progress"])
     code, text = _run(cfg, skill, _api(client), route="batch_api")
     assert code == EXIT_OK and _line(cfg)["batches_open"] == ["msgbatch_1"], text
+    return client
 
 
 def test_status_due_leaves_out_equations_in_an_open_batch(env):
@@ -175,9 +231,10 @@ def test_status_due_leaves_out_equations_in_an_open_batch(env):
 @pytest.mark.parametrize("dry", [False, True])
 def test_the_plan_line_claims_no_limit_cut_for_equations_in_an_open_batch(env, dry):
     cfg, skill = env
-    _open_batch(cfg, skill)
+    client = _open_batch(cfg, skill)
     fake = FakeTranscribe(data_dir=cfg.data_dir)
-    code, text = _run(cfg, skill, None, fake, dry_run=dry)
+    # The batch is still running: a real run looks at it once, at the start, and leaves it open.
+    code, text = _run(cfg, skill, _api(client), fake, dry_run=dry)
     assert code == EXIT_OK and fake.calls == []
     assert "--limit" not in text and "due: 0" in text
     assert "In an open Batch API batch, collected when it ends: 3 equations" in text

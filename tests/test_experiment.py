@@ -129,6 +129,16 @@ def test_refusals_are_recorded_and_do_not_count_toward_the_stop(env):
     assert "model_refusal_fallback" in lines[1]["reason"]
 
 
+def test_a_refused_only_run_exits_1(env):
+    # A refusal is no clean run, in every experiment arm: a script or the app reads the exit code alone.
+    tmp, z, cfg = env
+    fake = FakeExtractor({"K1": "refusal:TEST0009"})
+    code, text = _exp(cfg, fake, items=["K1"], repeats=1)
+    lines = [json.loads(x) for x in (cfg.data_dir / "experiments" / "effort1" / "manifest.jsonl").read_text().splitlines()]
+    assert [x["outcome"] for x in lines] == ["refused"]
+    assert code == 1 and "Stopped early: no" in text
+
+
 def test_a_json_the_renderer_refuses_fails_an_experiment_session(env):
     # The schema check at classification holds in experiment runs too.
     tmp, z, cfg = env

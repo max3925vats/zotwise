@@ -10,6 +10,7 @@ import hashlib
 import json
 import importlib
 import os
+import plistlib
 import platform
 import re
 import shutil
@@ -26,8 +27,8 @@ from typing import Callable, List, Optional, Sequence, Tuple
 from ..config import CONFIG_PATH, REPO_ROOT, Config, ConfigError, account_tag, load_config
 from ..discovery_schedule import too_close
 from ..experiment.plan import skill_hash
-from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, configured_when, installed_daily,
-                             installed_when, nightly_state)
+from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, STOP_GRACE_SECONDS, agent_path, configured_when,
+                             installed_daily, installed_when, nightly_state)
 from ..legacy_names import OLD_AGENT_LABELS, keychain_services, resave_line
 from ..lock import EMPTY_STALE_SECONDS, LEGACY_LOCK, LOCK_FILES
 from ..logs.inventory import any_unslimmed, size_text, total_size
@@ -356,6 +357,23 @@ def _keychain_service(p: Probes, service: str, account: str = "") -> str:
     return ""
 
 
+def _has_stop_grace(plist: Path) -> bool:
+    """Whether the installed plist gives the run its stop grace (ExitTimeOut): one installed before the install
+    scripts wrote it keeps launchd's default of 20 seconds, which may cut the run's note and notification on a stop
+    or a logout, until it is installed again."""
+    try:
+        data = plistlib.loads(plist.read_bytes())
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("ExitTimeOut") == STOP_GRACE_SECONDS
+
+
+def _no_grace(what: str, at: str, install: str) -> Check:
+    return Check(WARN, "launchd", f"{what} installed, {at}, without its {STOP_GRACE_SECONDS}-second stop grace "
+                                  f"(ExitTimeOut), so a stop or a logout may cut its note: `{install}` while no run "
+                                  f"is going writes it", install)
+
+
 def launchd(cfg: Config, home: Path) -> List[Check]:
     """Each agent installed, at the time the config gives it (launchd keeps the time it was installed with until it
     is installed again), and the two starts not too close together."""
@@ -372,6 +390,8 @@ def launchd(cfg: Config, home: Path) -> List[Check]:
                                               f"`{install}` writes it again", install))
         elif got != want:
             out.append(Check(WARN, "launchd", f"{what} installed for {got}, config says {want}: `{install}`", install))
+        elif not _has_stop_grace(plist):
+            out.append(_no_grace(what, want, install))
         else:
             out.append(Check(OK, "launchd", f"{what} installed, {want}"))
     for new, old in OLD_AGENT_LABELS.items():
@@ -403,7 +423,8 @@ def nightly(cfg: Config, home: Path) -> List[Check]:
                                        f"`{install}` writes it again", install)]
     if got != want:
         return [Check(WARN, "launchd", f"{what} installed for {got}, config says {want}: `{install}`", install)]
-    out = [Check(OK, "launchd", f"{what} installed, every night at {want}")]
+    out = [Check(OK, "launchd", f"{what} installed, every night at {want}") if _has_stop_grace(plist)
+           else _no_grace(what, f"every night at {want}", install)]
     state = nightly_state(cfg.data_dir)
     if state and state["failures"] >= 2:
         out.append(Check(WARN, "launchd", f"{what} failed {state['failures']} nights in a row; last: "

@@ -45,7 +45,7 @@ from ..pastnotes import ADDED_HEADING
 from ..labels import READ_LIKE_SQL
 from ..queue import cut_ids
 from .calibrate import NOTE_PREFIX
-from .windows import ALERTS, BACKFILL, could_not_score, ranked_version, windows
+from .windows import ALERTS, BACKFILL, could_not_score_ids, ranked_version, windows
 
 SECTION = "backlog"
 # Starts the one line a note keeps up to date: found again by it, so it is changed or removed, never repeated.
@@ -175,9 +175,11 @@ def notes_folder(cfg: Config, source: str = ALERTS) -> Path:
 
 
 def unscored_count(conn: sqlite3.Connection, source: str, skip: AbstractSet[int]) -> int:
-    """Members of this source's windows a rank tried and could not score (`skip`: the cuts that are on)."""
+    """Members of this source's windows a rank tried and could not score, each paper once however many windows
+    hold it (windows may overlap; `skip`: the cuts that are on)."""
     try:
-        return sum(could_not_score(conn, w, ranked_version(conn, w), skip) for w in windows(conn, source))
+        return len(set().union(*(could_not_score_ids(conn, w, ranked_version(conn, w, skip), skip)
+                                 for w in windows(conn, source))))
     except sqlite3.OperationalError:
         return 0        # a store with no backlog tables yet
 

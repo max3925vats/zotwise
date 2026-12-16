@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, TextIO, Tuple
 
 from .. import sessions
-from ..batch_api import ApiRun, api_run, with_total
+from ..batch_api import ApiRun, BatchStore, api_run, with_total
+from ..discovery.triage.apikey import KeyFailure
+from ..discovery.triage.batch import ApiUnavailable
 from ..logs.slim import slim_after_session
 from ..skill_batch import ROUTE
 from ..config import Config
@@ -94,6 +96,8 @@ class RunTotals:
     over_cap: List[str] = field(default_factory=list)
     split_papers: List[str] = field(default_factory=list)
     fell_back: int = 0
+    # Equations brought in at the start of a subscription run from Batch API batches left open.
+    collected: int = 0
     # The ceilings submitted to the Batch API this run (a fallback batch keeps within the rest of the cap),
     # and the refusal fallback's counts.
     api_ceiling: float = 0.0
@@ -282,6 +286,17 @@ def _run(cfg: Config, opts: FillOptions, run_id: str, extractor: Extractor, out:
     # Equations in an open equations batch wait for it, on both routes.
     waiting = equations_api.open_ids(cfg.data_dir)
     resumable = [d for d in p.due if d.eq.id in waiting]
+    prov = Provenance(run_id, cfg.equations_model, cfg.equations_effort, skill_hash(skill_dir))
+    got = _collect_open(cfg, resumable, run_id, prov, extractor, out, skill_dir, render, access)
+    if got is not None and got.batches:
+        # What was brought in is stored now: plan again so it is no longer due.
+        try:
+            p = plan(cfg, cfg.equations_model, opts.keys, opts.redo)
+        except DueError as exc:
+            alert(str(exc), out)
+            return EXIT_STOP
+        waiting = equations_api.open_ids(cfg.data_dir)
+        resumable = [d for d in p.due if d.eq.id in waiting]
     due = [d for d in p.due if d.eq.id not in waiting]
     run = due[:opts.limit]
     models = _models(cfg, opts)
@@ -290,7 +305,6 @@ def _run(cfg: Config, opts: FillOptions, run_id: str, extractor: Extractor, out:
     direct = [d for d in direct if d.eq.id not in waiting][:max(0, opts.limit - len(run))]
     if resumable:
         say(f"In an open Batch API batch, collected when it ends: {len(resumable)} equations", out)
-    prov = Provenance(run_id, cfg.equations_model, cfg.equations_effort, skill_hash(skill_dir))
     fallback = header_line(models)
     say(f"Equations fill run {run_id}: skill {prov.skill_hash[:8]}\n"
         + start_line(cfg.equations_model, cfg.equations_effort, access.route,
@@ -301,6 +315,8 @@ def _run(cfg: Config, opts: FillOptions, run_id: str, extractor: Extractor, out:
     if direct:
         say(_direct_line(direct), out)
     totals = RunTotals(held=[d.eq.id for d in p.held])
+    if got is not None:
+        _add_collected(totals, got)
     if run or direct or (resumable and access.route == ROUTE):
         prov = _sessions(cfg, run, run_id, prov, extractor, out, skill_dir, render, totals, access, resumable,
                          (models, marks, direct))
@@ -321,6 +337,47 @@ def _run(cfg: Config, opts: FillOptions, run_id: str, extractor: Extractor, out:
     if totals.stopped or (rendered and rendered.get("failed")):
         return EXIT_STOP
     return EXIT_OK
+
+
+def _collect_open(cfg: Config, resumable: Sequence[Due], run_id: str, prov: Provenance, extractor: Extractor,
+                  out: TextIO, skill_dir: Path, render: PageRenderer, access: Access) -> Optional[RunTotals]:
+    """On the subscription route, the equations batches left open (an equations_fallback batch that outlived its
+    run's wait, say) that have ended are collected and stored at the start: each open batch is looked at once,
+    nothing is submitted, so nothing new is spent. Their own totals, or None when there was no open batch (the
+    Batch API is then never reached, so a run with no open batch needs no key) or it could not be reached; a batch
+    not collected stays open for the next run."""
+    if access.route == ROUTE or access.api is None or not BatchStore(cfg.data_dir, equations_api.KIND).blocking():
+        return None
+    try:
+        client = access.api.open_client()
+    except (KeyFailure, ApiUnavailable) as exc:
+        say(f"Open Batch API batches not collected ({exc}); this run goes on with its sessions", out)
+        return None
+    got = RunTotals()
+    runner = _Sessions(cfg, run_id, prov, extractor, out, skill_dir, render, got, 0)
+    # Looked at once: an ended batch is collected, a running one is left for a later run, with no wait.
+    look = replace(access.api, client=client, max_wait_hours=0.0)
+    equations_api.run_api(runner, [], resumable, look, None)
+    if got.stopped:
+        say(f"Open Batch API batches not collected ({got.stopped}); this run goes on with its sessions", out)
+        return None
+    say(f"Ended Batch API batches collected, no new requests: {got.equations_ok} equations brought in"
+        + (f", {len(got.refused)} refused" if got.refused else "")
+        + (f", {len(got.failed)} failed" if got.failed else ""), out)
+    return got
+
+
+def _add_collected(totals: RunTotals, got: RunTotals) -> None:
+    """What the collection at the start stored, in the run's totals: it is owed a render and goes in the run log.
+    Its replies are not the run's sessions, so the session counts are left alone."""
+    totals.collected = got.equations_ok
+    totals.equations_ok += got.equations_ok
+    totals.by_status.update(got.by_status)
+    totals.by_confidence.update(got.by_confidence)
+    totals.usd_spent += got.usd_spent
+    totals.batches_open = got.batches_open
+    for name in ("failed", "refused", "dropped", "missing", "page_failed"):
+        getattr(totals, name).extend(getattr(got, name))
 
 
 @dataclass

@@ -160,8 +160,11 @@ hours for the two) stops the same way, with exit 5, its triage so far recorded a
 the run itself wrote (or says "no note") and counts its sections: read, preprints, Scholar Alerts when there are
 any, could not triage, and the papers added to the library.
 
-While a run is still fetching its feeds it has no record yet, so `discovery status` names it from the lock it
-holds: `feeds running · triage not started · no note`, not the run before. The status also gives the labels by kind
+A run writes its record as it starts, so while it is still fetching its feeds `discovery status`, the control
+status and the app name it: `feeds running · triage not started · no note`, not the run before.
+A run that dies before its feeds finish (a crash, a stop, a restart) then reads
+`stopped before the feeds finished · triage not started · no note` on every screen; its window did not move, so the
+next run fetches that time again. The status also gives the labels by kind
 (for example `Labels: neg unsaved 210, pos tick 12, pos zotero_save 48`), and under the cuts that are on, the papers
 they remove as "no longer scored or triaged" (scores and verdicts given before a cut was turned on stay stored).
 `discovery backfill status` counts per feed the months done, those that failed and, apart, those `--redo-month`
@@ -199,10 +202,13 @@ like them, each run with an estimate first, its own note and its own triage. See
 **backfill** fills in history at your own pace: past months of the journal, author, topic, Europe PMC and
 preprint feeds, oldest first and resumable, triaged until the share of read papers in recent batches
 falls below 1%. Its results go to notes grouped by concept. It keeps the cold score: a window is triaged under the
-score version it was ranked under, so a refit of the cold score never stalls it, and `backfill rank` run again moves
-it to the newest version. A paper in a window with no score under its version (one fetched after the last rank) waits
-for the next `backfill rank` (`backlog rank` for the alerts backlog): triage, `backfill status` and `backlog status`
-say how many wait, and the window is not done while any do. A paper an enriching rank tried and could not score (it
+score version it was ranked under (the version that scores the most of its papers still in play, that is not in your
+library and not cut), so a refit of the cold score never stalls it, and `backfill rank` run again moves it to the
+newest version, however many of its papers you have saved since. A paper in a window with no score under its version
+(one fetched after the last rank) waits for the next `backfill rank` (`backlog rank` for the alerts backlog): triage,
+`backfill status` and `backlog status` say how many wait, on every window, and the window is not done while any do,
+not even when its recall check passes (the check waits too, and once the rank has run, any waiting paper it puts above
+the stop point is triaged before the window ends). A paper an enriching rank tried and could not score (it
 has no title to embed) is not waited for (a rank with `--no-enrich` only counts such papers, as "not scored", since
 it fetched nothing for them): it is never triaged, the window finishes without it, and triage's result,
 `backfill status`, `backlog status`, the notes line after triage and a "Could not be scored" line at the top of the

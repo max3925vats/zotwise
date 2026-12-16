@@ -21,7 +21,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, TextIO, Tuple
 
 from .. import sessions
-from ..batch_api import ApiRun, api_run, fit, with_total
+from ..batch_api import ApiRun, BatchStore, api_run, fit, with_total
+from ..discovery.triage.apikey import KeyFailure
+from ..discovery.triage.batch import ApiUnavailable
 from ..logs.slim import slim_after_session
 from ..skill_batch import ROUTE, plan_line
 from ..config import Config
@@ -103,6 +105,8 @@ class RunTotals:
     batches_open: List[str] = field(default_factory=list)
     over_cap: List[str] = field(default_factory=list)
     fell_back: int = 0
+    # Concepts brought in at the start of a subscription run from Batch API batches left open.
+    collected: int = 0
     # The ceilings submitted to the Batch API this run (a fallback batch keeps within the rest of the cap),
     # and the refusal fallback's counts.
     api_ceiling: float = 0.0
@@ -327,13 +331,22 @@ def _run(cfg: Config, opts: SummaryOptions, run_id: str, extractor: Extractor, o
         _apply_moves(cfg, moves, lib)
         say(f"Stored text moved to the renamed concept's key: {len(moves)}", out)
     resumable, due, direct = _waiting(cfg, due, direct)
+    prov = Provenance(run_id, cfg.summary_model, cfg.summary_effort, skill_hash(skill_dir))
+    got = _collect_open(cfg, lib, stored, resumable, run_id, prov, extractor, out, skill_dir, access)
+    if got is not None and got.batches:
+        # What was brought in is stored now: plan again so it is no longer due.
+        try:
+            lib, stored, due, _, held, direct, marks = _plan(cfg, opts)
+        except (LibraryError, DueError) as exc:
+            alert(str(exc), out)
+            return EXIT_STOP
+        resumable, due, direct = _waiting(cfg, due, direct)
     if resumable:
         say(f"In an open Batch API batch, collected when it ends: {len(resumable)} concepts", out)
     run = due[:opts.limit]
     # The concepts sent straight to the fallback share --limit, after the run's own.
     direct = direct[:max(0, opts.limit - len(run))]
     models = _models(cfg, opts)
-    prov = Provenance(run_id, cfg.summary_model, cfg.summary_effort, skill_hash(skill_dir))
     fallback = header_line(models)
     say(f"Summaries run {run_id}: skill {prov.skill_hash[:8]}; {len(run)} of {len(due)} due ({_counts(run)})"
         + (", refused batches split and retried" if opts.split_refused else "") + "\n"
@@ -347,6 +360,8 @@ def _run(cfg: Config, opts: SummaryOptions, run_id: str, extractor: Extractor, o
     if direct:
         say(_direct_line(direct), out)
     totals = RunTotals(held=[d.concept.canonical for d in held])
+    if got is not None:
+        _add_collected(totals, got)
     if run or direct or (resumable and access.route == ROUTE):
         prov = _batches(cfg, lib, stored, run, run_id, prov, extractor, out, skill_dir, totals, opts.split_refused,
                         access, resumable, Fallback(models, marks, direct))
@@ -367,6 +382,48 @@ def _run(cfg: Config, opts: SummaryOptions, run_id: str, extractor: Extractor, o
     if totals.stopped or (render and render.get("failed")):
         return EXIT_STOP
     return EXIT_OK
+
+
+def _collect_open(cfg: Config, lib: Library, stored: Current, resumable: Sequence[Due], run_id: str,
+                  prov: Provenance, extractor: Extractor, out: TextIO, skill_dir: Path,
+                  access: Access) -> Optional[RunTotals]:
+    """On the subscription route, the summaries batches left open (a summary_fallback batch that outlived its run's
+    wait, say) that have ended are collected and stored at the start: each open batch is looked at once, nothing is
+    submitted, so nothing new is spent. Their own totals, or None when there was no open batch (the Batch API is
+    then never reached, so a run with no open batch needs no key) or it could not be reached; a batch not collected
+    stays open for the next run."""
+    if access.route == ROUTE or access.api is None or not BatchStore(cfg.data_dir, summaries_api.KIND).blocking():
+        return None
+    try:
+        client = access.api.open_client()
+    except (KeyFailure, ApiUnavailable) as exc:
+        say(f"Open Batch API batches not collected ({exc}); this run goes on with its sessions", out)
+        return None
+    got = RunTotals()
+    runner = Batches(cfg, lib, run_id, prov, extractor, out, skill_dir, got)
+    # Looked at once: an ended batch is collected, a running one is left for a later run, with no wait.
+    look = replace(access.api, client=client, max_wait_hours=0.0)
+    summaries_api.run_api(runner, [], build(resumable, lib, stored), look, None)
+    if got.stopped:
+        say(f"Open Batch API batches not collected ({got.stopped}); this run goes on with its sessions", out)
+        return None
+    say(f"Ended Batch API batches collected, no new requests: {got.concepts_ok} concepts brought in"
+        + (f", {len(got.refused)} refused" if got.refused else "")
+        + (f", {len(got.failed)} failed" if got.failed else ""), out)
+    return got
+
+
+def _add_collected(totals: RunTotals, got: RunTotals) -> None:
+    """What the collection at the start stored, in the run's totals: it is owed a render and goes in the run log.
+    Its replies are not the run's batches, so the batch counts are left alone."""
+    totals.collected = got.concepts_ok
+    totals.concepts_ok += got.concepts_ok
+    totals.summaries += got.summaries
+    totals.explainers += got.explainers
+    totals.usd_spent += got.usd_spent
+    totals.batches_open = got.batches_open
+    for name in ("failed", "refused", "dropped", "skipped", "off_length"):
+        getattr(totals, name).extend(getattr(got, name))
 
 
 class Batches:

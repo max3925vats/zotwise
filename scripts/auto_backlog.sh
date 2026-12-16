@@ -35,7 +35,8 @@ Examples:
   scripts/auto_run.sh -U 20 discovery backfill triage -r batch_api
   scripts/auto_run.sh discovery triage-trial --sample redesign-2026-12 --variant B -r subscription
 
-Exit: 0 done, a total reached or weekly cap; 1 stopped; 2 bad arguments. Decisions go to <data_dir>/auto_run.log.
+Exit: 0 done, a total reached or weekly cap; 1 stopped; 2 bad arguments, or not signed in (claude's login or
+the Anthropic API key). Decisions go to <data_dir>/auto_run.log.
 EOF
 }
 
@@ -278,6 +279,13 @@ while true; do
     usage_limit)
       [[ "$ROUTE" == subscription ]] || { say "stop: a usage limit on the Batch API route"; exit 1; }
       AFTER_LIMIT=1 ;;
-    *) say "stop: zotwise exited ${CODE} (${RES_exit_reason}); see the newest log in ${RUN_LOGS}"; exit 1 ;;
+    *)
+      # Exit 2 here is not signed in: the arguments passed zotwise's own check before the loop, so it is claude's
+      # login or the Anthropic API key (missing or refused). Keep the code, so a caller sees a sign-in to fix.
+      if [[ "$CODE" -eq 2 ]]; then
+        say "stop: zotwise exited 2, not signed in: log in to claude again (run claude, then /login), or, on the Batch API, store a new Anthropic API key as the log's error line says; then start again; see the newest log in ${RUN_LOGS}"
+        exit 2
+      fi
+      say "stop: zotwise exited ${CODE} (${RES_exit_reason}); see the newest log in ${RUN_LOGS}"; exit 1 ;;
   esac
 done
