@@ -6,9 +6,9 @@ batch in halves on the same model (split.py). Takes the library lock.
 
 A dry run lists the due concepts with what is due and their packet sizes, and writes nothing but its run log.
 Stop rules and exit codes as ingest: 0 finished or nothing to do; 2 the
-`claude` command unreachable; 3 stopped on a usage or rate limit; 1 any other early stop (3 consecutive
-failed batches, a protected path changed during a session, lock held) and every error. A stop keeps every batch
-already checked and stored.
+`claude` command unreachable; 3 stopped on a usage or rate limit; 5 the library lock held by another process; 1 any
+other early stop (3 consecutive failed batches, a protected path changed during a session) and every error. A stop
+keeps every batch already checked and stored.
 """
 
 import logging
@@ -131,12 +131,17 @@ def _plan(cfg: Config, opts: SummaryOptions) -> tuple:
     return lib, current, due, moves, held, direct, marks
 
 
-def _waiting(cfg: Config, due: Sequence[Due], direct: Sequence[Due]) -> Tuple[List[Due], List[Due], List[Due]]:
-    """(in an open summaries batch, due less those, direct less those). A concept in an open batch waits for it on
-    both routes, so neither a run nor its dry run sends or lists it."""
+def _waiting(cfg: Config, due: Sequence[Due], direct: Sequence[Due], held: Sequence[Due] = ()
+             ) -> Tuple[List[Due], List[Due], List[Due], List[Due]]:
+    """(in an open summaries batch, due less those, direct less those, held less those). A concept in an open batch
+    waits for it on both routes, so neither a run nor its dry run sends or lists it. One the refusal fallback sent
+    straight on (or one held back since) is waiting too: its reply is paid for, so the run that collects the batch
+    stores it like any other."""
     waiting = summaries_api.open_keys(cfg.data_dir)
-    return ([d for d in due if d.concept.key in waiting], [d for d in due if d.concept.key not in waiting],
-            [d for d in direct if d.concept.key not in waiting])
+    return ([d for d in [*due, *direct, *held] if d.concept.key in waiting],
+            [d for d in due if d.concept.key not in waiting],
+            [d for d in direct if d.concept.key not in waiting],
+            [d for d in held if d.concept.key not in waiting])
 
 
 def _models(cfg: Config, opts: SummaryOptions) -> Tuple[Model, ...]:
@@ -228,7 +233,7 @@ def _dry_run(cfg: Config, opts: SummaryOptions, out: TextIO, overrides: Sequence
     except (LibraryError, DueError) as exc:
         alert(str(exc), out)
         return EXIT_STOP
-    resumable, due, direct = _waiting(cfg, due, direct)
+    resumable, due, direct, held = _waiting(cfg, due, direct, held)
     run = due[:opts.limit]
     built = build(run, lib, stored)
     groups = batches(built)
@@ -330,7 +335,7 @@ def _run(cfg: Config, opts: SummaryOptions, run_id: str, extractor: Extractor, o
     if moves:
         _apply_moves(cfg, moves, lib)
         say(f"Stored text moved to the renamed concept's key: {len(moves)}", out)
-    resumable, due, direct = _waiting(cfg, due, direct)
+    resumable, due, direct, held = _waiting(cfg, due, direct, held)
     prov = Provenance(run_id, cfg.summary_model, cfg.summary_effort, skill_hash(skill_dir))
     got = _collect_open(cfg, lib, stored, resumable, run_id, prov, extractor, out, skill_dir, access)
     if got is not None and got.batches:
@@ -340,7 +345,7 @@ def _run(cfg: Config, opts: SummaryOptions, run_id: str, extractor: Extractor, o
         except (LibraryError, DueError) as exc:
             alert(str(exc), out)
             return EXIT_STOP
-        resumable, due, direct = _waiting(cfg, due, direct)
+        resumable, due, direct, held = _waiting(cfg, due, direct, held)
     if resumable:
         say(f"In an open Batch API batch, collected when it ends: {len(resumable)} concepts", out)
     run = due[:opts.limit]

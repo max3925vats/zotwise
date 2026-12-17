@@ -12,6 +12,7 @@ from zotwise.lock import Interrupted, signals_raise
 
 @pytest.mark.parametrize("second", [signal.SIGTERM, signal.SIGHUP])
 def test_a_second_signal_during_cleanup_does_not_interrupt_it(second: int) -> None:
+    before = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
     logged = []
     with pytest.raises(Interrupted):
         with signals_raise():
@@ -28,8 +29,8 @@ def test_a_second_signal_during_cleanup_does_not_interrupt_it(second: int) -> No
                 logged.append("end: stopped (SIGTERM)")
                 raise
     assert logged == ["end: stopped (SIGTERM)"]
-    # The handlers in force before are back: a later run raises again.
-    assert signal.getsignal(signal.SIGTERM) is not None
+    # The handlers in force before are back, both of them: a later run raises again.
+    assert {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)} == before
     with pytest.raises(Interrupted):
         with signals_raise():
             os.kill(os.getpid(), signal.SIGTERM)
@@ -69,3 +70,26 @@ def test_the_tool_servers_keep_the_default_ending(monkeypatch) -> None:
     monkeypatch.setattr(cli, "_dispatch", lambda argv: seen.append(signal.getsignal(signal.SIGTERM)) or 0)
     assert cli.main(["mcp"]) == 0
     assert seen == [signal.SIG_DFL]
+
+
+def test_a_second_signal_is_logged_after_the_cleanup_not_from_inside_the_handler(caplog) -> None:
+    # Logging from a signal handler can re-enter a stream write the signal interrupted (Python then raises
+    # "reentrant call" into the cleanup); the handler only notes the signal, and the block logs it as it ends.
+    import logging
+    seen_during_cleanup = []
+    with caplog.at_level(logging.INFO, logger="zotwise.lock"):
+        with pytest.raises(Interrupted):
+            with signals_raise():
+                try:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    for _ in range(1000):
+                        pass
+                except Interrupted:
+                    os.kill(os.getpid(), signal.SIGHUP)
+                    for _ in range(1000):
+                        pass
+                    seen_during_cleanup.extend(r.getMessage() for r in caplog.records)
+                    raise
+    assert seen_during_cleanup == []
+    assert [r.getMessage() for r in caplog.records] == [
+        f"signal {int(signal.SIGHUP)} again while stopping; the stop went on"]

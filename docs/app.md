@@ -24,7 +24,8 @@ is still in the logs and the terminal output.
   `Waiting for usage (weekly run)` with when it goes on, never as idle, though it holds no lock while it waits;
   one waiting at its start for another run's library lock shows as `Waiting for a lock (weekly run)`, and an auto
   run waiting for a lock another run took during its usage wait as `Waiting for a lock (auto run)`. A run stopped
-  during its wait, or killed by a restart since the wait began, no longer shows as waiting. Below it the corpus (papers extracted, waiting and on hold; the other counts under
+  during its wait, killed by a restart since the wait began, or whose process is gone (its waiting line names it),
+  no longer shows as waiting. Below it the corpus (papers extracted, waiting and on hold; the other counts under
   More; hover a number for what it counts), holds and refusals by paper title with a one-word reason (the key and
   the full reason on hover; click a title to open the item in Zotero), and the two
   usage windows as rings with the cap marked on each (this card starts folded; its title line gives both readings;
@@ -42,14 +43,15 @@ is still in the logs and the terminal output.
   outcome is given in parts, for example "feeds ok · triage stopped at 72 of 310 · no note", and Open note opens
   that run's own note, never an older one. A weekly run with no end line is running while the process its start
   line names lives, and as "Waiting for usage (weekly run)" while it waits for the 5-hour window; once that process
-  is gone, or the Mac has restarted since the run began (a restart or logout killed it) it shows "stopped (no end line)" with the time of its last line and the
+  is gone, or the Mac has restarted since the run began (a restart or logout killed it), or the process with that id
+  started after the run did (killed hard, its id handed on), it shows "stopped (no end line)" with the time of its last line and the
   command that runs it again, `scripts/weekly_run.sh --now`, since nothing resumes it. A run stopped by a signal (an
   unload, a logout, a stop from the app) has its end line, "stopped (SIGTERM)" or the like, and shows the same
   command. A weekly run from before the
   script named its process shows the same "stopped (no end line)" at once when it began before the Mac last
   booted; one that began after shows "running or stopped" and counts as running only while one of its steps holds the
   library lock (add ticked, ingest, consolidate, summaries, equations, the checks or the render; any other holder
-  shows as the held lock) and it started less than two days ago; the merges
+  shows as the held lock) and it started less than two days ago, and "stopped (no end line)" after two days; the merges
   waiting for review, medium confidence first, then low, with a filter by confidence when both are there (accept or
   reject each); and, on their own card, the consolidate runs by date and merges applied (the run id on hover), each
   of which can be reverted.
@@ -119,8 +121,8 @@ is still in the logs and the terminal output.
   folder and `uv` path from Setup, and a Permissions button to change what the app may do on this Mac. Below
   them, the four Batch API fallbacks (`extract_fallback`, `summary_fallback`, `equations_fallback`,
   `triage_fallback`) are switches, all off by default: turned on, a run stopped by a real usage limit sends what is
-  left to the Batch API, which spends money within `api_usd_cap_per_run`; a stop at a usage cap never does. The five
-  refusal-fallback model lists (ingest, summaries, equations, consolidate, triage) are ordered `model:effort` lists,
+  left to the Batch API, which spends money within `api_usd_cap_per_run`; a stop at a usage cap never does. The six
+  refusal-fallback model lists (ingest, summaries, equations, consolidate, concept map naming, triage) are ordered `model:effort` lists,
   picked from the models zotwise knows or typed for a newer one; empty means none. A fallback switch also governs
   the one-off starts from the app: turned on, an ingest, summaries, equations or triage start on your subscription
   counts as paid and asks for a dollar limit. Auto runs, and the weekly and discovery runs, started from the app
@@ -130,11 +132,13 @@ is still in the logs and the terminal output.
   that loading `config.toml` would refuse is refused here. A switch or a Save here writes `config.toml` at once,
   with no diff shown first, and keeps a copy of the old file in `<data_dir>/config-backups/`, which git ignores;
   that copy holds your keys, so do not share it. Settings ends with one muted line, "App <date> (<commit>) ·
-  zotwise <commit>", the full hashes and dates on hover. When `app/zotwise.html` itself has changed since the app was
-  published (its hash then and now differ; commits that leave the page alone do not count), it says so and
-  to republish the app, in the muted warning colour, never red. It never says to restart the Claude app: the app
+  zotwise <commit>", the full hashes and dates on hover. When `app/zotwise.html` in the zotwise folder is not the page the
+  app was published from (its hash then and now differ: the page changed since, or the folder is behind the
+  checkout it was stamped in; commits that leave the page alone do not count), it says so: republish the app, or
+  update the folder. In the muted warning colour, never red. It never says to restart the Claude app: the app
   reads a fresh status each time, so it cannot see a chat server running older code; the chat's own `status`
-  says that. "App not stamped" is a copy
+  says that, when the files under `src/` or `scripts/` changed since the server started (edits not yet committed
+  included). "App not stamped" is a copy
   published without the stamp step below.
 
 Everything refreshes every 30 seconds while the window is shown and every 5 minutes while it is hidden. If the

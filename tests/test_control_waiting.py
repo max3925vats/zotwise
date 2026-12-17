@@ -251,3 +251,35 @@ def test_the_auto_run_lock_wait_line_is_the_one_the_script_writes() -> None:
     assert ('say "wait: a lock is held by another zotwise run, taken while this run waited for the 5-hour window; '
             'waited $(( LOCK_WAITED / 60 )) of $(( LOCK_WAIT / 60 )) minutes, checking every $(( LOCK_POLL / 60 )) '
             'minutes"') in script
+
+
+def test_a_wait_for_the_old_single_lock_reads_as_waiting_for_a_lock(cfg: Config) -> None:
+    # A run started before the two locks holds `ingest.lock`; the weekly script names it with two words.
+    (cfg.data_dir / "weekly_run.log").write_text(
+        f"{_at(30)} start: weekly run\n"
+        f"{_at(5)} wait: the old ingest lock is held (pid 4242 zotwise ingest); waited 25 of 120 minutes\n")
+    waits = _waits(cfg)
+    assert [(w["run"], w["kind"]) for w in waits] == [("weekly run", "lock")], waits
+    assert waits[0]["message"] == "the old ingest lock is held (pid 4242 zotwise ingest)"
+
+
+def test_a_long_lock_wait_at_the_start_does_not_hide_a_later_usage_wait(cfg: Config) -> None:
+    # Two hours of one-a-minute lock wait lines, then the consolidate step's usage wait: the block's start line is
+    # far back, but it is still the weekly run's wait, as the weekly row says the run is going.
+    polls = "".join(f"{_at(200 - i * 0.5)} wait: the library lock is held (pid 4242 ingest); waited {i} of 120 "
+                    "minutes\n" for i in range(240))
+    (cfg.data_dir / "weekly_run.log").write_text(
+        f"{_at(201)} start: weekly run\n{polls}{_at(60)} ingest: ok\n"
+        f"{_at(5)} consolidate: wait 3600 s: 5-hour 95% >= 90%, sleeping until x\n")
+    assert [(w["run"], w["kind"]) for w in _waits(cfg)] == [("weekly run", "usage")]
+
+
+def test_only_the_scripts_own_end_line_ends_a_weekly_block() -> None:
+    from zotwise import waiting
+    start = f"{_at(30)} start: weekly run (max papers 10); pid 4242"
+    step = f"{_at(20)} ingest: the batch's end: 3 papers kept"
+    found = waiting.weekly_block([start, step], datetime.now().timestamp(), lambda pid: True, lambda pid: None)
+    assert found is not None and found["state"] == "running" and found["end"] is None
+    found = waiting.weekly_block([start, step, f"{_at(10)} end: completed"], datetime.now().timestamp(),
+                                 lambda pid: True, lambda pid: None)
+    assert found is not None and found["state"] == "ended" and found["end"] == "completed"

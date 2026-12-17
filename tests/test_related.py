@@ -294,3 +294,14 @@ def test_threshold_change_makes_the_render_owed(env):
     changed = dataclasses.replace(cfg, related_min_coupling=0.2)
     assert "Render: not needed" not in _ingest(changed, z, limit=3)[1]
     assert "Render: not needed" in _ingest(changed, z, limit=3)[1]
+
+
+def test_a_record_whose_fields_have_the_wrong_shape_gets_no_profile_and_the_rest_do(tmp_path):
+    # A hand-edited or old record (`concepts` as a list) is skipped and named by the render and the database
+    # build; the embedding step must skip it too, not fail for the whole library.
+    from zotwise.related.profile import corpus_profiles
+    good, bad = tmp_path / "GOOD.json", tmp_path / "BAD.json"
+    good.write_text(json.dumps({"bib": {"title": "A paper"}, "concepts": {}}))
+    bad.write_text(json.dumps({"bib": {"title": "B paper"}, "concepts": ["a list, not a mapping"]}))
+    got = corpus_profiles([good, bad], {})
+    assert list(got) == ["GOOD"] and got["GOOD"].startswith("Title: A paper")

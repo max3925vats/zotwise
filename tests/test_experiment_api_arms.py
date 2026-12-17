@@ -2,13 +2,13 @@
 with a fake Batch client: the dry run prices and writes nothing, a real arm keeps its repeats beside the session
 arm's on the same inputs, and consolidate is measured only."""
 
+import dataclasses
 import io
 import itertools
 import json
 
 import pytest
 
-from zotwise.batch_api import ApiRun
 from zotwise.experiment.consolidate import ConsolidateOptions, run_consolidate_experiment
 from zotwise.experiment.equations import EquationsOptions, run_equations_experiment
 from zotwise.experiment.summaries import SummariesOptions, run_summaries_experiment
@@ -34,8 +34,14 @@ def _tree(root):
 
 
 def _api(client, cap=50.0):
+    """Built as a run builds it, from the config's defaults (cap, wait, poll interval, key expiry), with a fake
+    client, no sleeping and a clock that moves an hour a reading."""
+    from pathlib import Path
+    from zotwise.batch_api import api_run
+    from zotwise.config import Config
     tick = itertools.count(step=3600)
-    return ApiRun(cap=cap, max_wait_hours=6, client=client, sleep=lambda s: None, clock=lambda: float(next(tick)))
+    defaults = dataclasses.replace(Config(vault_root=Path("vault"), data_dir=Path("data")), api_usd_cap_per_run=cap)
+    return api_run(defaults, None, client=client, sleep=lambda s: None, clock=lambda: float(next(tick)))
 
 
 def _summaries_make(folder):
@@ -132,6 +138,7 @@ def test_consolidate_has_no_batch_arm_and_its_dry_run_keeps_the_measurement(tmp_
     text = out.getvalue()
     assert code == 0 and "One Batch API request would hold: system about" in text and "DRY RUN" in text
     assert "subscription only" in text and not (cfg.data_dir / "experiments" / "c1").exists()
+    assert "Would start 1 session: repeat 1" in text, text
     assert not hasattr(ConsolidateOptions("c1", 1), "route")
 
 
@@ -189,8 +196,9 @@ def test_an_api_arm_stopped_by_the_key_exits_2(tmp_path):
     assert run_summaries_experiment(cfg, SummariesOptions("sum4", NAMES, 1, skill_dir=skill),
                                     FakeSummarize(data_dir=cfg.data_dir), io.StringIO()) == 0
     client = FakeSkillClient(_summaries_make, cfg.summary_model)
-    api = ApiRun(cap=50.0, max_wait_hours=6, client=client, sleep=lambda s: None, today=date(2026, 12, 15),
-                 expires=date(2026, 1, 1))
+    from zotwise.batch_api import api_run
+    expired = dataclasses.replace(cfg, anthropic_key_expires=date(2026, 1, 1))
+    api = dataclasses.replace(api_run(expired, None, client=client, sleep=lambda s: None), today=date(2026, 12, 15))
     out = io.StringIO()
     code = run_summaries_experiment(cfg, SummariesOptions("sum4", (), 1, skill_dir=skill, route="batch_api"),
                                     out=out, api=api)
@@ -225,3 +233,36 @@ def test_a_batch_arm_sends_only_what_fits_under_a_small_cap(tmp_path):
                                     out=out, api=_api(client, cap=0.0001))
     # Requests left over the cap wait for the next run, a normal finish: nothing sent, nothing spent.
     assert code == 0 and client.sent() == [] and "0 fit, 2 wait for the next run" in out.getvalue(), out.getvalue()
+
+
+def test_a_batch_arm_that_cannot_take_the_lock_back_after_polling_exits_5_and_keeps_its_batch(tmp_path,
+                                                                                                monkeypatch):
+    # Another run takes the library lock while this arm polls with it released: the arm gives up with 5 (lock held)
+    # once its wait for the lock runs out, writes nothing, and its batch stays open for the next run to collect.
+    import contextlib
+    from zotwise import skill_batch
+    from zotwise.batch_api import BatchStore
+    from zotwise.lock import LIBRARY, locks
+    monkeypatch.setattr(skill_batch, "LOCK_WAIT_SECONDS", 0)
+    cfg, z, skill = library(tmp_path)
+    client = FakeSkillClient(_summaries_make, cfg.summary_model)
+    other = contextlib.ExitStack()
+    real_retrieve = client.messages.batches.retrieve
+
+    def retrieve_while_another_run_starts(batch_id):
+        if not other._exit_callbacks:
+            other.enter_context(locks(cfg.data_dir, (LIBRARY,), "a weekly run", lambda m: None))
+        return real_retrieve(batch_id)
+    client.messages.batches.retrieve = retrieve_while_another_run_starts
+    out = io.StringIO()
+    try:
+        code = run_summaries_experiment(cfg, SummariesOptions("lk", NAMES, 1, skill_dir=skill, route="batch_api"),
+                                        out=out, api=_api(client))
+    finally:
+        other.close()
+    assert code == 5, out.getvalue()
+    assert len(client.messages.batches.created) == 1
+    root = cfg.data_dir / "experiments" / "lk"
+    api_arm = next(p for p in root.iterdir() if p.is_dir() and p.name.startswith("api-"))
+    assert not (api_arm / "summaries.1.yaml").exists()
+    assert [b["batch_id"] for b in BatchStore(root, "summaries-" + api_arm.name).pending()] == ["msgbatch_1"]

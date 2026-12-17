@@ -19,7 +19,9 @@ Crossref once per added paper (for its metadata) as well as writing to Zotero.
   -n, --dry-run    print what each step would do; run nothing, write nothing
   --install        write and load the launchd agent from [weekly_run] in config.toml
   --uninstall      remove the agent's plist and unload it
-  --force          with --install or --uninstall: go on while the scheduled run is running, which stops it
+  --force          with --install or --uninstall: go on while the scheduled run is running, which stops it;
+                   waits up to 70 seconds for it to end, and exits 1 if it is still going (an install then
+                   leaves the old plist as it was)
   -q, --quiet      the result lines only; passed on to every zotwise run
   -v, --verbose    passed on to every zotwise run
   -h, --help       this help
@@ -121,9 +123,9 @@ DATA_DIR="$S_data_dir"
 # shellcheck source=scripts/preconditions.sh
 source "$REPO/scripts/preconditions.sh"
 
-if [[ $MODE == install || $MODE == uninstall ]]; then
-  # Unloading the agent stops a run it started: refused while one is going, unless --force.
-  guard_agent "$LABEL" "the weekly run" weekly_run.sh "--$MODE"
+if [[ $MODE == uninstall ]]; then
+  # Unloading the agent stops a run it started: refused while one is going, unless --force (as for --install below).
+  guard_agent "$LABEL" "the weekly run" weekly_run.sh --uninstall
 fi
 if [[ $MODE == install ]]; then
   UV_BIN="$(command -v uv || true)"
@@ -134,12 +136,18 @@ if [[ $MODE == install ]]; then
   AGENT_PATH="$(dirname "$UV_BIN"):$(dirname "$CLAUDE_BIN"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   AGENT_PATH="$(printf '%s' "$AGENT_PATH" | tr ':' '\n' | awk '!seen[$0]++' | paste -sd: -)"
   mkdir -p "$(dirname "$PLIST")" "$DATA_DIR/logs"
+  # The new plist is made aside first (the slow part), so the guard and the unload follow each other at once: a
+  # scheduled start in between would be stopped unguarded.
+  trap 'rm -f "$PLIST.tmp"' EXIT
   "${HELPER[@]}" plist --repo "$REPO" --path "$AGENT_PATH" > "$PLIST.tmp"
-  mv "$PLIST.tmp" "$PLIST"
-  # Idempotent: an agent already loaded is unloaded first, so the new schedule takes effect.
+  # Unloading the agent stops a run it started: refused while one is going, unless --force.
+  guard_agent "$LABEL" "the weekly run" weekly_run.sh --install
+  # Idempotent: an agent already loaded is unloaded first, so the new schedule takes effect. The plist is written
+  # only once that is done, so a --force that gives up on the run leaves the old one as it was.
   remove_old_agent
   unload_agent "$LABEL" weekly_run.sh --install
-  launchctl bootstrap "gui/$UID" "$PLIST"
+  mv "$PLIST.tmp" "$PLIST"
+  load_agent "$PLIST" weekly_run.sh
   echo "installed $PLIST: every $S_weekday at $S_time; launchd output in $DATA_DIR/logs/weekly_launchd.log"
   exit 0
 fi
@@ -225,9 +233,10 @@ lock_wait() {
 # Before consolidate, its own caps ([usage.consolidate]) through auto_usage.py decide, as auto_run.sh
 # reads them: 5-hour at or over its cap waits until the reset plus 2 minutes (no lock is held while waiting), at most
 # max_wait_hours in all, then reads again; weekly at or over its cap, or a wait past the max, skips it. Sets
-# CW_WHY when consolidate is skipped. $1 dry: say what would happen, never sleep.
+# CW_WHY when consolidate does not run, and CW_LOCK=1 when that is a lock still held 2 hours after the wait: due
+# work blocked, so a stop, not a skip. $1 dry: say what would happen, never sleep.
 consolidate_usage() {
-  CW_WHY="" CW_PLAN="under its caps"
+  CW_WHY="" CW_PLAN="under its caps" CW_LOCK=0
   local waited=0 left
   while :; do
     left="$(awk -v h="$S_consolidate_wait" -v w="$waited" 'BEGIN { x = h - w / 3600; print (x < 0 ? 0 : x) }')"
@@ -237,11 +246,11 @@ consolidate_usage() {
     case "$D_action" in
       run)
         # After a wait, a lock another run took meanwhile is waited for as at the start.
-        if [[ $waited -gt 0 ]] && ! lock_wait; then CW_WHY="$LW_WHY"; CW_PLAN="skip ($CW_WHY)"; fi
+        if [[ $waited -gt 0 ]] && ! lock_wait; then CW_WHY="$LW_WHY"; CW_PLAN="skip ($CW_WHY)"; CW_LOCK=1; fi
         return 0 ;;
       wait)
         if [[ "${1:-}" == dry ]]; then CW_PLAN="wait ${D_wait} s (${D_message}), then run"; return 0; fi
-        say "consolidate: wait ${D_wait} s: ${D_message}"
+        say "consolidate: wait ${D_wait} s (pid $$): ${D_message}"
         pause "$D_wait"
         waited=$(( waited + D_wait )) ;;
       *)
@@ -321,7 +330,12 @@ STATE="$(mktemp "${TMPDIR:-/tmp}/weekly_run_state.XXXXXX")"
 CHECK_SAID=""
 # What the report helper prints (step 7), kept in a file so a signal during it can wait for it and still read it.
 REPORT_OUT="$(mktemp "${TMPDIR:-/tmp}/weekly_run_report.XXXXXX")"
-trap 'rm -f "$STATE" "$REPORT_OUT" ${CHECK_SAID:+"$CHECK_SAID"}' EXIT
+# The auto_run.log lines of this run's own steps, copied aside by auto_run.sh (which it hands on to the steps): the
+# log is shared with batches started by hand, and the report tells this run's batches from theirs by the copy.
+AUTO_COPY="$(mktemp "${TMPDIR:-/tmp}/weekly_run_auto.XXXXXX")"
+rm -f "$AUTO_COPY"
+export AUTO_RUN_ALSO_LOG="$AUTO_COPY"
+trap 'rm -f "$STATE" "$REPORT_OUT" "$AUTO_COPY" ${CHECK_SAID:+"$CHECK_SAID"}' EXIT
 
 # The step under way, recorded as stopped when a signal ends the run; empty between steps. REPORTING: step 7 began.
 CURRENT_STEP=""
@@ -341,9 +355,18 @@ next_step() {
 # Seconds the step's command gets to end after the signal is passed on, so the note counts what it finished; the
 # end line is written before, and launchd's 60 seconds bound the whole.
 CHILD_GRACE=30
-# SIGTERM (launchd unloading the job, a logout or a restart), SIGHUP or SIGINT: the end line first, the part that
-# must survive a short grace, then the step under way recorded as stopped, the run log line, the note and the
-# notification. No further step starts.
+# The why of the step a signal stopped, naming where such a signal comes from. weekly_note.py reads a why that starts
+# "stopped by SIG" or "stopped by Ctrl-C" as a stop by a signal.
+stop_why() {   # $1 the signal's name without SIG
+  case "$1" in
+    TERM) echo "stopped by SIGTERM (a Stop from the app, a restart or logout, or the job was unloaded)" ;;
+    INT) echo "stopped by Ctrl-C" ;;
+    *) echo "stopped by SIG$1 (its terminal was closed)" ;;
+  esac
+}
+# SIGTERM (launchd unloading the job, a logout or a restart, the app's Stop), SIGHUP or SIGINT: the end line first,
+# the part that must survive a short grace, then the step under way recorded as stopped, the run log line, the note
+# and the notification. No further step starts.
 on_signal() {   # $1 the signal's name without SIG, $2 the exit code
   # A restart sends every process a signal, so a second one may follow: it must not cut this short.
   trap '' TERM HUP INT PIPE
@@ -354,7 +377,7 @@ on_signal() {   # $1 the signal's name without SIG, $2 the exit code
   pass_on "$1"
   say "end: stopped ($sig)"
   [[ -n "$step" ]] || step="$(next_step)"
-  [[ -z "$step" ]] || record "$step" stopped "stopped by $sig (the Mac restarted or logged out, or the job was unloaded)"
+  [[ -z "$step" ]] || record "$step" stopped "$(stop_why "$1")"
   echo "signal=$sig" >> "$STATE"
   [[ -z "$child" ]] || wait_children "$CHILD_GRACE" "$child" || true
   # The stopped step's auto_run.log lines, its result line included, are this run's: without them the note
@@ -416,6 +439,7 @@ echo "started=$STARTED" >> "$STATE"
 echo "log_from=$( [[ -f "$LOG" ]] && wc -l < "$LOG" | tr -d ' ' || echo 0)" >> "$STATE"
 # Says this run records its steps' auto_run.log lines (autospan_*), so none recorded means none ran.
 echo "autospans=1" >> "$STATE"
+echo "autocopy=$AUTO_COPY" >> "$STATE"
 # Preset: a usage reading that prints nothing is unknown, not the end of the run under set -u.
 U_five="?" U_weekly="?" U_at=""
 read_into U_ "${HELPER[@]}" usage
@@ -518,7 +542,12 @@ if [[ -z "$GATE_WHY" ]]; then
   consolidate_usage
   GATE_WHY="$CW_WHY"
 fi
-if [[ -n "$GATE_WHY" ]]; then
+if [[ ${CW_LOCK:-0} -eq 1 ]]; then
+  # Another run held the library lock for 2 hours after the wait: the later model steps would meet it too.
+  R_why="$GATE_WHY" R_cap=0
+  record consolidate stopped "$GATE_WHY"
+  stopped_here consolidate
+elif [[ -n "$GATE_WHY" ]]; then
   record consolidate "$GATE_STATUS" "$GATE_WHY"
 else
   say "consolidate: $G_consolidate_new new concept names; running zotwise consolidate"

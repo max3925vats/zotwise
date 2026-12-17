@@ -175,6 +175,52 @@ def ranked_version(conn: sqlite3.Connection, w: Window, skip: AbstractSet[int]) 
     return best
 
 
+def ranking(conn: sqlite3.Connection, w: Window, version: str, skip: AbstractSet[int]) -> List[int]:
+    """The window's members in play scored under `version`, in the queue's order (highest score first, then
+    cand_id), triaged or not: the whole ranking a stop point is a place in."""
+    ours = in_play(conn, members(conn, w), skip)
+    rows = conn.execute("SELECT cand_id, score FROM scores WHERE model_version = ?", (version,)).fetchall()
+    scored = [(int(r[0]), float(r[1] or 0.0)) for r in rows if int(r[0]) in ours]
+    return [cid for cid, _ in sorted(scored, key=lambda p: (-p[1], p[0]))]
+
+
+def stop_share(conn: sqlite3.Connection, w: Window, skip: AbstractSet[int]) -> Optional[float]:
+    """Where the window's stop point sits, as the share of its ranking (members in play, under the version the
+    stop point was taken in) ranked at or above it. Scores of two cold versions are not on one scale, but a place
+    in the ranking is, so a later version is compared by rank against this share (members_above_share). The stop
+    point is the last member of the window's last finished ranked batch, the batch that fired the rule; its
+    version is the one that batch recorded. None with no such batch or nothing ranked."""
+    row = conn.execute("SELECT batch_no, model_version, score_lo FROM backlog_batches WHERE window_id = ? AND kind = ? "
+                       "AND done_at IS NOT NULL ORDER BY batch_no DESC LIMIT 1", (w.window_id, RANKED)).fetchone()
+    if row is None or not row["model_version"]:
+        return None
+    last = conn.execute("SELECT cand_id FROM backlog_members WHERE batch_no = ? ORDER BY rank DESC LIMIT 1",
+                        (row["batch_no"],)).fetchone()
+    order = ranking(conn, w, str(row["model_version"]), skip)
+    if last is None or not order:
+        return None
+    cid = int(last[0])
+    if cid in order:
+        return (order.index(cid) + 1) / len(order)
+    # The stop point's own member has left play since: count the members ranked at or above its score.
+    got = conn.execute("SELECT score FROM scores WHERE cand_id = ? AND model_version = ?",
+                       (cid, row["model_version"])).fetchone()
+    lo = float(got[0]) if got is not None and got[0] is not None else row["score_lo"]
+    if lo is None:
+        return None
+    scores = dict(conn.execute("SELECT cand_id, score FROM scores WHERE model_version = ?", (row["model_version"],)))
+    return sum(1 for c in order if float(scores[c] or 0.0) >= float(lo)) / len(order)
+
+
+def members_above_share(conn: sqlite3.Connection, w: Window, version: str, skip: AbstractSet[int],
+                        share: float) -> Set[int]:
+    """The members ranked within the top `share` of the window's ranking under `version`, triaged or not: with
+    the same order under another scale, the same members as under the version the share was taken in."""
+    order = ranking(conn, w, version, skip)
+    # A small allowance so a share that was k / n exactly gives back k places over the same n members.
+    return set(order[:int(share * len(order) + 1e-9)])
+
+
 def _in_open_batches(conn: sqlite3.Connection) -> Set[int]:
     return {int(r[0]) for r in conn.execute(
         "SELECT m.cand_id FROM backlog_members m JOIN backlog_batches b USING (batch_no) WHERE b.done_at IS NULL")}
@@ -376,6 +422,7 @@ def set_state(conn: sqlite3.Connection, key: str, value: Any) -> None:
 
 __all__ = ["ALERTS", "BACKFILL", "CHECK", "CHECKING", "DONE", "OPEN", "RANKED", "STOPPED", "Batch", "Window",
            "WindowError", "batches", "could_not_score", "could_not_score_ids", "find_window", "finish_batch",
-           "in_play", "mark_unscored", "member_ids", "members", "new_batch", "normalize", "open_batch", "open_window", "queue",
-           "ranked_history", "ranked_version", "save_window", "spend", "still_to_triage", "unscored_marks",
+           "in_play", "mark_unscored", "member_ids", "members", "members_above_share", "new_batch", "normalize", "open_batch",
+           "open_window", "queue", "ranked_history", "ranked_version", "ranking", "save_window", "spend", "stop_share",
+           "still_to_triage", "unscored_marks",
            "unscored_split", "verdict_counts", "waiting_rerank", "windows"]

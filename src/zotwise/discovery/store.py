@@ -283,7 +283,8 @@ CREATE TABLE IF NOT EXISTS backlog_windows (
     date_from TEXT,               -- alert dates (alerts) or publication months' days (backfill), inclusive
     date_to TEXT,
     status TEXT,                  -- open, stopped, checking, done
-    stop_score REAL,              -- score of the last ranked candidate when the stopping rule fired
+    stop_score REAL,              -- score of the last ranked candidate when the stopping rule fired (shown only;
+                                  -- the check compares by its share of the ranking, kept in backlog_state)
     check_seed INTEGER,
     recall TEXT,                  -- JSON list of recall estimates
     created_at TEXT,
@@ -663,7 +664,10 @@ def open_store(path: Path) -> sqlite3.Connection:
         MIGRATIONS[step](conn)
     set_cutover(conn)       # a new store: no dry run before it, so every dry run comes after the cutover
     conn.execute("CREATE INDEX IF NOT EXISTS candidates_title_key ON candidates (title_key)")
-    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    # Never lower: an older zotwise still running after an update (an app server, a scheduled run) may open a
+    # store a newer one has moved on; its own steps are already done there, and stamping the number back would
+    # make the store read as not yet upgraded.
+    conn.execute(f"PRAGMA user_version = {max(version, SCHEMA_VERSION)}")
     conn.commit()
     return conn
 

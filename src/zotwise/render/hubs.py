@@ -29,6 +29,7 @@ from .identity import fold
 from .note_io import (check_generated, parse, splice,
                       split_frontmatter, write_if_changed)
 from .paths import DEFAULT_LAYOUT, VaultLayout, check_paths
+from .record_shape import shape_problem
 from .summary_block import CiteTarget, SummaryContext, hub_summary, link_for
 from .zotero_meta import Snapshot, paper_view
 
@@ -55,7 +56,7 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
         # Pass A gave an unreadable JSON no note name, so only those need reading here; a named one that
         # broke since pass A is caught as it is read below.
         for path in [p for p in paths if p.stem not in notenames]:
-            why = _unreadable(path)
+            why = _unreadable(path, snapshot)
             if why is not None:
                 skipped[path.name] = why
         paths = [p for p in paths if p.name not in skipped]
@@ -85,6 +86,16 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
         elif not isinstance(record, dict) and skipped is not None:
             skipped[path.name] = "not a JSON object"
             continue
+        # A field of the wrong shape is treated as pass A treats it: the stand-in when there is one, else skipped
+        # and named, never a stop for every hub.
+        why = shape_problem(stem, record, snapshot) if path is not None else None
+        if why is not None and stem in stand_ins:
+            record = stand_ins[stem]
+        elif why is not None and skipped is not None:
+            skipped[path.name] = why
+            continue
+        elif why is not None:
+            raise RenderError(f"pass C: {path.name}: {why}")
         concepts = record.get("concepts") or {}
         buckets: Dict[str, List[str]] = {}
         phrases: Dict[str, List[str]] = {}
@@ -115,15 +126,18 @@ def collect_rows(paths: List[Path], index: ConceptIndex, notenames: Dict[str, st
     return rows
 
 
-def _unreadable(path: Path) -> Optional[str]:
-    """Why a JSON cannot be read as a JSON object, or None when it can (or is gone, which the read skips)."""
+def _unreadable(path: Path, snapshot: Optional[Snapshot] = None) -> Optional[str]:
+    """Why a JSON cannot be read as a JSON object the passes can read, or None when it can (or is gone, which the
+    read skips)."""
     try:
         record = json.loads(path.read_bytes())
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:
         return f"cannot be read as JSON: {exc}"
-    return None if isinstance(record, dict) else "not a JSON object"
+    if not isinstance(record, dict):
+        return "not a JSON object"
+    return shape_problem(path.stem, record, snapshot)
 
 
 def _is_0_6_0(record: Dict[str, Any]) -> bool:

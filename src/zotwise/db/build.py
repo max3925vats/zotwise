@@ -113,13 +113,17 @@ def _reference_lists(refs_dir: Path, library: Set[str]) -> Dict[str, FrozenSet[s
 
 def _related_rows(cfg: Config, records: Dict[str, Dict[str, Any]], snapshot: Snapshot,
                   citations: List[Any], paper_concepts: List[Any],
-                  held_out: Collection[str] = ()) -> Tuple[List[Any], Optional[int]]:
+                  held_out: Collection[str] = (), profiles: Optional[Dict[str, str]] = None
+                  ) -> Tuple[List[Any], Optional[int]]:
     """The `related` rows, and the count of extracted papers with no cached vector.
-    Empty, and no count, until a model and all three thresholds are configured."""
+    Empty, and no count, until a model and all three thresholds are configured. `profiles`: item key -> profile
+    text, read with each record's rows so a record whose profile cannot be read was skipped with them."""
     if not cfg.related_configured:
         return [], None
     model, revision = cfg.embedding_model or "", cfg.embedding_revision or ""
-    shas = {k: embed_cache.profile_sha(profile_text(k, r, snapshot)) for k, r in records.items()}
+    if profiles is None:
+        profiles = {k: profile_text(k, r, snapshot) for k, r in records.items()}
+    shas = {k: embed_cache.profile_sha(profiles[k]) for k in records}
     conn = embed_cache.open_readonly(cfg.embeddings_path)
     try:
         by_sha = embed_cache.get_many(conn, model, cache_revision(model, revision), shas.values())
@@ -221,6 +225,7 @@ def _fill(conn: sqlite3.Connection, cfg: Config, snapshot: Snapshot, paths: Sequ
     fills = read_fills(cfg.equations_path)     # equation transcriptions: an input of the build
     checks = current_outcomes(cfg.checks_path)   # the results and parameters check column
     skipped: Dict[str, str] = {}
+    profiles: Dict[str, str] = {}
     for path in paths:
         try:
             record = json.loads(path.read_bytes())
@@ -230,11 +235,15 @@ def _fill(conn: sqlite3.Connection, cfg: Config, snapshot: Snapshot, paths: Sequ
             at = source.get("extracted_at") if isinstance(source, dict) else None
             rows = paper_rows(path.stem, path.parent.name, record, snapshot, notenames, index, view,
                               cfg.layout.paper_dir, fills, for_extraction(checks, path.stem, at))
+            # The related rows read the record's profile too; read here, so a field it cannot read is this
+            # record's problem like any other.
+            if cfg.related_configured:
+                profiles[path.stem] = profile_text(path.stem, record, snapshot)
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
-            # One record that cannot be read or parsed, or whose field has a shape the row builders cannot read
-            # (a hand-edited or old record, say `concepts` as a list), fails alone. A bug in these builders would
-            # show as every record skipped and named. Anything outside the per-record rows still fails the
-            # build, and the previous database stays.
+            # One record that cannot be read or parsed, or whose field has a shape the row builders or the profile
+            # cannot read (a hand-edited or old record, say `concepts` as a list), fails alone. A bug in these
+            # builders would show as every record skipped and named. Anything outside the per-record reads still
+            # fails the build, and the previous database stays.
             skipped[path.name] = f"{type(exc).__name__}: {exc}"
             logger.error("corpus database: skipped %s: %s", path.name, skipped[path.name])
             continue
@@ -256,7 +265,7 @@ def _fill(conn: sqlite3.Connection, cfg: Config, snapshot: Snapshot, paths: Sequ
     _insert(conn, "concept_cooccurrence", cooccurrence_rows(paper_concepts))
     citations = _state_citations(cfg.state_path)
     _insert(conn, "citations", citations)
-    related, without = _related_rows(cfg, records, snapshot, citations, paper_concepts, held_out)
+    related, without = _related_rows(cfg, records, snapshot, citations, paper_concepts, held_out, profiles)
     _insert(conn, "related", related)
     return Filled(without, skipped, sorted(set(skipped_keys) - set(carried)))
 

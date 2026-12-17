@@ -43,7 +43,8 @@ added, how many were already in Zotero and how many it skipped for want of an id
 own run log, so a quiet run gives them too; it asks Crossref once per added paper), the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
 and after (each with the time it was read), what the Batch API runs spent, open Batch API batches and the logs' size.
 A line under Steps names ingest, summaries or equations runs started by hand while the week's batch ran ("N hand
-runs overlapped the weekly run"; only batches inside the weekly run's own steps count as its own); they are still
+runs overlapped the weekly run"; only the batches the weekly run's own steps ran count as its own, read from a copy
+of their `auto_run.log` lines, so a batch started by hand between them is not taken for one); they are still
 counted above, in the Batch API spend line too. The check line counts the rows that cite pages the
 PDF lacks (`page_out_of_range`) beside the new suspects and flagged rows. When the check thresholds or match rules
 changed since the stored results, `zotwise check --items` refuses and deletes nothing; the check step then shows as
@@ -54,25 +55,38 @@ left no run row is reported as `no_run_row` in the Sunday report, not as success
 
 The start line in `data/weekly_run.log` ends with the run's process id (`; pid 12345`), the one launchd reports.
 A signal (launchd's SIGTERM when the Mac restarts or logs out or the job is unloaded, the app's Stop, a SIGHUP, or
-Ctrl-C) ends the run cleanly: the log gets `end: stopped (SIGTERM)` first, the command under way is told to stop
-and given up to 30 seconds, the step shows as stopped "by SIGTERM (the Mac restarted or logged out, or the job was
-unloaded)", then come the note and one notification. Every zotwise command ends the same way on that signal: it
+Ctrl-C) ends the run cleanly: the log gets `end: stopped (SIGTERM)` at once, then the command under way is told to
+stop and given up to 30 seconds, and the step shows as stopped "by SIGTERM (a Stop from the app, a restart or
+logout, or the job was unloaded)", or "by Ctrl-C", or "by SIGHUP (its terminal was closed)"; then come the note and
+one notification. Every zotwise command ends the same way on that signal: it
 stops its `claude` sessions, lets go of its locks and removes its temp folders, so "stopped" means nothing of the
 run is still working. No later step starts and nothing resumes it on its own: run `scripts/weekly_run.sh --now`.
 The exit code is 143 (SIGTERM), 129 (SIGHUP) or 130 (Ctrl-C); `scripts/auto_run.sh` does the same, ending its log
-with the batch's result and its own end line. A signal during the note, once every step has its result, stops
+with the batch's result and its own end line. Backlog, backfill and trial-arm triage under it
+(`scripts/auto_backlog.sh`) and the alert rematch (`scripts/rematch_run.sh`) write `end: stopped (SIGTERM)` first,
+then tell the command under way to stop and give it up to 30 seconds, with the same exit codes; what they did so far
+stays, and running the script again carries on. Each of these scripts keeps the Mac awake with caffeinate watching
+its own process, so the signal reaches the script itself. A signal during the note, once every step has its result, stops
 nothing: the run counts as it stands, the note and the notification say "stopped during the note", the end line is
 `end: completed; stopped during the note by SIGTERM`, and nothing suggests running it again. The agents give a run
 60 seconds (`ExitTimeOut`) to do this before launchd kills it; agents installed before have launchd's 20, so
 install them again. When a run still ends without its end line (a crash, a power cut), the next run's note says
-so, with the time of the last line it wrote.
+so, with the time of the last line it wrote (not when it died: the steps write little to that log while they run).
+
+The library lock is waited for up to 2 hours at the start, and again before consolidate when consolidate first
+waited for the 5-hour window. A lock still held after that wait stops consolidate (the step shows as stopped, and
+the run as stopped there), and the later model steps, which would meet the same lock, do not start.
 
 `--install` and `--uninstall` (and the discovery run's four install options) ask launchd first: while that agent's
 run is going they refuse with exit 5, naming its pid; wait for it to end, or pass `--force`, which unloads the agent
-and so stops the run, says so, and waits up to 70 seconds for the run to end before loading the agent again (exit 1
-if it is still running then). An uninstall removes the plist before it stops the run, so the agent is gone, and
-does not load again at the next login, even when the run outlives the wait. A dry run says when the check step
-would be refused because the thresholds or match rules changed since the stored results.
+and so stops the run, says so, and waits up to 70 seconds for the run to end. An install unloads the agent first and
+writes the new plist only after that, then loads it; when the run is still going after the 70 seconds it exits 1,
+writes nothing, and leaves the old plist as it was (launchd loads it again at the next login; run the install again
+once the run has ended). A load that launchd refuses exits 1 and says so. An uninstall removes the plist before it
+stops the run, so the agent is gone, and does not load again at the next login, even when the run outlives the wait.
+
+The weekly run's dry run says when the check step would be refused because the thresholds or match rules changed
+since the stored results.
 
 ## The discovery run
 
@@ -88,7 +102,7 @@ note), then a notification. See
 and skips triage at the weekly one. `scripts/discovery_run.sh` typed in a terminal, and the app's The discovery run,
 now, stop at once at either cap and name it; the papers fetched are stored, and `zotwise discovery triage` then
 `zotwise discovery note` finish it later. Such a stop is notified as "Discovery run stopped at a usage cap" and
-logged `end: stopped`, not as a failure. An agent installed before this still counts as the scheduled run; install
+ends with `end: stopped`, not as a failure. An agent installed before this still counts as the scheduled run; install
 it again to write the flag into its plist.
 
 A signal stops it as it stops the weekly run (launchd, a logout or a restart, the app's Stop, a SIGHUP, or

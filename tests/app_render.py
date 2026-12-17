@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from html.parser import HTMLParser
@@ -51,6 +52,12 @@ STUB = r"""
       if (F.plan) return F.plan;
       const argv = ["zotwise", ...words.slice(2).filter((x) => !x.startsWith("--"))];
       return { ...PLAN, action: words[2], argv, message: `would run: ${argv.join(" ")}` };
+    }
+    // A read action run to its end in the foreground (the review's dry-run twin): production's answer for a run,
+    // its output included, or the one a test gives.
+    if (w.startsWith("control start") && words.includes("--foreground")) {
+      return F.foreground || { ...PLAN, outcome: "ran", action: words[2], code: 0, message: `${words[2]} exited 0`,
+                               stdout: `(${words[2]} output)` };
     }
     return { schema: 1 };
   };
@@ -122,11 +129,12 @@ def plan_answer() -> Dict[str, Any]:
 
 def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
              doctor: Optional[Dict[str, Any]] = None, config: Optional[Dict[str, Any]] = None,
-             plan: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+             plan: Optional[Dict[str, Any]] = None, foreground: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     load = lambda name: json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))  # noqa: E731
     return {"status": status if status is not None else load("status"), "actions": load("actions"),
             "log": load("log"), "doctor": doctor if doctor is not None else load("doctor"),
             "config": config if config is not None else load("config"), "jobs": [], "plan": plan,
+            "foreground": foreground,
             "settings": {"repo": "/home/example/zotwise", "uv": "/home/example/.local/bin/uv", "setupDone": True,
                          "menuBar": True, "notify": True, **(settings or {})}}
 
@@ -153,7 +161,8 @@ def chrome_command(exe: str, tmp: Path, page: Path) -> List[str]:
 
 def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
            doctor: Optional[Dict[str, Any]] = None, steps: str = "", config: Optional[Dict[str, Any]] = None,
-           page: Optional[Path] = None, plan: Optional[Dict[str, Any]] = None) -> str:
+           page: Optional[Path] = None, plan: Optional[Dict[str, Any]] = None,
+           foreground: Optional[Dict[str, Any]] = None) -> str:
     """The page's DOM after it rendered the snapshot (the fixture by default) and opened History, then ran `steps`
     (JavaScript statements, `await` allowed) as a person would click through the page. `page` is another copy of
     the app to render (a stamped publish copy); app/zotwise.html by default. `plan` replaces the answer to the
@@ -164,15 +173,21 @@ def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str,
         if os.environ.get("ZOTWISE_REQUIRE_CHROME"):
             raise FileNotFoundError("no Chrome or Chromium to render the app with, and ZOTWISE_REQUIRE_CHROME is set")
         pytest.skip("no Chrome or Chromium to render the app with")
-    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor, config, plan)))
+    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor, config, plan, foreground)))
     stub = stub.replace("__PLAN__", json.dumps(plan_answer()))
     stub = stub.replace("__STEPS__", steps)
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "index.html"
         target.write_text(page_for_chrome((page or APP).read_text(encoding="utf-8"), stub), encoding="utf-8")
+        # Its own group, so a Chrome that hangs is ended with every helper process it started.
         proc = REAL_POPEN(chrome_command(exe, Path(tmp), target), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          text=True)
-        out, err = proc.communicate(timeout=120)
+                          text=True, start_new_session=True)
+        try:
+            out, err = proc.communicate(timeout=120)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=10)
     if proc.returncode != 0:
         raise RuntimeError(f"chrome exited {proc.returncode}: {err[-500:]}")
     return out

@@ -6,7 +6,8 @@
                             [--skill-dir PATH] [--model M] [--effort L] [--usd-total X] [--direct] [--dry-run]
     zotwise experiment report --name NAME
     zotwise experiment consolidate --name NAME --repeats N [--skill-dir PATH] [--model M] [--effort L]
-    zotwise experiment consolidate --name NAME --dry-run   (one Batch API request's size; runs nothing)
+    zotwise experiment consolidate --name NAME [--repeats N] --dry-run   (one Batch API request's size, the
+                            sessions a run would start, its caps; runs nothing)
     zotwise experiment consolidate --name NAME --report-only
     zotwise experiment summaries --name NAME --concepts NAME ... [--repeats N] [--skill-dir PATH] [--model M]
                                   [--effort L] [--route subscription|batch_api] [--dry-run]
@@ -54,7 +55,7 @@ def experiment_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     run.add_argument("--skill-dir", type=Path, help="skill folder to copy into each session (default: the pinned copy)")
     run.add_argument("--input", choices=INPUT_MODES, default=PDF,
                      help="what the session reads: the PDF (default), the docling Markdown, or both")
-    run.add_argument("--dry-run", action="store_true", help="print the plan; write nothing")
+    run.add_argument("--dry-run", action="store_true", help="print the plan; write nothing but this run's log")
     add_session_options(run)
     api = sub.add_parser("api", help="one Batch API request per paper, no tools (--direct: one paper as a "
                                          "Messages request); costs money")
@@ -70,7 +71,8 @@ def experiment_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     api.add_argument("--usd-total", type=float, help="spend at most this, when below api_usd_cap_per_run")
     add_poll_option(api)
     api.add_argument("--direct", action="store_true", help="one paper, sent on its own (not the Batch API)")
-    api.add_argument("--dry-run", action="store_true", help="print the plan and the estimate; send nothing")
+    api.add_argument("--dry-run", action="store_true",
+                     help="print the plan and the estimate; send nothing, write nothing but this run's log")
     report = sub.add_parser("report", help="write <NAME>/report.md; embeds with the models already in the Hugging Face cache, downloads none")
     report.add_argument("--name", required=True)
     cons = sub.add_parser("consolidate", help="repeated consolidate sessions on one set of inputs")
@@ -83,7 +85,9 @@ def experiment_main(argv: List[str], out: Optional[TextIO] = None) -> int:
     cons.add_argument("--skill-dir", type=Path, help="skill folder to copy into each session (default: skill/consolidate)")
     # Consolidate runs on the subscription only; --dry-run prints one Batch API request's size.
     add_caps_options(cons)
-    cons.add_argument("--dry-run", action="store_true", help="print what one Batch API request would need; run nothing")
+    cons.add_argument("--dry-run", action="store_true",
+                      help="print one Batch API request's size, the sessions a run of --repeats would start and "
+                           "the caps it would stop at; run nothing, write nothing but this run's log")
     summ = sub.add_parser("summaries", help="repeated summaries sessions on named concepts")
     summ.add_argument("--name", required=True, help="the experiment's folder name")
     summ.add_argument("--concepts", nargs="+", metavar="NAME", default=[], help="the concepts, both parts due")
@@ -127,7 +131,7 @@ def _route_arguments(parser: argparse.ArgumentParser) -> None:
     add_poll_option(parser)
     parser.add_argument("--dry-run", action="store_true",
                         help="print the plan and the sessions a run would start (batch_api: price the requests); "
-                             "start and send nothing, write nothing")
+                             "start and send nothing, write nothing but this run's log")
 
 
 def _route_checks(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:

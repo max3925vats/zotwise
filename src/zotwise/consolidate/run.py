@@ -230,6 +230,14 @@ def _invocation(cfg: Config, run_id: str, extractor: Extractor, out: TextIO, ski
     why = usage() if usage is not None else None
     if why is not None:
         alert(f"Stopped: {why}", out)
+        # Its run log line as after a usage limit, so the weekly note and the app see a run that stopped, not none.
+        now = utc_iso()
+        append_log(cfg.data_dir / "run_log.jsonl", {
+            "type": "consolidate", "run_id": run_id, "started": now, "ended": now, "outcome": USAGE_LIMIT,
+            "reason": why, "model": cfg.consolidate_model, "effort": cfg.consolidate_effort,
+            "skill_hash": skill_hash(skill_dir), "served": [], "proposals": 0, "applied": 0, "pending": [],
+            "dropped": [], "usage": None, "seconds": None, "tool_warning": None, "parts_total": 0,
+            "parts_written": [], "parts_applied": [], "parts_not_applied": [], "parts": None})
         return EXIT_LIMIT
     code, res = _run(cfg, run_id, extractor, out, skill_dir, overrides, models)
     first = res.outcome
@@ -315,12 +323,8 @@ def _run(cfg: Config, run_id: str, extractor: Extractor, out: TextIO, skill_dir:
         proposals = taken.entries
         checked = check(proposals, vocabulary, decisions, rejected)
         applied, pending = apply_checked(cfg, run_id, checked.kept)
-    con = current()
-    verbose = con is None or con.verbose
-    text = report_text(run_id, res, proposals, checked, applied, pending, verbose, taken)
-    if not verbose and con is not None:
-        # All of it is in the log, whatever the flag.
-        con.file_log.info("%s", report_text(run_id, res, proposals, checked, applied, pending, taken=taken))
+    # The run log line first: the merges are already applied, so the record of this run must not depend on
+    # building the report below.
     append_log(cfg.data_dir / "run_log.jsonl", {
         "type": "consolidate", "run_id": run_id, "started": started, "ended": utc_iso(), "outcome": res.outcome,
         "reason": res.reason, "model": cfg.consolidate_model, "effort": cfg.consolidate_effort,
@@ -335,6 +339,12 @@ def _run(cfg: Config, run_id: str, extractor: Extractor, out: TextIO, skill_dir:
         **({"fallback_of": fallback_of, "refusal_fallback": [
             {"model": label(fallback), "sent": 1, "ok": int(res.outcome == OK),
              "refused": int(res.outcome == REFUSED)}]} if fallback is not None else {})})
+    con = current()
+    verbose = con is None or con.verbose
+    text = report_text(run_id, res, proposals, checked, applied, pending, verbose, taken)
+    if not verbose and con is not None:
+        # All of it is in the log, whatever the flag.
+        con.file_log.info("%s", report_text(run_id, res, proposals, checked, applied, pending, taken=taken))
     say(text, out)
     if (usage := usage_line(cfg.data_dir)) is not None:
         say(usage, out)

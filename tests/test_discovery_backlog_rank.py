@@ -106,8 +106,8 @@ def test_rank_marks_the_members_it_tried_and_could_not_score_under_its_version(t
 
 
 def test_a_rank_without_enrichment_marks_nothing_and_says_why(tmp_path, monkeypatch):
-    # Under --no-enrich a member with no text has only not been fetched yet: marking it would let triage skip it and
-    # its window finish without it. The enriching rank marks what it still cannot score.
+    # Under --no-enrich no member is marked: only a rank that enriched first records what it could not score. The
+    # line names the cause as it is (no title to embed; enrichment fills abstracts, never a title).
     from zotwise.discovery.backlog.windows import normalize, open_window, unscored_marks, unscored_split
     cfg = _cfg(tmp_path)
     conn = _store(cfg)
@@ -118,7 +118,7 @@ def test_a_rank_without_enrichment_marks_nothing_and_says_why(tmp_path, monkeypa
     assert unscored_marks(conn, version) == set()
     text = "\n".join(rank_lines(report))
     assert "could not be scored" not in text, text
-    assert "not scored 1 (not enriched; the enriching rank marks them)" in text, text
+    assert "not scored 1 (no title to embed; the next rank with enrichment marks them)" in text, text
     for i in (0, 1, 2, 8, 9):
         conn.execute("INSERT OR IGNORE INTO alert_messages (msg_uid, account, status, alert_date) VALUES (?,?,?,?)",
                      (f"m{i}", "a", "parsed", "2026-03-10T08:00:00+00:00"))

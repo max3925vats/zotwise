@@ -24,20 +24,26 @@ running server keeps the code it started with until then.
 
 To tell whether the chat tools and the app are current: `zotwise --version` prints the version and the commit your
 zotwise folder is at. The status (the chat's `status` and `zotwise control status`) begins with a `zotwise` section:
-the version, the commit the process loaded when it started and the folder's commit now. When `src/` or `scripts/`
-differ between the two, the server runs older code, and the text line says to restart the Claude app; a commit
-that changes only specs or docs does not count, nor do changes not yet committed. The status also gives
+the version, the commit the process loaded when it started and the folder's commit now. When the files under `src/`
+or `scripts/` (their paths and contents) differ from those the process loaded when it started, the server runs older
+code, and the text line says to restart the Claude app; edits not yet committed count, a commit that changes only
+specs or docs does not. The status also gives
 `app_sha256`, the hash of `app/zotwise.html` as it is in the folder now. The app's Settings ends with the commit it
-was published from beside zotwise's, and says to republish the app only when the page itself changed since then.
+was published from beside zotwise's, and says to republish the app (or update the folder) only when the folder's
+page is not the one it was published from.
 It never says to restart the Claude app: the app reads a fresh status each time, from a process that loaded the
 folder as it is, so it cannot see a chat server's older code; ask the chat for its `status` to see that.
 
 A weekly run killed from outside (a restart or logout during the run) leaves no end line in `weekly_run.log`. The
 status reads the process id the run's start line names: while it lives the run is running, unless the Mac booted after the run began (the
-restart killed it, and another process has the id); once it is gone the last weekly run reads "stopped (no end line)", with its last line's time and `scripts/weekly_run.sh --now` to run
+restart killed it, and another process has the id) or the process with that id started after the run did (the run was
+killed hard and its id handed on); once it is gone the last weekly run reads "stopped (no end line)", with its last line's time and `scripts/weekly_run.sh --now` to run
 it again, since nothing resumes it. A run from before the script wrote its process id reads the same at once when
 it began before the Mac last booted; one that began after reads "running or stopped" for two days, then stopped. A run stopped by a signal (an unload, a logout, a stop from the app) writes its
-end line, "stopped (SIGTERM)" or the like, and gets the same command. `zotwise doctor` warns of both the same way.
+end line, "stopped (SIGTERM)" or the like, and gets the same command. `zotwise doctor` warns of both the same way. Locks
+and a discovery run read the same way: a lock, or a wait to take one, recorded before the Mac last booted, or whose
+process id now names a process that started after it, is a dead run's, so the lock reads free and the discovery run
+stopped, and the next command that takes the lock clears it.
 That end line, the note and the notification need the 60-second stop grace (`ExitTimeOut`) the install writes into
 the schedule; a schedule installed before it was written has launchd's 20 seconds, and doctor warns of it with the
 install command (`scripts/weekly_run.sh --install`, run while no run is going).
@@ -48,7 +54,7 @@ A chat then has these tools:
 |---|---|
 | `status` | One snapshot: what is running, locks, the last weekly and discovery runs, usage against the caps, papers waiting and on hold, concepts, discovery, schedules and the latest notes |
 | `actions` | The actions a chat may dry-run, each with its help and parameters |
-| `dry_run` | Runs one of those actions to its end and returns its output. It records no job and changes no store, note or setting; the command keeps only its own run log in `data/logs/runs/`, as the command's own run does |
+| `dry_run` | Runs one of those actions to its end and returns its output. It records no job and changes no store, note or setting; a dry run that does work keeps only its own run log in `data/logs/runs/`, and a read-only command keeps none |
 | `jobs`, `job_log` | The control jobs, newest first, and the end of one job's log |
 | `holds` | Why each held or refused paper is held, and the action that clears it |
 | `report` | The last weekly or discovery run's own note, or why there is none (a run stopped before it wrote one) |
@@ -62,10 +68,11 @@ What the status lines mean, where people misread them most:
   "stopped" after.
 - **Waiting for usage (weekly run)**, or discovery run or auto run: a scheduled run waiting for the 5-hour usage
   window. It lets go of its locks while it waits, so it shows under no lock and no job; the line comes from the
-  run's own log, says until when, and the run goes on by itself. A run stopped during its wait (its end line, or a
-  restart since the wait began) no longer shows. **Waiting for a lock (weekly run)** is the weekly run at its start
+  run's own log, says until when, and the run goes on by itself. A run stopped during its wait (its end line, a
+  restart since the wait began, or its process gone: the waiting line names it) no longer shows. **Waiting for a lock (weekly run)** is the weekly run at its start
   waiting, up to 2 hours, for another run to let go of the library lock; **Waiting for a lock (auto run)** is an auto
-  run whose lock another run took while it waited for usage, waiting up to 2 hours for it.
+  run whose lock another run took while it waited for usage, waiting up to 2 hours for it. A lock wait goes on as soon
+  as the lock is free, and gives up at its until.
 - **Waiting for triage** is the weekly triage queue itself, the number `zotwise discovery status` prints. Papers held
   out of weekly triage (and the explore run they belong to), explore-only papers and backlog or backfill papers have
   lines of their own. "Above the bar" always means the bar in use.
@@ -146,9 +153,14 @@ A start is refused, with one plain line saying why, when:
 
 A long action started from the app or a terminal starts as a job that runs on its own, so it keeps going when the
 app closes. A chat's dry run is never a job: it runs to its end and returns its output. Its output goes to `data/logs/control/<job id>.log`, and every start, refusal and stop is one line of
-`data/logs/control/actions.jsonl`, except a chat's dry runs and the checks before a start (a start without `--yes`,
-or the app's review), which leave no line. A short action runs straight away (two minutes at most) and returns its output. One that is cut off by that limit
-ends as `timed_out` ("ran partly and may have changed things"), and the terminal start exits 1.
+`data/logs/control/actions.jsonl`, except a chat's dry runs and the checks before a start (a start without
+`--yes`), which leave no line. The app's review runs its dry-run twin in the foreground (`--yes --foreground`), so
+that twin is logged. A short action runs straight away (two minutes at most) and returns its output; a read action
+run with `--foreground` gets ten minutes. One that is cut off by its limit ends as `timed_out` ("ran partly and may
+have changed things"), and the terminal start exits 1. Ctrl-C during such a run ends the command with it and logs
+the start as `stopped`. A job still ending after a stop (it can take a while: the weekly run stops its step and
+writes its note first) can be stopped again, which sends the same signal; to end it at once, `kill -9 -<pgid>` with
+the job's `pgid` from `zotwise control jobs --json`.
 
 ## Changing settings from the terminal
 

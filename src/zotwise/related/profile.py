@@ -47,13 +47,19 @@ def profile_text(key: str, record: Dict[str, Any], snapshot: Snapshot) -> str:
 
 
 def corpus_profiles(paths: Sequence[Path], snapshot: Snapshot) -> Dict[str, str]:
-    """Item key -> profile text, for every corpus JSON that parses as an object."""
+    """Item key -> profile text, for every corpus JSON that parses as an object whose fields can be read."""
     out: Dict[str, str] = {}
     for path in paths:
         try:
             record = json.loads(path.read_bytes())
         except (OSError, json.JSONDecodeError):
             continue
-        if isinstance(record, dict):
+        if not isinstance(record, dict):
+            continue
+        try:
             out[path.stem] = profile_text(path.stem, record, snapshot)
+        except (TypeError, AttributeError, KeyError, ValueError):
+            # A field of the wrong shape (a hand edit or an old record): the render and the database build skip
+            # and name the record, so here it simply gets no profile and the rest of the library is embedded.
+            continue
     return out

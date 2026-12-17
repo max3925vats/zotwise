@@ -346,9 +346,11 @@ def test_the_experiment_arms_take_the_usage_caps_their_commands_take(name: str) 
     assert {"--five-hour-max", "--weekly-max"} <= flags
 
 
-@pytest.mark.parametrize("name", ["experiment.summaries.dry_run", "experiment.equations.dry_run"])
-def test_a_summaries_or_equations_arm_dry_run_counts_the_repeats_it_would_send(name: str) -> None:
-    # The dry run prices one request per repeat, so a plan without the repeats prices one.
+@pytest.mark.parametrize("name", ["experiment.summaries.dry_run", "experiment.equations.dry_run",
+                                  "experiment.consolidate.dry_run"])
+def test_an_arm_dry_run_counts_the_repeats_it_would_send(name: str) -> None:
+    # The arms' dry runs price one request per repeat; consolidate's counts the sessions it would start, one per
+    # repeat. A plan without the repeats counts one.
     assert "--repeats" in {q.flag for q in find(name).all_params()}
 
 

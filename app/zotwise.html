@@ -479,7 +479,9 @@ function startWords(name, params, allowBatch, yes, foreground) {
 const plan = (name, params, allowBatch) => lvJson(startWords(name, params, allowBatch, false));
 const runStart = (name, params, allowBatch) => lvJson(startWords(name, params, allowBatch, true), 600000);
 // A dry run whose text the review shows: run to its end here, never as a job (a long one would start detached).
-const runForeground = (name, params) => lvJson(startWords(name, params, false, true, true), 600000);
+// zotwise gives a long one 600 s and then a few seconds to collect what it printed; the app waits past that, so
+// zotwise's own "timed out" answer, with the partial output, is what the review shows.
+const runForeground = (name, params) => lvJson(startWords(name, params, false, true, true), 620000);
 // Opening things the person asked to open: an app, a Zotero item, an obsidian:// link, a log file.
 const openThing = (target) => spawnCollect("/usr/bin/open", [target]);
 const openApp = (name) => spawnCollect("/usr/bin/open", ["-a", name]);
@@ -717,6 +719,8 @@ async function refresh() {
   renderBanner(); renderSync();
   if (S.tab === "dashboard") renderDashboard();
   if (S.tab === "history") renderHistory(false);
+  // Settings' last line names the zotwise it read: drawn again with each read, so a page left open stays true.
+  if (S.tab === "settings") $("#version-line")?.replaceWith(versionLine());
   await afterRefresh();
 }
 function schedule() {
@@ -1592,7 +1596,7 @@ const GUIDE = {
     { t: "Another run holds the lock", k: "lock", sym: "A task says another run is going.", cause: "Two runs that write the library cannot run at once.", fix: "Wait for the running one (it shows at the top of the page), or Stop it." },
   ],
   faq: [
-    { t: "What costs money?", p: ["Only Batch API work, which is billed to your API key. A task that always uses the Batch API carries a costs money badge; others use it only when you choose the Batch API route or a fallback to it, or let a scheduled run use it where config.toml routes it there, and the review before the start says so in red. Where the task takes a dollar limit it asks for one; otherwise it spends at most api_usd_cap_per_run from config.toml. Everything else runs on your subscription or uses no model at all."] },
+    { t: "What costs money?", p: ["Only Batch API work, which is billed to your API key. A task that always uses the Batch API carries a costs money badge; others use it only when you choose the Batch API route or a fallback to it, when a Batch API fallback switch in Settings is on (an ingest, summaries, equations or triage start from here then counts as paid), or when you let a scheduled run use it where config.toml routes it there, and the review before the start says so in red. Where the task takes a dollar limit it asks for one; otherwise it spends at most api_usd_cap_per_run from config.toml. Everything else runs on your subscription or uses no model at all."] },
     { t: "How do usage caps work?", p: ["Each task stops starting new sessions once the five-hour or weekly usage passes its cap ([usage] in config.toml). Scheduled runs wait for the window to reset; a run you start stops instead."] },
     { t: "What can I undo?", p: ["Accepting or rejecting a merge, adopting, and installing a schedule are easy to redo. Extracting again, consolidate, reverting a consolidate run, slimming logs and the rematch writes are hard to take back: they open a red warning first."] },
     { t: "Where do notes and logs live?", p: ["Paper notes and concept hubs are in your vault (Literature/Extractions and Literature/Connections/Concepts by default). Records, logs and the databases are in the repository's data folder; each run's full log is under data/logs/runs."] },
@@ -1692,9 +1696,10 @@ function renderSettings() {
     el("p", { class: "small muted", text: "Quitting the app (Cmd+Q) stops its refresh and removes the menu bar item. Jobs started from it keep running: they are separate from the app, and the dashboard shows them again when it opens." }),
     versionLine());
 }
-// Which app and which zotwise: short commits, the full hashes and dates on hover. When the page itself changed
-// since this app was published (its hash then and now differ; a commit elsewhere does not count), the line says
-// so and to republish the app, in the muted warning colour: nothing is broken, something is stale. Whether a chat
+// Which app and which zotwise: short commits, the full hashes and dates on hover. When the page in the zotwise
+// folder is not the one this app was published from (its hash then and now differ: the page changed since, or the
+// app was stamped from another checkout; a commit elsewhere does not count), the line says so: republish the app,
+// or update the folder. In the muted warning colour: nothing is broken, something is stale. Whether a chat
 // server runs older code is not said here: the status comes from a fresh process each time, which always loaded
 // the repository as it is, so that server cannot be seen from here (the chat's own status says).
 function versionLine() {
@@ -1703,7 +1708,7 @@ function versionLine() {
   const app = APP_BUILD.commit ? `App ${String(APP_BUILD.date).slice(0, 10)} (${cut(APP_BUILD.commit)})` : "App not stamped";
   const repo = z?.commit || z?.loaded_commit || null;
   const behind = [];
-  if (APP_BUILD.app_sha256 && z?.app_sha256 && APP_BUILD.app_sha256 !== z.app_sha256) behind.push("The app's page changed since it was published: republish the app.");
+  if (APP_BUILD.app_sha256 && z?.app_sha256 && APP_BUILD.app_sha256 !== z.app_sha256) behind.push("The app and the page in the zotwise folder differ: republish the app, or update the folder.");
   const tip = [`App build: ${APP_BUILD.commit ? `${APP_BUILD.commit}, published ${APP_BUILD.date}` : "not stamped (published without scripts/app_stamp.py)"}`,
     z ? `zotwise ${z.version}: repository at ${z.commit || "no commit"}, loaded ${z.loaded_commit || "no commit"}${z.app_sha256 && APP_BUILD.app_sha256 ? (z.app_sha256 === APP_BUILD.app_sha256 ? ", page as published" : ", page changed since publishing") : ""}` : "zotwise did not say its version (an older zotwise)"].join("; ");
   return el("p", { class: behind.length ? "small warn" : "small muted", id: "version-line", "data-tip": tip },
@@ -1981,11 +1986,12 @@ async function renderSchedules() {
   const dSave = el("button", { class: "btn primary sm", onclick: () => saveKeys(dOut, [["discovery_run.weekday", dDayIn.value, dSet.day], ["discovery_run.time", dTimeIn.value, dSet.time]].filter(([, v, was]) => v !== was)) }, "Save");
   const field = (label, input) => el("label", { class: "f", style: "margin:0" }, el("span", {}, label), input);
   const agent = (label, s, inst, uninst, extra) => {
-    // launchd keeps the time an agent was installed with until it is installed again.
-    const drift = s?.installed && s.installed_when && s.installed_when !== s.when;
+    // launchd keeps the time an agent was installed with until it is installed again. An installed agent whose
+    // time cannot be read has no next run the status can name: installing it again is the fix, as the line says.
+    const drift = s?.installed && ((s.installed_when && s.installed_when !== s.when) || !s.next);
     return el("div", { class: "group" }, el("h3", {}, el("span", { class: `dot ${!s?.installed || drift ? "warn" : "ok"}` }), label),
       el("p", { class: "small", style: "margin:2px 0 8px" }, `${s?.when || ""}${s?.source === "weekly run" ? " (follows the weekly run)" : ""}: `, s?.installed ? `installed, next ${s.next ? when(s.next) : "unknown (install it again)"}` : "not installed"),
-      drift ? el("p", { class: "small warn", style: "margin:0 0 8px" }, `Installed for ${s.installed_when}, config says ${s.when}: install it again to move it.`) : null, extra,
+      drift && s.installed_when ? el("p", { class: "small warn", style: "margin:0 0 8px" }, `Installed for ${s.installed_when}, config says ${s.when}: install it again to move it.`) : null, extra,
       el("div", { class: "push" }, el("button", { class: `btn sm${drift ? " primary" : ""}`, onclick: () => reviewDirect(inst, {}) }, drift ? "Install again" : "Install"), el("button", { class: "btn sm", onclick: () => reviewDirect(uninst, {}) }, "Remove")));
   };
   // The nightly collect: on or off (discovery_collect_nightly), its time, and the last night's result.

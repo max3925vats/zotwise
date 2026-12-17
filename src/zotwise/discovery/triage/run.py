@@ -43,7 +43,7 @@ from ...ingest.protected import CHANGED
 from ...ingest.transcript import login_stop
 from .apikey import KeyFailure, check_not_expired, expiry_warning
 from .apirun import Spend, api_round, now_iso, resume, spend_for
-from .batch import ApiResult, BatchRoute
+from .batch import ApiResult, ApiUnavailable, BatchRoute
 from .cachereport import cache_lines
 from .context import Context
 from .inputs import due_rows, verdicts_for
@@ -281,8 +281,9 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
                 # run's route, so a subscription run spends nothing new on the API.
                 if route_name == SUBSCRIPTION:
                     refused = refused_in(res)
+                    # Refused requests are counted for every resumed batch, also those after a stop below.
+                    t.refusals.requests += len(refused)
                     if refused and not fallback_stopped:
-                        t.refusals.requests += len(refused)
                         subscription_fallback(ctx, cfg, run_id, rows_for(ctx.conn, refused), opts.batch, extractor,
                                               t, out, after=(rec.model, rec.effort))
                         # A usage limit, cap or login failure there would meet every later session too.
@@ -301,11 +302,10 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
         rows = list(rows)
     # Counted before any stop, so a report of a run stopped below still says how many were due.
     t.due = len(rows)
-    if fallback_stopped:
-        # The refused papers, and those due now, stay due for the next run.
-        return t
-    rows = rows[:opts.limit] if opts.limit is not None else rows      # 0 is a limit too; only None is none
+    if not fallback_stopped:
+        rows = rows[:opts.limit] if opts.limit is not None else rows      # 0 is a limit too; only None is none
     head = (f"Triage: {t.due} due" + (f", this run takes {len(rows)} (--limit)" if len(rows) < t.due else "")
+            + (", none this run (the refusal fallback stopped)" if fallback_stopped else "")
             + f"; skill {ctx.skill_version}, prompt {ctx.phash}; hubs {len(ctx.hubs)}")
     if opts.head_as_item:
         item(head, out)
@@ -314,6 +314,10 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
         may_spend = route_name == BATCH_API or cfg.triage_fallback == BATCH_API
         say(head + "\n" + start_line(cfg.triage_model, cfg.triage_effort, route_name,
                                      spend.cap if may_spend else None), out)
+    if fallback_stopped:
+        # The head and start line are written all the same, since the refusal walk ran sessions on this route.
+        # The refused papers, and those due now, stay due for the next run.
+        return t
     if not rows:
         return t
     if route_name == SUBSCRIPTION:
@@ -331,6 +335,12 @@ def triage(ctx: Context, cfg: Config, run_id: str, opts: TriageOptions, out: Opt
             _api(ctx, cfg, run_id, rows, api_route(), spend, t, out)
         except KeyFailure as exc:
             _key_failed(t, exc, rows, out)
+        except ApiUnavailable as exc:
+            # No `anthropic` package: a plain failure (1). Returned rather than raised, so the totals of the
+            # sessions that ran before the fallback reach the report and the result line.
+            t.stopped, t.code = str(exc), EXIT_STOP
+            t.not_triaged = list(rows)
+            alert(t.stopped, out)
     return t
 
 

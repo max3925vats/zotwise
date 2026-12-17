@@ -335,3 +335,8 @@ def test_reclassify_auth_also_removes_the_matching_extractions_rows(env):
     assert reclassify_auth(cfg, io.StringIO()) == 0
     rows = {r["item_key"]: r["outcome"] for r in _db(cfg).execute("SELECT item_key, outcome FROM extractions")}
     assert rows == {"KREAL": "failed"}
+
+
+def test_the_login_line_gives_the_same_command_as_doctor_and_the_scripts():
+    # One fix everywhere: doctor, the scripts' stop lines and this line all name the same command.
+    assert "`claude auth login`" in LOGIN_LINE and "/login" not in LOGIN_LINE

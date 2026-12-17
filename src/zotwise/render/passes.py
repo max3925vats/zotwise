@@ -38,6 +38,7 @@ from .note_io import MACHINE_IDS, OPTIONAL_IDS, ParsedNote, check_generated, fin
     new_note, parse, splice, write_if_changed
 from .note_locate import apply_renames, find_notes, note_key, plan_renames
 from .paths import DEFAULT_LAYOUT, VaultLayout
+from .record_shape import shape_problem
 from .related_block import RelatedContext, render_related
 from .review_queue import HEADER, build_review_rows
 from .tail import render_tail
@@ -101,14 +102,15 @@ def pass_a(corpus: Corpus, index_dir: Path, merges_path: Optional[Path] = None,
     by_key = {p.stem: p for p in as_paths(corpus)}
     # The stem is the item key. Paper order fixes first_seen and the canonical tie-break.
     records: List[Tuple[str, dict]] = []
-    # One file that will not parse fails alone: left out of the index (so it gets no note name and no concept
-    # entries) and named, instead of stopping the pass for the whole library. With a stand-in it is still named,
+    # One file that will not parse, or whose fields have a shape this pass cannot read, fails alone: left out of the
+    # index (so it gets no note name and no concept entries) and named, instead of stopping the pass for the whole
+    # library. With a stand-in it is still named,
     # and its concepts stay, so no hub only it carried is deleted or parked meanwhile.
     unreadable: Dict[str, str] = {}
     kept: List[str] = []
     for key in paper_order(list(dict.fromkeys([*by_key, *stand_ins])), snapshot):
         path = by_key.get(key)
-        record, why = _read_json(path) if path is not None else (None, "")
+        record, why = _read_json(path, snapshot) if path is not None else (None, "")
         if record is None and key in stand_ins:
             record = stand_ins[key]
             kept.append(path.name if path is not None else f"{key}.json")
@@ -160,14 +162,17 @@ def pass_a(corpus: Corpus, index_dir: Path, merges_path: Optional[Path] = None,
     return line
 
 
-def _read_json(path: Path) -> Tuple[Optional[dict], str]:
-    """A corpus JSON as a mapping, or None and why it cannot be one."""
+def _read_json(path: Path, snapshot: Optional[Snapshot] = None) -> Tuple[Optional[dict], str]:
+    """A corpus JSON as a mapping pass A can read, or None and why it cannot be one."""
     try:
         record = json.loads(path.read_bytes())
     except (OSError, ValueError) as exc:
         return None, f"cannot be read as JSON: {exc}"
     if not isinstance(record, dict):
         return None, "not a JSON object"
+    why = shape_problem(path.stem, record, snapshot)
+    if why is not None:
+        return None, why
     return record, ""
 
 
@@ -294,6 +299,10 @@ def _wanted(paths: List[Path], notes: Path, names: Dict[str, str], snapshot: Sna
                 continue
             if not isinstance(record, dict):
                 unnamed[path.stem] = "is not a JSON object"
+                continue
+            why = shape_problem(path.stem, record, snapshot)
+            if why is not None:
+                unnamed[path.stem] = why
                 continue
             # Same policy as index-miss: render, log, never write the index from pass B.
             name = base_name(_name_input(paper_view(path.stem, record, snapshot)))

@@ -331,3 +331,15 @@ def test_a_topic_sighting_that_names_no_topic_is_followed_while_the_feed_is():
     from zotwise.discovery.cuts import Followed
     followed = Followed(frozenset(), frozenset(), frozenset(), frozenset({"T1"}))
     assert followed.follows("topic", "") and not followed.follows("topic", "T2")
+
+
+def test_cuts_with_no_store_says_so_on_stderr(tmp_path, monkeypatch, capsys):
+    from zotwise.config import Config
+    cfg = Config(vault_root=tmp_path / "vault", data_dir=tmp_path / "data")
+    cfg.zotero_out_dir.mkdir(parents=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}', encoding="utf-8")
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    assert command.discovery_main(["cuts"], None, FakeFactory()) == 1
+    got = capsys.readouterr()
+    assert "no candidates store yet" not in got.out, got.out
+    assert "no candidates store yet" in got.err

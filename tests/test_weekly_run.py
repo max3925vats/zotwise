@@ -63,6 +63,10 @@ if grep -qx "$cmd\( $n\)\{0,1\}" "$FAKE_DIR/block" 2>/dev/null; then
   touch "$FAKE_DIR/blocked"
   while :; do /bin/sleep 0.1; done
 fi
+# Where the weekly run asked auto_run.sh to copy its lines, and what the copy held when this command started.
+if [[ -n "${AUTO_RUN_ALSO_LOG:-}" ]]; then
+  { echo "$cmd $AUTO_RUN_ALSO_LOG"; cat "$AUTO_RUN_ALSO_LOG" 2>/dev/null || true; } >> "$FAKE_DIR/also_log"
+fi
 started=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 run_id="$cmd$n"
 mkdir -p "$FAKE_DATA/logs/runs" "$FAKE_DATA/logs/sessions"
@@ -163,6 +167,8 @@ FAKES = {
 echo "$1" >> "$FAKE_DIR/sleeps"
 # A wait a signal test stops: it says it is waiting, then waits for real (the script ends it).
 if [[ -f "$FAKE_DIR/sleep_blocks" ]]; then touch "$FAKE_DIR/blocked"; exec /bin/sleep 600; fi
+# The stand-in for a running agent's run ends once the wait for it has begun, when the test says so.
+if [[ -f "$FAKE_DIR/end_run_at_sleep" ]]; then touch "$FAKE_DIR/run_may_end"; fi
 # A wait for the 5-hour window ends with a fresh low reading when the test says so.
 if [[ -f "$FAKE_DIR/sleep_resets_usage" ]]; then
   python3 "$FAKE_DIR/event.py" "$FAKE_DATA/logs/sessions/after_sleep.log" 0.05 0.2
@@ -193,6 +199,18 @@ if [[ -f "$FAKE_DIR/signal_in_notify" ]]; then rm "$FAKE_DIR/signal_in_notify"; 
 """,
     "launchctl": r"""#!/usr/bin/env bash
 echo "$*" >> "$FAKE_DIR/launchctl"
+# What the agent's plist held when it was unloaded: a line per bootout in $FAKE_DIR/plist_at_bootout, the plist's
+# first line or "none".
+if [[ "$1" == bootout ]]; then
+  plist="$HOME/Library/LaunchAgents/${2##*/}.plist"
+  { [[ -f "$plist" ]] && head -n 1 "$plist" || echo none; } >> "$FAKE_DIR/plist_at_bootout"
+fi
+# With $FAKE_DIR/bootstrap_fails, bootstrap fails as launchd does while the job is still loaded or ending (exit 5,
+# "Input/output error").
+if [[ "$1" == bootstrap && -f "$FAKE_DIR/bootstrap_fails" ]]; then
+  echo "Bootstrap failed: 5: Input/output error" >&2
+  exit 5
+fi
 # With $FAKE_DIR/forget_on_bootout, a bootout removes the job at once, as launchd may while its process still ends:
 # print names nothing after it. A bootstrap while the pid still lives is recorded in $FAKE_DIR/bootstrap_while_alive.
 if [[ "$1" == bootout && -f "$FAKE_DIR/forget_on_bootout" ]]; then mv "$FAKE_DIR/agent_pid" "$FAKE_DIR/agent_pid_was"; fi
@@ -276,7 +294,7 @@ def _run(fake, *args: str) -> Dict[str, Any]:
     notes = list((fake["vault"] / "Literature" / "Runs").glob("Weekly run *.md"))
     run_log = fake["data"] / "run_log.jsonl"
     weekly = [json.loads(x) for x in run_log.read_text().splitlines() if '"weekly"' in x] if run_log.exists() else []
-    return {"code": proc.returncode, "out": out, "calls": read("calls"), "sleeps": read("sleeps"),
+    return {"code": proc.returncode, "pid": proc.pid, "out": out, "calls": read("calls"), "sleeps": read("sleeps"),
             "open": read("open"), "osascript": read("osascript"), "launchctl": read("launchctl"),
             "model": read("claude_model"), "note": notes[0].read_text() if notes else "", "notes": notes,
             "weekly": weekly,
@@ -363,6 +381,14 @@ def test_an_old_ingest_lock_counts_as_held(fake):
     _ok(r)
     assert r["code"] == 0 and r["sleeps"] == ["60", "60"]
     assert "the old ingest lock is held" in r["log"] and "ingest" in _commands(r)
+    # The screens read the wait line the script wrote as a lock wait, the old lock's name and all.
+    from datetime import datetime
+    from zotwise.waiting import log_wait
+    line = next(x for x in r["log"].splitlines() if " wait: the old ingest lock is held" in x)
+    at = datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+    read = log_wait([line], now=at + 1)
+    assert read is not None and read["kind"] == "lock", line
+    assert read["message"].startswith("the old ingest lock is held"), read
 
 
 def test_lock_held_past_the_wait(fake):
@@ -619,6 +645,12 @@ def test_consolidate_waits_out_the_five_hour_window_then_runs(fake):
     assert "consolidate" in _commands(r)
     assert "consolidate: wait" in r["log"] and "5-hour 60% >= 50%, sleeping until" in r["log"]
     assert len(r["sleeps"]) == 1 and 3600 <= int(r["sleeps"][0]) <= 3800
+    # The wait line names the waiting process, so status reads a wait whose process is gone as over at once.
+    from zotwise.waiting import _WAIT
+    line = next(x for x in r["log"].splitlines() if " consolidate: wait " in x)
+    found = _WAIT.match(line)
+    assert found is not None and found.group(3) == str(r["pid"]), line
+    assert f"consolidate: wait {r['sleeps'][0]} s (pid {r['pid']}): 5-hour 60% >= 50%" in line, line
 
 
 def test_a_lock_taken_during_the_consolidate_wait_is_waited_for(fake):
@@ -633,6 +665,39 @@ def test_a_lock_taken_during_the_consolidate_wait_is_waited_for(fake):
     assert r["code"] == 0, r["out"]
     assert "consolidate" in _commands(r)
     assert r["sleeps"][1:] == ["60", "60"] and "the library lock is held" in r["log"]
+
+
+def test_a_lock_still_held_two_hours_after_the_consolidate_wait_stops_the_run(fake):
+    # Due work blocked for 2 hours is no skip: consolidate is recorded stopped, the run ends stopped, and the later
+    # model steps, which would meet the same lock, do not start.
+    _usage_tables(fake, "[usage.consolidate]\nfive_hour_max = 50\n")
+    _facts(fake, consolidate_new=2, summaries_due=4)
+    _plan(fake, "ingest_plan", ["0 0.6 0.2 AAAA1111 - -", "0 0.6 0.2 - - -"])
+    (fake["dir"] / "sleep_resets_usage").touch()
+    (fake["dir"] / "take_lock_at_first_sleep").write_text(f"pid {os.getpid()} summaries 20261124T000000Z\n")
+    r = _run(fake, "--now")
+    assert r["code"] == 1, _runs_detail(r)
+    assert "consolidate" not in _commands(r) and "summaries" not in _commands(r), r["calls"]
+    held = f"library lock still held after 2 hours (pid {os.getpid()} summaries 20261124T000000Z)"
+    assert f"consolidate: stopped ({held})" in r["log"], r["log"]
+    w = r["weekly"][0]
+    assert (w["outcome"], w["stopped_at"]) == ("stopped", "consolidate"), w
+    assert "summaries: skipped" in r["log"], r["log"]
+
+
+def test_the_model_steps_auto_run_copies_its_lines_aside_for_the_report(fake):
+    # auto_run.log is shared with batches started by hand; the weekly run's own auto_run.sh copies its lines to a
+    # file of this run's, which the report reads its batches from, and which is gone once the run has ended.
+    _facts(fake, summaries_due=2)
+    _plan(fake, "summaries_plan", ["0 0.1 0.1 2 0"])
+    r = _run(fake, "--now")
+    assert r["code"] == 0, _runs_detail(r)
+    seen = (fake["dir"] / "also_log").read_text().splitlines()
+    named = [x.split(" ", 1) for x in seen if x.split(" ", 1)[0] in ("ingest", "summaries")]
+    assert {cmd for cmd, _ in named} == {"ingest", "summaries"}, seen
+    assert len({path for _, path in named}) == 1                       # one copy for the whole run
+    assert any(" batch: " in x for x in seen), seen                    # it holds the batch lines before each call
+    assert not Path(named[0][1]).exists()
 
 
 def test_consolidate_is_skipped_at_its_own_weekly_cap(fake):
@@ -897,13 +962,15 @@ def test_install_and_uninstall_refuse_while_the_scheduled_run_is_running(fake, m
 
 
 def test_install_with_force_stops_the_running_run_and_waits_for_it_before_loading(fake):
-    # The guard's print and two more name the pid: the run takes a moment to end after the bootout.
-    (fake["dir"] / "agent_pid").write_text("4242")
+    # The guard's print and two more name the pid: the run takes a moment to end after the bootout. A pid known
+    # dead, so only launchd's naming it keeps the wait going (a live process of the host's could hold any fixed one).
+    pid = _dead_pid()
+    (fake["dir"] / "agent_pid").write_text(str(pid))
     (fake["dir"] / "agent_pid_prints").write_text("3")
     r = _run(fake, "--install", "--force")
     assert r["code"] == 0, r["out"]
-    assert "the weekly run is running (pid 4242); --force: unloading the agent stops it" in r["out"]
-    assert "waiting for pid 4242 to end" in r["out"] and "pid 4242 ended" in r["out"]
+    assert f"the weekly run is running (pid {pid}); --force: unloading the agent stops it" in r["out"]
+    assert f"waiting for pid {pid} to end" in r["out"] and f"pid {pid} ended" in r["out"]
     label = f"gui/{os.getuid()}/com.zotwise.weekly"
     calls = r["launchctl"]
     boot = calls.index(f"bootout {label}")
@@ -918,13 +985,15 @@ def test_install_with_force_stops_the_running_run_and_waits_for_it_before_loadin
 def test_install_with_force_waits_for_the_process_itself_once_launchd_forgets_the_job(fake):
     # launchd may stop naming the job as soon as it is booted out, while its process is still in its trap writing
     # the note: the wait follows the process too, and the agent is loaded again only once it has ended.
-    # The run: a sleep left to launchd by a shell that exits at once, so it is reaped when it ends (a child of this
-    # test would stay a zombie, which kill -0 still finds).
-    shell = script_procs.start(["bash", "-c", "/bin/sleep 1.5 >/dev/null 2>&1 & echo $!"], stdout=subprocess.PIPE,
-                               text=True)
+    # The run: a loop left to launchd by a shell that exits at once, so it is reaped when it ends (a child of this
+    # test would stay a zombie, which kill -0 still finds). It runs until the script's wait for it has begun (the
+    # fake sleep of its first round says so), so the wait always sees it alive first, however slow the machine.
+    shell = script_procs.start(["bash", "-c", 'while [ ! -f "$1/run_may_end" ]; do /bin/sleep 0.05; done '
+                                ">/dev/null 2>&1 & echo $!", "-", str(fake["dir"])], stdout=subprocess.PIPE, text=True)
     pid = int(shell.stdout.readline().strip())
     shell.wait(timeout=30)
-    # The fake sleep returns at once, so the wait counts its rounds, not seconds: room for the process's 1.5 s.
+    (fake["dir"] / "end_run_at_sleep").touch()
+    # The fake sleep returns at once, so the wait counts its rounds, not seconds: room for the loop to see the file.
     fake["env"]["AGENT_STOP_WAIT"] = "100000"
     try:
         (fake["dir"] / "agent_pid").write_text(str(pid))
@@ -940,12 +1009,45 @@ def test_install_with_force_waits_for_the_process_itself_once_launchd_forgets_th
 
 
 def test_install_with_force_gives_up_on_a_run_that_does_not_end(fake):
-    (fake["dir"] / "agent_pid").write_text("4242")
+    # The agent is unloaded before the new plist is written, so a give-up leaves the plist as it was: nothing on
+    # disk says the new schedule is installed while launchd has nothing loaded.
+    plist = fake["home"] / "Library" / "LaunchAgents" / "com.zotwise.weekly.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/> the old one\n")
+    (fake["dir"] / "agent_pid").write_text(str(_dead_pid()))       # launchd keeps naming it: it never ends
     fake["env"]["AGENT_STOP_WAIT"] = "3"
     r = _run(fake, "--install", "--force")
     assert r["code"] == 1, r["out"]
-    assert "pid 4242 still running after 3 s; run --install again once it has ended" in r["out"]
+    assert "still running after 3 s; the new plist is not written: the agent stays unloaded" in r["out"], r["out"]
+    assert "run --install again once it has ended" in r["out"]
     assert not any(c.startswith("bootstrap") for c in r["launchctl"])
+    assert plist.read_text() == "<plist/> the old one\n"
+    assert list(plist.parent.iterdir()) == [plist]                 # no half-written copy left beside it
+
+
+def test_install_unloads_the_agent_before_it_writes_the_new_plist(fake):
+    plist = fake["home"] / "Library" / "LaunchAgents" / "com.zotwise.weekly.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/> the old one\n")
+    r = _run(fake, "--install")
+    assert r["code"] == 0, r["out"]
+    # The agent's own bootout saw the old plist; the new one is in place for the bootstrap.
+    label = f"gui/{os.getuid()}/com.zotwise.weekly"
+    bootouts = [c for c in r["launchctl"] if c.startswith("bootout ")]
+    at = (fake["dir"] / "plist_at_bootout").read_text().splitlines()
+    assert at[bootouts.index(f"bootout {label}")] == "<plist/> the old one", (bootouts, at)
+    assert plistlib.loads(plist.read_bytes())["Label"] == "com.zotwise.weekly"
+    assert r["launchctl"][-1] == f"bootstrap gui/{os.getuid()} {plist}"
+
+
+def test_a_failed_bootstrap_exits_1_and_says_so(fake):
+    # launchd's own code for a failed load can be 5, the code of a refusal while the run is going: the script says
+    # what failed and exits 1 instead.
+    (fake["dir"] / "bootstrap_fails").touch()
+    r = _run(fake, "--install")
+    assert r["code"] == 1, r["out"]
+    assert "launchctl could not load the agent (exit 5)" in r["out"], r["out"]
+    assert "installed " not in r["out"]
 
 
 
@@ -1032,21 +1134,24 @@ def _run_result(fake, code: int, out: str) -> Dict[str, Any]:
             "log": log.read_text() if log.exists() else ""}
 
 
-STOPPED_WHY = "stopped by {sig} (the Mac restarted or logged out, or the job was unloaded)"
+# The stop reason by signal: SIGTERM names every source it comes from; Ctrl-C reads as such.
+STOPPED_WHY = {"SIGTERM": "stopped by SIGTERM (a Stop from the app, a restart or logout, or the job was unloaded)",
+               "SIGHUP": "stopped by SIGHUP (its terminal was closed)",
+               "SIGINT": "stopped by Ctrl-C"}
 
 
 def _assert_stopped(r, sig: str, step: str) -> None:
     lines = [x.split(" ", 2)[2] for x in r["log"].splitlines() if x[:2] == "20"]
     # The end line comes first, the step after it, then the note and the notification; nothing ends the block.
     end = lines.index(f"end: stopped ({sig})")
-    assert lines[end + 1] == f"{step}: stopped ({STOPPED_WHY.format(sig=sig)})", lines
+    assert lines[end + 1] == f"{step}: stopped ({STOPPED_WHY[sig]})", lines
     assert any(x.startswith("note: ") for x in lines[end:]) and any(x.startswith("notification: ") for x in lines[end:])
     assert len(r["weekly"]) == 1, _runs_detail(r)
     w = r["weekly"][0]
-    assert (w["outcome"], w["stopped_at"]) == ("stopped", step) and w["reason"] == STOPPED_WHY.format(sig=sig)
-    assert f"- {wn_title(step)}: stopped ({STOPPED_WHY.format(sig=sig)})" in r["note"], r["note"]
+    assert (w["outcome"], w["stopped_at"]) == ("stopped", step) and w["reason"] == STOPPED_WHY[sig]
+    assert f"- {wn_title(step)}: stopped ({STOPPED_WHY[sig]})" in r["note"], r["note"]
     assert "run `scripts/weekly_run.sh --now`" in r["note"]
-    assert len(r["osascript"]) == 1 and f"stopped by {sig}" in r["osascript"][0]
+    assert len(r["osascript"]) == 1 and f"Weekly run {STOPPED_WHY[sig]} at {step}" in r["osascript"][0]
     assert "scripts/weekly_run.sh --now" in r["osascript"][0]
     assert "\u2014" not in r["note"] + r["log"] + r["osascript"][0]
 
@@ -1314,8 +1419,8 @@ def test_the_next_note_says_the_previous_run_ended_without_an_end_line(fake):
     _facts(fake)
     r = _run(fake, "--now")
     assert r["code"] == 0, r["out"]
-    assert ("Last run, 2026-12-15, ended without an end line at 2026-12-15 20:26:39 "
-            "(its last line in weekly_run.log).") in r["note"], r["note"]
+    assert ("Last run, started 2026-12-15 18:30:00, ended without an end line; its last line in weekly_run.log "
+            "was at 20:26:39.") in r["note"], r["note"]
     assert r["weekly"][0]["previous_without_end"] == {"started": "2026-12-15 18:30:00",
                                                       "last_line_at": "2026-12-15 20:26:39"}
     # This run ended with its end line: the run after it says nothing of the kind.

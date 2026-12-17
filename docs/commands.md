@@ -24,8 +24,10 @@ Every run that does work writes its full log to `data/logs/runs/<run id>.log` wh
 output ends with that path. The commands that only read or report keep none: `check calibrate` (it writes only its two
 report files), `doctor`, `control`, `config`, `mcp`, the status commands (`ingest status`, `summaries status`,
 `equations status`, `discovery backlog status`, `discovery backfill status`, `discovery alerts status`,
-`discovery alerts rematch --status`), `discovery alerts fixture`, `sample-score` and `review-sheet`, plain
-`discovery topics` (without `--recompute`), `--version`, and the explore `list` and `show`.
+`discovery status`, `discovery alerts rematch --status`), `discovery alerts fixture`, `sample-score` and
+`review-sheet`, plain `discovery topics` (without `--recompute`), `discovery cuts`, `discovery feeds`,
+`discovery run --dry-run` and `--plan`, `discovery explore migrate --dry-run`, `discovery triage-trial --left`,
+`merges review`, `--version`, and the explore `list` and `show`.
 
 Errors and alerts go to stderr, under `--quiet` too, so a caller that pipes or captures stdout still sees them
 (capture `2>&1` to keep both). The command's own lines and its result line stay on stdout.
@@ -144,7 +146,7 @@ See [Control from chat and the terminal](control.md).
 
 | Command | What it does | |
 |---|---|---|
-| `zotwise --version` | The version and the commit this checkout is at | |
+| `zotwise --version` | The version and the commit this checkout is at; it comes before any command (after one it is refused, exit 2) | |
 | `zotwise doctor` | Is this install ready: one line per check | |
 | `zotwise doctor --no-zotero` | The same without the Zotero checks, which show as `skipped`; the claude sign-in is still checked (`--offline` still works) | |
 | `zotwise logs status` | Log sizes, and what slimming transcripts would save | |
@@ -155,9 +157,10 @@ See [Control from chat and the terminal](control.md).
 
 | Script | What it does |
 |---|---|
-| `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now (typed in a terminal it first checks ingest's usage caps and stops with exit 3 at one, starting nothing, as the app does; the scheduled run lets each step check its own), `--install` and `--uninstall` the schedule (while the scheduled run is going they refuse with exit 5; `--force` stops it, waits for it to end, then goes on). A run stopped by a signal writes its note and exits 143 (SIGTERM), 129 (SIGHUP) or 130 (SIGINT) |
-| `scripts/discovery_run.sh` | The discovery run; `-n` a check that probes Zotero (opens nothing), sends one small request to each service (arXiv and PubMed too when their feeds are on; a failure there is a warning) and writes nothing, reports a failed Claude login check and goes on with the dry run, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect (each install option refuses with exit 5 while that agent's run is going; `--force` stops it and waits for it to end); typed or started from the app it stops at once at a usage cap, and only `--scheduled` (the agent's start) waits |
+| `scripts/weekly_run.sh` | The weekly run; `-n` dry run, `--now` once now (typed in a terminal it first checks ingest's usage caps and stops with exit 3 at one, starting nothing, as the app does; the scheduled run lets each step check its own), `--install` and `--uninstall` the schedule (while the scheduled run is going they refuse with exit 5; `--force` stops it, waits for it to end, then goes on; an install unloads the agent first and writes the plist after, so a `--force` that gives up, or a load launchd refuses, exits 1 and leaves the old plist). A run stopped by a signal writes its note and exits 143 (SIGTERM), 129 (SIGHUP) or 130 (SIGINT) |
+| `scripts/discovery_run.sh` | The discovery run; `-n` a check that probes Zotero (opens nothing), sends one small request to each service (arXiv and PubMed too when their feeds are on; a failure there is a warning) and writes nothing, reports a failed Claude login check and goes on with the dry run, `--collect-only` fetch and score now, `--install` and `--uninstall` the schedule, `--install-nightly` and `--uninstall-nightly` the nightly collect (each install option refuses with exit 5 while that agent's run is going; `--force` stops it and waits for it to end; an install unloads first and writes the plist after, and exits 1 leaving the old plist when `--force` gives up or the load is refused); typed or started from the app it stops at once at a usage cap, and only `--scheduled` (the agent's start) waits |
 | `scripts/auto_run.sh` | Any model step in batches within the usage caps; `--check` shows the reading and the plan. A signal is passed on to the running batch, whose result is logged, and the run exits 143, 129 or 130 |
+| `scripts/auto_backlog.sh`, `scripts/rematch_run.sh` | Backlog or backfill triage batch by batch (started through `auto_run.sh`), and the alert rematch pass by pass. A signal writes the end line first, is passed on to the command under way (up to 30 seconds to end) and the script exits 143, 129 or 130; what was done stays, and running the script again carries on |
 
 ## Exit codes
 

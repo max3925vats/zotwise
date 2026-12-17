@@ -181,3 +181,23 @@ def test_a_broader_cycle_among_proposals_drops_the_entry_closing_it():
 def test_an_absorb_that_would_close_a_cycle_is_dropped():
     kept, dropped = _reasons([absorb("chromatography", "cation-exchange chromatography")])
     assert kept == [] and dropped == ["would make a broader cycle once absorbed"]
+
+
+def test_describe_names_an_entry_whatever_its_names_are():
+    from zotwise.consolidate.apply import describe
+    assert describe({"absorb_into": 7, "absorb": [3, "a"]}) == "absorb 3, a into 7"
+    assert describe({"broader": 5, "narrower": ["b", 2]}) == "5 broader than b, 2"
+    assert describe({"relate": ["a", 4]}) == "relate a / 4"
+    assert describe({"absorb_into": "x", "absorb": "not a list"}) == "absorb not a list into x"
+
+
+@pytest.mark.parametrize("entry", [
+    {"absorb_into": "x", "absorb": [3]},
+    {"absorb_into": 7, "absorb": ["x"]},
+    {"broader": 5, "narrower": ["x"]},
+    {"broader": "x", "narrower": ["y", 2]},
+    {"relate": ["x", 4]},
+])
+def test_a_proposal_with_any_name_not_a_string_is_dropped(entry):
+    got = check([{**entry, "reason": "r", "evidence": ["E"], "confidence": "high"}], [], [], [])
+    assert not got.kept and len(got.dropped) == 1 and "must be" in got.dropped[0][1]

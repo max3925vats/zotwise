@@ -252,18 +252,22 @@ echo "$*" >> "$FAKE_DIR/calls"
 n=$(wc -l < "$FAKE_DIR/calls" | tr -d ' ')
 # $FAKE_DIR/block: this call starts a stand-in for a claude session in a session of its own
 # (script_procs.SESSION_PY), touches $FAKE_DIR/blocked and runs until a signal. By default it ends as every zotwise
-# command does on SIGTERM: the first one is recorded in $FAKE_DIR/signals, ends the session and exits 143 (after a
-# second with $FAKE_DIR/slow_stop, as sessions take a moment to end), and a later one is ignored. With
-# $FAKE_DIR/no_handler it has no handler: the signal kills it at once and the session runs on, out of reach.
+# command does on SIGTERM or SIGHUP: the first one is recorded in $FAKE_DIR/signals, ends the session and exits 128 +
+# the signal (after a second with $FAKE_DIR/slow_stop, as sessions take a moment to end), and a later one is
+# ignored. With $FAKE_DIR/no_handler it has no handler: the signal kills it at once and the session runs on, out of
+# reach.
 if [[ -f "$FAKE_DIR/block" ]]; then
   stop() {
     trap '' TERM HUP
-    echo TERM >> "$FAKE_DIR/signals"
+    echo "$1" >> "$FAKE_DIR/signals"
     kill "$(cat "$FAKE_DIR/session_pid")" 2>/dev/null || true
     [[ ! -f "$FAKE_DIR/slow_stop" ]] || { touch "$FAKE_DIR/stopping"; /bin/sleep 1; }
-    exit 143
+    exit "$2"
   }
-  [[ -f "$FAKE_DIR/no_handler" ]] || trap stop TERM
+  if [[ ! -f "$FAKE_DIR/no_handler" ]]; then
+    trap 'stop TERM 143' TERM
+    trap 'stop HUP 129' HUP
+  fi
 @START_SESSION@
   touch "$FAKE_DIR/blocked"
   while :; do /bin/sleep 0.1; done
@@ -368,10 +372,21 @@ def _script(fake, plan: List[str], *args: str) -> Dict[str, Any]:
     def read(name: str) -> List[str]:
         return (fake["dir"] / name).read_text().splitlines() if (fake["dir"] / name).exists() else []
     calls = read("calls")
-    return {"code": proc.returncode, "out": out, "calls": [_unthreshold(c) for c in calls], "raw_calls": calls,
+    return {"code": proc.returncode, "pid": proc.pid, "out": out, "calls": [_unthreshold(c) for c in calls],
+            "raw_calls": calls,
             "sleeps": read("sleeps"),
             "parsed": read("parsed"),
             "log": (fake["data"] / "auto_run.log").read_text() if (fake["data"] / "auto_run.log").exists() else ""}
+
+
+def test_a_copy_of_every_log_line_goes_where_auto_run_also_log_names(fake, tmp_path):
+    # The weekly run reads its own batches from the copy: auto_run.log is shared with runs started by hand.
+    _start(fake, five=0.95, week=0.3, five_reset_in=3600)
+    copy = tmp_path / "copy.log"
+    fake["env"]["AUTO_RUN_ALSO_LOG"] = str(copy)
+    r = _script(fake, ["0 2 0.1 0.3", "0 0 0.1 0.3"], "--", "ingest")
+    assert r["code"] == 0, r["out"]
+    assert copy.read_text() == r["log"] and "batch result: " in r["log"]
 
 
 def test_weekly_cap_reached_before_the_first_batch(fake):
@@ -387,6 +402,12 @@ def test_five_hour_wait_then_resume(fake):
     assert len(r["sleeps"]) == 1 and 3600 + 60 <= int(r["sleeps"][0]) <= 3600 + 120
     assert r["calls"] == ["ingest --collection Chromatography --limit 10"] * 2
     assert "wait " in r["log"] and "2 extracted ok" in r["log"] and "done: exit 0 and nothing extracted" in r["log"]
+    # The wait line names the waiting process, so status reads a wait whose process is gone as over at once.
+    from zotwise.waiting import _WAIT
+    line = next(x for x in r["log"].splitlines() if f" wait {r['sleeps'][0]} s" in x)
+    assert f" wait {r['sleeps'][0]} s (pid {r['pid']}): 5-hour 95%" in line, line
+    found = _WAIT.match(line)
+    assert found is not None and found.group(3) == str(r["pid"]), line
 
 
 def test_wait_longer_than_max_wait_stops(fake):
@@ -468,7 +489,7 @@ def test_exit_2_for_the_login_names_it(fake):
     _start(fake, five=0.1, week=0.3)
     r = _script(fake, ["2 0 0.1 0.3", "0 5 0.1 0.3"], "--", "ingest")
     assert r["code"] == 1 and len(r["calls"]) == 1
-    assert "stop: zotwise exited 2, claude is not logged in; log in again (run claude, then /login)" in r["log"]
+    assert "stop: zotwise exited 2, claude is not logged in; log in again (claude auth login)" in r["log"]
     assert "stop: zotwise exited 2; its full output:" in r["log"]
 
 
@@ -1134,6 +1155,13 @@ def test_a_lock_taken_during_a_usage_wait_is_waited_for(fake):
     assert r["code"] == 0, r["log"]
     assert len(r["calls"]) == 4 and r["sleeps"][1:] == ["300", "300"]
     assert "wait: a lock is held by another zotwise run, taken while this run waited" in r["log"]
+    # The screens read the line the script wrote as a lock wait, not as an idle run.
+    from datetime import datetime
+    from zotwise.waiting import log_wait
+    line = next(x for x in r["log"].splitlines() if " wait: a lock is held" in x)
+    at = datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+    read = log_wait([line], now=at + 1)
+    assert read is not None and read["kind"] == "lock", line
 
 
 def test_a_lock_still_held_after_two_hours_ends_the_run(fake):
@@ -1210,15 +1238,18 @@ def _signalled(fake, signum: int, group: bool = False, again: str = "", second: 
             "calls": (fake["dir"] / "calls").read_text().splitlines()}
 
 
-@pytest.mark.parametrize("signum,sig,code", [(15, "SIGTERM", 143), (2, "SIGINT", 130)])
-def test_a_signal_is_passed_on_and_the_log_ends_with_the_childs_result_and_an_end_line(fake, signum, sig, code):
+@pytest.mark.parametrize("signum,sig,code,passed", [(15, "SIGTERM", 143, "TERM"), (1, "SIGHUP", 129, "HUP"),
+                                                    (2, "SIGINT", 130, "TERM")])
+def test_a_signal_is_passed_on_and_the_log_ends_with_the_childs_result_and_an_end_line(fake, signum, sig, code,
+                                                                                        passed):
     r = _signalled(fake, signum)
     assert r["code"] == code, r["out"]
     # SIGINT reaches zotwise as SIGTERM: a command started in the background ignores SIGINT.
-    assert r["signals"] == ["TERM"]
-    # The result line names the signal zotwise was sent; the end line the one this script got.
-    sent = "SIGTERM" if sig == "SIGTERM" else "SIGTERM (passed on for SIGINT)"
-    assert r["lines"][-2:] == [f"batch result: exit 143, zotwise stopped by {sent}; 0 in all",
+    assert r["signals"] == [passed]
+    # The result line names the signal zotwise was sent and its exit (128 + that signal); the end line the one this
+    # script got.
+    sent = {"SIGTERM": "SIGTERM", "SIGHUP": "SIGHUP", "SIGINT": "SIGTERM (passed on for SIGINT)"}[sig]
+    assert r["lines"][-2:] == [f"batch result: exit {128 + (1 if passed == 'HUP' else 15)}, zotwise stopped by {sent}; 0 in all",
                                f"end: stopped ({sig})"], r["lines"]
     assert len(r["calls"]) == 1             # no further batch
     # zotwise's handler ended its session.

@@ -7,7 +7,7 @@ from ..model import p
 from ..params import Param
 
 __all__ = ["COLLECTION", "EFFORT", "FIVE_HOUR", "ITEMS", "KEYS_POS", "MODEL", "NAME", "NO_FALLBACK", "ROUTE",
-           "SKILL_DIR", "USD", "WEEKLY", "WORKERS", "limit", "session_params"]
+           "SKILL_DIR", "USD", "USD_ROUTE", "WEEKLY", "WORKERS", "limit", "session_params"]
 
 ITEMS = p("items", "key", "Only these Zotero item keys (8 letters or digits each).", "--items", many=True)
 KEYS_POS = p("keys", "key", "The Zotero item keys (8 letters or digits each).", required=True, many=True)

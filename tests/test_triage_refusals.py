@@ -340,3 +340,28 @@ def test_a_resumed_batchs_fallback_that_stops_ends_the_run_before_the_due_papers
     assert _models(cfg) == {ids[1]: MAIN}, text
     # The papers left due are counted all the same, so the report does not say "of 0 due".
     assert "of 1 due" in text and "of 0 due" not in text, text
+
+
+def test_a_resumed_fallback_stop_names_its_model_work_and_counts_every_resumed_batchs_refusals(env):
+    # Two batches left out by earlier runs, each with one request the main model refuses. The first batch's
+    # refusal goes down the list on this subscription run and meets a usage limit, which ends the walk; the
+    # second batch's refusal is still a refused request, so the report counts both. The run's head and start line
+    # are written, as on any run that started sessions, so the log names the model, effort and route they ran on.
+    cfg, skill_dir = env
+    ids = add_candidates(cfg, 2)
+    _due(cfg, ids[1], False)
+    first = _left_out(cfg, skill_dir)
+    _due(cfg, ids[1], True)
+    client = FakeClient(polls_before_end=10_000)
+    client.created.append(first)
+    _triage(dataclasses.replace(cfg, api_batch_max_wait_hours=0.0), skill_dir, FakeTriage(), client=client,
+            route="batch_api", run_id="run1b")
+    second = client.created[-1]
+    assert second[0] != first[0], client.created
+    later = ModelClient({MAIN: {ids[0], ids[1]}})
+    later.created += [first, second]
+    fake = ResumeFallbackStops("limit")
+    got, text = _triage(cfg, skill_dir, fake, client=later, route="subscription", run_id="run2")
+    assert got == 3, text
+    assert "refused Batch API requests 2" in text, text
+    assert "Start: model" in text and "route subscription" in text, text

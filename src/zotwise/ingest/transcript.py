@@ -54,7 +54,7 @@ AUTH_TEXT = "Failed to authenticate"
 # The session outcome every runner uses for it: not a failure, the run stops with exit 2.
 AUTH_FAILED = "auth_failed"
 # The one line each runner prints; scripts/auto_run.sh looks for "not logged in" in the run log.
-LOGIN_LINE = "claude is not logged in: log in again (run `claude`, then `/login`), then start the run again"
+LOGIN_LINE = "claude is not logged in: log in again (`claude auth login`), then start the run again"
 
 
 # The line run_claude appends to a session it stopped at session_timeout_minutes.

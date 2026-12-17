@@ -220,6 +220,27 @@ def test_spans_come_only_from_the_log_lines_of_the_weekly_runs_own_steps():
     assert wr.weekly_batch_spans(log, {"autospans": "1"}) == []
 
 
+def test_a_hand_batch_written_inside_a_weekly_steps_lines_is_not_the_weekly_runs(tmp_path):
+    # A hand auto_run batch that ran during the weekly ingest step's wait for the 5-hour window (which holds no
+    # lock) wrote its lines into the range the step's own lines span. The weekly run's own auto_run.sh copies its
+    # lines aside (`autocopy`), so only those count as its batches, and the hand run in the other batch is named.
+    log = _auto_log(("2026-11-24T23:30:30Z", "2026-11-24T23:45:00Z"),        # weekly ingest, first batch
+                    ("2026-11-25T00:15:00Z", "2026-11-25T00:30:00Z"),        # a hand batch, during the wait
+                    ("2026-11-25T01:30:00Z", "2026-11-25T01:35:00Z"))        # weekly ingest, after the wait
+    copy = tmp_path / "auto_copy.log"
+    copy.write_text("\n".join(log[:2] + log[4:]) + "\n")
+    state = {"autospans": "1", "autospan_ingest": "0,6", "autocopy": str(copy)}
+    spans = wr.weekly_batch_spans(log, state)
+    assert len(spans) == 2
+    lines = LINES + [{"type": "run", "run_id": "H1", "started": "2026-11-25T00:20:00Z", "outcomes": {"ok": 2},
+                      "usd_spent": 0.0}]
+    w = wn.week_of(lines, SINCE)
+    wn.mark_hand_runs(w, lines, SINCE, spans)
+    assert "ingest, 2 papers, $0.00" in w.hand_runs
+    # A copy named but never written: no model step ran, so no batch is the weekly run's.
+    assert wr.weekly_batch_spans(log, {"autospans": "1", "autocopy": str(tmp_path / "none.log")}) == []
+
+
 def test_the_spend_line_says_hand_runs_are_counted_in_it():
     w = wn.Week()
     w.usd_spent = 1.5
@@ -705,7 +726,8 @@ def test_the_check_refusal_the_weekly_run_reads_is_the_one_check_prints():
 
 # A run stopped by a signal, and the run after one that ended without an end line
 
-SIGNAL_WHY = "stopped by SIGTERM (the Mac restarted or logged out, or the job was unloaded)"
+SIGNAL_WHY = "stopped by SIGTERM (a Stop from the app, a restart or logout, or the job was unloaded)"
+CTRL_C_WHY = "stopped by Ctrl-C"
 
 
 def test_a_signal_stop_is_the_outcome_and_the_notification_says_how_to_resume():
@@ -719,6 +741,25 @@ def test_a_signal_stop_is_the_outcome_and_the_notification_says_how_to_resume():
     text = wn.note_text(SINCE, SINCE, steps, w, {}, [], {}, {}, [])
     assert f"Outcome: stopped at render: {SIGNAL_WHY}." in text
     assert "Nothing resumes it on its own: run `scripts/weekly_run.sh --now`." in text
+
+
+def test_a_ctrl_c_stop_is_a_signal_stop_too():
+    # Ctrl-C's why names no signal, and is still the run's outcome and still says how to resume.
+    steps = {**STEPS_OK, "check": {"status": "stopped", "why": "zotwise check exited 1; see its run log"},
+             "render": {"status": "stopped", "why": CTRL_C_WHY}}
+    out = wn.outcome(steps)
+    assert (out["step"], out["why"]) == ("render", CTRL_C_WHY)
+    assert wn.notification(wn.Week(ok=["AAAA1111"]), 0, out) == (
+        "Weekly run stopped by Ctrl-C at render (1 papers, 0 summaries); run `scripts/weekly_run.sh --now`")
+    text = wn.note_text(SINCE, SINCE, steps, wn.Week(), {}, [], {}, {}, [])
+    assert "Nothing resumes it on its own: run `scripts/weekly_run.sh --now`." in text
+
+
+def test_a_run_stopped_with_the_old_wording_still_reads_as_a_signal_stop():
+    # Notes and run log lines written before the wording changed.
+    old = "stopped by SIGTERM (the Mac restarted or logged out, or the job was unloaded)"
+    out = wn.outcome({**STEPS_OK, "render": {"status": "stopped", "why": old}})
+    assert out["why"] == old and wn.notification(wn.Week(), 0, out).endswith("run `scripts/weekly_run.sh --now`")
 
 
 
@@ -752,6 +793,18 @@ def test_the_previous_run_without_an_end_line(lines, alive, said):
     assert wn.previous_without_end(lines, lambda pid: alive) == said
 
 
+def test_a_young_previous_run_with_no_pid_may_still_be_running_as_status_reads_it():
+    # A start line with no pid (written before the script recorded one) started minutes ago: the note does not
+    # call it dead, as status reads it unknown; two days on, both read it stopped.
+    from datetime import datetime
+    lines = ["2026-12-15 18:30:00 start: weekly run (max papers 40); usage 1%, weekly 1%",
+             "2026-12-15 18:31:00 ingest: ok"]
+    started = datetime(2026, 12, 15, 18, 30).timestamp()
+    assert wn.previous_without_end(lines, lambda pid: False, now=started + 600) is None
+    assert wn.previous_without_end(lines, lambda pid: False, now=started + wn.OPEN_MAX_S + 60) == {
+        "started": "2026-12-15 18:30:00", "last_line_at": "2026-12-15 18:31:00"}
+
+
 def test_a_previous_run_from_before_the_last_boot_ended_though_its_pid_is_in_use():
     # A restart killed it and a new process now has its pid: as the status reads it, it stopped.
     from datetime import datetime
@@ -764,10 +817,17 @@ def test_a_previous_run_from_before_the_last_boot_ended_though_its_pid_is_in_use
 
 
 def test_the_note_names_the_previous_run_that_ended_without_an_end_line():
-    previous = {"started": "2026-12-15 18:30:00", "last_line_at": "2026-12-15 20:26:39"}
+    # The last line in weekly_run.log is not when the run died (the steps log little there while they run), so
+    # the note gives it as the last line's time, not as an end; the date is said once.
+    previous = {"started": "2026-12-15 18:30:00", "last_line_at": "2026-12-15 18:30:26"}
     text = wn.note_text(SINCE, SINCE, STEPS_OK, wn.Week(), {}, [], {}, {}, [], previous=previous)
-    assert ("Last run, 2026-12-15, ended without an end line at 2026-12-15 20:26:39 "
-            "(its last line in weekly_run.log).") in text
+    assert ("Last run, started 2026-12-15 18:30:00, ended without an end line; its last line in weekly_run.log "
+            "was at 18:30:26.") in text
+    assert "ended without an end line at" not in text
+    # A last line on a later day than the start gives its date too.
+    late = {"started": "2026-12-15 18:30:00", "last_line_at": "2026-12-16 00:10:02"}
+    assert ("its last line in weekly_run.log was at 2026-12-16 00:10:02." in
+            wn.note_text(SINCE, SINCE, STEPS_OK, wn.Week(), {}, [], {}, {}, [], previous=late))
     assert "without an end line" not in wn.note_text(SINCE, SINCE, STEPS_OK, wn.Week(), {}, [], {}, {}, [])
 
 

@@ -361,3 +361,26 @@ def test_a_bad_value_in_a_table_fails_that_keys_row_and_not_the_others() -> None
     unknown = "/c/config.toml: unknown key(s) in [control]: foo; the keys are a, b"
     assert _verdict("control.foo", True, False, unknown, None, "unknown").startswith("fail:")
     assert _verdict("control.a", True, False, unknown, None, "current") == "ok"
+
+
+def test_the_usage_loaders_own_errors_fail_the_rows_they_name() -> None:
+    # Taken from the real loader, so a change of its wording shows here.
+    from pathlib import Path as _Path
+    from zotwise.config_file.show import _verdict
+    from zotwise.usage_caps import UsageError, parse_usage
+
+    def error(raw):
+        with pytest.raises(UsageError) as caught:
+            parse_usage(raw, _Path("/c/config.toml"))
+        return str(caught.value)
+
+    unknown = error({"usage": {"five_hour_max": 90, "ingset": {}}})
+    from zotwise.config_file.show import _error_keys
+    assert _error_keys(unknown) == ["usage.ingset"]
+    assert _verdict("usage.ingset", True, False, unknown, None, "unknown").startswith("fail:")
+    assert _verdict("usage.five_hour_max", True, False, unknown, None, "current") == "ok"
+    # An old top-level key with a bad value: its own row fails, though it is a moved key, and no other row does.
+    legacy = error({"ask_five_hour_max": 200})
+    assert _verdict("ask_five_hour_max", True, False, legacy, None, "moved").startswith("fail:")
+    assert _verdict("ask_weekly_max", True, False, legacy, None, "moved").startswith("warn: moved")
+    assert _verdict("usage.five_hour_max", True, False, legacy, None, "current") == "ok"

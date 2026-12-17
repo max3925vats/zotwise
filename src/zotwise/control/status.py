@@ -418,7 +418,7 @@ def discovery(cfg: Config) -> Dict[str, Any]:
             bare = 0
         adds = dict(conn.execute("SELECT outcome, COUNT(*) FROM zotero_adds GROUP BY outcome").fetchall()) \
             if _count(conn, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'zotero_adds'") else {}
-        runs = _explore_runs(cfg, conn)
+        runs = _explore_runs(cfg, conn, removal)
         explore_only, backlog_only = queue.explore_only(conn, cfg, gone), queue.backlog_only(conn, cfg, gone)
     finally:
         conn.close()
@@ -429,15 +429,16 @@ def discovery(cfg: Config) -> Dict[str, Any]:
             "explore_runs": runs, **extra}
 
 
-def _explore_runs(cfg: Config, conn: Any) -> List[Dict[str, Any]]:
-    """Each explore run's counts and note (vault-absolute, for the app's open button)."""
+def _explore_runs(cfg: Config, conn: Any, removal: Any = None) -> List[Dict[str, Any]]:
+    """Each explore run's counts and note (vault-absolute, for the app's open button). `removal`: the cut set the
+    section already worked out, so the runs do not work it out again."""
     from ..discovery.bars import active_model
     from ..discovery.explore.report import runs_summary
     from ..discovery.explore.tables import has_tables
     if not has_tables(conn):
         return []
     bar = active_model(conn, cfg)
-    runs = runs_summary(cfg, conn, bar.model_version if bar else None)
+    runs = runs_summary(cfg, conn, bar.model_version if bar else None, removal)
     for r in runs:
         r["note"] = str(cfg.vault_root / str(r["note"])) if r["note"] else None
     return runs

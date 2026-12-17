@@ -4,7 +4,7 @@
   {
    "name": "papers",
    "title": "Papers",
-   "help": "Extracting papers from your Zotero library into notes, and the holds that keep a paper out of the queue. An extraction starts model sessions on your subscription, one per paper, and usually takes a few minutes per paper. Holds are cleared here when you have fixed their cause."
+   "help": "Extracting papers from your Zotero library into notes, and the holds that keep a paper out of the queue. An extraction starts model sessions on your subscription, one per paper, and usually takes a few minutes per paper; with its Batch API fallback switched on in Settings, what a usage limit leaves goes to the Batch API, which costs money. Holds are cleared here when you have fixed their cause."
   },
   {
    "name": "corpus",
@@ -14,7 +14,7 @@
   {
    "name": "concepts",
    "title": "Concepts",
-   "help": "The concept layer of the hubs: which concept names are the same concept (consolidate and the merges it proposes), the cited summary and background explainer on each hub, and equations the extraction left empty. The model steps start sessions on your subscription; reviewing merges does not."
+   "help": "The concept layer of the hubs: which concept names are the same concept (consolidate and the merges it proposes), the cited summary and background explainer on each hub, and equations the extraction left empty. The model steps start sessions on your subscription; reviewing merges does not. With a step's Batch API fallback switched on in Settings (summaries, equations), what a usage limit leaves goes to the Batch API, which costs money."
   },
   {
    "name": "discovery",
@@ -8057,6 +8057,17 @@
      "prefill": ""
     },
     {
+     "name": "repeats",
+     "kind": "int",
+     "help": "Runs per paper or batch.",
+     "required": false,
+     "many": false,
+     "default": null,
+     "prefill": "",
+     "minimum": 1,
+     "maximum": 20
+    },
+    {
      "name": "model",
      "kind": "model",
      "help": "The model for this run only (a full model id); default from config.toml.",
@@ -8103,7 +8114,7 @@
    "dry_run": true,
    "one_of": [],
    "parked": "",
-   "command": "zotwise experiment consolidate --dry-run <name> <model> <effort> <skill_dir>"
+   "command": "zotwise experiment consolidate --dry-run <name> <repeats> <model> <effort> <skill_dir>"
   },
   {
    "name": "experiment.summaries",

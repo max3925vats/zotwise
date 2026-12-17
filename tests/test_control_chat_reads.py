@@ -146,7 +146,9 @@ STOPS: Dict[str, Tuple[int, str]] = {
     "ingest.rerun_older.dry_run": (2, "no answer from http://127.0.0.1:23119"),
     "ingest.rerun_model.dry_run": (2, "no answer from http://127.0.0.1:23119"),
     "explore.estimate.dry_run": (1, "no seed in the collection Chromatography"),
-    # Naming and placing need a map, which only a real `map build` writes.
+    # Naming and placing need a map, which only a real `map build` writes (embeddings of every hub, more than this
+    # fixture's one paper can group). Each stops when it reads the map file, after its hub inputs and before
+    # anything it could write.
     "map.name.dry_run": (1, "No map yet: run `zotwise map build` first."),
     "map.place.dry_run": (1, "No map yet: run `zotwise map build` first."),
     # The fixture's one paper has no equation left empty.
@@ -154,10 +156,16 @@ STOPS: Dict[str, Tuple[int, str]] = {
     # Files written by hand, which the fixture has none of.
     "discovery.run.plan": (1, "watchlist.toml: not found"),
     "ask.eval.dry_run": (1, "no questions file or skill folder"),
-    # Doctor finds faults on a fixture (no claude, no Zotero, no skills); a fault is exit 1.
-    "doctor": (1, "fail"),
-    "doctor.no_zotero": (1, "fail"),
+    # Doctor finds faults on a fixture (no claude, no Zotero); a fault is exit 1. Which ones: DOCTOR_FAILS.
+    # The claude check's reason differs by machine (a command that fails here, none on the PATH on CI): the
+    # check is named, not its reason.
+    "doctor": (1, "fail  claude: "),
+    "doctor.no_zotero": (1, "fail  claude: "),
 }
+# The checks doctor fails on this fixture, by name: no claude command can run here, so it cannot say it is signed
+# in, and Zotero's local API is refused (the no-Zotero doctor skips that check).
+DOCTOR_FAILS: Dict[str, set] = {"doctor": {"claude", "claude login", "zotero"},
+                                "doctor.no_zotero": {"claude", "claude login"}}
 # Stops that end in an exception, not an exit code: listed so each one is seen, and fails the day it changes.
 RAISES: Dict[str, Tuple[type, str]] = {}
 
@@ -224,6 +232,10 @@ def test_a_chat_action_leaves_the_library_as_it_was(action: Any, tmp_path: Path,
         assert raised is None, f"{action.name} raised {raised!r}\n{said[-2000:]}"
         want, text = STOPS.get(action.name, (0, ""))
         assert code == want and text in said, f"{action.name} ({' '.join(argv)}) exited {code}\n{said[-2000:]}"
+        if action.name in DOCTOR_FAILS:
+            # Exit 1 for the faults this fixture has, and those only: a check failing for another reason is a bug.
+            failed = {line[len("fail  "):].split(":", 1)[0] for line in said.splitlines() if line.startswith("fail  ")}
+            assert failed == DOCTOR_FAILS[action.name], f"{action.name}: {failed}\n{said[-2000:]}"
     after = _snapshot(data, vault)
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     assert not changed, f"{action.name} ({' '.join(argv)}) changed {changed}\n{sink.getvalue()[-2000:]}"

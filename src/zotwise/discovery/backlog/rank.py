@@ -33,7 +33,7 @@ class RankReport:
     above: Dict[str, str] = field(default_factory=dict)       # kind -> "n of m (share)"
     deciles: List[float] = field(default_factory=list)        # 10th, 20th, ... 90th percentile scores
     left: int = 0                     # scored under the current version, not in the library, not cut, not triaged
-    unscored: int = 0                 # tried under the current version and could not be scored (nothing to embed)
+    unscored: int = 0                 # tried under the current version and could not be scored (no title to embed)
     enriched: bool = True             # False under --no-enrich: the unscored are not marked, only counted
     name: str = "backlog"             # the command, for the report's first line
     # The backfill's counts per month of publication: month -> (candidates, scored, above the bar).
@@ -74,8 +74,9 @@ def rank(conn: sqlite3.Connection, cfg: Config, items: Sequence[Dict[str, Any]],
     report.above_ids = [int(r["cand_id"]) for r in mine if r["above_bar"]]
     # Ours, not cut, and still with no score under this version: tried and could not be scored.
     unscored = ours - set(stats.excluded) - {int(r["cand_id"]) for r in rows}
-    # Only after enrichment: under --no-enrich a member with no text may only not have been fetched yet, and a mark
-    # would let triage pass it by and its window finish without it.
+    # Only a rank that enriched first writes marks; under --no-enrich the member is counted as not scored and
+    # marked by the next enriching rank. What makes a member unscorable is a missing title (an abstract alone is
+    # not embedded, and enrichment fills abstracts, never a title).
     if client is not None:
         mark_unscored(conn, unscored, version, now)
         conn.commit()
@@ -101,9 +102,9 @@ def rank_lines(report: RankReport) -> List[str]:
         if not report.unscored:
             unscored = ""
         elif report.enriched:
-            unscored = f"; could not be scored {report.unscored} (nothing to embed; never triaged)"
+            unscored = f"; could not be scored {report.unscored} (no title to embed; never triaged)"
         else:
-            unscored = f"; not scored {report.unscored} (not enriched; the enriching rank marks them)"
+            unscored = f"; not scored {report.unscored} (no title to embed; the next rank with enrichment marks them)"
         lines.append(f"Left to triage: {report.left}{unscored}")
     for month, (n, scored, above) in sorted(report.months.items()):
         lines.append(f"  {month}: candidates {n}, scored {scored}, above the bar {above}")

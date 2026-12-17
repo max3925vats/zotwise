@@ -66,10 +66,31 @@ The first public release.
   discovery run check probes arXiv and PubMed, status names the bar in use, `summary_min_papers` also sets the map's
   main hubs, ask search gives papers and concepts their own share, `pdf_pages` is paged, and the app uses system
   fonts.
-- Stopping runs: a weekly or auto run stopped by a signal (a logout, an unload, a stop from the app, Ctrl-C) passes
-  it on to the step under way, writes its end line, its note and a notification, and status, the app and
+- Stopping runs: a weekly run stopped by a signal (a logout, an unload, a stop from the app, Ctrl-C) passes it on
+  to the step under way and writes its end line, its note and a notification; an auto run passes it on and writes
+  its end line. Status, the app and
   `zotwise doctor` give `scripts/weekly_run.sh --now` to run it again. The schedule installs refuse with exit 5 while
   their run is going; `--force` stops it and waits for it to end. `zotwise --version` prints the version and commit,
   Settings in the app ends with its build line (`scripts/app_stamp.py` stamps it), backlog and backfill ranks count
   the papers they could not score (only an enriching rank marks them), and a start whose config fallback is on
   counts as paid in the app.
+- Restarts and stops: a lock, a lock wait or a usage wait recorded before the Mac last booted, or whose process id
+  now names a later process, reads as a dead run's, and usage wait lines name the waiting process, so a wait whose
+  process is gone is over at once. Status says a chat server runs older code when the files under `src/` or
+  `scripts/` changed since it started, uncommitted edits included; a commit to specs or docs alone does not count.
+  Backlog triage and the alert rematch end cleanly on a signal (end line first, 30 seconds for the command, exit
+  143, 129 or 130). Stop reasons read "a Stop from the app, a restart or logout, or the job was unloaded" and
+  "Ctrl-C". An install with `--force` unloads first and writes the plist after, so a give-up leaves the old one.
+  Ctrl-C during `zotwise control start --yes` ends the command it started. The login hint is `claude auth login`
+  everywhere. A hand batch during the weekly run's wait no longer counts as the weekly run's.
+- Robustness: a record with a wrong-shaped field (for example `concepts` as a list) is skipped and named by ingest,
+  `zotwise all`, `index`, `hubs`, the corpus build and the embedding step instead of stopping them. Summaries and
+  equations store a reply the refusal fallback sent straight on when a later run collects it, on either route.
+  `experiment api` waits `api_batch_max_wait_hours` in all, not per batch. A consolidate proposal with a number
+  for a name is dropped and named, and every consolidate run (one stopped at a usage cap before its session
+  included) writes its run log line. An ingest stopped before its extractions writes its `interrupted` line.
+- Discovery: backlog and backfill windows keep their stop point as a place in the window's ranking, so a re-rank
+  under a new cold version resumes the papers that rank above it whatever the new scores' scale. An older zotwise
+  no longer lowers the discovery store's schema number. A triage run whose usage-limit fallback finds no
+  `anthropic` package still reports what its sessions judged, and refusals are counted for every resumed batch.
+  Backlog notes record each note's items as soon as it is written, so a stop between notes repeats none.

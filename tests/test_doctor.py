@@ -29,7 +29,7 @@ def probes(tmp_path, keychain=True, claude=True, zotero=True, alive=True, macos=
             return (0 if keychain else 44), ""
         raise AssertionError(f"unexpected command {cmd}")
     return c.Probes(run=run, http_ok=lambda url: zotero, which=lambda name: "/bin/claude" if claude else None,
-                    alive=lambda pid: alive, home=tmp_path / "home", is_macos=macos,
+                    alive=lambda pid: alive, started=lambda pid: None, home=tmp_path / "home", is_macos=macos,
                     local_writes=lambda root: writes)
 
 

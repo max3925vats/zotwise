@@ -144,32 +144,34 @@ def test_trial_configs_help_names_the_real_default(capsys):
 # --- explore triage reports what it left out ---------------------------------------------------------------------
 
 def test_explore_triage_prints_the_triage_report_lines(tmp_path, monkeypatch):
-    """A stop (here no Anthropic key on the Batch API route) still prints triage's own report lines."""
+    """A stop (here the Batch API route with no `anthropic` package, as the real client factory raises it) still
+    prints triage's own report lines, then the stop, and exits 1."""
     from zotwise.discovery.explore import command as explore_command
     from zotwise.discovery.explore import triage as explore_triage
+    from test_explore_dry_runs import _similar
     # Outside the weekly run's window whatever the wall clock says: inside it triage would not start at all.
     monkeypatch.setattr(explore_triage, "weekly_window", lambda cfg, now: None)
     seen: List[str] = []
     monkeypatch.setattr(explore_command, "report_lines",
                         lambda *a, **k: seen.append("asked") or ["REPORT LINE FROM TRIAGE"])
     cfg, _ = _setup(tmp_path, monkeypatch, {"W900": 4, "W901": 5000, "W902": 2})
-    monkeypatch.setattr(fetch, "similar_one", lambda *a, **k: 0)
+    monkeypatch.setattr(fetch, "similar_one", _similar)
     monkeypatch.setattr(fetch.LazyEngine, "get", lambda self: object())
     code, text = run(["explore", "--collection", "Multimodal", "--name", "MM"])
     assert code == 0, text
     from triage_fakes import write_hubs
     write_hubs(cfg)
 
-    def no_client():
+    def no_package():
         from zotwise.discovery.triage.batch import ApiUnavailable
-        raise ApiUnavailable("no key")
+        raise ApiUnavailable("the `anthropic` package is not installed: run `uv add anthropic`")
     out = io.StringIO()
     code = command.discovery_main(["explore", "triage", "MM", "-r", "batch_api"], out, factory=FakeFactory(),
-                                  client_factory=no_client)
-    # Nothing is due here, so no client is asked for and the run ends cleanly; the report is printed either way.
-    # (A missing anthropic package with papers due exits 1: tests/test_anthropic_missing.py.)
-    assert code == 0, out.getvalue()
-    assert seen and "REPORT LINE FROM TRIAGE" in out.getvalue()
+                                  client_factory=no_package)
+    text = out.getvalue()
+    assert code == 1, text
+    assert seen and "REPORT LINE FROM TRIAGE" in text, text
+    assert text.index("REPORT LINE FROM TRIAGE") < text.index("Triaged 0 this run"), text
 
 
 # --- the estimate is a write; its -n twin is not ------------------------------------------------------------------

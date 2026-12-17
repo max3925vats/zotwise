@@ -329,3 +329,42 @@ def test_an_error_in_the_tick_step_stops_nothing(cfg, monkeypatch, capsys):
     assert code == 0 and ran == [True]
     assert ("Ticked papers: not finished (the note could not be rewritten); the rest wait for the next run"
             in capsys.readouterr().err)
+
+
+def test_the_wait_line_names_the_waiting_process_and_the_screens_read_it(cfg, monkeypatch):
+    # The line the status reads to show the run waiting carries this process's id, so a run killed during its
+    # wait (no end line) reads as over at once, not at the wait's end.
+    from datetime import datetime
+    from zotwise import waiting
+    usage_log(cfg.data_dir, 0.95, 0.2)
+    monkeypatch.setattr(sunday_usage, "triage_step_why", Step([(0, "")]))
+    out = io.StringIO()
+    seen = []
+
+    def sleep(seconds):
+        line = next(x for x in out.getvalue().splitlines() if " s (pid " in x)
+        seen.append(line)
+        usage_log(cfg.data_dir, 0.05, 0.2, name="after.log")
+        stamp = time.time() + 10
+        os.utime(cfg.data_dir / "logs" / "after.log", (stamp, stamp))
+    sunday_triage(cfg, None, [], "sun1", out, sleep=sleep)
+    assert seen and seen[0].startswith("wait ") and f" s (pid {os.getpid()}): 5-hour 95% >= 90%" in seen[0]
+    stamped = f"{datetime.now():%Y-%m-%d %H:%M:%S},100 INFO zotwise.run: {seen[0]}"
+    found = waiting.log_wait([stamped], time.time())
+    assert found is not None and found["message"].startswith("5-hour 95% >= 90%")
+
+
+def test_locks_not_taken_back_is_said_once_with_the_lock_wait_length(cfg, monkeypatch, capsys):
+    # The run waited for usage, then another run kept a lock past the lock wait: the reason names how long the
+    # lock wait is, and is said once (the stop line that follows carries it), not twice in a row.
+    from zotwise.lock import LockHeld
+    usage_log(cfg.data_dir, 0.95, 0.2)
+    monkeypatch.setattr(sunday_usage, "triage_step_why", Step([(0, "")]))
+
+    def sleep(seconds):
+        raise LockHeld("the library lock is still held after 120 minutes")
+    out = io.StringIO()
+    res = sunday_triage(cfg, None, [], "sun1", out, sleep=sleep)
+    assert res.code == 5 and res.hand_stop
+    assert "up to 2 hours per lock, 4 for the two" in res.stopped
+    assert "could not take the locks back" not in out.getvalue() + capsys.readouterr().err

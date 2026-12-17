@@ -160,3 +160,15 @@ def test_no_fallback_and_an_ok_run_start_nothing(env):
     fake = ByModel({}, {MAIN: [(names[0], ABSORB)]})
     code, text = _run(_with(cfg, (OPUS5, "high")), skill, fake)
     assert code == 0 and fake.calls == [(MAIN, "high")] and "refusal fallback: claude-opus-5:high" in text
+
+
+def test_a_cap_before_the_main_session_still_writes_the_run_line(env):
+    # A cap stop ends the run as a usage limit does, and a usage limit leaves a run log line: the weekly note and
+    # the app read the run's outcome from it, so a run stopped before its session must not read as never run.
+    cfg, skill, names = env
+    code, text = _run(cfg, skill, ByModel({MAIN: "ok"}, {}), usage=lambda: "usage threshold: weekly 81%")
+    assert code == 3
+    [line] = _lines(cfg)
+    assert line["outcome"] == "usage_limit" and line["reason"] == "usage threshold: weekly 81%"
+    assert line["model"] == MAIN and line["applied"] == 0 and line["pending"] == [] and line["served"] == []
+    assert line["started"] <= line["ended"]

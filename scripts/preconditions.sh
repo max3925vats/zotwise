@@ -34,7 +34,8 @@ guard_agent() {
 # for it: its trap may take up to the agent's ExitTimeOut (60 s) to write its note, and a bootstrap while it ends
 # fails. launchd may stop naming a job as soon as it is booted out, so the process itself is followed too. Gives up
 # after AGENT_STOP_WAIT seconds (70), saying so, with exit 1. $2 the script, $3 the option given: an uninstall has
-# removed the plist before it gets here, so there is nothing to run again.
+# removed the plist before it gets here, so there is nothing to run again; an install writes its new plist only
+# after this returns, so a give-up leaves the plist on disk as it was.
 FORCED_PID=""
 AGENT_STOP_WAIT="${AGENT_STOP_WAIT:-70}"
 unload_agent() {
@@ -47,7 +48,7 @@ unload_agent() {
       if [[ $3 == --uninstall* ]]; then
         echo "$2: pid $FORCED_PID still running after $AGENT_STOP_WAIT s; the agent is removed, so it does not start again" >&2
       else
-        echo "$2: pid $FORCED_PID still running after $AGENT_STOP_WAIT s; run $3 again once it has ended" >&2
+        echo "$2: pid $FORCED_PID still running after $AGENT_STOP_WAIT s; the new plist is not written: the agent stays unloaded (an old plist, if any, loads again at the next login); run $3 again once it has ended" >&2
       fi
       exit 1
     fi
@@ -55,6 +56,16 @@ unload_agent() {
     waited=$((waited + 1))
   done
   echo "$2: pid $FORCED_PID ended after about $waited s"
+}
+
+# Loads the agent from plist $1 ($2 the script). launchd's own code for a failed load can be 5 (an agent still
+# loaded or ending), the code a refusal while the run is going exits with, so a failure says what failed and exits 1.
+load_agent() {
+  local code=0
+  launchctl bootstrap "gui/$UID" "$1" || code=$?
+  [[ $code -ne 0 ]] || return 0
+  echo "$2: launchctl could not load the agent (exit $code); its plist $1 is in place and loads at the next login, or run the install again" >&2
+  exit 1
 }
 
 zotero_up() {
@@ -78,7 +89,7 @@ claude_check() {
        >/dev/null 2>&1; then
     return 0
   fi
-  echo "Claude is not signed in (run claude, then /login)"
+  echo "Claude is not signed in (claude auth login)"
   return 1
 }
 

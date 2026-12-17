@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# The commands and waits of scripts/weekly_run.sh, scripts/auto_run.sh and scripts/discovery_run.sh, run in the
-# background so a trapped signal is acted on at once: bash runs a trap only after a command in the foreground has
-# ended. Sourced, never run.
+# The commands and waits of scripts/weekly_run.sh, auto_run.sh, auto_backlog.sh, discovery_run.sh and
+# rematch_run.sh, run in the background so a trapped signal is acted on at once: bash runs a trap only after a
+# command in the foreground has ended. Sourced, never run.
 
 # A trap may run between starting a background job and recording its process id (bash runs a pending trap between
 # two commands, even on one line), so PAUSING and RUNNING are set before the job starts: while PAUSE or CHILD is

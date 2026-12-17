@@ -31,3 +31,22 @@ def test_a_later_complete_build_or_an_older_line_says_nothing():
     for w in (later, older):
         assert "corpus database incomplete" not in wn.note_text(SINCE, SINCE, STEPS, w, {}, [], {}, {}, [])
         assert "corpus_db_skipped" not in wn.weekly_line(SINCE, SINCE, STEPS, w, 0, {}, {}, "n")
+
+
+def test_the_builds_own_line_is_read_against_the_weekly_runs_start(tmp_path):
+    # The writer's `started` and the weekly run's start (weekly_run.sh's STARTED) are compared as strings: the
+    # line the build itself writes, not a hand-written one, must fall inside the week it was written in.
+    import json
+    import time
+    from types import SimpleNamespace
+    from zotwise.db.build import _log_skipped
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
+    _log_skipped(SimpleNamespace(data_dir=tmp_path), ["BBBB0002"])
+    lines = [json.loads(x) for x in (tmp_path / "run_log.jsonl").read_text().splitlines()]
+    w = wn.week_of(lines, since)
+    assert "corpus database incomplete: 1 skipped (BBBB0002)" in wn.note_text(since, since, STEPS, w, {}, [], {}, {},
+                                                                               [])
+    # A weekly run that started after the build: not this week's.
+    later = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60))
+    assert "corpus database incomplete" not in wn.note_text(later, later, STEPS, wn.week_of(lines, later), {}, [],
+                                                            {}, {}, [])

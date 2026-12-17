@@ -287,3 +287,78 @@ def test_a_papers_outcome_comes_from_any_of_its_equations_that_has_one():
     fb = SimpleNamespace(outcomes={"AAAA0001#2": "refused"}, totals=SimpleNamespace(stopped=None))
     result = _sorted(fb, [group])
     assert result.refused == [group] and result.ok == [] and result.failed == []
+
+
+class SlowModelBatches(ModelBatches):
+    """As ModelBatches, but a batch on a model in `running` has not ended yet."""
+
+    def __init__(self, refuse: Dict[str, Set[str]], running: Set[str]):
+        super().__init__(refuse)
+        self.running = running
+
+    def retrieve(self, batch_id):
+        model = self.by_id[batch_id][0]["params"]["model"]
+        return {"processing_status": "in_progress" if model in self.running else "ended"}
+
+
+@pytest.mark.parametrize("route", ["batch_api", "subscription"])
+def test_a_straight_to_fallback_batch_left_open_is_stored_by_a_later_run(env, route):
+    # B's equation is marked on the run's model, so it goes straight to the fallback's batch, which outlives the
+    # run's wait. The reply is paid for: the run that collects it (on either route) stores it, not "no longer due".
+    cfg, skill = env
+    conn = connect(cfg.equations_path)
+    mark_refused(conn, [(B, 1, EXTRACTED_AT, "Unnumbered eq. 1")], MAIN, "earlier")
+    conn.commit()
+    conn.close()
+    listed = _with(cfg, (OPUS5, "high"))
+    client, api = _api({})
+    batches = SlowModelBatches({}, running={OPUS5})
+    client.messages.batches = batches
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), api, route="batch_api")
+    assert code == EXIT_OK, text
+    assert [b[0]["params"]["model"] for b in batches.created] == [MAIN, OPUS5]
+    assert "still open, collected by the next run" in text and f"{B}#1" not in _stored_models(cfg)
+    batches.running = set()
+    tick = itertools.count(step=3600)
+    api = dataclasses.replace(api, clock=lambda: float(next(tick)))
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), api, route=route)
+    assert code == EXIT_OK, text
+    assert "no longer due" not in text, text
+    assert _stored_models(cfg)[f"{B}#1"] == (OPUS5, "high")
+    assert len(batches.created) == 2                 # collected, nothing sent again
+
+
+@pytest.mark.parametrize("route,marked", [("subscription", False), ("batch_api", False), ("batch_api", True)])
+def test_a_dry_run_says_a_real_run_would_stop_without_pdftoppm_on_every_route(env, monkeypatch, tmp_path, route,
+                                                                                marked):
+    # The real run stops on a missing pdftoppm before anything, whatever the route; so does what its dry run says,
+    # with sessions to start, requests to price, or only equations going straight to a refusal model.
+    from zotwise.equations import pages
+    cfg, skill = env
+    if marked:
+        conn = connect(cfg.equations_path)
+        mark_refused(conn, [(A, 1, EXTRACTED_AT, "(1)"), (A, 3, EXTRACTED_AT, "(3)"),
+                            (B, 1, EXTRACTED_AT, "Unnumbered eq. 1")], MAIN, "earlier")
+        conn.commit()
+        conn.close()
+    monkeypatch.setattr(pages.shutil, "which", lambda name: None)
+    monkeypatch.setattr(pages, "SEARCH_DIRS", (str(tmp_path / "nowhere"),))
+    code, text = _run(_with(cfg, (OPUS5, "high")), skill, ByModel(cfg.data_dir, {}), dry_run=True, route=route)
+    assert code == EXIT_OK, text
+    if marked:
+        assert "not priced: 3 would go straight to a refusal model" in text, text
+    assert "A real run would stop: pdftoppm not found" in text, text
+
+
+def test_a_batch_dry_run_cuts_the_straight_to_fallback_list_at_the_limit_as_the_run_does(env):
+    # One due, two marked on the run's model: --limit 2 sends the due one and one of the marked, so the dry run
+    # names one, not two, outside the price.
+    cfg, skill = env
+    conn = connect(cfg.equations_path)
+    mark_refused(conn, [(A, 3, EXTRACTED_AT, "(3)"), (B, 1, EXTRACTED_AT, "Unnumbered eq. 1")], MAIN, "earlier")
+    conn.commit()
+    conn.close()
+    listed = _with(cfg, (OPUS5, "high"))
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), dry_run=True, route="batch_api", limit=2)
+    assert code == EXIT_OK, text
+    assert "not in the price above: 1 sent straight to a refusal model" in text, text

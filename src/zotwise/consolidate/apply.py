@@ -25,14 +25,22 @@ def _ordered(entry: Dict[str, Any], **extra: Any) -> Dict[str, Any]:
     return {**head, **{k: merged[k] for k in _ORDER if k in merged}}
 
 
+def _names(value: Any, sep: str) -> str:
+    # A model reply may hold a number or a lone string where a name list belongs; the entry is dropped by the
+    # checks, and the line that says so must still print, so anything is shown as written.
+    if isinstance(value, list):
+        return sep.join(str(n) for n in value)
+    return "" if value is None else str(value)
+
+
 def describe(entry: Dict[str, Any]) -> str:
-    """One line naming what an entry decides."""
+    """One line naming what an entry decides, whatever shape its names have."""
     if "absorb_into" in entry:
-        return f"absorb {', '.join(entry.get('absorb') or [])} into {entry['absorb_into']}"
+        return f"absorb {_names(entry.get('absorb'), ', ')} into {entry['absorb_into']}"
     if "broader" in entry:
-        return f"{entry['broader']} broader than {', '.join(entry.get('narrower') or [])}"
+        return f"{entry['broader']} broader than {_names(entry.get('narrower'), ', ')}"
     if "relate" in entry:
-        return f"relate {' / '.join(entry['relate'])}"
+        return f"relate {_names(entry['relate'], ' / ')}"
     return str(entry)
 
 

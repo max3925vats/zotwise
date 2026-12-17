@@ -6,7 +6,9 @@ and exits as told."""
 import io
 import json
 import os
+import signal
 import subprocess
+import threading
 import sys
 import textwrap
 import time
@@ -23,16 +25,43 @@ from zotwise.control.jobs import Launch, job_log, jobs, start, stop
 # The conftest guard refuses every subprocess; these tests start fake commands on purpose, and only those.
 REAL_POPEN = subprocess.Popen
 FAKE = textwrap.dedent("""
-    import json, os, sys, time
+    import json, os, signal, sys, time
+    if os.environ.get("FAKE_PIDFILE"):
+        with open(os.environ["FAKE_PIDFILE"], "w") as f:
+            f.write(str(os.getpid()))
+    if os.environ.get("FAKE_SLOW_STOP"):
+        # A command that takes a while to end once stopped, as the weekly run does (it stops its step and writes
+        # its note): SIGTERM starts its cleanup, which outlasts the stop's own wait.
+        def ending(signum, frame):
+            time.sleep(float(os.environ["FAKE_SLOW_STOP"]))
+            sys.exit(128 + signum)
+        signal.signal(signal.SIGTERM, ending)
     print(json.dumps({"argv": sys.argv[1:], "only": os.environ.get("ZOTWISE_SUBSCRIPTION_ONLY")}), flush=True)
     time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
     sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """)
 
+pytestmark = pytest.mark.timeout(120)
+
 
 @pytest.fixture(autouse=True)
 def _fakes_may_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "Popen", REAL_POPEN)
+
+
+@pytest.fixture(autouse=True)
+def _no_job_outlives_its_test(tmp_path: Path) -> Iterator[None]:
+    """A detached job runs in its own session, so nothing ends it with the test: a test that fails before its own
+    stop would leave its fake running. Every job record under this test's folder whose process still runs (its
+    recorded start time matches, so never another process that reused the id) has its group killed."""
+    yield
+    for record in tmp_path.rglob("control/jobs/*.json"):
+        job = records.load_job(record.parents[2], record.stem)
+        if job is not None and job.running:
+            try:
+                os.killpg(int(job.record["pgid"]), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, KeyError, ValueError):
+                pass
 
 
 @pytest.fixture
@@ -453,3 +482,91 @@ def test_control_start_takes_foreground(cfg: Config, launch: Launch, monkeypatch
 def jobs_mod_outcome():  # type: ignore[no-untyped-def]
     from zotwise.control.jobs import Outcome
     return Outcome("ran", "ran", "weekly_run.dry_run", code=0)
+
+
+
+# ---- a job that takes a while to end, Ctrl-C, the foreground check ------------------------------------------------
+
+@pytest.mark.parametrize("action,weekly", [("db.build", False), ("weekly_run.now", True)])
+def test_a_job_still_ending_is_said_so_in_its_own_words_and_says_how_to_force_it(
+        cfg: Config, launch: Launch, action: str, weekly: bool) -> None:
+    out = start(cfg, action, {}, "app", launch=_with(launch, FAKE_SLEEP="60", FAKE_SLOW_STOP="30"))
+    assert out.outcome == "started", out
+    job_id = out.job_id or ""
+    _wait_until(lambda: bool(job_log(cfg, job_id)))
+    first = stop(cfg, job_id, wait=0.5)
+    assert first.outcome == "stopped" and "still ending" in first.message
+    # Only a weekly run stops its step and writes its note first; any job still ending can be ended at once.
+    assert ("writes its note" in first.message) is weekly
+    job = records.load_job(cfg.data_dir, job_id)
+    assert job is not None and f"kill -9 -{job.record['pgid']}" in first.message
+    # A second stop sends the same signal again: it says so, and how to end it at once, rather than claiming more.
+    second = stop(cfg, job_id, wait=0.5)
+    assert second.outcome == "stopped" and "still ending" in second.message and "kill -9" in second.message
+
+
+def test_a_write_action_is_refused_in_the_foreground_when_only_checked_too(cfg: Config, launch: Launch) -> None:
+    # The check without --yes answers as the real start would: refused, not "would run".
+    checked = start(cfg, "ingest", {"limit": 2}, "cli", execute=False, launch=launch, foreground=True)
+    assert checked.outcome == "refused" and "foreground" in checked.message
+    assert not records.actions_log(cfg.data_dir).exists()           # a check writes nothing
+    # A read action is only checked as before.
+    read = start(cfg, "weekly_run.dry_run", {}, "cli", execute=False, launch=launch, foreground=True)
+    assert read.outcome == "planned"
+
+
+def test_ctrl_c_during_a_short_run_ends_its_group_and_records_the_stop(cfg: Config, launch: Launch,
+                                                                     tmp_path: Path) -> None:
+    pidfile = tmp_path / "fake.pid"
+    slow = _with(launch, FAKE_SLEEP="30", FAKE_PIDFILE=str(pidfile))
+    # Ctrl-C in the terminal: SIGINT to this process while it waits for the command.
+    timer = threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGINT))
+    started = None
+    try:
+        timer.start()
+        with pytest.raises(KeyboardInterrupt):
+            start(cfg, "db.status", {}, "cli", launch=slow)
+        started = int(pidfile.read_text())
+        # The command ran in its own group; it is ended with the start, not left running unseen.
+        _wait_until(lambda: not _alive(started), timeout=10)
+        lines = [json.loads(x) for x in records.actions_log(cfg.data_dir).read_text().splitlines()]
+        assert lines[-1]["action"] == "db.status" and lines[-1]["outcome"] == "stopped"
+        assert "Ctrl-C" in lines[-1]["message"]
+    finally:
+        timer.cancel()
+        if started is not None and _alive(started):
+            os.killpg(started, signal.SIGKILL)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A zombie still answers; reaped by its parent (the start) it is gone.
+    done = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    return bool(done.stdout.strip()) and not done.stdout.strip().startswith("Z")
+
+
+# ---- the wrapper's own exit codes ---------------------------------------------------------------------------------
+
+def test_the_wrapper_exits_2_on_a_wrong_command_line(capsys: pytest.CaptureFixture) -> None:
+    from zotwise.control import wrapper
+    assert wrapper.main([]) == 2
+    assert wrapper.main(["exit.txt", "ingest"]) == 2            # no `--` before the command
+    assert "usage: python -m zotwise.control.wrapper" in capsys.readouterr().err
+
+
+def test_a_command_that_cannot_start_records_127_as_a_shell_does(tmp_path: Path,
+                                                                 capsys: pytest.CaptureFixture) -> None:
+    from zotwise.control import wrapper
+    exit_file = tmp_path / "job.exit"
+    previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        assert wrapper.main([str(exit_file), "--", str(tmp_path / "no-such-command")]) == 0
+    finally:
+        # The wrapper ignores the stop signals for its own life; this test runs it in-process.
+        for s, h in previous.items():
+            signal.signal(s, h)
+    assert exit_file.read_text() == "127\n"
+    assert "could not start" in capsys.readouterr().err

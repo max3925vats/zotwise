@@ -60,10 +60,12 @@ def run_build(cfg: Config, out: TextIO) -> int:
 
 def _match_words(matches: Optional[bool], skipped: List[str]) -> str:
     """Whether the database is current. A build that skipped records stores no fingerprint, and every rebuild skips
-    the same broken JSONs again, so that case names them instead of promising that a rebuild fixes it."""
+    the same broken JSONs again, so that case names them instead of promising that a rebuild fixes it. The names
+    are the last build's: a JSON fixed since still reads here until the next build, which every ingest tries."""
     if skipped:
         shown = ", ".join(skipped[:5]) + (f", +{len(skipped) - 5} more" if len(skipped) > 5 else "")
-        return f"incomplete: {len(skipped)} records skipped ({shown}); fix or remove those JSONs"
+        return (f"incomplete: {len(skipped)} records skipped ({shown}) at the last build; fix or remove those JSONs, "
+                "and the next ingest or `zotwise db build` builds it again")
     return {True: "yes", False: "no (rebuilt by the next render or `zotwise db build`)",
             None: "unknown (no Zotero snapshot)"}[matches]
 

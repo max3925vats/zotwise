@@ -33,6 +33,7 @@ dev = [
     "pip-audit>=2.10.1",
     "pytest==9.1.1",
     "pytest-cov>=7.1.0",
+    "pytest-timeout>=2.4.0",
     "ruff==0.17.0",
 ]
 
@@ -50,6 +51,9 @@ packages = ["src/zotwise"]
 testpaths = ["tests"]
 # A skip prints its reason, so a skip that hides a broken setup is seen, not just counted.
 addopts = "-rs"
+# No test may hang the suite: a test that runs past this is failed with its stack. Generous, so a slow CI
+# machine never trips it; the signal tests set their own shorter limits.
+timeout = 300
 markers = [
     "reads_alert_fixtures: may read data/discovery/alert_fixtures/ (the opt-in real Scholar Alert fixtures); the data/ guard still fails every other data/ touch",
 ]

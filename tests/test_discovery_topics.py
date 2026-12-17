@@ -184,3 +184,17 @@ def test_plain_topics_reads_the_store_read_only_and_takes_no_lock(tmp_path, monk
     runs = cfg.data_dir / "logs" / "runs"
     assert not runs.exists() or not any(runs.iterdir()), list(runs.iterdir())
     assert "Log: " not in out.getvalue()
+
+
+def test_plain_topics_with_no_store_says_so_on_stderr(tmp_path, monkeypatch, capsys):
+    # An error line, so it goes to stderr with exit 1, as the same message from `--recompute` does.
+    from zotwise.config import Config
+    from zotwise.discovery import command
+    cfg = Config(vault_root=tmp_path / "vault", data_dir=tmp_path / "data")
+    cfg.zotero_out_dir.mkdir(parents=True)
+    (cfg.zotero_out_dir / "inventory.json").write_text('{"items": []}', encoding="utf-8")
+    monkeypatch.setattr(command, "load_config", lambda: cfg)
+    assert command.discovery_main(["topics"]) == 1
+    got = capsys.readouterr()
+    assert "No topic list stored yet" not in got.out, got.out
+    assert "No topic list stored yet" in got.err

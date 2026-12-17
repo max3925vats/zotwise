@@ -35,8 +35,13 @@ Examples:
   scripts/auto_run.sh -U 20 discovery backfill triage -r batch_api
   scripts/auto_run.sh discovery triage-trial --sample redesign-2026-12 --variant B -r subscription
 
+A signal (SIGTERM from the app's Stop, a logout or a restart; SIGHUP; Ctrl-C) ends the run cleanly:
+`end: stopped (SIGTERM)` first, then the batch under way is told to stop (zotwise ends its sessions and lets go of
+its locks) and given up to 30 seconds, or a wait is ended. What was triaged stays; start the script again to go on.
+
 Exit: 0 done, a total reached or weekly cap; 1 stopped; 2 bad arguments, or not signed in (claude's login or
-the Anthropic API key). Decisions go to <data_dir>/auto_run.log.
+the Anthropic API key); 143, 129 or 130 stopped by SIGTERM, SIGHUP or SIGINT. Decisions go to
+<data_dir>/auto_run.log.
 EOF
 }
 
@@ -147,13 +152,19 @@ fi
 API=0
 [[ "$ROUTE" == batch_api || -n "$USD_TOTAL" ]] && API=1
 
-# macOS: keep the Mac from idle sleep for the whole run (a closed lid still sleeps it).
+# macOS: keep the Mac from idle sleep for the whole run (a closed lid still sleeps it). caffeinate watches this
+# process rather than running it, so a signal reaches this script and its trap below.
 if [[ $CHECK -eq 0 && -z "${AUTO_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
   export AUTO_RUN_CAFFEINATED=1
-  exec caffeinate -i bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+  # In a subshell, so it is no job of this script and a signal passed on to zotwise never reaches it.
+  ( caffeinate -i -w "$$" >/dev/null 2>&1 & )
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# pause, run_child, pass_on and wait_children: zotwise and the waits run in the background, so a signal is acted on
+# at once (bash runs a trap only once a command in the foreground has ended).
+# shellcheck source=scripts/children.sh
+source "$REPO/scripts/children.sh"
 HELPER=(uv run --project "$REPO" python "$REPO/scripts/auto_usage.py")
 if command -v zotwise >/dev/null; then ZOTWISE=(zotwise); else ZOTWISE=(uv run --project "$REPO" zotwise); fi
 if ! PARSED="$("${ZOTWISE[@]}" "${LV[@]}" --limit 1 --parse-only 2>&1)"; then
@@ -171,11 +182,12 @@ LOG="$DATA_DIR/auto_run.log"
 RUN_LOGS="$DATA_DIR/logs/runs"
 ESC=$'\x1b'
 plain() { printf '%s\n' "$1" | LC_ALL=C sed -E "s/${ESC}\[[0-9;?]*[A-Za-z]//g" | LC_ALL=C tr -d "$ESC"; }
+# The log first, then the terminal: a terminal gone with a SIGHUP must not keep the line from the log.
 say() {
   local line
   line="$(plain "$(date '+%Y-%m-%d %H:%M:%S') $*")"
-  if to_terminal "$line"; then echo "$line"; fi
   if [[ $CHECK -eq 0 ]]; then mkdir -p "$DATA_DIR"; echo "$line" >> "$LOG"; fi
+  if to_terminal "$line"; then echo "$line" 2>/dev/null || true; fi
 }
 # key=value lines from the helper into PREFIX_<key> variables.
 read_into() {
@@ -215,6 +227,28 @@ if [[ $CHECK -eq 1 ]]; then
 fi
 
 say "start: ${LV[*]} (batch ${BATCH}, total ${TOTAL:-unlimited}$([[ $API -eq 1 ]] && printf ', usd total %s' "$USD_TOTAL")$([[ $ROUTE == subscription ]] && printf ', 5-hour max %s%%, weekly max %s%%' "$FIVE_MAX" "$WEEKLY_MAX"))"
+# Seconds the batch under way gets to end after the signal is passed on (zotwise ends its sessions and lets go of
+# its locks).
+CHILD_GRACE=30
+# SIGTERM (the app's Stop, a logout or a restart), SIGHUP or SIGINT: the end line first, then the signal passed on
+# to the zotwise batch under way and up to CHILD_GRACE seconds for it to end, or the wait under way ended. Nothing
+# more starts; what was triaged stays, and the batch's own run log has its result.
+on_signal() {   # $1 the signal's name without SIG, $2 the exit code
+  # A restart sends every process a signal, so a second one may follow: it must not cut this short.
+  trap '' TERM HUP INT PIPE
+  local child
+  child="$(child_pid)"
+  end_pause
+  pass_on "$1"
+  say "end: stopped (SIG$1)"
+  if [[ -n "$child" ]] && ! wait_children "$CHILD_GRACE" "$child"; then
+    say "zotwise (pid $child) still running $CHILD_GRACE s after SIG$1"
+  fi
+  exit "$2"
+}
+trap 'on_signal TERM 143' TERM
+trap 'on_signal HUP 129' HUP
+trap 'on_signal INT 130' INT
 DONE=0
 AFTER_LIMIT=0
 while true; do
@@ -223,8 +257,8 @@ while true; do
   # AUTO_RUN_NOW (Unix seconds) sets the clock for this check only (the tests).
   if [[ -n "${AUTO_RUN_NOW:-}" ]]; then read_into WIN --now "$AUTO_RUN_NOW" ingest-window; else read_into WIN ingest-window; fi
   if [[ "$WIN_blocked" -eq 1 ]]; then
-    say "wait ${WIN_wait} s: the weekly run's usage window (${WIN_window}) is kept free; it ends ${WIN_ends}"
-    sleep "$WIN_wait"
+    say "wait ${WIN_wait} s (pid $$): the weekly run's usage window (${WIN_window}) is kept free; it ends ${WIN_ends}"
+    pause "$WIN_wait"
     continue
   fi
   if [[ "$ROUTE" == subscription ]]; then
@@ -235,7 +269,7 @@ while true; do
     fi
     case "$READ_action" in
       stop) say "stop: ${READ_message}"; [[ "$READ_reason" == weekly ]] && exit 0; exit 1 ;;
-      wait) say "wait ${READ_wait} s: ${READ_message}"; sleep "$READ_wait"; continue ;;
+      wait) say "wait ${READ_wait} s (pid $$): ${READ_message}"; pause "$READ_wait"; continue ;;
     esac
   fi
   AFTER_LIMIT=0
@@ -249,11 +283,9 @@ while true; do
   [[ -n "$TOTAL" && $(( TOTAL - DONE )) -lt $LIMIT ]] && LIMIT=$(( TOTAL - DONE ))
   SINCE="$(date '+%s')"
   say "batch: running ${LV[*]} ${EXTRA[*]+${EXTRA[*]}} --limit ${LIMIT}"
-  set +e
-  "${ZOTWISE[@]}" "${LV[@]}" ${EXTRA[@]+"${EXTRA[@]}"} --limit "$LIMIT" ${THRESH[@]+"${THRESH[@]}"} \
+  # In the background (run_child), so a signal is acted on at once; CODE is its exit code.
+  run_child "${ZOTWISE[@]}" "${LV[@]}" ${EXTRA[@]+"${EXTRA[@]}"} --limit "$LIMIT" ${THRESH[@]+"${THRESH[@]}"} \
     ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
-  CODE=$?
-  set -e
   # A lock another run holds: nothing of this batch ran (its result line, if any, says only "error"), and waiting
   # here could block that run's next step, so stop as auto_run.sh does.
   if [[ "$CODE" -eq 5 ]]; then
@@ -283,7 +315,7 @@ while true; do
       # Exit 2 here is not signed in: the arguments passed zotwise's own check before the loop, so it is claude's
       # login or the Anthropic API key (missing or refused). Keep the code, so a caller sees a sign-in to fix.
       if [[ "$CODE" -eq 2 ]]; then
-        say "stop: zotwise exited 2, not signed in: log in to claude again (run claude, then /login), or, on the Batch API, store a new Anthropic API key as the log's error line says; then start again; see the newest log in ${RUN_LOGS}"
+        say "stop: zotwise exited 2, not signed in: log in to claude again (claude auth login), or, on the Batch API, store a new Anthropic API key as the log's error line says; then start again; see the newest log in ${RUN_LOGS}"
         exit 2
       fi
       say "stop: zotwise exited ${CODE} (${RES_exit_reason}); see the newest log in ${RUN_LOGS}"; exit 1 ;;

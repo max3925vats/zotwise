@@ -313,8 +313,11 @@ def test_the_status_fixture_has_each_sections_keys_and_todays_describe(tmp_path)
     # holds() gives only when there is no state database. concepts needs a built index, so it is not computed here.
     only_with_data = {"map": {"areas", "groups", "named", "user", "hubs_placed", "unplaced", "proposal_text"}}
     only_without = {"holds": {"note"}}
+    # Only concepts fails on an empty data folder; any other failed section would hide its keys from this check.
+    failed = {name: live[name].get("error") for name in SECTIONS if not live[name]["ok"]}
+    assert set(failed) <= {"concepts"}, failed
     for name in SECTIONS:
-        if not live[name]["ok"] or not isinstance(live[name]["value"], dict):
+        if name in failed or not isinstance(live[name]["value"], dict):
             continue
         got, want = set(snap[name]["value"]), set(live[name]["value"])
         assert got - want <= only_with_data.get(name, set()), name
@@ -366,3 +369,11 @@ def test_the_stop_dialog_says_what_a_stopped_weekly_or_discovery_run_writes(scri
     # Read without a browser too: the rendered test needs Chrome, which some machines lack.
     assert "A stopped weekly run writes its note and a notification saying it was stopped" in script
     assert "A stopped discovery run writes no note and no notification" in script
+
+
+def test_the_review_waits_longer_for_a_foreground_twin_than_zotwise_gives_it() -> None:
+    # zotwise ends a long foreground read at its limit and then collects what it printed; the app waits past both,
+    # so zotwise's own timed-out answer, partial output included, is what the review shows.
+    from zotwise.control.jobs import DRAIN_TIMEOUT, LONG_FOREGROUND_TIMEOUT
+    found = re.search(r"const runForeground = .*?, (\d+)\);", APP.read_text(encoding="utf-8"))
+    assert found is not None and int(found.group(1)) / 1000 > LONG_FOREGROUND_TIMEOUT + DRAIN_TIMEOUT + 5

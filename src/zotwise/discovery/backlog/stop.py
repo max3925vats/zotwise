@@ -2,7 +2,8 @@
 
 After each ranked batch of a window, the share triaged close or adjacent is taken over the window's last two
 ranked batches pooled, with its Wilson 95 percent upper bound (z = 1.96). When that bound is below 1 percent,
-ranked triage of the window stops; the score of its last triaged candidate is the stop point.
+ranked triage of the window stops; its last triaged candidate is the stop point, kept as its place in the window's
+ranking (a share), since scores of two cold versions are not on one scale.
 
 Why two batches pooled: 0 relevant of 200 still has an upper bound of about 0.0188, so a
 per-batch test at 200 could never fire; 0 of 400 gives about 0.0095.

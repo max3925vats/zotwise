@@ -330,7 +330,17 @@ def test_a_batch_paper_written_during_a_consolidate_run_is_new_by_its_write_time
     conn.close()
     consolidate_started = datetime(2026, 10, 5, 12, 10, tzinfo=timezone.utc)
     got = _appeared(path, {"source": {"extracted_at": built}}, collected_at(db).get("K1"))
-    assert got == wrote and got > consolidate_started
+    assert got == wrote
+
+    class Row:
+        stem = "K1"
+    # Where "new" is decided: the entry whose first paper is this one is flagged against the consolidate's start.
+    entries = [{"canonical": "salt expulsion"}]
+    assert new_entries(entries, {"salt expulsion": [Row()]}, {"K1": got}, set(), consolidate_started) == \
+        {"salt expulsion"}
+    # By the extraction stamp alone it would not be.
+    stamp = datetime.fromisoformat(built)
+    assert new_entries(entries, {"salt expulsion": [Row()]}, {"K1": stamp}, set(), consolidate_started) == set()
 
 
 def test_pending_round_trip_accept_reject_revert(env):
@@ -448,3 +458,60 @@ def test_dry_run_prints_what_one_batch_request_would_need(env):
     cfg, z, skill = env
     code, text = _run(cfg, skill, FakeConsolidate(PROPOSALS), dry_run=True)
     assert code == 0 and "One Batch API request would hold: system about" in text and "subscription only" in text
+
+
+# A model reply that puts a number where a concept name belongs: the proposal is dropped with its reason,
+# the report names it, and the run log line is written.
+NUMBERED = PROPOSALS + """\
+- absorb_into: cluster size dependence of retention
+  absorb: [3]
+  reason: an int in the absorb list
+  evidence: [Fennimore 2001]
+  confidence: high
+- absorb_into: 7
+  absorb: [salt expulsion]
+  reason: an int as the survivor
+  evidence: [Fennimore 2001]
+  confidence: high
+- broader: 5
+  narrower: [pore salt depletion, 2]
+  reason: ints on both sides
+  evidence: [Fennimore 2001]
+  confidence: medium
+- relate: [mean field theory, 4]
+  reason: an int to relate
+  evidence: [Fennimore 2001]
+  confidence: low
+"""
+
+
+@pytest.mark.parametrize("verbose", [True, False])
+def test_a_proposal_with_a_number_for_a_name_is_dropped_and_the_run_finishes(env, verbose):
+    cfg, z, skill = env
+    code, text = _run(cfg, skill, FakeConsolidate(NUMBERED), verbose=verbose)
+    assert code == 0, text
+    assert "Dropped: 5" in text
+    if verbose:
+        assert "  absorb 3 into cluster size dependence of retention: name list must be a list of strings" in text
+        assert "  absorb salt expulsion into 7: absorb_into must be one name" in text
+        assert "  5 broader than pore salt depletion, 2: broader must be one name" in text
+        assert "  relate mean field theory / 4: name list must be a list of strings" in text
+    # Only the clean high entry is applied, and nothing with a number reaches the pending list.
+    assert len(read_entries(cfg.merges_path)) == 1
+    assert all(isinstance(n, str) for e in read_entries(review_path(cfg)) for n in e.get("relate", []))
+    line = json.loads((cfg.data_dir / "run_log.jsonl").read_text().splitlines()[-1])
+    assert line["type"] == "consolidate" and line["outcome"] == "ok" and len(line["dropped"]) == 5
+    assert last_run(cfg) is not None
+
+
+def test_a_report_that_fails_to_build_still_leaves_the_run_log_line(env, monkeypatch):
+    from zotwise.consolidate import run as run_mod
+
+    def broken(*args, **kwargs):
+        raise TypeError("report broke")
+    monkeypatch.setattr(run_mod, "report_text", broken)
+    cfg, z, skill = env
+    with pytest.raises(TypeError):
+        _run(cfg, skill)
+    line = json.loads((cfg.data_dir / "run_log.jsonl").read_text().splitlines()[-1])
+    assert line["type"] == "consolidate" and line["applied"] == 1 and len(line["dropped"]) == 1

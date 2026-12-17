@@ -37,7 +37,7 @@ Transcribed from the page image (PDF p. 6) by a later pass, 2026-11-21.
 with "Uncertain:" added for medium confidence and "Low confidence, check against the PDF:" for low.
 
 ```bash
-zotwise equations fill -n         # what is due; writes nothing
+zotwise equations fill -n         # what is due, and whether pdftoppm is there; writes nothing but its run log
 zotwise equations status          # empty equations, stored answers by status and confidence
 ```
 

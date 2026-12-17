@@ -56,10 +56,10 @@ def test_a_scheduled_run_that_cannot_take_its_locks_back_records_triage_and_says
     assert code == 5 and fake.calls == [], text
     assert not list(cfg.vault_root.rglob("*Discovery*.md"))                       # no note without the locks
     stop = [line for line in err.splitlines() if "could not take the locks back" in line]
-    assert stop, err
-    assert "no note written" in stop[-1]
-    # The line that says why triage stopped is an error line too: on stderr, never stdout.
-    assert any(line.startswith("could not take the locks back after the usage wait (") for line in err.splitlines()), err
+    # Said once, as the stop line, with how long the lock wait is: an error line, on stderr, never stdout.
+    assert len(stop) == 1, err
+    assert stop[0].startswith("Stopped: could not take the locks back after the usage wait (") and "no note written" in stop[0]
+    assert "up to 2 hours per lock, 4 for the two" in stop[0]
     assert not any(line.startswith("could not take the locks back after the usage wait") for line in text.splitlines())
     assert "zotwise discovery triage" in stop[-1] and "zotwise discovery note" in stop[-1]
     conn = open_store(store_path(cfg.data_dir))

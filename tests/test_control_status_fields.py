@@ -165,9 +165,13 @@ def test_an_uninstalled_agent_has_no_next_run_and_names_its_fix(cfg: Config, tmp
 
 def test_every_status_field_has_a_describe_entry(refused_corpus: Config) -> None:
     snap = status.snapshot(refused_corpus)
+    # concepts needs a built index, which a temp folder has not; any other section that failed is a bug here, not a
+    # section to skip.
+    failed = {name: snap[name].get("error") for name in status.SECTIONS if not snap[name]["ok"]}
+    assert set(failed) <= {"concepts"}, failed
     for name in status.SECTIONS:
-        if not snap[name]["ok"]:
-            continue        # concepts needs a built index, which a temp folder has not
+        if name in failed:
+            continue
         value = snap[name]["value"]
         fields = {f"{name}.{k}" for k in value} if isinstance(value, dict) else {name}
         for field in fields:

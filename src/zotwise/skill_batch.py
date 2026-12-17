@@ -87,6 +87,11 @@ def send_and_collect(kind: str, data_dir: Path, requests: List[Request], held: O
         rnd.stopped, rnd.key_failed = str(exc), isinstance(exc, KeyFailure)
         return rnd
     pending = store.pending()
+    if not fits and pending and api.max_wait_hours > 0:
+        # Only batches left open by an earlier run: this run still releases the lock and waits for them, so it says
+        # how, as a submit does. A look with no wait (a subscription run collecting at its start) says nothing here.
+        say(f"Batch API: resuming {len(pending)} open batch{'es' if len(pending) != 1 else ''}; polling every "
+            f"{minutes(api.poll_minutes)} for up to {api.max_wait_hours:g} hours, the library lock released meanwhile")
     if held is not None:
         held.release()
     # No `finally`: a Ctrl-C or a signal while polling ends the run at once, without waiting for the lock again.

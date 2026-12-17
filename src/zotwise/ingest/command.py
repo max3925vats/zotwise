@@ -243,6 +243,10 @@ def _ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
         alert(str(exc), out)
         return 1
     parser = Parser(prog="zotwise ingest", description=__doc__.splitlines()[0])
+    # What a run does after its extractions, which no option shows; before the examples, which stay last.
+    parser.epilog = ("after the extractions: references, embeddings, then the render and the corpus database when\n"
+                     "what they read changed; while the last corpus database build skipped a record, every run builds\n"
+                     "the database again, even with nothing else changed\n\n" + (parser.epilog or ""))
     parser.add_argument("--limit", type=int, help=f"papers to extract this run (default ingest_limit, {cfg.ingest_limit})")
     parser.add_argument("--items", nargs="+", metavar="KEY", help="only these item keys, in this order")
     parser.add_argument("--collection", action="append", metavar="NAME",

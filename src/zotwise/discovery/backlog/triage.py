@@ -15,7 +15,8 @@ result line counts it (`waiting_rerank`), and the window is not done while any w
 version tried and could not score is not waited for: it is never triaged and the result line counts it
 (`could_not_score`). After each ranked
 batch the rule (stop.py) reads the window's last two ranked batches pooled; when it fires, the stop point is the
-score of the last ranked candidate, and a uniform sample of 300 below it is triaged as check batches. Recall at
+last ranked candidate, kept as the share of the window's ranking (members in play) at or above it, and a uniform
+sample of 300 below it is triaged as check batches. Recall at
 0.90 or more ends the window, unless a member waits for a re-rank (Runner._evaluate); under it ranked batches resume
 and the rule and check repeat with a new sample.
 
@@ -41,8 +42,8 @@ from ..triage.run import BATCH_API, EXIT_LIMIT, EXIT_OK, EXIT_STOP, Totals, Tria
 from ..triage.store import FAILS_TO_GIVE_UP
 from . import stop
 from .windows import (BACKFILL, CHECK, CHECKING, DONE, OPEN, RANKED, STOPPED, Batch, Window, add_spend, finish_batch,
-                      new_batch, open_batch, queue, ranked_history, save_window, set_state, state, still_to_triage,
-                      could_not_score, unscored_split, verdict_counts, waiting_rerank)
+                      members_above_share, new_batch, open_batch, queue, ranked_history, save_window, set_state, state,
+                      still_to_triage, stop_share, could_not_score, unscored_split, verdict_counts, waiting_rerank)
 
 RESULT_PREFIX = "backlog-triage-result: "
 BACKFILL_RESULT_PREFIX = "backfill-triage-result: "      # the same fields
@@ -231,7 +232,7 @@ class Runner:
             say(head + f"window not done: {waiting} waiting for a re-rank "
                 f"(`zotwise discovery {self.w.command} rank`)", self.out)
             return
-        above = self._above_stop_point() if passed and check.get("held") else 0
+        above = self._above_stop_point(check) if passed and check.get("held") else 0
         self.w.recall.append(round(value, 4))
         self.w.status = DONE if passed and not above else OPEN
         save_window(self.conn, self.w)
@@ -243,11 +244,19 @@ class Runner:
             tail = "ranked triage resumes"
         say(head + tail, self.out)
 
-    def _above_stop_point(self) -> int:
-        """How many members still to triage score above the window's stop point under its version now."""
-        if self.w.stop_score is None:
-            return 0
-        return sum(1 for r in self._queue() if float(r["score"] or 0.0) > self.w.stop_score)
+    def _above_stop_point(self, check: dict) -> int:
+        """How many members still to triage rank above the window's stop point under its version now. The stop
+        point is a share of the window's ranking (stop_share), so a re-rank under a cold version on another scale
+        compares places, not scores. A check recorded before the share was kept gets it here, once, from the stop
+        point's own batch, and stores it."""
+        share = check.get("share")
+        if share is None:
+            share = stop_share(self.conn, self.w, self.ctx.skip)
+            if share is None:
+                return 0
+            set_state(self.conn, self._check_key(), {**check, "share": share})
+        top = members_above_share(self.conn, self.w, self.version, self.ctx.skip, float(share))
+        return sum(1 for r in self._queue() if int(r["cand_id"]) in top)
 
     def _triage(self, rows: Sequence[Any]) -> Totals:
         return triage(self.ctx, self.cfg, self.run_id, TriageOptions(self.opts.route, SESSION_BATCH, None, head_as_item=True), self.out,
@@ -314,7 +323,8 @@ class Runner:
         k = len(self.w.recall) + 1
         seed = self.w.window_id * 1000 + k
         sample = stop.draw_sample([int(r["cand_id"]) for r in q], seed)
-        set_state(self.conn, self._check_key(), {"ids": sample, "below": len(q), "seed": seed})
+        set_state(self.conn, self._check_key(), {"ids": sample, "below": len(q), "seed": seed,
+                                                 "share": stop_share(self.conn, self.w, self.ctx.skip)})
         self.w.stop_score, self.w.check_seed, self.w.status = score_lo, seed, STOPPED
         save_window(self.conn, self.w)
         say(f"Stopping rule: upper bound below {stop.STOP_BELOW:.0%} over the last {stop.POOLED} ranked batches; stop "

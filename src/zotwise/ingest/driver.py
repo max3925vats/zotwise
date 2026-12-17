@@ -264,9 +264,26 @@ def _run(cfg: Config, opts: Options, fetch: Fetch, extractor: Extractor, con: Co
          run_id: str, version: str, refs_clients: Optional[Clients] = None,
          embedder: EmbedderFactory = load_embedder, held: Optional[Held] = None,
          api: Optional[api_route.ApiRun] = None) -> int:
+    started = utc_iso()
+    report = RunReport(run_id=run_id, version=version, model=opts.model or cfg.model, dry_run=opts.dry_run,
+                       effort=opts.effort or cfg.effort, configured_model=cfg.model, configured_effort=cfg.effort)
+    try:
+        return _steps(cfg, opts, fetch, extractor, con, report, started, refs_clients, embedder, held, api)
+    except (KeyboardInterrupt, Interrupted) as exc:
+        # A stop before the extraction step's own line (the inventory read, working out the queue) is still an
+        # interrupted run, so the run log says so; a dry run keeps no run line.
+        if not opts.dry_run and not report.logged:
+            report.interrupted = "Ctrl-C" if isinstance(exc, KeyboardInterrupt) else str(exc)
+            append_log(cfg.data_dir / "run_log.jsonl", report.run_line(started, utc_iso()))
+            report.logged = True
+        raise
+
+
+def _steps(cfg: Config, opts: Options, fetch: Fetch, extractor: Extractor, con: Console, report: RunReport,
+           started: str, refs_clients: Optional[Clients], embedder: EmbedderFactory, held: Optional[Held],
+           api: Optional[api_route.ApiRun]) -> int:
     # run_ingest returns before _run when either is unset, so neither is None here.
     assert cfg.zotero_api is not None and cfg.zotero_data_dir is not None
-    started = utc_iso()
     try:
         _zotero_check(fetch, cfg.zotero_api)
     except ZoteroUnreachable as exc:
@@ -295,9 +312,7 @@ def _run(cfg: Config, opts: Options, fetch: Fetch, extractor: Extractor, con: Co
         con.error(f"{exc}; nothing written")
         return 1
     inv_path = cfg.zotero_out_dir / "inventory.json"
-    report = RunReport(run_id=run_id, version=version, model=opts.model or cfg.model, dry_run=opts.dry_run,
-                       effort=opts.effort or cfg.effort, configured_model=cfg.model, configured_effort=cfg.effort)
-    out_dir = cfg.out_dir / version
+    out_dir = cfg.out_dir / report.version
     if not opts.dry_run:
         cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
         _write_json(inv_path, inventory)
@@ -556,6 +571,7 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
         # released and not taken again, so this one append happens without it: the run log is append-only, one
         # line per write, and the weekly note and the usage line read it, so a run left out of it would be lost.
         append_log(cfg.data_dir / "run_log.jsonl", report.run_line(started, utc_iso()))
+        report.logged = True
     lines = summary.summary(report, time.monotonic() - t0, con.verbose)
     for line in lines:
         con.line(line)

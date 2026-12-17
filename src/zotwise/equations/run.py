@@ -4,9 +4,9 @@ session per batch, check, store, then re-render unless `--no-render`. Takes the 
 
 A dry run lists what is due with page counts, and the no page and no PDF counts, and writes nothing but its run
 log. Stop rules and exit codes as summaries: 0 finished or nothing to do; 2 the
-`claude` command unreachable or not logged in; 3 stopped on a usage or rate limit; 1 any other early stop
-(3 consecutive failed sessions, a protected path changed, lock held, skill not pinned, pdftoppm missing) and
-every error. A stop keeps every session already checked and stored.
+`claude` command unreachable or not logged in; 3 stopped on a usage or rate limit; 5 the library lock held by
+another process; 1 any other early stop (3 consecutive failed sessions, a protected path changed, skill not pinned,
+pdftoppm missing) and every error. A stop keeps every session already checked and stored.
 """
 
 import logging
@@ -135,6 +135,15 @@ def _direct_line(direct: Sequence[Due]) -> str:
     return f"Marked refused on this model, going straight to the fallback: {len(direct)}"
 
 
+def _waiting(p: Plan, waiting: Set[str]) -> List[Due]:
+    """The equations in an open equations batch, which wait for it on both routes; taken out of `p.held` too. One the
+    refusal fallback sent straight on (or one held back since) is among them: its reply is paid for, so the run
+    that collects the batch stores it like any other."""
+    resumable = [d for d in [*p.due, *p.held] if d.eq.id in waiting]
+    p.held = [d for d in p.held if d.eq.id not in waiting]
+    return resumable
+
+
 def _n(count: int, noun: str) -> str:
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
@@ -200,7 +209,7 @@ def _dry_run(cfg: Config, opts: FillOptions, out: TextIO, overrides: Sequence[st
         return EXIT_STOP
     # The same split as the run: equations in an open batch wait for it and are not sent.
     waiting = equations_api.open_ids(cfg.data_dir)
-    resumable = [d for d in p.due if d.eq.id in waiting]
+    resumable = _waiting(p, waiting)
     due = [d for d in p.due if d.eq.id not in waiting]
     run = due[:opts.limit]
     direct, _ = split_direct(cfg, p, _models(cfg, opts))
@@ -224,14 +233,16 @@ def _dry_run(cfg: Config, opts: FillOptions, out: TextIO, overrides: Sequence[st
     if run and route == ROUTE:
         # The plan only; one request per paper, priced from its page count, nothing rendered or sent.
         say("\n".join(equations_api.dry_plan(cfg, run, skill_dir, opts.usd_total)), out)
-        try:
-            find_pdftoppm()
-        except ToolMissing as exc:
-            say(f"A real run would stop: {exc}", out)
     if direct and route == ROUTE:
         # They are sent on the Batch route too, to a refusal model whose price differs, so they are not in any plan.
         say(f"  not in the price above: {len(direct)} sent straight to a refusal model" if run
             else f"  not priced: {len(direct)} would go straight to a refusal model", out)
+    if run or direct:
+        # The real run stops without pdftoppm before any work, on either route.
+        try:
+            find_pdftoppm()
+        except ToolMissing as exc:
+            say(f"A real run would stop: {exc}", out)
     if groups:
         say(f"Sessions: {len(groups)} (" + examples([f"{len(g)} equations {len(pages_of(g))} pages" for g in groups])
             + ")", out)
@@ -285,7 +296,7 @@ def _run(cfg: Config, opts: FillOptions, run_id: str, extractor: Extractor, out:
         return EXIT_STOP
     # Equations in an open equations batch wait for it, on both routes.
     waiting = equations_api.open_ids(cfg.data_dir)
-    resumable = [d for d in p.due if d.eq.id in waiting]
+    resumable = _waiting(p, waiting)
     prov = Provenance(run_id, cfg.equations_model, cfg.equations_effort, skill_hash(skill_dir))
     got = _collect_open(cfg, resumable, run_id, prov, extractor, out, skill_dir, render, access)
     if got is not None and got.batches:
@@ -296,7 +307,7 @@ def _run(cfg: Config, opts: FillOptions, run_id: str, extractor: Extractor, out:
             alert(str(exc), out)
             return EXIT_STOP
         waiting = equations_api.open_ids(cfg.data_dir)
-        resumable = [d for d in p.due if d.eq.id in waiting]
+        resumable = _waiting(p, waiting)
     due = [d for d in p.due if d.eq.id not in waiting]
     run = due[:opts.limit]
     models = _models(cfg, opts)

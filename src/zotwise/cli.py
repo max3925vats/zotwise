@@ -45,6 +45,7 @@ go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/
     zotwise experiment run --name N (--items K ... | --collection C ...) --repeats R [--model M] [--effort L]
                             [--skill-dir P] [--dry-run]   # repeated extractions apart from the corpus
     zotwise experiment report --name N         # <data_dir>/experiments/<N>/report.md
+    zotwise --version                          # the version and the commit this checkout is at; no run log
 
 Index files live in <data_dir>/index/ unless --index-dir is given;
 concepts_merges.yaml is read from <data_dir>/. Every pass reads the Zotero
@@ -236,7 +237,13 @@ def _dispatch(argv: List[str]) -> int:
                         help="`hubs` and `migrate-keys` only: print every change without making it")
     parser.add_argument("--index-dir", type=Path,
                         help="the index files' folder [<data_dir>/index]; a version render or index needs another one")
+    parser.add_argument("--version", action="store_true",
+                        help="alone, before any command: print the version and the commit this checkout is at; "
+                             "keeps no run log")
     args = parser.parse_args(argv)
+    if args.version:
+        # `zotwise --version` is answered before this parser; after a command it would be dropped silently.
+        parser.error("--version goes alone: zotwise --version")
     if args.command == "zotero" and args.dry_run:
         parser.error("--dry-run applies to `hubs` and `migrate-keys` only; `zotero` has no --dry-run")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
@@ -357,11 +364,14 @@ def _passes(args: argparse.Namespace, cfg: Config, vault: Path, target: Path, in
         # what it is given.
         in_corpus = _in_corpus(target, cfg.out_dir)
         corpus, held = split(paths, snapshot, cfg.state_path) if in_corpus else (paths, {})
-        # A corpus JSON that will not parse keeps its concepts and hub rows from the corpus database, as the
-        # ingest render does, so this render does not delete or park the hubs only it carried.
-        unreadable = unreadable_records(paths) if in_corpus else {}
+        # A corpus JSON that will not parse, or has a field of the wrong shape, keeps its concepts and hub rows from
+        # the corpus database, as the ingest render does, so this render does not delete or park the hubs only it
+        # carried.
+        unreadable = unreadable_records(paths, snapshot) if in_corpus else {}
+        # Named under the command that skipped it: `index` and `hubs` render no notes.
+        said = args.command if args.command in ("index", "hubs") else "render"
         for name, why in sorted(unreadable.items()):
-            logger.error("render: skipped %s: %s", name, why)
+            logger.error("%s: skipped %s: %s", said, name, why)
         in_held = {p.name for p in corpus}
         stand_ins = (stand_in_records(cfg.corpus_db_path, [Path(n).stem for n in unreadable if n in in_held])
                      if in_corpus else {})
@@ -397,6 +407,9 @@ def _passes(args: argparse.Namespace, cfg: Config, vault: Path, target: Path, in
             step(f"Notes: {notes.rendered} rendered, {len(notes.changed)} changed, {notes.renamed} renamed, "
                  f"{len(notes.failed)} failed" + (f" ({', '.join(notes.failed)})" if notes.failed else ""))
             status = (1 if notes.failed else 0) or status
+            if target.suffix == ".json" and target.name in unreadable:
+                # Asked for this one note: a record that cannot be read is that render's failure, not 0 rendered.
+                status = 1
         if args.command in ("hubs", "all"):
             entries = _load_yaml(index_dir / INDEX_NAME) or []
             # The concept map only on the corpus render into the configured vault: a comparison render or

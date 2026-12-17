@@ -34,6 +34,7 @@ from ..conceptmap.model import MapError
 from ..conceptmap.step import prepare as map_prepare, write as map_write
 from ..render.passes import INDEX_NAME, _load_yaml, load_notenames, pass_a, render_notes
 from ..render.paths import DEFAULT_LAYOUT, MAP_DIR, check_paths
+from ..render.record_shape import shape_problem
 from ..render.related_block import RelatedContext, load_related
 from ..refs.graph import RefsView, openalex_digest
 from ..render.summary_block import SummaryContext, extracted_at_map, load_context
@@ -158,8 +159,9 @@ def summary_context(cfg: Config) -> Optional[SummaryContext]:
     return load_context(cfg.summaries_path, cfg.summary_min_papers, corpus)
 
 
-def unreadable_records(paths: Sequence[Path]) -> Dict[str, str]:
-    """File name -> why, for each corpus JSON that cannot be read as a JSON object."""
+def unreadable_records(paths: Sequence[Path], snapshot: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, str]:
+    """File name -> why, for each corpus JSON that cannot be read as a JSON object, or whose fields have a shape the
+    corpus-wide passes cannot read (a hand edit or an old record); both are skipped the same way."""
     out: Dict[str, str] = {}
     for path in paths:
         try:
@@ -169,6 +171,10 @@ def unreadable_records(paths: Sequence[Path]) -> Dict[str, str]:
             continue
         if not isinstance(record, dict):
             out[path.name] = "not a JSON object"
+            continue
+        why = shape_problem(path.stem, record, snapshot)
+        if why is not None:
+            out[path.name] = why
     return out
 
 
@@ -195,12 +201,12 @@ def _render_corpus(cfg: Config, snapshot: Dict[str, Dict[str, Any]], refs: Optio
     # Items gone from Zotero or held out on their PDF render
     # their notes, and nothing else reads them.
     corpus, held = split(paths, snapshot, cfg.state_path)
-    # One file that will not parse fails alone: named, its note left as it is, instead of stopping the whole
-    # render. The database build still gets it, so it skips it and carries the paper's rows from the previous
+    # One file that will not parse, or whose fields have a shape the passes cannot read, fails alone: named, its note
+    # left as it is, instead of stopping the whole render. The database build still gets it, so it skips it and carries the paper's rows from the previous
     # database: the paper has not left the corpus, and no summary citing it comes due. Passes A and C keep its
     # concepts and hub rows from those same rows, read before the build replaces them, so a hub only it carried
     # is not deleted or parked meanwhile. A paper the database never had is left out of the index and hubs.
-    unreadable = unreadable_records(paths)
+    unreadable = unreadable_records(paths, snapshot)
     for name, why in sorted(unreadable.items()):
         logger.error("render: skipped %s: %s", name, why)
     readable = [p for p in paths if p.name not in unreadable]

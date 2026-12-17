@@ -72,6 +72,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    # The installed app compares its stamp with the page in the folder Setup points at, the main checkout. Stamped
+    # from a worktree whose page main does not have yet, it would say the page changed at once.
+    try:
+        main_page = _main_checkout() / "app" / "zotwise.html"
+        if main_page.resolve() != PAGE.resolve() and main_page.read_bytes() != PAGE.read_bytes():
+            print(f"warning: {main_page} differs from the page stamped here ({PAGE}); until the main checkout has "
+                  f"this page, the app's Settings will say the page changed since it was published", file=sys.stderr)
+    except (OSError, subprocess.CalledProcessError):
+        pass
     print(f"Stamped app build {commit[:7]} into {out}; publish that file as index.html")
     return 0
 

@@ -21,9 +21,13 @@ def test_signed_in_is_ok_and_never_names_the_account() -> None:
     assert found.status == c.OK and "claude.ai" in found.detail and "example.org" not in found.detail
 
 
-def test_signed_out_fails_with_the_login_command() -> None:
-    found = c.claude_login(_probes(json.dumps({"loggedIn": False})))
+def test_signed_out_fails_with_the_login_command_and_never_names_the_account() -> None:
+    # A signed-out status can still carry the last account; it is never printed. The fix is a command the app
+    # types into a terminal for the person to run, so it is one: `claude auth login` opens the browser sign-in.
+    found = c.claude_login(_probes(json.dumps({"loggedIn": False, "authMethod": "none",
+                                               "email": "someone@example.org"})))
     assert found.status == c.FAIL and found.fix == "claude auth login"
+    assert "example.org" not in found.detail + found.fix
 
 
 def test_an_unreadable_status_counts_as_signed_out() -> None:

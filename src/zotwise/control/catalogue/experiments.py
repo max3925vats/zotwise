@@ -104,9 +104,9 @@ EXPERIMENTS: List[Action] = [
                 "extraction_alternatives.md and spot_check.md. No model calls and no network: the embedding models "
                 "are read from this Mac's cache only, and one not in the cache is skipped and the report says "
                 "so."),
-    _CONSOLIDATE, dry(_CONSOLIDATE, keep=("name", "model", "effort", "skill_dir")),
-    # The arms' dry runs price one request per repeat, so they keep the repeats; consolidate's prints the size
-    # of one request, which the repeats do not change.
+    # Every arm's dry run keeps the repeats: summaries' and equations' price one request per repeat, and
+    # consolidate's counts the sessions it would start, one per repeat.
+    _CONSOLIDATE, dry(_CONSOLIDATE, keep=("name", "repeats", "model", "effort", "skill_dir")),
     _SUMMARIES, dry(_SUMMARIES, keep=("name", "concepts", "repeats", "model", "effort", "skill_dir", "route")),
     _EQUATIONS, dry(_EQUATIONS, keep=("name", "keys", "repeats", "model", "effort", "skill_dir", "route")),
     _EVAL, dry(_EVAL),

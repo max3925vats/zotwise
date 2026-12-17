@@ -102,6 +102,21 @@ def test_backfill_triage(tmp_path, monkeypatch, capsys):
     assert MISSING in err
 
 
+def test_weekly_triage_keeps_what_its_sessions_judged_when_the_fallback_finds_no_package(tmp_path, monkeypatch,
+                                                                                          capsys):
+    # A subscription run whose usage limit falls back to the Batch API: the session before the limit stored its
+    # verdicts, and the report counts them, though the fallback then stops on the missing package.
+    import dataclasses
+    cfg = dataclasses.replace(_triage_env(tmp_path, monkeypatch), triage_fallback="batch_api")
+    add_candidates(cfg, 3)
+    args = argparse.Namespace(run_id="run1", route="subscription", batch=1, limit=None, usd_total=None)
+    code = triage_command(cfg, [], args, None, FakeTriage(modes=["ok", "limit", "limit"]), None, skill(tmp_path))
+    out, err = _streams(capsys)
+    assert code == 1, out + err
+    assert MISSING in err
+    assert "Triaged: 1 of 3 due (subscription 1, Batch API 0)" in out, out + err
+
+
 def test_explore_triage(tmp_path, monkeypatch, capsys):
     from zotwise.discovery.explore import triage as explore_triage
     from test_discovery_explore import _setup

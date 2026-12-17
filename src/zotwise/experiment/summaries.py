@@ -223,7 +223,7 @@ def _plan(cfg: Config, root: Path, opts: SummariesOptions, model: str, effort: s
     say(sessions_line(root / arm, "summaries", opts.repeats, n_batches, "batch"), out)
     # The caps a run would stop at, as every dry run prints them.
     say(start_line(model, effort, workers=1), out)
-    say("DRY RUN: no session started, nothing written.", out)
+    say("DRY RUN: no session started, nothing written but this run's log.", out)
     return 0
 
 

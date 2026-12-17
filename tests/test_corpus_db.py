@@ -324,5 +324,65 @@ def test_db_status_after_a_build_that_skipped_a_record_names_it_and_promises_no_
     monkeypatch.setattr(db_command, "current_fingerprint", lambda c: "fingerprint-1")
     assert db_command.run_status(cfg, __import__("sys").stdout) == 0
     got = capsys.readouterr()
-    assert "incomplete: 1 records skipped (BBBB0002); fix or remove those JSONs" in got.out, got.out
+    # As of the last build: once the JSON is fixed, status still reads this until the next build, and says so.
+    assert ("incomplete: 1 records skipped (BBBB0002) at the last build; fix or remove those JSONs, and the next "
+            "ingest or `zotwise db build` builds it again") in got.out, got.out
     assert "rebuilt by the next render" not in got.out
+
+
+def test_a_record_whose_related_profile_cannot_be_read_is_skipped_like_any_wrong_shaped_record(cfg, monkeypatch):
+    # With Related on, the build also reads each record's profile (title, concepts, findings). That read is one
+    # record's, so a field it cannot read skips that record and names it, as the row builders do; it never fails
+    # the build for the library. The profile read is made to raise what it raises on a list where it reads a
+    # mapping, for one record only.
+    import dataclasses
+    from zotwise.db import build
+    related = dataclasses.replace(cfg, embedding_model="fake/model", embedding_revision="r1",
+                                  related_min_similarity=0.5, related_min_shared_refs=2, related_min_coupling=0.1)
+    assert related.related_configured
+    assert _build(related).ok
+    before = _rows_of(related, "BBBB0002")
+    real = build.profile_text
+
+    def profile(key, record, snapshot):
+        if key == "BBBB0002":
+            raise AttributeError("'list' object has no attribute 'get'")
+        return real(key, record, snapshot)
+
+    monkeypatch.setattr(build, "profile_text", profile)
+    result = _build(related, index=False)
+    assert result.ok, result.reason
+    assert list(result.skipped) == ["BBBB0002.json"] and "AttributeError" in result.skipped["BBBB0002.json"]
+    assert _rows_of(related, "BBBB0002") == before
+    assert _rows(related, "SELECT count(*) FROM papers") == [(2,)]
+
+
+def test_skipped_records_reads_none_from_a_missing_corrupt_or_older_database(tmp_path):
+    import sqlite3
+    from zotwise.db.build import skipped_records
+    assert skipped_records(tmp_path / "none.sqlite") == []
+    corrupt = tmp_path / "corrupt.sqlite"
+    corrupt.write_bytes(b"not a database at all" * 50)
+    assert skipped_records(corrupt) == []
+    older = tmp_path / "older.sqlite"                 # built before the meta row existed
+    conn = sqlite3.connect(older)
+    conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    conn.commit()
+    conn.close()
+    assert skipped_records(older) == []
+    conn = sqlite3.connect(older)
+    conn.execute("INSERT INTO meta VALUES ('skipped_records', ?)", ('["K1", "K2"]',))
+    conn.commit()
+    conn.close()
+    assert skipped_records(older) == ["K1", "K2"]
+
+
+def test_a_run_log_line_that_cannot_be_written_does_not_fail_the_build(tmp_path, caplog):
+    import logging
+    from zotwise.db import build as build_mod
+    cfg = _cfg(tmp_path)
+    cfg.data_dir.mkdir()
+    (cfg.data_dir / "run_log.jsonl").mkdir()          # a folder where the file should be: open() fails
+    with caplog.at_level(logging.WARNING):
+        build_mod._log_skipped(cfg, ["K1"])
+    assert any("the run log line could not be written" in r.getMessage() for r in caplog.records)

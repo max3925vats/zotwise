@@ -232,7 +232,7 @@ def code_step(step: str, code: int, said: str = "") -> Dict[str, str]:
            5: "stopped: another zotwise run holds a lock"}.get(code, f"exited {code}; see its run log")
     if code == 2:
         # Only consolidate starts a model session; for the others 2 is Zotero unreachable or refused arguments.
-        why = ("claude is not logged in or not found (log in: run claude, then /login)" if step == "consolidate"
+        why = ("claude is not logged in or not found (log in: claude auth login)" if step == "consolidate"
                else "could not reach Zotero, or refused its arguments (exit 2); see its run log")
     out = {"status": "stopped", "why": f"zotwise {step} {why}"}
     if step == "consolidate" and code == 3:
@@ -419,10 +419,21 @@ def run_logs(data_dir: Path, since_epoch: float) -> List[str]:
 
 
 def weekly_batch_spans(auto: List[str], state: Dict[str, str]) -> List[Tuple[datetime, datetime]]:
-    """The batch spans of the weekly run's own steps. The run records the auto_run.log lines each step wrote
-    (`autospan_<step>=FROM,TO`); a batch started by hand outside them is not the weekly run's, so a hand run
-    inside it is still named. A state marked `autospans` with no range means no model step ran, so no batch is
-    this run's; a state without the mark (an older run) reads every line."""
+    """The batch spans of the weekly run's own steps, so a hand run in a batch started by hand is still named.
+    The run's own auto_run.sh copies its lines to a file of the run's (`autocopy`): those are its batches, even
+    where a hand batch wrote into auto_run.log between them (during a wait for the 5-hour window, which holds no
+    lock); no copy written means no model step ran. Without a copy the run's recorded line ranges of auto_run.log
+    are read (`autospan_<step>=FROM,TO`); a state marked `autospans` with no range means no model step ran, so no
+    batch is this run's; a state without the mark (an older run) reads every line."""
+    if state.get("autocopy"):
+        try:
+            own = Path(state["autocopy"]).read_text(encoding="utf-8", errors="replace").splitlines()
+        except FileNotFoundError:
+            return []
+        except OSError:
+            own = None
+        if own is not None:
+            return weekly_note.batch_spans(own)
     ranges = []
     for key, value in state.items():
         first, sep, last = value.partition(",")

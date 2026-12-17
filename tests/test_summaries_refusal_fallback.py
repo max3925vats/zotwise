@@ -297,3 +297,89 @@ def test_the_cap_stops_a_fallback_batch_before_submitting(env, monkeypatch):
     assert code == EXIT_OK, text
     assert [len(b) for b in client.messages.batches.created] == [4]          # the fallback's did not fit
     assert "0 fit, 1 wait for the next run" in text
+
+
+class SlowModelBatches(ModelBatches):
+    """As ModelBatches, but a batch on a model in `running` has not ended yet."""
+
+    def __init__(self, refuse: Dict[str, Set[str]], running: Set[str]):
+        super().__init__(refuse)
+        self.running = running
+
+    def retrieve(self, batch_id):
+        model = self.by_id[batch_id][0]["params"]["model"]
+        return {"processing_status": "in_progress" if model in self.running else "ended"}
+
+
+@pytest.mark.parametrize("route", ["batch_api", "subscription"])
+def test_a_straight_to_fallback_batch_left_open_is_stored_by_a_later_run(env, route):
+    # A concept marked on the run's model goes straight to the fallback's batch; that batch outlives the run's wait.
+    # Its reply is paid for, so the run that collects it (on either route) stores it, not "no longer due".
+    cfg, z, skill = env
+    from zotwise.summaries.run import _plan
+    due = _plan(cfg, SummaryOptions())[2]
+    name, key = due[0].concept.canonical, due[0].concept.key
+    conn = connect(cfg.summaries_path)
+    mark_refused(conn, {key: name}, MAIN, "earlier")
+    conn.commit()
+    conn.close()
+    listed = _with(cfg, (OPUS5, "high"))
+    client, api = _api({})
+    batches = SlowModelBatches({}, running={OPUS5})
+    client.messages.batches = batches
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), api, limit=40, route="batch_api")
+    assert code == EXIT_OK, text
+    assert [b[0]["params"]["model"] for b in batches.created] == [MAIN, OPUS5]
+    assert "still open, collected by the next run" in text and name not in _models_stored(cfg)
+    batches.running = set()
+    tick = itertools.count(step=3600)
+    api = dataclasses.replace(api, clock=lambda: float(next(tick)))
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), api, limit=40, route=route)
+    assert code == EXIT_OK, text
+    assert "no longer due" not in text, text
+    assert _models_stored(cfg)[name] == (OPUS5, "high")
+    assert len(batches.created) == 2                 # collected, nothing sent again
+
+
+def test_a_run_that_only_resumes_an_open_batch_says_it_polls_and_how_long(env):
+    # Nothing new to send, but a batch left open: the run releases the lock and waits for it, and says so with the
+    # run's own poll interval and wait, as a run that submits does.
+    cfg, z, skill = env
+    from zotwise.summaries.run import _plan
+    due = _plan(cfg, SummaryOptions())[2]
+    name, key = due[0].concept.canonical, due[0].concept.key
+    conn = connect(cfg.summaries_path)
+    mark_refused(conn, {key: name}, MAIN, "earlier")
+    conn.commit()
+    conn.close()
+    listed = _with(cfg, (OPUS5, "high"))
+    client, api = _api({})
+    batches = SlowModelBatches({}, running={OPUS5})
+    client.messages.batches = batches
+    assert _run(listed, skill, ByModel(cfg.data_dir, {}), api, limit=40, route="batch_api")[0] == EXIT_OK
+    tick = itertools.count(step=3600)
+    api = dataclasses.replace(api, clock=lambda: float(next(tick)), poll_minutes=7, max_wait_hours=2.5)
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), api, limit=40, route="batch_api")
+    assert code == EXIT_OK, text
+    assert ("Batch API: resuming 1 open batch; polling every 7 minutes for up to 2.5 hours, the library lock "
+            "released meanwhile") in text, text
+    assert len(batches.created) == 2
+
+
+def test_a_batch_dry_run_cuts_the_straight_to_fallback_list_at_the_limit_as_the_run_does(env):
+    # Two concepts marked on the run's model and a limit one above the rest of the due: the run sends one of the
+    # marked, so the dry run names one, not two, outside the price.
+    cfg, z, skill = env
+    from zotwise.summaries.run import _plan
+    due = _plan(cfg, SummaryOptions())[2]
+    conn = connect(cfg.summaries_path)
+    for d in due[:2]:
+        mark_refused(conn, {d.concept.key: d.concept.canonical}, MAIN, "earlier")
+    conn.commit()
+    conn.close()
+    rest = len(due) - 2
+    listed = _with(cfg, (OPUS5, "high"))
+    code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), limit=rest + 1, dry_run=True, route="batch_api")
+    assert code == EXIT_OK, text
+    assert "going straight to the fallback: 1" in text, text
+    assert "not in the price above: 1 sent straight to a refusal model" in text, text

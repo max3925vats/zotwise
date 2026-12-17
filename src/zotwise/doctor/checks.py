@@ -30,7 +30,7 @@ from ..experiment.plan import skill_hash
 from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, STOP_GRACE_SECONDS, agent_path, configured_when,
                              installed_daily, installed_when, nightly_state)
 from ..legacy_names import OLD_AGENT_LABELS, keychain_services, resave_line
-from ..lock import EMPTY_STALE_SECONDS, LEGACY_LOCK, LOCK_FILES
+from ..lock import EMPTY_STALE_SECONDS, LEGACY_LOCK, LOCK_FILES, boot_time, process_start, reused
 from ..logs.inventory import any_unslimmed, size_text, total_size
 from ..waiting import WEEKLY_FIX, stopped_by_signal, weekly_block, weekly_log_tail
 from .pins import PINNED_HASHES
@@ -88,6 +88,8 @@ class Probes:
     http_ok: Callable[[str], bool] = _http_ok
     which: Callable[[str], Optional[str]] = shutil.which
     alive: Callable[[int], bool] = field(default=lambda pid: _alive(pid))
+    # When the process with an id started, or None: an id alive now may have been handed to a later process.
+    started: Callable[[int], Optional[float]] = field(default=lambda pid: process_start(pid))
     # Whether the running Zotero takes local writes at a local API root: "yes", "no" (an older Zotero) or "down"
     # (not answering).
     local_writes: Callable[[str], str] = field(default=lambda root: _local_writes(root))
@@ -243,6 +245,13 @@ def zotero(cfg: Config, p: Probes, offline: bool) -> Check:
                  "open -a Zotero")
 
 
+def _mtime(path: Path) -> Optional[float]:
+    try:
+        return path.stat().st_mtime
+    except FileNotFoundError:
+        return None
+
+
 def _older_than(path: Path, seconds: float) -> bool:
     try:
         return time.time() - path.stat().st_mtime > seconds
@@ -262,7 +271,10 @@ def stale_locks(data_dir: Path, p: Probes) -> List[Check]:
         except FileNotFoundError:
             continue
         match = _PID.match(text)
-        if match and not p.alive(int(match.group(1))):
+        pid = int(match.group(1)) if match else 0
+        # Gone, or its id now names another process: the lock predates the last boot, or that process started
+        # after the lock was taken. The next writer clears it alike.
+        if match and (not p.alive(pid) or reused(_mtime(path), p.started(pid), boot_time())):
             out.append(Check(WARN, "locks", f"{name} is left by a process that is gone; the next command that "
                                             f"takes it removes it (for example `zotwise db build`)"))
         elif not text.strip() and _older_than(path, EMPTY_STALE_SECONDS):
@@ -277,7 +289,7 @@ def stale_locks(data_dir: Path, p: Probes) -> List[Check]:
 def weekly_run(cfg: Config, p: Probes) -> Check:
     """The last weekly run read as the status reads it: one killed from outside (a restart, a logout) left no end
     line, and nothing resumes it, so it warns with the command that runs it again."""
-    found = weekly_block(weekly_log_tail(cfg.data_dir), time.time(), p.alive)
+    found = weekly_block(weekly_log_tail(cfg.data_dir), time.time(), p.alive, p.started)
     if found is None:
         return Check(OK, "weekly run", "no weekly run yet")
     if found["state"] == "stopped":

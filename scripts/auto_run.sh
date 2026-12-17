@@ -37,7 +37,8 @@ A lock another run takes while this run waits for the 5-hour window is waited fo
 hours) before the next batch; a lock held when no such wait came before stops the run.
 
 A signal (SIGTERM, SIGHUP, Ctrl-C) is passed on to the running zotwise; once it has ended, its result and
-`end: stopped (SIGTERM)` go to the log.
+`end: stopped (SIGTERM)` go to the log. Backlog, backfill and trial-arm triage write `end: stopped (SIGTERM)`
+first, then pass the signal on (scripts/auto_backlog.sh).
 
 Exit: 0 done or weekly cap reached; 1 stopped (a lock another run holds, or exit 3 on the Batch API route,
 among them); 2 bad arguments; 143, 129 or 130 stopped by SIGTERM, SIGHUP or SIGINT. Decisions go to
@@ -228,11 +229,17 @@ RUN_LOGS="$DATA_DIR/logs/runs"
 ESC=$'\x1b'
 plain() { printf '%s\n' "$1" | LC_ALL=C sed -E "s/${ESC}\[[0-9;?]*[A-Za-z]//g" | LC_ALL=C tr -d "$ESC"; }
 
-# The log first, then the terminal: a terminal gone with a SIGHUP must not keep the line from the log.
+# The log first, then the terminal: a terminal gone with a SIGHUP must not keep the line from the log. With
+# AUTO_RUN_ALSO_LOG set (the weekly run sets it for its steps) each line goes to that file too: auto_run.log is shared
+# with batches started by hand, and the weekly run reads its own batches from the copy.
 say() {
   local line
   line="$(plain "$(date '+%Y-%m-%d %H:%M:%S') $*")"
-  if [[ $CHECK -eq 0 ]]; then mkdir -p "$DATA_DIR"; echo "$line" >> "$LOG"; fi
+  if [[ $CHECK -eq 0 ]]; then
+    mkdir -p "$DATA_DIR"
+    echo "$line" >> "$LOG"
+    [[ -z "${AUTO_RUN_ALSO_LOG:-}" ]] || echo "$line" >> "$AUTO_RUN_ALSO_LOG"
+  fi
   if to_terminal "$line"; then echo "$line" 2>/dev/null || true; fi
 }
 
@@ -413,7 +420,7 @@ while true; do
       [[ "$READ_reason" == weekly ]] && exit 0
       exit 1 ;;
     wait)
-      say "wait ${READ_wait} s: ${READ_message}"
+      say "wait ${READ_wait} s (pid $$): ${READ_message}"
       pause "$READ_wait"
       USAGE_WAITED=1
       continue ;;
@@ -531,7 +538,7 @@ while true; do
       RUN_LOG="$(newest_run_log)"
       # Exit 2 is also an expired or missing claude login; say so first.
       if [[ "$CODE" -eq 2 && -n "$RUN_LOG" ]] && grep -q "claude is not logged in" "$RUN_LOG"; then
-        say "stop: zotwise exited 2, claude is not logged in; log in again (run claude, then /login) and start again"
+        say "stop: zotwise exited 2, claude is not logged in; log in again (claude auth login) and start again"
       fi
       say "stop: zotwise exited ${CODE}; its full output: $(log_ref)$(resume "$G")"
       last_lines "$RUN_LOG"

@@ -327,7 +327,9 @@ def test_status_gives_the_labels_by_kind(tmp_path, monkeypatch):
 def test_status_works_out_the_cut_set_once(tmp_path, monkeypatch):
     # The cut set reads the whole store; on a large store it was the screen's main cost when every line (the queue,
     # the cut lines, explore-only, backlog) worked it out again. One snapshot, one computation.
+    # Every module that imports `excluded` by name is counted, the explore runs' "still to triage" too.
     from zotwise.discovery import cuts, queue, status
+    from zotwise.discovery.explore import triage as explore_triage
     cfg = dataclasses.replace(_rich_store(tmp_path), discovery_cuts=("retracted",))
     calls = []
     real = cuts.excluded
@@ -335,8 +337,28 @@ def test_status_works_out_the_cut_set_once(tmp_path, monkeypatch):
     def counting(*args, **kwargs):
         calls.append(1)
         return real(*args, **kwargs)
-    for mod in (queue, status):
+    for mod in (queue, status, explore_triage):
         monkeypatch.setattr(mod, "excluded", counting)
     lines = command.status_lines(cfg, [])
+    assert any(x.startswith("Explore runs waiting for triage:") for x in lines), lines
     assert len(calls) == 1, lines
     assert any(x.startswith("Due for weekly triage:") for x in lines)
+
+
+def test_the_control_status_works_out_the_cut_set_once_too(tmp_path, monkeypatch):
+    # The app polls the control status: its discovery section and its explore runs share one cut set.
+    from zotwise.control import status as control_status
+    from zotwise.discovery import cuts, queue, status
+    from zotwise.discovery.explore import triage as explore_triage
+    cfg = dataclasses.replace(_rich_store(tmp_path), discovery_cuts=("retracted",))
+    calls = []
+    real = cuts.excluded
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+    for mod in (queue, status, explore_triage):
+        monkeypatch.setattr(mod, "excluded", counting)
+    got = control_status.discovery(cfg)
+    assert got["explore_runs"], got
+    assert len(calls) == 1, got

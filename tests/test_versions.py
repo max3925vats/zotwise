@@ -24,6 +24,12 @@ def _repo(root: Path, commit: str, branch: str = "main") -> Path:
     return root
 
 
+def _code(root: Path, files: dict) -> None:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
 def test_the_commit_is_read_from_a_branch_a_packed_ref_a_detached_head_and_a_worktree(tmp_path: Path) -> None:
     root = _repo(tmp_path / "plain", A)
     assert versions.read_commit(root) == A
@@ -53,10 +59,12 @@ def test_the_commit_is_read_from_a_branch_a_packed_ref_a_detached_head_and_a_wor
 
 def test_the_loaded_commit_stays_while_the_repository_moves_on(tmp_path: Path) -> None:
     root = _repo(tmp_path / "repo", A)
+    _code(root, {"src/zotwise/a.py": "one\n"})
     first = versions.section(root)
-    assert first["loaded_commit"] == A and first["commit"] == A and first["version"]
-    # A pull after the server started: this process still runs the code it loaded.
+    assert first["loaded_commit"] == A and first["commit"] == A and first["version"] and first["behind"] is False
+    # A pull after the server started that changed the code: this process still runs the code it loaded.
     _repo(root, B)
+    _code(root, {"src/zotwise/a.py": "two\n"})
     later = versions.section(root)
     assert later["loaded_commit"] == A and later["commit"] == B and later["behind"] is True
 
@@ -134,8 +142,9 @@ root = Path(sys.argv[1])
 zotwise.config.REPO_ROOT = root
 import zotwise.control.server
 at_import = "zotwise.control.versions" in sys.modules
-# A commit after the server started, before its first status call.
+# A commit that changed the code after the server started, before its first status call.
 (root / ".git" / "refs" / "heads" / "main").write_text(sys.argv[2] + "\\n")
+(root / "src" / "zotwise" / "a.py").write_text("two\\n")
 from zotwise.control import status
 print(json.dumps({"at_import": at_import, "section": status.zotwise(None)}))
 """
@@ -145,6 +154,7 @@ def test_the_chat_server_reads_the_loaded_commit_when_it_starts_not_at_its_first
     import subprocess as sp
     from conftest import _POPEN_FOR_PIDS
     root = _repo(tmp_path / "repo", A)
+    _code(root, {"src/zotwise/a.py": "one\n"})
     proc = _POPEN_FOR_PIDS([sys.executable, "-c", _FRESH, str(root), B], stdout=sp.PIPE, stderr=sp.PIPE, text=True)
     out, err = proc.communicate(timeout=120)
     assert proc.returncode == 0, err
@@ -223,10 +233,76 @@ def test_the_app_page_hash_follows_the_page_alone(tmp_path: Path) -> None:
 
 
 
-# Behind only when the code a process loads changed: `src/` or `scripts/` differ between the loaded commit and the
-# repository's, read from git's own object files (loose, or packed as deltas), never by running git.
+# Behind only when the code a process loads changed: the files under `src/` and `scripts/`, paths and contents, read
+# when the process started and again now. Commits alone, and files outside those folders, do not count.
 
-def _git(root: Path, *args: str) -> str:
+def _loaded(tmp_path: Path) -> Path:
+    root = _repo(tmp_path / "repo", A)
+    _code(root, {"src/zotwise/a.py": "one\n", "scripts/run.sh": "echo\n", "notes/plan.md": "plan\n",
+                 "docs/d.md": "doc\n"})
+    assert versions.section(root)["behind"] is False
+    return root
+
+
+def test_a_commit_that_touches_only_specs_or_docs_is_not_behind(tmp_path: Path) -> None:
+    root = _loaded(tmp_path)
+    _repo(root, B)
+    _code(root, {"notes/plan.md": "decided\n", "docs/d.md": "more\n", "README.md": "new\n"})
+    found = versions.section(root)
+    assert found["loaded_commit"] == A and found["commit"] == B and found["behind"] is False
+
+
+@pytest.mark.parametrize("path", ["src/zotwise/a.py", "scripts/run.sh", "src/zotwise/new.py", "scripts/new.py"])
+def test_an_edit_under_src_or_scripts_is_behind_committed_or_not(tmp_path: Path, path: str) -> None:
+    root = _loaded(tmp_path)
+    # Not committed: the commit stays, but the code this process would load now is not what it loaded.
+    _code(root, {path: "changed\n"})
+    found = versions.section(root)
+    assert found["commit"] == found["loaded_commit"] == A and found["behind"] is True
+
+
+def test_a_file_removed_or_renamed_under_src_is_behind(tmp_path: Path) -> None:
+    root = _loaded(tmp_path)
+    (root / "src" / "zotwise" / "a.py").rename(root / "src" / "zotwise" / "b.py")
+    assert versions.section(root)["behind"] is True
+    (root / "src" / "zotwise" / "b.py").rename(root / "src" / "zotwise" / "a.py")
+    assert versions.section(root)["behind"] is False
+    (root / "scripts" / "run.sh").unlink()
+    assert versions.section(root)["behind"] is True
+
+
+def test_caches_and_hidden_files_under_the_code_folders_do_not_count(tmp_path: Path) -> None:
+    # Importing a module writes its bytecode, and mypy, ruff and Finder leave their own files: none is code.
+    root = _loaded(tmp_path)
+    _code(root, {"src/zotwise/__pycache__/a.cpython-311.pyc": "bytes", "scripts/.mypy_cache/x.json": "{}",
+                 "src/.DS_Store": "x", "scripts/__pycache__/run.cpython-311.pyc": "bytes"})
+    assert versions.section(root)["behind"] is False
+
+
+def test_the_code_digest_runs_no_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    root = _loaded(tmp_path)
+    _code(root, {"src/zotwise/a.py": "changed\n"})
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the status started a process")
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    assert versions.section(root)["behind"] is True
+
+
+def test_an_installed_copy_with_no_git_still_reads_behind_from_its_code(tmp_path: Path) -> None:
+    root = tmp_path / "installed"
+    _code(root, {"src/zotwise/a.py": "one\n"})
+    assert versions.section(root)["behind"] is False and versions.section(root)["commit"] is None
+    _code(root, {"src/zotwise/a.py": "two\n"})
+    assert versions.section(root)["behind"] is True
+
+
+
+# The stamp step run for real, with git, in a repository with a worktree: where it writes, which changes stop it,
+# and the warning when the main checkout's page is not the one stamped.
+
+def _git_in(root: Path, *args: str) -> str:
     import subprocess as sp
     from conftest import _POPEN_FOR_PIDS
     proc = _POPEN_FOR_PIDS(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com",
@@ -236,79 +312,50 @@ def _git(root: Path, *args: str) -> str:
     return out.strip()
 
 
-def _commit(root: Path, files: dict) -> str:
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "x")
-    return _git(root, "rev-parse", "HEAD")
-
-
-def _real_repo(tmp_path: Path) -> Path:
+@pytest.fixture
+def stamp_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     import shutil
+    import subprocess as sp
+    from conftest import _POPEN_FOR_PIDS
     if shutil.which("git") is None:
         pytest.skip("git is not installed")
-    root = tmp_path / "real"
-    root.mkdir()
-    _git(root, "init", "-q", "-b", "main")
-    # Long enough that a later change is stored as a delta once packed.
-    body = "".join(f"line {i}\n" for i in range(400))
-    # Many top-level entries, so that once packed the root tree of a later commit is stored as a delta too.
-    _commit(root, {"src/zotwise/a.py": body, "scripts/run.sh": body, "notes/plan.md": body, "docs/d.md": body,
-                   **{f"file_{i:03d}_with_a_long_name.txt": str(i) for i in range(120)}})
-    return root
+    monkeypatch.setattr(sp, "Popen", _POPEN_FOR_PIDS)     # the stamp step runs git, as it does for real
+    app_stamp = _stamp_module()
+    page = (Path(__file__).resolve().parents[1] / "app" / "zotwise.html").read_text(encoding="utf-8")
+    main = tmp_path / "main"
+    (main / "app").mkdir(parents=True)
+    (main / "app" / "zotwise.html").write_text(page, encoding="utf-8")
+    (main / "README.md").write_text("readme\n")
+    _git_in(main, "init", "-q", "-b", "main")
+    _git_in(main, "add", "-A")
+    _git_in(main, "commit", "-q", "-m", "x")
+    wt = tmp_path / "wt"
+    _git_in(main, "worktree", "add", "-q", "-b", "side", str(wt))
+    monkeypatch.setattr(app_stamp, "ROOT", wt)
+    monkeypatch.setattr(app_stamp, "PAGE", wt / "app" / "zotwise.html")
+    return app_stamp, main, wt
 
 
-def _repack(root: Path) -> None:
-    _git(root, "repack", "-a", "-d", "-f", "-q")
-    assert not list((root / ".git" / "objects").glob("??/*"))       # every object is in the pack now
-    # The pack stores a tree as a delta against another, so reading it goes through the delta path.
-    listed = _git(root, "verify-pack", "-v", *map(str, (root / ".git" / "objects" / "pack").glob("*.idx")))
-    assert any(len(x.split()) >= 7 and x.split()[1] == "tree" for x in listed.splitlines()), listed
+def test_the_stamp_step_from_a_worktree_writes_into_the_main_checkouts_data(stamp_repo, capsys) -> None:
+    app_stamp, main, wt = stamp_repo
+    # Another file not committed never stops the stamp: only the page's own changes do.
+    (wt / "README.md").write_text("edited\n")
+    assert app_stamp.main([]) == 0, capsys.readouterr().err
+    out = main / "data" / ".app_publish.html"
+    assert out.exists() and not (wt / "data").exists()
+    got = capsys.readouterr()
+    assert str(out) in got.out and got.err == ""
+    (wt / "app" / "zotwise.html").write_text((wt / "app" / "zotwise.html").read_text() + "\n")
+    assert app_stamp.main([]) == 1 and "not committed" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("packed", [False, True])
-def test_a_commit_that_touches_only_specs_or_docs_is_not_behind(tmp_path: Path, packed: bool) -> None:
-    root = _real_repo(tmp_path)
-    loaded = versions.section(root)["loaded_commit"]
-    body = "".join(f"line {i}\n" for i in range(400))
-    later = _commit(root, {"notes/plan.md": body + "decided\n", "docs/d.md": body + "more\n"})
-    if packed:
-        _repack(root)
-    found = versions.section(root)
-    assert found["loaded_commit"] == loaded and found["commit"] == later and found["behind"] is False
-
-
-@pytest.mark.parametrize("packed", [False, True])
-@pytest.mark.parametrize("path", ["src/zotwise/a.py", "scripts/run.sh", "src/zotwise/new.py"])
-def test_a_commit_that_changes_src_or_scripts_is_behind(tmp_path: Path, packed: bool, path: str) -> None:
-    root = _real_repo(tmp_path)
-    versions.section(root)
-    body = "".join(f"line {i}\n" for i in range(400))
-    _commit(root, {path: body + "changed\n"})
-    if packed:
-        _repack(root)
-    assert versions.section(root)["behind"] is True
-
-
-def test_the_code_comparison_runs_no_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The suite's guard refuses every process this test does not start itself: the status reads files only.
-    import subprocess
-    root = _real_repo(tmp_path)
-    versions.section(root)
-    _commit(root, {"src/zotwise/a.py": "changed\n"})
-    _git(root, "repack", "-a", "-d", "-q")
-
-    def refuse(*args, **kwargs):
-        raise AssertionError("the status started a process")
-    monkeypatch.setattr(subprocess, "Popen", refuse)
-    assert versions.section(root)["behind"] is True
-
-
-def test_commits_whose_objects_cannot_be_read_count_as_behind_when_they_differ(tmp_path: Path) -> None:
-    # A ref with no objects behind it (as in a damaged or shallow copy): the code may have changed, so say so.
-    root = _repo(tmp_path / "repo", A)
-    versions.section(root)
-    _repo(root, B)
-    assert versions.section(root)["behind"] is True
+def test_the_stamp_step_warns_when_the_main_checkouts_page_differs(stamp_repo, capsys) -> None:
+    # The installed app compares its stamp with the page in the folder Setup points at, the main checkout: a page
+    # stamped from a worktree that main does not have yet would read "changed" there at once.
+    app_stamp, main, wt = stamp_repo
+    page = wt / "app" / "zotwise.html"
+    page.write_text(page.read_text() + "<!-- newer -->\n")
+    _git_in(wt, "commit", "-q", "-am", "newer page")
+    assert app_stamp.main([]) == 0
+    err = capsys.readouterr().err
+    assert "warning:" in err and str(main / "app" / "zotwise.html") in err and "differs" in err

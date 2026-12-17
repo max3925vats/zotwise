@@ -284,7 +284,7 @@ def _run(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: st
 def _plan(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: str, skill: Path, out: TextIO,
           renderer: Optional[PageRenderer]) -> int:
     """The session arm's dry run: the inputs (kept, or built in a temporary folder and thrown away) and the
-    sessions a run would start. No lock, no session, nothing written; `claude` need not be installed."""
+    sessions a run would start. No lock, no session, nothing written but the run's log; `claude` need not be installed."""
     inputs = root / INPUTS
     try:
         if (inputs / DUE).is_file():
@@ -303,7 +303,7 @@ def _plan(cfg: Config, root: Path, opts: EquationsOptions, model: str, effort: s
     say(sessions_line(root / arm, "equations", opts.repeats, n_batches, "input folder"), out)
     # The caps a run would stop at, as every dry run prints them.
     say(start_line(model, effort, workers=1), out)
-    say("DRY RUN: no session started, nothing written.", out)
+    say("DRY RUN: no session started, nothing written but this run's log.", out)
     return 0
 
 

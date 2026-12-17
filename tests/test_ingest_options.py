@@ -304,3 +304,16 @@ def test_a_root_collection_named_like_a_path_does_not_win_silently():
         resolve(["Filtration/Multimodal"], tree)
     # The unambiguous spellings still work.
     assert resolve(["Chromatography/Multimodal"], tree) == {"MMC", "MMCSUB"}
+
+
+def test_ingest_help_says_every_run_builds_the_database_again_while_a_record_is_skipped(tmp_path, monkeypatch, capsys):
+    from zotwise.ingest import command
+    monkeypatch.setattr(command, "load_config", lambda: config(tmp_path))
+    with pytest.raises(SystemExit) as stop:
+        command.ingest_main(["--help"], io.StringIO())
+    assert stop.value.code == 0
+    text = " ".join(capsys.readouterr().out.split())
+    assert "while the last corpus database build skipped a record, every run builds the database again" in text
+    # The examples stay last, as every command's help has them.
+    assert text.rstrip().split("examples:")[1].split() == ["zotwise", "ingest", "-n", "zotwise", "ingest", "-l", "5",
+                                                           "-c", "Chromatography"]

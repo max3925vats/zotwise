@@ -127,7 +127,7 @@ def run_arm(kind: str, root: Path, arm: str, reqs: List[Request], api: ApiRun, d
     fits, _ = fit(reqs, api.cap)
     if dry_run:
         say(plan_line(reqs, fits, api.cap, noun), out)
-        say("DRY RUN: nothing sent, nothing written.", out)
+        say("DRY RUN: nothing sent, nothing written but this run's log.", out)
         return 0
     folder = root / arm
     folder.mkdir(parents=True, exist_ok=True)

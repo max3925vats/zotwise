@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from ..config import REPO_ROOT, Config
-from ..lock import DISCOVERY, LIBRARY, held_by, legacy_holder, lock_path
+from ..lock import DISCOVERY, LIBRARY, Interrupted, held_by, legacy_holder, lock_path
 from ..sessions import thresholds_for
 from ..legacy_names import env_names
 from ..subscription_only import ENV as SUBSCRIPTION_ONLY
@@ -188,27 +188,41 @@ def start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow_
     is refused, since only a job can be watched and stopped."""
     launch = launch or Launch()
     when = now or _now()
+    # A write action never runs in the foreground; a check (no `execute`) answers as the start would.
+    refusal = _foreground_refusal(name) if foreground else None
     if not (execute and record):
+        if refusal is not None:
+            return refusal
         return _start(cfg, name, params, caller, allow_batch, execute, launch, when, detach=False)
     try:
         records.prune_actions(cfg.data_dir, when)
     except OSError:
         pass
-    if foreground:
-        try:
-            kind = find(name).kind
-        except ActionError:
-            kind = "read"           # _start refuses an unknown name with its own message
-        if kind != "read":
-            result = Outcome("refused", f"{name} changes things, so it starts as a job, not in the foreground; "
-                                        f"only a read action or dry run runs in the foreground", name)
+    try:
+        if refusal is not None:
+            result = refusal
         else:
-            result = _start(cfg, name, params, caller, allow_batch, execute, launch, when, detach=False)
-        _log(cfg, caller, name, params, result, when)
-        return result
-    result = _start(cfg, name, params, caller, allow_batch, execute, launch, when)
+            result = _start(cfg, name, params, caller, allow_batch, execute, launch, when, detach=not foreground)
+    except (KeyboardInterrupt, Interrupted) as exc:
+        # The command was ended with this start (_run_short); the stop is recorded as any end is, then goes on up
+        # to the command line's own stop line and exit code.
+        why = "Ctrl-C" if isinstance(exc, KeyboardInterrupt) else str(exc)
+        _log(cfg, caller, name, params, Outcome("stopped", f"{name} stopped by {why} while it ran; the command was "
+                                                           f"ended and may have changed things", name), when)
+        raise
     _log(cfg, caller, name, params, result, when)
     return result
+
+
+def _foreground_refusal(name: str) -> Optional[Outcome]:
+    try:
+        kind = find(name).kind
+    except ActionError:
+        return None             # _start refuses an unknown name with its own message
+    if kind == "read":
+        return None
+    return Outcome("refused", f"{name} changes things, so it starts as a job, not in the foreground; only a read "
+                              f"action or dry run runs in the foreground", name)
 
 
 def _start(cfg: Config, name: str, params: Mapping[str, Any], caller: str, allow_batch: bool, execute: bool,
@@ -256,6 +270,13 @@ def _run_short(action: Action, argv: List[str], env: Dict[str, str], launch: Lau
         return Outcome("refused", f"could not run {argv[0]}: {exc}", action.name, argv)
     try:
         out, err = proc.communicate(timeout=limit)
+    except (KeyboardInterrupt, Interrupted):
+        # Ctrl-C or a stop signal while waiting: the command runs in a session of its own, so it would go on unseen
+        # with its output pipe gone. It is ended with its group before the stop goes on.
+        _kill_group(proc)
+        with contextlib.suppress(Exception):
+            _drain(proc)
+        raise
     except subprocess.TimeoutExpired:
         _kill_group(proc)
         # What it printed before the timeout is kept: it says how far the command got.
@@ -365,8 +386,13 @@ def _stop(cfg: Config, job_id: str, caller: str, wait: float) -> Outcome:
     while time.monotonic() < deadline and job.running:
         time.sleep(0.1)
     if job.running:
-        return Outcome("stopped", f"sent the stop to job {job_id}; it is still ending (a weekly run stops its "
-                                  f"step and writes its note first)", job.record.get("action", ""), job_id=job_id)
+        action = str(job.record.get("action", ""))
+        # Only the weekly run has a known reason to take a while; any job can hang in its cleanup, and a second
+        # stop only sends the same signal again, so the way to end it at once is named.
+        why = " (a weekly run stops its step and writes its note first)" if action == "weekly_run.now" else ""
+        return Outcome("stopped", f"sent the stop to job {job_id}; it is still ending{why}. A stop again sends the "
+                                  f"same signal; to end it at once: kill -9 -{job.record['pgid']}", action,
+                       job_id=job_id)
     return Outcome("stopped", f"job {job_id} ended at {job.ended or 'now'} with code {job.exit_code}",
                    job.record.get("action", ""), job_id=job_id, code=job.exit_code)
 

@@ -31,7 +31,9 @@ _spec.loader.exec_module(dr)
 
 FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 # Fake zotwise: `discovery run [--dry-run | --collect-only]` only. A real run exits $FAKE_DIR/run_code (0) and, when
-# $FAKE_DIR/run_counts exists, records a `runs` row of kind run with those counts, as sunday.py does.
+# $FAKE_DIR/run_counts exists, writes its `runs` row of kind run at its start (outcome empty, as run.start_row does)
+# and fills it in with that outcome and those counts at its end, as the feeds and sunday.py do. With
+# $FAKE_DIR/dies_after_start it stops after the start row (a crash, say), leaving that row as it is.
 # With $FAKE_DIR/block, a real or collect-only run holds the discovery lock under its run id, with its `runs` row
 # written, starts a stand-in for a claude session in a session of its own (script_procs.SESSION_PY), touches
 # $FAKE_DIR/blocked and runs until a signal. By default it ends as every zotwise command does on SIGTERM or
@@ -76,13 +78,22 @@ if [[ "${3:-}" == "--collect-only" ]]; then
 fi
 code=$(cat "$FAKE_DIR/run_code" 2>/dev/null || echo 0)
 if [[ -f "$FAKE_DIR/run_counts" ]]; then
-python3 - "$FAKE_DATA/discovery/discovery.sqlite" "$FAKE_DIR/run_counts" "$(cat "$FAKE_DIR/run_outcome" 2>/dev/null || echo ok)" <<'EOF'
+python3 - "$FAKE_DATA/discovery/discovery.sqlite" <<'EOF'
 import datetime, os, sqlite3, sys
 os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)
 c = sqlite3.connect(sys.argv[1])
 c.execute('CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, kind TEXT, start TEXT, "end" TEXT, outcome TEXT, counts TEXT)')
-c.execute("INSERT INTO runs VALUES (?,?,?,?,?,?)", ("discovery-1", "run",
-          datetime.datetime.now(datetime.timezone.utc).isoformat(), "", sys.argv[3], open(sys.argv[2]).read()))
+c.execute('INSERT OR IGNORE INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
+          ("discovery-1", "run", datetime.datetime.now(datetime.timezone.utc).isoformat(), None, "", "{}"))
+c.commit()
+EOF
+[[ ! -f "$FAKE_DIR/dies_after_start" ]] || exit "$code"
+python3 - "$FAKE_DATA/discovery/discovery.sqlite" "$FAKE_DIR/run_counts" "$(cat "$FAKE_DIR/run_outcome" 2>/dev/null || echo ok)" <<'EOF'
+import datetime, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute('UPDATE runs SET "end" = ?, outcome = ?, counts = ? WHERE run_id = ?',
+          (datetime.datetime.now(datetime.timezone.utc).isoformat(), sys.argv[3], open(sys.argv[2]).read(),
+           "discovery-1"))
 c.commit()
 EOF
 fi
@@ -152,6 +163,19 @@ def test_a_finished_run_notifies_the_note_and_its_counts(fake):
     assert "\u2014" not in r["out"] + r["osascript"][0]
 
 
+def test_a_run_that_dies_after_its_start_row_is_named_stopped_before_the_feeds_finished(fake):
+    # The run's row is written as it starts, so a run that dies early (a crash, a restart) leaves it with no outcome:
+    # the notification reads it as what it is, not as "no run row".
+    _counts(fake, code=1)
+    (fake["dir"] / "dies_after_start").touch()
+    r = _run(fake)
+    assert r["code"] == 1, r["out"]
+    assert len(r["osascript"]) == 1, r["out"]
+    assert ("Discovery run failed: zotwise discovery run exited 1; see its run log (stopped before the feeds "
+            "finished · triage not started · no note)") in r["osascript"][0], r["osascript"]
+    assert "end: failed" in r["out"]
+
+
 def test_a_run_stopped_on_usage_says_why_and_still_names_the_note(fake):
     _counts(fake, {**COUNTS, "triage": {"code": 3, "stopped": "usage or rate limit at batch 4: resets 9pm"}}, code=3)
     r = _run(fake)
@@ -189,6 +213,18 @@ def test_locks_not_taken_back_after_the_usage_wait_is_a_stop_with_the_next_step(
     assert text.startswith(f"Discovery run stopped: could not take the locks back after the usage wait ({held})"), text
     assert text.endswith("; run `zotwise discovery triage` later, then `zotwise discovery note`"), text
     assert "failed" not in text
+
+
+def test_a_scheduled_run_that_could_not_take_its_locks_back_ends_stopped_through_the_script(fake):
+    # The same stop end to end: exit 5 with the triage stop in the run's own row reads as stopped, not failed.
+    from zotwise.discovery.sunday_usage import LOCKS_NOT_BACK
+    held = "the discovery lock is held by pid 4242 (discovery backlog triage)"
+    counts = {"feeds": {"crossref": 4}, "triage": {"code": 5, "stopped": f"{LOCKS_NOT_BACK} ({held})"}}
+    _counts(fake, counts, code=5)
+    r = _run(fake, "--scheduled")
+    assert r["code"] == 1, r["out"]
+    assert len(r["osascript"]) == 1 and "Discovery run stopped: could not take the locks back" in r["osascript"][0]
+    assert "failed" not in r["osascript"][0] and "end: stopped" in r["out"]
 
 
 def test_the_script_does_not_wait_for_the_lock_itself(fake):
@@ -547,19 +583,23 @@ def test_the_reports_reasons_are_keyed_by_the_shared_exit_codes():
     ("--install-nightly", "com.zotwise.collect", "the nightly collect"),
     ("--uninstall-nightly", "com.zotwise.collect", "the nightly collect")])
 def test_installs_refuse_while_that_agents_run_is_running(fake, mode, label, called):
-    (fake["dir"] / "agent_pid").write_text("777")
+    # A pid known dead, so only launchd's naming it keeps the wait going (a live process of the host's could hold
+    # any fixed one).
+    pid = _dead_pid()
+    (fake["dir"] / "agent_pid").write_text(str(pid))
     proc = script_procs.start(["bash", str(SCRIPT), mode], env=fake["env"], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)
     out, err = script_procs.finish(proc)
     assert proc.returncode == 5, out + err
-    assert f"{called} is running (pid 777)" in err and "--force" in err and out == ""
+    assert f"{called} is running (pid {pid})" in err and "--force" in err and out == ""
     assert (fake["dir"] / "launchctl").read_text().splitlines() == [f"print gui/{os.getuid()}/{label}"]
+    assert not list((fake["home"] / "Library" / "LaunchAgents").glob("*.plist*"))
     # --force goes on (unloading the agent stops the run), says so, and waits for the run to end.
     (fake["dir"] / "agent_pid_prints").write_text("2")
     r = _run(fake, mode, "--force")
-    assert "waiting for pid 777 to end" in r["out"] and "pid 777 ended" in r["out"]
+    assert f"waiting for pid {pid} to end" in r["out"] and f"pid {pid} ended" in r["out"]
     assert r["code"] == 0, r["out"]
-    assert f"{called} is running (pid 777); --force: unloading the agent stops it" in r["out"]
+    assert f"{called} is running (pid {pid}); --force: unloading the agent stops it" in r["out"]
     assert f"bootout gui/{os.getuid()}/{label}" in r["launchctl"]
 
 
@@ -584,6 +624,49 @@ def test_uninstall_with_force_removes_the_plist_before_it_stops_the_run(fake, mo
     out = r["out"]
     assert out.index(f"removed {plist}") < out.index("waiting for pid"), out
     assert "still running after 3 s; the agent is removed, so it does not start again" in out, out
+
+
+@pytest.mark.parametrize("mode,name", [("--install", "com.zotwise.discovery"),
+                                       ("--install-nightly", "com.zotwise.collect")])
+def test_install_unloads_the_agent_before_it_writes_the_new_plist(fake, mode, name):
+    plist = fake["home"] / "Library" / "LaunchAgents" / f"{name}.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/> the old one\n")
+    r = _run(fake, mode)
+    assert r["code"] == 0, r["out"]
+    label = f"gui/{os.getuid()}/{name}"
+    bootouts = [c for c in r["launchctl"] if c.startswith("bootout ")]
+    at = (fake["dir"] / "plist_at_bootout").read_text().splitlines()
+    assert at[bootouts.index(f"bootout {label}")] == "<plist/> the old one", (bootouts, at)
+    assert plistlib.loads(plist.read_bytes())["Label"] == name
+    assert r["launchctl"][-1] == f"bootstrap gui/{os.getuid()} {plist}"
+
+
+@pytest.mark.parametrize("mode,name", [("--install", "com.zotwise.discovery"),
+                                       ("--install-nightly", "com.zotwise.collect")])
+def test_install_with_force_that_gives_up_leaves_the_old_plist(fake, mode, name):
+    plist = fake["home"] / "Library" / "LaunchAgents" / f"{name}.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/> the old one\n")
+    (fake["dir"] / "agent_pid").write_text(str(_dead_pid()))       # launchd keeps naming it: it never ends
+    fake["env"]["AGENT_STOP_WAIT"] = "3"
+    r = _run(fake, mode, "--force")
+    assert r["code"] == 1, r["out"]
+    assert "still running after 3 s; the new plist is not written: the agent stays unloaded" in r["out"], r["out"]
+    assert not any(c.startswith("bootstrap") for c in r["launchctl"])
+    assert plist.read_text() == "<plist/> the old one\n"
+    assert list(plist.parent.iterdir()) == [plist]                 # no half-written copy left beside it
+
+
+@pytest.mark.parametrize("mode", ["--install", "--install-nightly"])
+def test_a_failed_bootstrap_exits_1_not_launchds_own_code(fake, mode):
+    # launchd's own code for a failed load can be 5, which the app and a terminal read as a refusal while the run
+    # is going: the script says what failed and exits 1.
+    (fake["dir"] / "bootstrap_fails").touch()
+    r = _run(fake, mode)
+    assert r["code"] == 1, r["out"]
+    assert "launchctl could not load the agent (exit 5)" in r["out"], r["out"]
+    assert "installed " not in r["out"]
 
 
 # A run stopped from outside: launchd (an unload, a logout, a restart), the app's Stop (the whole group) or Ctrl-C.

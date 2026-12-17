@@ -176,7 +176,7 @@ def _score(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespac
 def cuts_command(cfg: Config, items: Sequence[Dict[str, Any]], out: Optional[TextIO]) -> int:
     conn = open_store_readonly(store_path(cfg.data_dir))
     if conn is None:
-        say("discovery cuts: no candidates store yet (`discovery run --collect-only` creates it)", out)
+        alert("discovery cuts: no candidates store yet (`discovery run --collect-only` creates it)", out)
         return 1
     try:
         say("discovery cuts: from the stored candidates; nothing is changed", out)
@@ -227,7 +227,7 @@ def _topics_list(cfg: Config, out: Optional[TextIO]) -> int:
     may run it while a run holds the lock."""
     conn = open_store_readonly(store_path(cfg.data_dir))
     if conn is None:
-        say("No topic list stored yet; run `discovery topics --recompute`", out)
+        alert("No topic list stored yet; run `discovery topics --recompute`", out)
         return 1
     try:
         # No request is made without --recompute; the client is only the command's signature.
@@ -445,8 +445,8 @@ def _start_row(cfg: Config, run_id: str, drop: bool) -> None:
 
 def _real_run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
               factory: Optional[EmbedderFactory], extractor: Extractor, client_factory: Optional[Any]) -> int:
-    """`discovery run` without --dry-run: the whole run under the library and discovery locks, waited for up to 2
-    hours; the inventory is read afresh first, so labels see today's saves."""
+    """`discovery run` without --dry-run: the whole run under the library and discovery locks, each waited for up to
+    2 hours (so up to 4 for the two); the inventory is read afresh first, so labels see today's saves."""
     held = Held(cfg.data_dir, BOTH, f"discovery run {args.run_id}", lambda m: say(m, out))
 
     def pause(seconds: float) -> None:

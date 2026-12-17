@@ -103,8 +103,9 @@ def test_a_weekly_block_without_an_end_is_not_running_once_its_lock_and_job_are_
     s["locks"]["value"]["library"] = {"holder": "pid 4242 ask eval v1", "since": since}
     now = text_of(render(s), "now")
     assert now == "Library lock held"
-    # A block a week old is a dead run's, whatever holds the lock now: a hand ingest is that ingest.
-    s["last_runs"]["value"]["weekly"]["started"] = _local(7 * 24)
+    # A block a week old is a dead run's, whatever holds the lock now: a hand ingest is that ingest. A zotwise that
+    # gives the state says "stopped" past two days; the app's own age rule is for one that gives none.
+    s["last_runs"]["value"]["weekly"].update({"started": _local(7 * 24), "state": None})
     s["locks"]["value"]["library"] = {"holder": "pid 4242 ingest run 20261208T183005Z", "since": since}
     assert text_of(render(s), "now") == "Library lock held"
 
@@ -166,7 +167,7 @@ def test_a_scheduled_run_waiting_for_usage_is_waiting_not_idle(snap: Dict[str, A
     s = _idle(snap)
     s["last_runs"]["value"]["weekly"].update({"ended": None, "outcome": None, "note": None})
     s["last_runs"]["value"]["waiting"] = [{"run": "weekly run", "since": "2026-12-08T19:40-05:00",
-                                           "until": "2026-12-08T21:12-05:00",
+                                           "until": "2026-12-08T21:12-05:00", "kind": "usage",
                                            "message": "5-hour 95% >= 90%, sleeping until 21:12 EST",
                                            "log": "/home/example/zotwise/data/weekly_run.log"}]
     got = render(s)
@@ -236,9 +237,10 @@ _OPEN_TASK = """
 
 
 def _review(name: str, query: str, params: Dict[str, str], extra: str = "",
-            config: Optional[Dict[str, Any]] = None, plan: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+            config: Optional[Dict[str, Any]] = None, plan: Optional[Dict[str, Any]] = None,
+            foreground: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     dom = render(steps=_OPEN_TASK % {"name": name, "query": json.dumps(query), "params": json.dumps(params),
-                                     "extra": extra}, config=config, plan=plan)
+                                     "extra": extra}, config=config, plan=plan, foreground=foreground)
     got = calls(dom)
     assert "stepError" not in got, got.get("stepError")
     starts = [c for c in got["spawned"] if "control" in c and "start" in c]
@@ -446,10 +448,16 @@ def test_settings_save_an_emptied_refusal_list_as_none():
 
 
 def test_an_explore_run_writes_its_note_from_the_app(snap: Dict[str, Any]):
+    import inspect
+    from zotwise.discovery.explore import report
+    # The keys built here are the ones production builds: read from its own dict literal, so a renamed key shows.
+    built = set(re.findall(r'"(\w+)": ', inspect.getsource(report.runs_summary)))
     status = json.loads(json.dumps(snap))
-    status["discovery"]["value"]["explore_runs"] = [{"name": "MM 2026-12-13", "target": "collection:Multimodal", "papers": 40,
-                                            "above_bar": 12, "triaged": 10, "read": 3, "to_triage": 2,
-                                            "note": None}]
+    # Every key the status gives an explore run (discovery/explore/report.py runs_summary), `created` included.
+    status["discovery"]["value"]["explore_runs"] = [{"name": "MM 2026-12-13", "target": "collection:Multimodal",
+                                                     "created": "2026-12-13", "papers": 40, "above_bar": 12,
+                                                     "triaged": 10, "read": 3, "to_triage": 2, "note": None}]
+    assert set(status["discovery"]["value"]["explore_runs"][0]) == built
     dom = render(status=status, steps="""
   document.querySelector('[data-tab="control"]').click();
   await wait(300);
@@ -574,3 +582,78 @@ def test_a_usd_total_above_the_config_cap_is_refused_before_any_check() -> None:
     got = _review("discovery.triage", "judge the due", {"limit": "10", "route": "batch_api", "usd_total": "45"})
     assert "A dollar limit is needed" in got["dialog"] and "per-run cap of $20" in got["dialog"]
     assert not got["starts"]
+
+
+# Setup's schedules: an agent installed with a time the status cannot read is one to install again, as its line says.
+
+_OPEN_SETUP = """
+  document.querySelector('[data-tab="setup"]').click();
+  await wait(500);
+"""
+
+
+def test_an_installed_schedule_with_no_readable_time_asks_to_be_installed_again(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    # As the status gives it for a plist whose time cannot be read: installed, no time, no next run, the fix.
+    s["schedules"]["value"]["weekly"].update({"installed": True, "installed_when": None, "next": None,
+                                              "fix": "scripts/weekly_run.sh --install"})
+    dom = render(s, steps=_OPEN_SETUP)
+    got = calls(dom)
+    assert "stepError" not in got, got.get("stepError")
+    sched = text_of(dom, "s-sched")
+    assert "next unknown (install it again)" in sched
+    weekly = re.search(r'<div class="group"><h3><span class="dot (\w+)"></span>Weekly run</h3>(.*?)</div></div>',
+                       dom, re.S)
+    assert weekly is not None and weekly.group(1) == "warn"
+    assert 'class="btn sm primary"' in weekly.group(2) and "Install again" in weekly.group(2)
+    # The fixture's own weekly agent, installed at the time config gives, stays green with a plain Install.
+    plain = re.search(r'<div class="group"><h3><span class="dot (\w+)"></span>Weekly run</h3>(.*?)</div></div>',
+                      render(snap, steps=_OPEN_SETUP), re.S)
+    assert plain is not None and plain.group(1) == "ok" and "Install again" not in plain.group(2)
+
+
+def test_the_version_line_follows_each_refresh_while_settings_is_open(snap: Dict[str, Any], tmp_path: Path) -> None:
+    # Opened before (or left open across) a change, Settings' last line is drawn again with each status read.
+    old, now = "1111111" + "a" * 33, "2222222" + "b" * 33
+    later = _version_status(snap, now, now)
+    steps = _OPEN_SETTINGS + f"""
+  window.__fixtures.status = {json.dumps(later)};
+  // What the 30-second timer does: the window shown again reads the status at once.
+  document.dispatchEvent(new Event("visibilitychange"));
+  await wait(400);
+"""
+    dom = render(_version_status(snap, old, old), steps=steps, page=_stamped(tmp_path, old))
+    got = calls(dom)
+    assert "stepError" not in got, got.get("stepError")
+    assert text_of(dom, "version-line") == "App 2026-12-16 (1111111) · zotwise 2222222"
+
+
+def test_the_review_shows_the_dry_run_twins_own_output() -> None:
+    # The twin runs as `control start <twin> --yes --foreground --json`, answered as production answers a read
+    # action run in the foreground: its output is what the review's dry-run box shows.
+    from zotwise.control.jobs import Outcome
+    ran = Outcome("ran", "weekly_run.dry_run exited 0", "weekly_run.dry_run", ["scripts/weekly_run.sh", "--dry-run"],
+                  code=0, stdout="Dry run: the weekly run would ingest 3 papers").as_dict()
+    got = _review("weekly_run.now", "weekly run", {}, extra='form.querySelector("[data-allow-batch]").checked = true;',
+                  foreground=ran)
+    assert "Dry run: the weekly run would ingest 3 papers" in got["dialog"], got["dialog"]
+
+
+
+# Every holder a weekly step writes into the library lock, as that step's code writes it: while one of them holds
+# the lock, a young block with no pid is the running weekly run.
+_WEEKLY_STEP_HOLDERS = ["pid 4242 discovery add-ticked 20261208T183005Z", "pid 4242 ingest run 20261208T183005Z",
+                        "pid 4242 consolidate 20261208T183005Z", "pid 4242 summaries 20261208T183005Z",
+                        "pid 4242 equations fill 20261208T183005Z", "pid 4242 check", "pid 4242 all (render)"]
+
+
+@pytest.mark.parametrize("holder", _WEEKLY_STEP_HOLDERS)
+def test_a_young_block_with_no_pid_is_running_while_any_weekly_step_holds_the_lock(snap: Dict[str, Any],
+                                                                                   holder: str) -> None:
+    s = _idle(snap)
+    # A zotwise from before the block's state was given: the lock and the age decide.
+    s["last_runs"]["value"]["weekly"].update({"started": _local(2), "ended": None, "outcome": None, "note": None,
+                                              "state": None})
+    s["last_runs"]["value"]["waiting"] = []
+    s["locks"]["value"]["library"] = {"holder": holder, "since": "2026-12-08T18:30-05:00"}
+    assert "Weekly run" in text_of(render(s), "now")

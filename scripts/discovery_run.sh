@@ -29,7 +29,9 @@ fetched are stored, and `zotwise discovery triage` then `zotwise discovery note`
   --install-nightly    write and load the nightly collect agent (com.zotwise.collect) at
                        discovery_collect_time; refused while discovery_collect_nightly is false
   --uninstall-nightly  remove the nightly agent's plist and unload it
-  --force          with an install or uninstall: go on while that agent's run is running, which stops it
+  --force          with an install or uninstall: go on while that agent's run is running, which stops it;
+                   waits up to 70 seconds for it to end, and exits 1 if it is still going (an install then
+                   leaves the old plist as it was)
   --scheduled      how the launchd agent starts it: at the 5-hour cap it waits for the reset (up to
                    max_wait_hours), at the weekly cap it skips triage and still writes the note
   -q, --quiet      the end line only; passed on to zotwise
@@ -46,7 +48,7 @@ given up to 30 seconds. No notification and no note: what it stored stays, and z
 zotwise discovery note finish it later. A stopped nightly collect logs `collect: stopped (SIGTERM)` and keeps the
 last night's result. An uninstall removes the plist before it stops a run, so the agent is gone whatever happens.
 
-Exit: 0 completed; 1 stopped, failed, or no run line was written; 2 bad arguments; 5 an install or uninstall
+Exit: 0 completed; 1 stopped, failed, or no run row was written; 2 bad arguments; 5 an install or uninstall
 refused while that agent's run is running (pass --force to stop it); 143, 129 or 130 stopped by SIGTERM, SIGHUP
 or SIGINT.
 EOF
@@ -143,14 +145,17 @@ if [[ $MODE == install_nightly ]]; then
     echo "discovery_run.sh: discovery_collect_nightly is false in config.toml; set it to true to install the nightly collect" >&2
     exit 1
   fi
-  # Unloading an agent stops a run it started: refused while one is going, unless --force (as for each below).
-  guard_agent "$NIGHTLY_LABEL" "the nightly collect" discovery_run.sh --install-nightly
   AGENT_PATH="$(agent_path)" || exit 1
   mkdir -p "$(dirname "$NIGHTLY_PLIST")" "$LOG_DIR"
+  # The new plist is made aside first (the slow part), so the guard and the unload follow each other at once; it
+  # is written only once the agent is unloaded, so a --force that gives up on the run leaves the old one as it was.
+  trap 'rm -f "$NIGHTLY_PLIST.tmp"' EXIT
   "${HELPER[@]}" plist --nightly --repo "$REPO" --path "$AGENT_PATH" > "$NIGHTLY_PLIST.tmp"
-  mv "$NIGHTLY_PLIST.tmp" "$NIGHTLY_PLIST"
+  # Unloading an agent stops a run it started: refused while one is going, unless --force (as for each below).
+  guard_agent "$NIGHTLY_LABEL" "the nightly collect" discovery_run.sh --install-nightly
   unload_agent "$NIGHTLY_LABEL" discovery_run.sh --install-nightly
-  launchctl bootstrap "gui/$UID" "$NIGHTLY_PLIST"
+  mv "$NIGHTLY_PLIST.tmp" "$NIGHTLY_PLIST"
+  load_agent "$NIGHTLY_PLIST" discovery_run.sh
   echo "installed $NIGHTLY_PLIST: every night at $S_collect_time; one line a night in $LOG_DIR/collect_launchd.log"
   exit 0
 fi
@@ -164,15 +169,17 @@ if [[ $MODE == uninstall_nightly ]]; then
 fi
 
 if [[ $MODE == install ]]; then
-  guard_agent "$LABEL" "the discovery run" discovery_run.sh --install
   AGENT_PATH="$(agent_path)" || exit 1
   mkdir -p "$(dirname "$PLIST")" "$LOG_DIR"
+  # Made aside, then guard and unload at once, then written: as for the nightly agent above.
+  trap 'rm -f "$PLIST.tmp"' EXIT
   "${HELPER[@]}" plist --repo "$REPO" --path "$AGENT_PATH" > "$PLIST.tmp"
-  mv "$PLIST.tmp" "$PLIST"
+  guard_agent "$LABEL" "the discovery run" discovery_run.sh --install
   # Idempotent: an agent already loaded is unloaded first.
   remove_old_agent
   unload_agent "$LABEL" discovery_run.sh --install
-  launchctl bootstrap "gui/$UID" "$PLIST"
+  mv "$PLIST.tmp" "$PLIST"
+  load_agent "$PLIST" discovery_run.sh
   echo "installed $PLIST: every $S_weekday at $S_time ($S_source); launchd output in $LOG_DIR/discovery_launchd.log"
   exit 0
 fi

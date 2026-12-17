@@ -71,13 +71,20 @@ summary, and the render line says how many such records there were and that thei
 database". Until the file is fixed the corpus database keeps that paper's previous rows and the index and hubs keep
 its concepts and hub rows from them, so no hub it carried is deleted or parked. A paper gone from Zotero is the
 exception: it leaves the corpus database, index and hubs like any gone paper, whatever its JSON says.
-The corpus database build treats a JSON that parses but has a field of the wrong shape (a hand edit that left
-`concepts` a list, say) the same way: the file is named and skipped, and the paper keeps its previous rows; one such
-record never fails the build.
+A JSON that parses but has a field of the wrong shape (a hand edit that left `concepts` a list, say) is treated the
+same way by the whole render, `zotwise all`, `index` and `hubs` included: the file is named with "a field has the wrong
+shape", its note is left as it is, the paper keeps its previous database rows and its concepts and hub rows from
+them, and one such record never fails the render or the build.
 A paper the corpus database never had (a first extraction that will not parse) is left out of the database, the
 index and the hubs; the database build then stores no corpus fingerprint, so the next build tries it again (every ingest builds the
 database again while its last build skipped a record, even with nothing else changed), and
-the weekly run note says `corpus database incomplete`. A Batch API run waits at most `api_batch_max_wait_hours` in all for its open batches, not per batch; if the key
+the weekly run note says `corpus database incomplete`. Every build that skips records, and the first complete build
+after one, writes a `corpus-db` line to `data/run_log.jsonl` with the skipped keys (none once it is complete),
+whichever command built it: ingest, `zotwise all` or a hand `zotwise db build`. The weekly note reads its records
+from those lines. `zotwise db status` names the records the last build skipped until the next build, so a JSON fixed
+since still shows there until then.
+`zotwise render <path to one JSON>` on a record that will not parse, or has the wrong shape, renders nothing and
+exits 1. A Batch API run waits at most `api_batch_max_wait_hours` in all for its open batches, not per batch; if the key
 is rejected while polling, the run stops with the reason and the next run collects the open batches. In the summary,
 the changed-PDF papers said to be queued again are only those in this run's queue.
 
@@ -109,7 +116,8 @@ Every extraction runs as a subscription session by default (`extract_route = "su
 route sends one Message Batches request per paper instead, paid from API credits, priced before it is sent and
 capped per run. See [Automation](automation.md#routes).
 
-A dry run of the `batch_api` route reads every queued PDF in place to count its pages and runs the attachment
-gate on it (nothing is copied or changed on disk), so it takes a moment on a long queue. A MIME-wrapped file is sized
-by the repaired bytes the run would send, and a paper whose request would be over the Batch API's size limit is
-listed as not sent.
+A dry run of the `batch_api` route reads, in place, each queued PDF whose page count is not known yet to count its
+pages (one already counted is only sized), and runs the attachment gate on every queued PDF that is not MIME-wrapped
+(nothing is copied or changed on disk), so it takes a moment on a long queue. A MIME-wrapped file is sized by the
+repaired bytes the run would send and priced rather than gated, and a paper whose request would be over the Batch
+API's size limit is listed as not sent.

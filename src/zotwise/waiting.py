@@ -9,40 +9,41 @@ about letting go of the locks written at the same moment. So a run is waiting wh
 has only lines of that moment after it, and its seconds have not run out (with a margin: the next line comes
 when the run takes up again). A run stopped during its wait writes its end line (`end: stopped (SIGTERM)` from the
 scripts, `interrupted (SIGTERM)` from a zotwise run), which ends the wait however soon it came; a wait that began
-before the machine last booted is over, since no process outlives a boot; a run killed otherwise reads as waiting
-until the wait's time, never longer. After the wait the run takes its locks back, waiting for them when another
+before the machine last booted is over, since no process outlives a boot; so is one whose waiting line names its
+process (`wait <seconds> s (pid <n>): <why>`) once that process is gone; a run killed otherwise (a line from before
+the id was written) reads as waiting until the wait's time, never longer. After the wait the run takes its locks back, waiting for them when another
 run took them meanwhile; while it does, its `<lock>.wanted` file names it, so it is still running.
 
 Nothing here writes, locks or reaches the network.
 """
 
-import ctypes
-import ctypes.util
-import functools
 import re
-import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from .console import RUNS_DIR
-from .lock import DISCOVERY, LIBRARY, alive, held_by, lock_path, waiters
+from .lock import (DISCOVERY, LIBRARY, _read_boot_time, alive, boot_time, held_by, lock_path, process_start, reused,
+                   waiters)
 
-__all__ = ["WEEKLY_FIX", "WEEKLY_START", "boot_time", "discovery_run_live", "holds_lock", "log_wait", "waiting_runs", "wants_lock",
-           "weekly_block", "weekly_log_tail"]
+__all__ = ["WEEKLY_FIX", "WEEKLY_START", "_read_boot_time", "boot_time", "discovery_run_live", "holds_lock", "log_wait",
+           "waiting_runs", "wants_lock", "weekly_block", "weekly_log_tail"]
 
 WEEKLY_START = " start: weekly run"
 # `2026-12-11 10:45:34 wait 1586 s: ...`, `... consolidate: wait 3600 s: ...` (the scripts' logs) or
 # `2026-12-11 10:45:34,823 INFO zotwise.run: wait 1586 s: ...` (a zotwise run log).
 _STAMP = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+# The waiting process's id follows the seconds, `wait 1586 s (pid 4242): ...`, so a wait whose process is gone is
+# over at once; lines from before the id was written have none.
 _WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:,\d+)? (?:\w+ [\w.]+: )?(?:consolidate: )?"
-                   r"wait (\d+) s: (.*)$")
+                   r"wait (\d+) s(?: \(pid (\d+)\))?: (.*)$")
 # A script waiting for a lock, one line a poll: scripts/weekly_run.sh at its start,
 # `2026-12-11 10:45:34 wait: the library lock is held (pid 42 ingest); waited 25 of 120 minutes`, and
 # scripts/auto_run.sh after its usage wait when another run took a lock meanwhile,
 # `... wait: a lock is held by another zotwise run, taken while ...; waited 30 of 120 minutes, checking every 5
-# minutes`. Neither holds a lock while it waits, so without these lines the screens would call it idle.
-_LOCK_WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) wait: ((?:the \S+|a) lock is held .*?); waited (\d+) of "
+# minutes`. Neither holds a lock while it waits, so without these lines the screens would call it idle. A lock's name
+# may be more than one word: the old single lock is `the old ingest lock`.
+_LOCK_WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) wait: ((?:the .+?|a) lock is held .*?); waited (\d+) of "
                         r"(\d+) minutes(?:, checking every \d+ minutes)?$")
 # The line a run writes as it ends: the scripts' `end: ...` (a signal's too), `stop: ...` and `done: ...` lines,
 # and a zotwise run log's `interrupted (...)` line on a signal. After one the run is not waiting, however soon.
@@ -59,6 +60,8 @@ WEEKLY_OPEN_MAX_S = 48 * 3600
 # The weekly script's start line ends with its process id (`...; pid 12345`), so a block with no end line can be told
 # a live run's from a dead one's. Lines from before it wrote one have none.
 _START_PID = re.compile(r"; pid (\d+)\s*$")
+# The weekly script's own end line, `<date> <time> end: <outcome>`; a step line whose text holds " end: " is not one.
+_END_LINE = re.compile(r"^\S+ \S+ end: (.*)$")
 # What starts the weekly run again after one that stopped without its end line: nothing resumes it on its own.
 WEEKLY_FIX = "scripts/weekly_run.sh --now"
 
@@ -90,11 +93,13 @@ def _wait_line(line: str) -> Optional[Dict[str, Any]]:
     """A waiting line: its stamp, the seconds left from it, its message and its kind (usage or lock); else None."""
     match = _WAIT.match(line)
     if match is not None:
-        return {"stamp": match.group(1), "seconds": int(match.group(2)), "message": match.group(3), "kind": "usage"}
+        pid = int(match.group(3)) if match.group(3) else None
+        return {"stamp": match.group(1), "seconds": int(match.group(2)), "message": match.group(4), "kind": "usage",
+                "pid": pid}
     match = _LOCK_WAIT.match(line)
     if match is not None:
         left = max(int(match.group(4)) - int(match.group(3)), 0) * 60
-        return {"stamp": match.group(1), "seconds": left, "message": match.group(2), "kind": "lock"}
+        return {"stamp": match.group(1), "seconds": left, "message": match.group(2), "kind": "lock", "pid": None}
     return None
 
 
@@ -120,6 +125,9 @@ def log_wait(lines: Sequence[str], now: float) -> Optional[Dict[str, Any]]:
         booted = boot_time()
         if booted is not None and since < booted:
             return None              # a restart since the wait began killed the run
+        pid = found["pid"]
+        if pid is not None and (not alive(pid) or reused(since, process_start(pid), booted)):
+            return None              # the waiting process is gone (killed with no end line), or its id was handed on
         until = since + found["seconds"]
         if now > until + MARGIN_S:
             return None              # the wait's time ran out with nothing after it: the run was stopped
@@ -152,43 +160,14 @@ def discovery_run_live(data_dir: Path, run_id: str, now: float) -> bool:
     return holds_lock(data_dir, holder) or wants_lock(data_dir, holder) or log_wait(_tail(log), now) is not None
 
 
-@functools.lru_cache(maxsize=1)
-def _read_boot_time() -> Optional[float]:
-    # The kernel's own record, read without starting a process. Not time.time() minus a monotonic clock: on macOS
-    # CLOCK_MONOTONIC stops while the Mac sleeps, which would put the boot later than it was (by every sleep since)
-    # and read a live run that started before a sleep as killed. macOS keeps the boot time in the sysctl
-    # kern.boottime (a struct timeval); Linux in /proc/stat's btime line. Elsewhere, or when the read fails, there
-    # is none and the pid alone decides.
-    try:
-        if sys.platform == "darwin":
-            libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-            buf = (ctypes.c_long * 2)()            # tv_sec, then tv_usec and padding
-            size = ctypes.c_size_t(ctypes.sizeof(buf))
-            if libc.sysctlbyname(b"kern.boottime", buf, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
-                return None
-            return float(buf[0]) if buf[0] > 0 else None
-        if sys.platform.startswith("linux"):
-            for line in Path("/proc/stat").read_text(encoding="ascii").splitlines():
-                if line.startswith("btime "):
-                    return float(line.split()[1])
-    except (OSError, ValueError, AttributeError, TypeError):
-        return None
-    return None
-
-
-def boot_time() -> Optional[float]:
-    """When this machine last booted (seconds since the epoch), or None when it cannot be read."""
-    return _read_boot_time()
-
-
 def stopped_by_signal(end: Optional[str]) -> bool:
     """Whether a weekly end line's outcome ("stopped (SIGTERM)", from the script's trap) says a signal stopped
     the run."""
     return (end or "").startswith("stopped (SIG")
 
 
-def weekly_block(lines: Sequence[str], now: float,
-                 is_alive: Callable[[int], bool] = alive) -> Optional[Dict[str, Any]]:
+def weekly_block(lines: Sequence[str], now: float, is_alive: Callable[[int], bool] = alive,
+                 started: Optional[Callable[[int], Optional[float]]] = None) -> Optional[Dict[str, Any]]:
     """The weekly log's last block, as the screens read it: {"state", "since", "pid", "last_line_at", "end"}, or
     None when the log has no block. end is the end line's outcome, None without one.
 
@@ -196,8 +175,10 @@ def weekly_block(lines: Sequence[str], now: float,
     "running" while the process its start line names lives, whatever the block's age, and "stopped" once it is
     gone (killed from outside: a restart, a logout). A block that started before the machine last booted is
     "stopped" though its process id may be alive: the restart killed the run, and a new process holds the id; so is
-    one whose start line names no process (written before the script recorded it). Such a block started after the
-    boot is "unknown" while it is younger than two days and "stopped" after."""
+    one whose id names a process that started after the block did (the run was killed hard, and the id handed on).
+    A block whose start line names no process (written before the script recorded it) and that started after the
+    boot is "unknown" while it is younger than two days and "stopped" after. `is_alive` and `started` are the
+    process probes (a test's or doctor's)."""
     starts = [i for i, line in enumerate(lines) if WEEKLY_START in line]
     if not starts:
         return None
@@ -208,7 +189,7 @@ def weekly_block(lines: Sequence[str], now: float,
     pid = int(pid_match.group(1)) if pid_match else None
     last = next((m.group(1) for m in (_STAMP.match(line) for line in reversed(block)) if m), None)
     out: Dict[str, Any] = {"since": since, "pid": pid, "last_line_at": last, "end": None}
-    ends = [line.split(" end: ", 1)[1].strip() for line in block if " end: " in line]
+    ends = [m.group(1).strip() for m in (_END_LINE.match(line) for line in block) if m]
     if ends:
         return {**out, "state": "ended", "end": ends[-1]}
     booted = boot_time()
@@ -217,7 +198,8 @@ def weekly_block(lines: Sequence[str], now: float,
     if pid is None:
         young = since is not None and now - since <= WEEKLY_OPEN_MAX_S
         return {**out, "state": "unknown" if young else "stopped"}
-    return {**out, "state": "running" if is_alive(pid) else "stopped"}
+    live = is_alive(pid) and not reused(since, (started or process_start)(pid), booted)
+    return {**out, "state": "running" if live else "stopped"}
 
 
 def _weekly_block_start(lines: Sequence[str], now: float) -> Optional[float]:
@@ -236,7 +218,8 @@ def waiting_runs(data_dir: Path, discovery_log: Optional[Path], now: float) -> L
     "message", "kind", "log"}."""
     out: List[Dict[str, Any]] = []
     weekly_log, auto_log = data_dir / "weekly_run.log", data_dir / "auto_run.log"
-    weekly_lines = _tail(weekly_log)
+    # The same tail the status reads the block from: a long lock wait at the start must not push the start line out.
+    weekly_lines = weekly_log_tail(data_dir)
     open_since = _weekly_block_start(weekly_lines, now)
     wait = log_wait(weekly_lines, now) if open_since is not None else None
     if wait is not None:

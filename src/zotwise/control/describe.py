@@ -16,9 +16,10 @@ DESCRIBE: Dict[str, str] = {
     "zotwise.loaded_commit": "The commit this process loaded when it started (a chat's tool server keeps it until "
                              "the Claude app is restarted); null outside a git checkout.",
     "zotwise.commit": "The repository's commit now; null outside a git checkout.",
-    "zotwise.behind": "True when src/ or scripts/ differ between loaded_commit and commit: this process runs "
-                      "older code, and restarting it (the Claude app, for a chat) loads the new. A commit that "
-                      "changes only specs or docs leaves it false; changes not yet committed do not count.",
+    "zotwise.behind": "True when the files under src/ or scripts/ (paths and contents) differ from those this "
+                      "process loaded when it started: it runs older code, and restarting it (the Claude app, for "
+                      "a chat) loads the new. Edits not yet committed count; a commit that changes only specs or "
+                      "docs leaves it false.",
     "zotwise.app_sha256": "The sha256 of app/zotwise.html in the repository now; null when there is none. The app "
                           "compares it with the hash of the page it was published from: only a change to the page "
                           "itself means the app should be republished.",
@@ -57,9 +58,10 @@ DESCRIBE: Dict[str, str] = {
                          "line, since, until and its message. kind is usage, or lock when the weekly run waits at "
                          "its start for another run's library lock, or an auto run waits for a lock another run took "
                          "during its usage wait (until is then the end of its 2-hour lock wait). A wait followed by "
-                         "the run's end line, or begun before the Mac last booted, is over and not listed. "
-                         "A run that waits holds no lock, so it shows under no "
-                         "lock and no job; it is not idle, and goes on by itself at until.",
+                         "the run's end line, begun before the Mac last booted, or whose waiting process (named on "
+                         "its waiting line) is gone, is over and not listed. A run that waits holds no lock, so it "
+                         "shows under no lock and no job; it is not idle and goes on by itself: a usage wait at "
+                         "until, a lock wait as soon as the lock is free, giving up at until.",
     "usage.state": "current: a subscription usage reading at least one of whose windows resets in the future. "
                    "stale: every window of the newest reading has passed its reset time, so it says nothing about "
                    "usage now. none: no session log holds a reading. Only a current reading gives percentages.",

@@ -21,16 +21,17 @@ started from the app stops at once at a cap, before or during triage, with exit 
 The Batch API route reads no subscription usage and runs as before.
 """
 
+import os
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Sequence, TextIO
 
 from .. import sessions
 from ..config import Config
-from ..console import alert, say
+from ..console import say
 from ..exit_codes import EXIT_LOCK
 from ..ingest.extract import Extractor, run_claude
-from ..lock import LockHeld
+from ..lock import LOCK_WAIT_SECONDS, LockHeld
 from ..usage import decide, reading
 from ..usage_caps import caps_for
 from .triage.run import BATCH_API
@@ -48,6 +49,9 @@ MAX_ROUNDS = 12
 
 HAND_STOP_CODE = 3                  # a usage cap, as every command exits at one
 LOCKS_NOT_BACK = "could not take the locks back after the usage wait"
+# How long the run waited for them, said wherever the give-up is: each lock is waited for in turn.
+LOCK_WAIT_SAID = (f"the lock wait is up to {LOCK_WAIT_SECONDS // 3600:g} hours per lock, "
+                  f"{2 * LOCK_WAIT_SECONDS // 3600:g} for the two")
 
 
 @dataclass(frozen=True)
@@ -105,7 +109,8 @@ def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_i
             say(why, out)
             return SundayTriage(HAND_STOP_CODE, why, hand_stop=True)
         if d["action"] == "wait":
-            say(f"wait {d['wait']} s: {d['message']}", out)
+            # The process's id, so the screens read a wait whose process is gone (killed, no end line) as over.
+            say(f"wait {d['wait']} s (pid {os.getpid()}): {d['message']}", out)
             # Whatever triage wrote is committed before the locks are let go for the wait.
             if conn is not None:
                 conn.commit()
@@ -117,8 +122,8 @@ def sunday_triage(cfg: Config, conn: Any, items: Sequence[Dict[str, Any]], run_i
             if held:
                 # The pause let go of both locks and another run kept them past the lock wait: what triage stored
                 # is committed, and the run ends as a hand stop does (exit 5), with no note, saying what to run.
-                why = f"{LOCKS_NOT_BACK} ({held})"
-                alert(why, out)
+                # Said once, by the stop line the caller writes with this reason.
+                why = f"{LOCKS_NOT_BACK} ({held}; {LOCK_WAIT_SAID})"
                 return SundayTriage(EXIT_LOCK, why, hand_stop=True)
             waited += d["wait"]
             continue

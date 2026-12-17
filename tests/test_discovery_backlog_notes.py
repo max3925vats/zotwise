@@ -105,3 +105,41 @@ def test_insert_items_adds_missing_year_headings_in_order_and_keeps_other_lines(
              "- nu", "## Added to library", "- z"]
     pos = [out.split("\n").index(x) for x in order]
     assert pos == sorted(pos)
+
+
+def test_a_stop_between_two_notes_lists_no_item_twice(env, monkeypatch):  # noqa: F811
+    # The notes are written one at a time. A stop after the first is written (a crash, a full disk on the second)
+    # must not leave its items without their `shown` rows, or the next notes run lists them in it again.
+    from zotwise.discovery.backlog import notes as backlog_notes
+    ids = _seed(env, 4, months=("2026-03-10",))
+    hic, ads = HUBS[0][0], HUBS[1][0]
+    calls = {ids[0]: ("read", (hic,)), ids[1]: ("read", (ads,))}
+    _run(["--route", "subscription"], FakeTriage(write=_writer(calls)))
+    folder = env.vault_root / env.discovery_dir / "Backlog"
+    conn = open_store(store_path(env.data_dir))
+    conn.execute("DELETE FROM shown")              # as before any notes run
+    conn.commit()
+    for name in (f"{hic}.md", f"{ads}.md"):
+        (folder / name).unlink()
+    real = backlog_notes.write_atomic
+    written = []
+
+    def second_fails(path, text):
+        if path.parent == folder and path.name in (f"{hic}.md", f"{ads}.md"):
+            if written:
+                raise OSError("disk full")
+            written.append(path.name)
+        return real(path, text)
+    monkeypatch.setattr(backlog_notes, "write_atomic", second_fails)
+    try:
+        write_backlog_notes(env, conn, NOW)
+    except OSError:
+        pass
+    conn.close()
+    monkeypatch.setattr(backlog_notes, "write_atomic", real)
+    conn = open_store(store_path(env.data_dir))
+    write_backlog_notes(env, conn, NOW)
+    conn.close()
+    for name, cid in ((f"{hic}.md", ids[0]), (f"{ads}.md", ids[1])):
+        text = (folder / name).read_text()
+        assert text.count(f"<!-- cand_id: {cid} -->") == 1, text

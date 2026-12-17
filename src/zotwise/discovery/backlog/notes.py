@@ -201,7 +201,7 @@ def write_backlog_notes(cfg: Config, conn: sqlite3.Connection, now: datetime, so
 
 def unscored_text(n: int) -> str:
     return (f"{UNSCORED_PREFIX} {n} {'candidate' if n == 1 else 'candidates'} in these windows had nothing to "
-            "score (no title or abstract to embed), so triage never sees them and no note lists them.")
+            "score (no title to embed), so triage never sees them and no note lists them.")
 
 
 def set_unscored_line(text: str, n: int) -> str:
@@ -270,7 +270,9 @@ def _write(cfg: Config, conn: sqlite3.Connection, now: datetime, source: str) ->
         write_atomic(path, insert_items(text, by_year))
         conn.executemany("INSERT OR REPLACE INTO shown (cand_id, note_date, section, doi, note_file) VALUES (?,?,?,?,?)",
                          [(int(r["cand_id"]), day, kind.section, r["doi"], rel) for r in rows])
-    conn.commit()
+        # Committed per note, right after its write: a stop before the next note leaves none of these items
+        # unrecorded, so the next notes run does not list them in this note again.
+        conn.commit()
     line = (f"{kind.title} notes: {len(due)} new items in {len(groups)} notes ("
             + ", ".join(sorted(groups)) + f") in {Path(cfg.discovery_dir) / kind.folder}")
     return f"{line}; {published}" if published else line

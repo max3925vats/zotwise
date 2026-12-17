@@ -51,3 +51,28 @@ def test_the_pass_skips_an_unreadable_record_names_it_and_fails_nothing(tmp_path
     assert any(r.levelno == logging.ERROR and "render: skipped KBAD.json" in r.getMessage() for r in caplog.records)
     assert not any("FAILED KBAD.json" in r.getMessage() for r in caplog.records)
     assert capsys.readouterr().out == ""
+
+
+def test_rendering_one_unreadable_record_by_its_path_fails(tmp_path: Path, caplog, capsys) -> None:
+    # Asked for that one note, a record that cannot be read is a failure, not a silent "0 rendered".
+    cfg, note = _broken_library(tmp_path)
+    before = note.read_text()
+    target = next(cfg.out_dir.glob("*/KBAD.json"))
+    args = argparse.Namespace(command="render", target=str(target), dry_run=False)
+    with caplog.at_level(logging.INFO):
+        code = cli._passes(args, cfg, cfg.vault_root, target, cfg.index_dir)
+    assert code == 1
+    assert note.read_text() == before
+    assert any(r.levelno == logging.ERROR and "render: skipped KBAD.json" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("command", ["index", "hubs"])
+def test_index_and_hubs_name_an_unreadable_record_under_their_own_name(tmp_path: Path, caplog, command: str) -> None:
+    cfg, _ = _broken_library(tmp_path)
+    args = argparse.Namespace(command=command, target=None, dry_run=False)
+    with caplog.at_level(logging.INFO):
+        code = cli._passes(args, cfg, cfg.vault_root, cfg.out_dir, cfg.index_dir)
+    assert code == 0
+    assert any(r.levelno == logging.ERROR and f"{command}: skipped KBAD.json" in r.getMessage()
+               for r in caplog.records)
+    assert not any("render: skipped" in r.getMessage() for r in caplog.records)

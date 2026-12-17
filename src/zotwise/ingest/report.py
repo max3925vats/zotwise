@@ -78,6 +78,7 @@ class RunReport:
     database_why: str = "file was missing"                           # why that build ran
     error: Optional[str] = None                              # an exception that ended the run
     interrupted: Optional[str] = None                        # the signal or Ctrl-C that ended the run
+    logged: bool = False                                     # the run's line is in run_log.jsonl
     # Sessions at once, and whether a usage threshold stopped new starts (exit 3).
     workers: int = 1
     caps_line: str = ""          # the task's usage caps in force, for the dry run

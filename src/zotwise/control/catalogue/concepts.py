@@ -9,7 +9,9 @@ GROUPS = [
     Group("concepts", "Concepts",
           "The concept layer of the hubs: which concept names are the same concept (consolidate and the merges "
           "it proposes), the cited summary and background explainer on each hub, and equations the extraction "
-          "left empty. The model steps start sessions on your subscription; reviewing merges does not."),
+          "left empty. The model steps start sessions on your subscription; reviewing merges does not. With a "
+          "step's Batch API fallback switched on in Settings (summaries, equations), what a usage limit leaves goes "
+          "to the Batch API, which costs money."),
 ]
 
 _CONSOLIDATE = Action(

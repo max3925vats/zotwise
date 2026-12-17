@@ -104,12 +104,14 @@ _LEAD = re.compile(r"^\[?([A-Za-z0-9_.]+)\]?")
 # A table's own errors name the table and then the key: "[control] key must be ..." and "unknown key(s) in
 # [control]: a, b". The key's row is `table.key`, so only it fails, not every row of the table.
 _TABLE_LEAD = re.compile(r"^\[([A-Za-z0-9_.]+)\] ([A-Za-z0-9_]+)\b")
-_TABLE_LIST = re.compile(r"^in \[([A-Za-z0-9_.]+)\]: (.*)$")
+_TABLE_LIST = re.compile(r"^(?:or sub-table\(s\) )?in \[([A-Za-z0-9_.]+)\]: (.*)$")
+# An old top-level key's bad value is named after the file's own name: "config.toml ask_five_hour_max must be".
+_FILE_NAMED = re.compile(r"^config\.toml (?=[A-Za-z0-9_])")
 
 
 def _error_keys(error: str) -> List[str]:
     """The keys a loader error is about, read from where the loader puts them."""
-    rest = re.sub(r"^.*?\.toml: ", "", error, count=1)
+    rest = _FILE_NAMED.sub("", re.sub(r"^.*?\.toml: ", "", error, count=1), count=1)
     for pattern in _LISTS:
         listed = pattern.match(rest)
         if listed:
@@ -132,7 +134,8 @@ def _names(name: str, keys: List[str]) -> bool:
 
 def _verdict(name: str, present: bool, placeholder: bool, error: Optional[str], cfg: Optional[Config],
              key_kind: str) -> str:
-    if key_kind == "moved":
+    if key_kind == "moved" and not (error and _names(name, _error_keys(error))):
+        # An old key is still read, so a value the loader refuses fails its row like any other.
         return f"warn: moved to {MOVED[name]}; still used as that until you move it"
     if key_kind == "retired":
         return "warn: retired and ignored, still accepted so an old config loads; the line can be removed"

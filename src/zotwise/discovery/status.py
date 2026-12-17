@@ -208,13 +208,13 @@ def explore_only_line(conn: sqlite3.Connection, cfg: Config, gone: Optional[Abst
             f"each explore run triages its own)")
 
 
-def explore_waiting(cfg: Config, conn: sqlite3.Connection) -> List[str]:
-    """Explore runs with papers above the bar still to triage, when any."""
+def explore_waiting(cfg: Config, conn: sqlite3.Connection, removal: Optional[Removal] = None) -> List[str]:
+    """Explore runs with papers above the bar still to triage, when any. `removal`: the screen's cut set."""
     from .explore.report import waiting_line
     from .explore.tables import has_tables
     if not has_tables(conn):
         return []
-    line = waiting_line(cfg, conn, _version_in_use(conn, cfg))
+    line = waiting_line(cfg, conn, _version_in_use(conn, cfg), removal)
     return [line] if line else []
 
 
@@ -299,7 +299,7 @@ def status_lines(cfg: Config, items: Sequence[Dict[str, Any]], today: Optional[d
         if conn is not None:
             lines.append(held_line(cfg, conn))
             lines.append(explore_only_line(conn, cfg, gone))
-            lines.extend(explore_waiting(cfg, conn))
+            lines.extend(explore_waiting(cfg, conn, removal))
         lines.append(reference_line(cfg, items))
         lines.append(adds_line(cfg, conn))
         lines.extend(cut_lines(conn, cfg, digest, removal))

@@ -393,3 +393,31 @@ def test_zotero_field_change_alone_triggers_render(env):
     z.top[0]["data"]["title"] = "A corrected title"
     code, text = _run(env)
     assert "notes changed 1" in text
+
+
+@pytest.mark.parametrize("where", ["inventory read", "queue"])
+@pytest.mark.parametrize("stop", ["SIGTERM", "Ctrl-C"])
+def test_a_stop_before_the_extractions_still_writes_the_interrupted_run_line(env, monkeypatch, where, stop):
+    # The longest step before any session is the full inventory read; a stop there (or while the queue is being
+    # worked out) is still a run that was interrupted, and the run log says so.
+    import signal
+    from zotwise.ingest import driver
+    from zotwise.lock import Interrupted
+    tmp, z, cfg = env
+    z.item("K1")
+
+    def stop_here(*args, **kwargs):
+        if stop == "SIGTERM":
+            raise Interrupted(signal.SIGTERM)
+        raise KeyboardInterrupt
+
+    if where == "inventory read":
+        monkeypatch.setattr(driver, "build_inventory", stop_here)
+    else:
+        monkeypatch.setattr(driver, "extracted_keys", stop_here)
+    code, text = _run(env)
+    assert code == (143 if stop == "SIGTERM" else 130), text
+    runs = [line for line in _log(cfg) if line.get("type") == "run"]
+    assert len(runs) == 1 and runs[0]["outcome"] == "interrupted", runs
+    assert runs[0]["interrupted"] == ("SIGTERM" if stop == "SIGTERM" else "Ctrl-C")
+    assert not (cfg.data_dir / "library.lock").exists()

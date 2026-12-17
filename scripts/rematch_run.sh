@@ -27,7 +27,13 @@ Examples:
   scripts/rematch_run.sh --check
   scripts/rematch_run.sh
 
-Exit: 0 the pass is complete; 1 stopped (days ran out, or zotwise failed); 2 bad arguments.
+A signal (SIGTERM from the app's Stop, a logout or a restart; SIGHUP; Ctrl-C) ends the script cleanly:
+`end: stopped (SIGTERM)` first, then the pass under way is told to stop and given up to 30 seconds. What the
+pass resolved stays in the rematch cache; run the script again to carry on.
+
+Exit: 0 the pass is complete; 1 stopped (days ran out, or zotwise failed); 2 bad arguments;
+143, 129 or 130 stopped by SIGTERM, SIGHUP or SIGINT. A pass refused because another run holds a lock (zotwise
+exit 5) is waited out and tried again, as a stopped pass is.
 EOF
 }
 
@@ -52,13 +58,19 @@ done
 check_output_flags
 [[ $QUIET -eq 0 || $CHECK -eq 0 ]] || rerun_showing_last_line "${BASH_SOURCE[0]}" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 
-# macOS: keep the Mac from idle sleep for the whole pass, the waits included.
+# macOS: keep the Mac from idle sleep for the whole pass, the waits included. caffeinate watches this process
+# rather than running it, so a signal reaches this script and its trap below.
 if [[ $CHECK -eq 0 && -z "${REMATCH_RUN_CAFFEINATED:-}" && "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
   export REMATCH_RUN_CAFFEINATED=1
-  exec caffeinate -i bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+  # In a subshell, so it is no job of this script and a signal passed on to zotwise never reaches it.
+  ( caffeinate -i -w "$$" >/dev/null 2>&1 & )
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# pause, run_child, pass_on and wait_children: zotwise and the waits run in the background, so a signal is acted on
+# at once (bash runs a trap only once a command in the foreground has ended).
+# shellcheck source=scripts/children.sh
+source "$REPO/scripts/children.sh"
 HELPER=(uv run --project "$REPO" python "$REPO/scripts/discovery_report.py")
 # A zotwise on PATH (an activated venv, or a test's fake) is used as is; otherwise the project's.
 if command -v zotwise >/dev/null; then ZOTWISE=(zotwise); else ZOTWISE=(uv run --project "$REPO" zotwise); fi
@@ -74,11 +86,12 @@ LOG_DIR="$S_data_dir/logs"
 STAMP="$(date -u '+%Y%m%dT%H%M%SZ')"
 LOG="$LOG_DIR/rematch-$STAMP.log"
 
+# The log first, then the terminal: a terminal gone with a SIGHUP must not keep the line from the log.
 say() {
   local line
   line="$(date '+%Y-%m-%d %H:%M:%S') $*"
   if [[ $CHECK -eq 0 ]]; then echo "$line" >> "$LOG"; fi
-  if to_terminal "$line"; then echo "$line"; fi
+  if to_terminal "$line"; then echo "$line" 2>/dev/null || true; fi
 }
 
 if [[ $CHECK -eq 1 ]]; then
@@ -93,14 +106,36 @@ mkdir -p "$LOG_DIR"
 END=$(( $(date +%s) + DAYS * 86400 ))
 PASS=0
 say "start: alert rematch, at most $DAYS days; log $LOG"
+# Seconds the pass gets to end after the signal is passed on (it lets go of its lock and writes its run log line).
+CHILD_GRACE=30
+# SIGTERM (the app's Stop, a logout or a restart), SIGHUP or SIGINT: the end line first, then the signal passed on
+# to the pass under way and up to CHILD_GRACE seconds for it to end, or the wait between passes ended. What the
+# pass resolved stays in the rematch cache, and the next run of the script carries on from there.
+on_signal() {   # $1 the signal's name without SIG, $2 the exit code
+  # A restart sends every process a signal, so a second one may follow: it must not cut this short.
+  trap '' TERM HUP INT PIPE
+  local child
+  child="$(child_pid)"
+  end_pause
+  pass_on "$1"
+  say "end: stopped (SIG$1)"
+  if [[ -n "$child" ]] && ! wait_children "$CHILD_GRACE" "$child"; then
+    say "zotwise (pid $child) still running $CHILD_GRACE s after SIG$1"
+  fi
+  exit "$2"
+}
+trap 'on_signal TERM 143' TERM
+trap 'on_signal HUP 129' HUP
+trap 'on_signal INT 130' INT
+# The pass, its output into the log. The job's own redirection (exec, so the job is zotwise itself): one around
+# run_child would take the trap's lines too.
+rematch_pass() { exec "${ZOTWISE[@]}" discovery alerts rematch ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} >> "$LOG" 2>&1; }
 while :; do
   PASS=$(( PASS + 1 ))
   say "pass $PASS"
   BEFORE=$(wc -l < "$LOG")
-  set +e
-  "${ZOTWISE[@]}" discovery alerts rematch ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} >> "$LOG" 2>&1
-  CODE=$?
-  set -e
+  # In the background (run_child), so a signal is acted on at once; CODE is its exit code.
+  run_child rematch_pass
   # The pass's last lines (its result and progress) on the terminal too, unless --quiet.
   [[ $QUIET -eq 1 ]] || tail -n 2 "$LOG" | sed 's/^/  /' 
   # A pass that gave way to a scheduled run exits 0, as every command does, and says so: it is not complete, so it
@@ -155,8 +190,10 @@ while :; do
     say "stopped pass on the OpenAlex daily budget; next one after its reset, in $(( WAIT / 60 )) min"
   elif [[ $CODE -eq 0 ]]; then
     say "the pass gave way to a scheduled run; next one in $WAIT_MINUTES min"
+  elif [[ $CODE -eq 5 ]]; then
+    say "another run holds a lock (zotwise exit 5); next one in $WAIT_MINUTES min"
   else
     say "stopped pass; next one in $WAIT_MINUTES min"
   fi
-  sleep "$WAIT"
+  pause "$WAIT"
 done

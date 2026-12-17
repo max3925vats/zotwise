@@ -317,9 +317,9 @@ def check_line(w: Week) -> str:
         (" (`uv run zotwise check --suspects`)" if w.new_suspects else "")
 
 
-# The why of a step a signal stopped starts so (`stopped by SIGTERM (...)`); the run stopped there, whatever an
-# earlier step said.
-SIGNAL_WHY = "stopped by SIG"
+# The why of a step a signal stopped starts so (`stopped by SIGTERM (...)`, `stopped by Ctrl-C`); the run stopped
+# there, whatever an earlier step said. A tuple, as str.startswith takes one.
+SIGNAL_WHY = ("stopped by SIG", "stopped by Ctrl-C")
 # What resumes a run a signal stopped: nothing does on its own.
 RESUME = "run `scripts/weekly_run.sh --now`"
 # A signal during the note step, after every step had its result: the run counts as it stands.
@@ -417,8 +417,12 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
     if str(out["why"] or "").startswith(SIGNAL_WHY):
         lines.append(f"Nothing resumes it on its own: {RESUME}.")
     if previous:
-        lines.append(f"Last run, {previous['started'][:10]}, ended without an end line at {previous['last_line_at']} "
-                     "(its last line in weekly_run.log).")
+        # The last line is not when the run died: the steps write little to weekly_run.log while they run.
+        last = previous["last_line_at"]
+        if last[:10] == previous["started"][:10]:
+            last = last[11:]
+        lines.append(f"Last run, started {previous['started']}, ended without an end line; its last line in "
+                     f"weekly_run.log was at {last}.")
     lines += ["", "## Steps", ""]
     for name in STEPS:
         step = steps.get(name) or {"status": "not reached"}

@@ -95,7 +95,7 @@ def run_consolidate_experiment(cfg: Config, opts: ConsolidateOptions, extractor:
 def _measure(cfg: Config, root: Path, model: str, effort: str, skill: Path, out: TextIO, repeats: int = 1) -> int:
     """What one Batch API request over the experiment's inputs (or this run's, built in a temporary
     folder) would hold and cost, and the sessions a run of `repeats` would start. Consolidate has no Batch API
-    arm; nothing is sent, started or written."""
+    arm; nothing is sent or started, and nothing written but the run's log."""
     from dataclasses import replace as _replace
     from ..consolidate.request_size import measure
     import tempfile
@@ -113,11 +113,11 @@ def _measure(cfg: Config, root: Path, model: str, effort: str, skill: Path, out:
             return 1
     folder = root / arm_name(model, effort, skill)
     todo = [n for n in range(1, repeats + 1) if not (folder / f"proposals.{n}.yaml").exists()]
-    say(f"Would start {len(todo)} sessions" + (f": repeat {', '.join(map(str, todo))}" if todo else "")
+    say(f"Would start {len(todo)} session{'' if len(todo) == 1 else 's'}" + (f": repeat {', '.join(map(str, todo))}" if todo else "")
         + (f"; {repeats - len(todo)} repeat(s) already kept, not run again" if len(todo) < repeats else ""), out)
     # The caps a run would stop at, as every dry run prints them.
     say(start_line(model, effort, workers=1), out)
-    say("DRY RUN: no session run, nothing sent, nothing written.", out)
+    say("DRY RUN: no session run, nothing sent, nothing written but this run's log.", out)
     return 0
 
 

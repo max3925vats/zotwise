@@ -5,6 +5,7 @@ app act on these numbers, so a command that used its own would be misread."""
 import ast
 import io
 import sys
+from typing import List
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -167,8 +168,22 @@ def _catches_lock_held(handler: ast.ExceptHandler) -> bool:
 
 
 # The one handler that is not a stop: the nightly collect waits for the lock for hours, then gives up for the
-# night as a normal outcome, so the script does not count it as a failure.
-GIVES_WAY = {"discovery/command.py"}
+# night as a normal outcome, so the script does not count it as a failure. Named by its file and the words it says,
+# so another handler in the same file is held to exit 5 like any other.
+GIVES_WAY = {("discovery/command.py", "collect only: gave up for now")}
+
+
+def _next_after(tree: ast.AST, handler: ast.ExceptHandler) -> List[ast.stmt]:
+    """The statements after the `try` that holds `handler`, in the same block."""
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            if not isinstance(block, list):
+                continue
+            for i, stmt in enumerate(block):
+                if isinstance(stmt, ast.Try) and handler in stmt.handlers:
+                    return block[i + 1:]
+    return []
 
 
 def test_every_held_lock_handler_returns_exit_5():
@@ -186,11 +201,18 @@ def test_every_held_lock_handler_returns_exit_5():
                 continue
             returns = [r for r in ast.walk(node) if isinstance(r, ast.Return)]
             if not returns:
+                # A handler that only notes the lock and falls through: the statement right after its `try` must
+                # be the one that returns exit 5, so a handler that logs and goes on to `return 0` is caught.
+                after = _next_after(tree, node)
+                if after and "EXIT_LOCK" in ast.unparse(after[0]) and \
+                        any(isinstance(r, ast.Return) for r in ast.walk(after[0])):
+                    continue
+                wrong.append(f"{rel}:{node.lineno} falls through without returning exit 5 next")
                 continue
             values = {ast.unparse(r.value) for r in returns if r.value is not None}
             if values == {"EXIT_LOCK"}:
                 continue
-            if rel in GIVES_WAY and values == {"0"}:
+            if values == {"0"} and any(rel == f and words in ast.unparse(node) for f, words in GIVES_WAY):
                 continue
             wrong.append(f"{rel}:{node.lineno} returns {sorted(values)}")
     assert wrong == []

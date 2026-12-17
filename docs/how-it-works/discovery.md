@@ -155,8 +155,9 @@ the note: the fetched papers are stored, and what triage did not reach stays due
 what to run next (`zotwise discovery triage`, then `zotwise discovery note`) and whether the window moved: after a
 feed failed it did not, and the next run fetches that time again. A scheduled run that waited for the 5-hour window
 and then cannot take its locks back (another run kept one past the lock wait, up to 2 hours per lock, so up to 4
-hours for the two) stops the same way, with exit 5, its triage so far recorded and no note; the notification says
-"Discovery run stopped: could not take the locks back" and what to run next. While it waits for those locks the screens show it running, not stopped. The notification names the note
+hours for the two) stops the same way, with exit 5, its triage so far recorded and no note; when its feeds finished,
+the notification says "Discovery run stopped: could not take the locks back" and what to run next (after a failed feed
+it reports the run as failed, naming the feed and the stop). While it waits for those locks the screens show it running, not stopped. The notification names the note
 the run itself wrote (or says "no note") and counts its sections: read, preprints, Scholar Alerts when there are
 any, could not triage, and the papers added to the library.
 
@@ -208,9 +209,11 @@ newest version, however many of its papers you have saved since. A paper in a wi
 (one fetched after the last rank) waits for the next `backfill rank` (`backlog rank` for the alerts backlog): triage,
 `backfill status` and `backlog status` say how many wait, on every window, and the window is not done while any do,
 not even when its recall check passes (the check waits too, and once the rank has run, any waiting paper it puts above
-the stop point is triaged before the window ends). A paper an enriching rank tried and could not score (it
-has no title to embed) is not waited for (a rank with `--no-enrich` only counts such papers, as "not scored", since
-it fetched nothing for them): it is never triaged, the window finishes without it, and triage's result,
+the stop point is triaged before the window ends). The stop point is kept as a place in the window's ranking, the
+share of its papers ranked above it, not as a score: scores from two versions are not on one scale, so after a
+re-rank the papers still to triage are compared by their rank under the new version. A paper an enriching rank tried and could not score (it
+has no title to embed) is not waited for (a rank with `--no-enrich` only counts such papers, as "not scored"; the
+next rank with enrichment marks them): it is never triaged, the window finishes without it, and triage's result,
 `backfill status`, `backlog status`, the notes line after triage and a "Could not be scored" line at the top of the
 `Other` note count it as "could not be scored". If such a paper later gains a title or abstract, it waits for the
 next rank again. The spend of a resumed Batch API batch whose model has no price in zotwise's price table is counted

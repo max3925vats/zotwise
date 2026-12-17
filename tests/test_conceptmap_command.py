@@ -47,15 +47,20 @@ def test_build_prints_its_result_line_after_the_map_notes(cfg, caplog):
     assert lines[0].startswith("Map notes:") and lines[-1].startswith("done: "), lines
 
 
-def test_build_without_claude_still_builds_the_map_then_exits_2(cfg, monkeypatch, capsys):
+def test_build_without_claude_still_builds_the_map_then_exits_2(cfg, monkeypatch, capsys, caplog):
     # Naming needs `claude`; the build and its notes do not, so they are kept and only the exit says it was cut short.
     import sys
     make_db(cfg.corpus_db_path)
     monkeypatch.setattr(command.shutil, "which", lambda name: None)
-    assert command.map_main(["build"], sys.stdout) == 2
+    with caplog.at_level(logging.INFO):
+        assert command.map_main(["build"], sys.stdout) == 2
     got = capsys.readouterr()
     assert "left unnamed" in got.err and "left unnamed" not in got.out
     assert cfg.map_path.exists()
+    # The notes too, and the run's result line after them.
+    assert list((cfg.vault_root / cfg.map_dir).rglob("*.md")), "no map note written"
+    lines = [m for m in caplog.messages if m.startswith(("Map notes:", "done: "))]
+    assert lines and lines[0].startswith("Map notes:") and lines[-1].startswith("done: "), lines
 
 
 @pytest.fixture

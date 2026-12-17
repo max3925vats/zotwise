@@ -636,6 +636,96 @@ def test_the_recall_check_keeps_a_window_open_while_a_member_waits_for_a_re_rank
     assert res["window_status"] == "done" and res["waiting_rerank"] == 0, res
 
 
+def _hold_for_rerank(cfg, n):
+    """`n` members ranked under VERSION with one more waiting for a re-rank; run until the recall check holds the
+    window. Ranked batches take the top 600 (20 read in the first, two empty), so the stop point sits after the
+    600th of the n - 1 members in play scored under VERSION. Returns (ids, fake)."""
+    ids = _seed(cfg, n)
+    _wait_for_rerank(cfg, ids[-1])
+    fake = FakeTriage(write=_writer(set(ids[:20])))
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0 and res["exit_reason"] == "waiting_rerank", text
+    return ids, fake
+
+
+def _re_rank(cfg, scale, offset=0.0, moved=None):
+    """A re-rank under NEWER: every member in play gets its VERSION score times `scale` plus `offset`, a new scale
+    with the same order; `moved` maps members to the NEWER score the re-rank gave them instead."""
+    conn = _store(cfg)
+    conn.execute("INSERT OR REPLACE INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
+                 "SELECT cand_id, ?, features, score * ? + ?, above_bar, scored_at FROM scores "
+                 "WHERE model_version = ?", (NEWER, scale, offset, VERSION))
+    for cid, score in (moved or {}).items():
+        conn.execute("UPDATE scores SET score = ? WHERE cand_id = ? AND model_version = ?", (score, cid, NEWER))
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.5])
+def test_a_version_change_that_keeps_the_ranks_resumes_the_same_members_whatever_the_scale(env, scale):
+    # The stop point is a share of the window's ranking, not a score: scores of another cold version are on another
+    # scale. A re-rank that halves every score but keeps the order (the waiting member now first) resumes exactly
+    # the members it would at the old scale.
+    ids, fake = _hold_for_rerank(env, 901)
+    top = 0.99 * scale + 0.0001
+    _re_rank(env, scale, moved={ids[900]: top})
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0, text
+    assert "put 1 still to triage above the stop point" in text, text
+    assert [r["cand_id"] for r in fake.batches[-1]] == [ids[900]], text
+    assert res["window_status"] == "done" and res["waiting_rerank"] == 0, res
+
+
+@pytest.mark.parametrize("direction", ["up", "down"])
+def test_a_version_change_that_moves_a_member_across_the_share(env, direction):
+    # 1201 members: 600 ranked above the stop point, 300 of the 600 below it checked, 300 below still to triage,
+    # and one waiting. The stop point is half the ranking. Under the new version (scores on another scale):
+    # up: one member still to triage moves from below the share to the top, the waiting one to the bottom, so
+    #     ranked triage resumes with that member first;
+    # down: nothing still to triage ranks above the share (the waiting one goes to the bottom), though on the new
+    #     scale many of them score above the old stop point's score: the window is done.
+    ids, fake = _hold_for_rerank(env, 1201)
+    conn = _store(env)
+    triaged = {int(r[0]) for r in conn.execute("SELECT cand_id FROM triage")}
+    conn.close()
+    below = [c for c in ids[600:1200] if c not in triaged]
+    assert len(below) == 300
+    if direction == "up":
+        _re_rank(env, 0.5, moved={below[-1]: 0.9, ids[1200]: 0.0})
+    else:
+        _re_rank(env, 1.0, offset=0.1, moved={ids[1200]: 0.0})
+    seen = len(fake.batches)
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0, text
+    if direction == "up":
+        assert "put 1 still to triage above the stop point" in text, text
+        assert fake.batches[seen][0]["cand_id"] == below[-1], text
+    else:
+        assert "window done" in text and len(fake.batches) == seen, text
+        assert res["window_status"] == "done", res
+
+
+def test_a_stop_point_stored_as_a_score_alone_gets_its_share_once(env):
+    # A window held at its recall check before the stop point was kept as a share: its check record has no share.
+    # The first run that needs it works the share out from the stop point's own ranked batch, under that batch's
+    # version, and stores it; later runs read the stored share.
+    from zotwise.discovery.backlog.windows import state, set_state
+    ids, fake = _hold_for_rerank(env, 901)
+    conn = _store(env)
+    key = "check:1:1"
+    check = state(conn, key)
+    assert check["share"] == pytest.approx(600 / 900), check
+    old = {k: v for k, v in check.items() if k != "share"}
+    set_state(conn, key, old)
+    conn.close()
+    _re_rank(env, 0.5, moved={ids[900]: 0.9})
+    code, text, res = _run(["--route", "subscription"], fake)
+    assert code == 0 and "put 1 still to triage above the stop point" in text, text
+    conn = _store(env)
+    assert state(conn, key)["share"] == pytest.approx(600 / 900)
+    conn.close()
+
+
 def test_a_done_window_does_not_send_a_waiting_member_to_a_rank_but_status_counts_it(env):
     # A member that joined after the window was done, scored only under a newer bar: no rank reopens a done
     # window, so triage does not say to run one; status still shows the count on every window.
@@ -674,6 +764,9 @@ def test_overlapping_windows_count_a_member_that_could_not_be_scored_once(env):
     line = backlog_notes.write_backlog_notes(env, conn, NOW)
     conn.close()
     assert "1 backlog candidates could not be scored" in line, line
+    # The Other note's line names the cause as it is: a candidate with no title has nothing to embed.
+    other = (env.vault_root / env.discovery_dir / "Backlog" / "Other.md").read_text()
+    assert "(no title to embed)" in other and "abstract" not in other.split("Could not be scored:")[1].splitlines()[0], other
 
 
 def _no_key_in_keychain():

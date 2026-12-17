@@ -402,3 +402,35 @@ def test_an_sdk_error_is_one_line_and_exit_1(env):
     code, text = _api(cfg, Failing(), input="pdf", items=["K1"], direct=True)
     assert code == 1, text
     assert "Anthropic API" in text and "Connection error" in text and "Traceback" not in text
+
+
+def test_the_resume_line_reads_the_poll_interval_and_the_wait_from_the_run(env):
+    # Not the defaults: --poll-minutes and api_batch_max_wait_hours reach the line as the run uses them.
+    import dataclasses
+    tmp, cfg, lab = env
+    ticks = iter(range(0, 10**9, 25 * 3600))
+    client = FakeClient(status=["in_progress"])
+    assert _api(cfg, client, input="pdf", items=["K1"], clock=lambda: next(ticks))[0] == 0
+    client.messages.batches.status = ["ended"]
+    run_cfg = dataclasses.replace(cfg, api_batch_poll_minutes=7, api_batch_max_wait_hours=2.5)
+    code, text = _api(run_cfg, client, input="pdf", items=["K1"])
+    assert code == 0
+    assert "resuming batch msgbatch_1 (1 requests); polling every 7 minutes for up to 2.5 hours" in text, text
+
+
+def test_open_batches_share_one_wait_not_one_each(env):
+    # A batch left open and the one this run submits wait 6 hours in all, as the production rounds do, not 6 hours
+    # each one after the other: once the wait is spent, the second batch is looked at once and left for the next run.
+    tmp, cfg, lab = env
+    ticks = iter(range(0, 10**9, 25 * 3600))
+    client = FakeClient(status=["in_progress"])
+    assert _api(cfg, client, input="pdf", items=["K1"], clock=lambda: next(ticks))[0] == 0
+    batches = client.messages.batches
+    batches.retrieved = 0
+    hours = iter(range(0, 10**9, 3600))
+    code, text = _api(cfg, client, input="pdf", items=["K2"], clock=lambda: next(hours))
+    assert code == 0
+    assert [len(b) for b in batches.created] == [1, 1]
+    assert text.count("has not ended") == 2, text
+    # One clock reading an hour apart per poll: about six polls for the first batch, one look at the second.
+    assert batches.retrieved <= 8, batches.retrieved

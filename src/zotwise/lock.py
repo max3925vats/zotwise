@@ -19,6 +19,9 @@ races with nothing, where rewriting a file others append to would.
 """
 
 import calendar
+import ctypes
+import ctypes.util
+import functools
 import json
 import logging
 import os
@@ -89,6 +92,98 @@ def alive(pid: int) -> bool:
     return _alive(pid)
 
 
+@functools.lru_cache(maxsize=1)
+def _read_boot_time() -> Optional[float]:
+    # The kernel's own record, read without starting a process. Not time.time() minus a monotonic clock: on macOS
+    # CLOCK_MONOTONIC stops while the Mac sleeps, which would put the boot later than it was (by every sleep since)
+    # and read a live run that started before a sleep as killed. macOS keeps the boot time in the sysctl
+    # kern.boottime (a struct timeval); Linux in /proc/stat's btime line. Elsewhere, or when the read fails, there
+    # is none and the pid alone decides.
+    try:
+        if sys.platform == "darwin":
+            libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+            buf = (ctypes.c_long * 2)()            # tv_sec, then tv_usec and padding
+            size = ctypes.c_size_t(ctypes.sizeof(buf))
+            if libc.sysctlbyname(b"kern.boottime", buf, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+                return None
+            return float(buf[0]) if buf[0] > 0 else None
+        if sys.platform.startswith("linux"):
+            for line in Path("/proc/stat").read_text(encoding="ascii").splitlines():
+                if line.startswith("btime "):
+                    return float(line.split()[1])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    return None
+
+
+def boot_time() -> Optional[float]:
+    """When this machine last booted (seconds since the epoch), or None when it cannot be read."""
+    return _read_boot_time()
+
+
+# sysctl names for one process's kinfo_proc: CTL_KERN, KERN_PROC, KERN_PROC_PID.
+_KERN_PROC_PID = (1, 14, 1)
+_KINFO_PROC_SIZE = 648
+
+
+def process_start(pid: int) -> Optional[float]:
+    """When the process with this id started (seconds since the epoch), or None when there is none or it cannot be
+    read. Read from the kernel, never by running ps: on macOS the sysctl kern.proc.pid's kinfo_proc, whose first
+    field is the start time (a struct timeval); on Linux /proc/<pid>/stat's start, in clock ticks after the boot."""
+    if pid <= 0:
+        return None
+    try:
+        if sys.platform == "darwin":
+            libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+            mib = (ctypes.c_int * 4)(*_KERN_PROC_PID, pid)
+            buf = ctypes.create_string_buffer(_KINFO_PROC_SIZE * 2)
+            size = ctypes.c_size_t(len(buf))
+            if libc.sysctl(mib, 4, buf, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0 or size.value == 0:
+                return None              # no such process: the kernel answers with nothing
+            sec = ctypes.c_long.from_buffer_copy(buf.raw, 0).value
+            usec = ctypes.c_int.from_buffer_copy(buf.raw, ctypes.sizeof(ctypes.c_long)).value
+            return sec + usec / 1e6 if sec > 0 else None
+        if sys.platform.startswith("linux"):
+            booted = boot_time()
+            text = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="replace")
+            # The command name, in parentheses, may hold spaces: the fields start after its last `)`.
+            ticks = int(text.rsplit(")", 1)[1].split()[19])
+            return None if booted is None else booted + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, AttributeError, TypeError, OverflowError):
+        return None
+    return None
+
+
+# A process writes its record (a lock, a `.wanted` line, a log line naming it) after it started. One that started
+# later than this after the record is another process that was handed the same id. The margin covers a clock
+# set back between a start and its record; ids come round again only after many thousands of processes.
+START_MARGIN_SECONDS = 60
+
+
+def reused(written: Optional[float], started: Optional[float], booted: Optional[float]) -> bool:
+    """Whether a record written at `written` (seconds since the epoch) naming a live process id cannot be that
+    process's: written before the machine last booted (no process outlives a boot), or the process now holding the
+    id started after it. Unknown times prove nothing, so the id is then taken at its word."""
+    if written is None:
+        return False
+    if booted is not None and written < booted:
+        return True
+    return started is not None and started > written + START_MARGIN_SECONDS
+
+
+def writer_alive(pid: int, written: Optional[float]) -> bool:
+    """The process that wrote a record naming `pid` at `written` still lives: the id is alive and was not handed
+    on since (`reused`)."""
+    return _alive(pid) and not reused(written, process_start(pid), boot_time())
+
+
+def _mtime(path: Path) -> Optional[float]:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
 def _read(path: Path) -> Optional[str]:
     try:
         return path.read_text(errors="replace")
@@ -111,7 +206,7 @@ def _stale(path: Path, text: str) -> bool:
     if _old_empty(path, text):
         return True
     match = _PID.match(text)
-    return match is not None and not _alive(int(match.group(1)))
+    return match is not None and not writer_alive(int(match.group(1)), _mtime(path))
 
 
 def _clear_stale(path: Path, text: str, notify: Callable[[str], None]) -> bool:
@@ -138,13 +233,15 @@ def _clear_stale(path: Path, text: str, notify: Callable[[str], None]) -> bool:
 
 def held_by(path: Path) -> Optional[str]:
     """Who holds the lock, without taking it: the file's text when its process is alive or cannot be read from it,
-    None when free, stale (an old empty file included) or this process's own. A stale lock is left for the next run
+    None when free, stale (an old empty file included, or one whose id now names another process: written before
+    the last boot, or before that process started) or this process's own. A stale lock is left for the next run
     that takes the lock to clear."""
     text = _read(path)
     if text is None or _old_empty(path, text):
         return None
     match = _PID.match(text)
-    if match is not None and (int(match.group(1)) == os.getpid() or not _alive(int(match.group(1)))):
+    if match is not None and (int(match.group(1)) == os.getpid()
+                              or not writer_alive(int(match.group(1)), _mtime(path))):
         return None
     return text.strip() or "an empty lock file"
 
@@ -373,12 +470,16 @@ def wanted_path(path: Path) -> Path:
 
 def waiters(data_dir: Path, domain: str) -> List[str]:
     """Every live process other than this one waiting for the domain's lock, `pid <n> <holder>` each, in the
-    order they began to wait. Several can wait at once, one line each in `<lock>.wanted`."""
-    text = _read(wanted_path(lock_path(data_dir, domain))) or ""
+    order they began to wait. Several can wait at once, one line each in `<lock>.wanted`. A line keeps no time of
+    its own, so the file's last change stands for it: a file not touched since the last boot names no live waiter,
+    and an id whose process started after that change is another process's."""
+    w = wanted_path(lock_path(data_dir, domain))
+    text = _read(w) or ""
+    written = _mtime(w)
     out = []
     for line in text.splitlines():
         match = _PID.match(line)
-        if match is not None and int(match.group(1)) != os.getpid() and _alive(int(match.group(1))):
+        if match is not None and int(match.group(1)) != os.getpid() and writer_alive(int(match.group(1)), written):
             out.append(line.strip())
     return out
 
@@ -390,6 +491,45 @@ def wanted_by(data_dir: Path, domain: str) -> Optional[str]:
     return found[0] if found else None
 
 
+# An edit of a `.wanted` file (one append, or one read-and-rewrite) takes milliseconds; a guard older than this was
+# left by a process killed mid-edit and is taken over. Waiting for the guard gives up after WANTED_GUARD_WAIT and
+# edits anyway: a lost or stale line costs one wrong "waiting", never a lock.
+WANTED_GUARD_STALE = 10.0
+WANTED_GUARD_WAIT = 5.0
+
+
+def _wanted_guard(w: Path) -> Path:
+    return w.with_name(w.name + ".edit")
+
+
+@contextmanager
+def _editing_wanted(w: Path) -> Iterator[None]:
+    """One edit of `<lock>.wanted` at a time, across processes: a guard file made with O_EXCL, removed after."""
+    guard = _wanted_guard(w)
+    deadline = time.monotonic() + WANTED_GUARD_WAIT
+    held = False
+    while True:
+        try:
+            os.close(os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+            held = True
+            break
+        except FileExistsError:
+            age = _mtime(guard)
+            if age is not None and time.time() - age > WANTED_GUARD_STALE:
+                guard.unlink(missing_ok=True)
+                continue
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        except OSError:
+            break
+    try:
+        yield
+    finally:
+        if held:
+            guard.unlink(missing_ok=True)
+
+
 @contextmanager
 def _wanting(path: Path, holder: str) -> Iterator[None]:
     """This process's line in `<lock>.wanted` while it waits, beside any other waiter's; taken out when it gets the
@@ -397,8 +537,9 @@ def _wanting(path: Path, holder: str) -> Iterator[None]:
     w = wanted_path(path)
     mine = f"pid {os.getpid()} {holder}"
     try:
-        # Appended, so a second waiter never overwrites the first: each is still seen as waiting.
-        with w.open("a", encoding="utf-8") as f:
+        # Appended, so a second waiter never overwrites the first: each is still seen as waiting. Under the edit
+        # guard, so a leaver's rewrite cannot drop the line.
+        with _editing_wanted(w), w.open("a", encoding="utf-8") as f:
             f.write(mine + "\n")
     except OSError:
         pass
@@ -411,18 +552,19 @@ def _wanting(path: Path, holder: str) -> Iterator[None]:
 def _unwant(w: Path, mine: str) -> None:
     """Take this process's line out of `<lock>.wanted`, and the lines of waiters that are gone with it."""
     try:
-        lines = (_read(w) or "").splitlines()
-        keep = [line for line in lines if line.strip() and line.strip() != mine
-                and (m := _PID.match(line)) is not None and _alive(int(m.group(1)))]
-        # Written aside and moved into place, so a reader never sees half a file. Not a lock: a waiter that appends
-        # its line between this read and the move loses it, and reads as not waiting until it takes the lock. The
-        # window is one file read long, so this is rare, and the cost is one wrong "not waiting".
-        if keep:
-            aside = w.with_name(f"{w.name}.{os.getpid()}.tmp")
-            aside.write_text("".join(f"{line}\n" for line in keep), encoding="utf-8")
-            os.replace(aside, w)
-        else:
-            w.unlink(missing_ok=True)
+        # Read, filter and replace under the edit guard: without it a waiter appending between the read and the
+        # move would lose its line, and two leavers at once could each write back the other's removed line.
+        with _editing_wanted(w):
+            lines = (_read(w) or "").splitlines()
+            keep = [line for line in lines if line.strip() and line.strip() != mine
+                    and (m := _PID.match(line)) is not None and _alive(int(m.group(1)))]
+            # Written aside and moved into place, so a reader never sees half a file.
+            if keep:
+                aside = w.with_name(f"{w.name}.{os.getpid()}.tmp")
+                aside.write_text("".join(f"{line}\n" for line in keep), encoding="utf-8")
+                os.replace(aside, w)
+            else:
+                w.unlink(missing_ok=True)
     except OSError:
         pass
 
@@ -566,7 +708,7 @@ def signals_raise() -> Iterator[None]:
 
     Only the first signal raises. The scripts forward SIGTERM to their child, so a zotwise child can get it twice
     (through its process group and forwarded); a second raise would cut short the cleanup the first started, so
-    later signals are noted in the log and otherwise left alone until the block ends.
+    later signals are noted and otherwise left alone, and logged as the block ends.
 
     Nested inside another such block, this does nothing: the outer block's handler already raises once, and a second
     handler of its own would raise again during the outer cleanup. A signal a parent set to be ignored stays
@@ -577,11 +719,11 @@ def signals_raise() -> Iterator[None]:
     raised: List[int] = []
 
     def handler(signum: int, frame: object) -> None:
-        if raised:
-            logging.getLogger(__name__).info("signal %d again while stopping; the stop goes on", signum)
-            return
+        # Only noted here, logged as the block ends: a log write from a handler can interrupt one the signal cut
+        # into on the same stream, and Python then raises "reentrant call" into the cleanup.
         raised.append(signum)
-        raise Interrupted(signum)
+        if len(raised) == 1:
+            raise Interrupted(signum)
 
     previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
     for s, h in previous.items():
@@ -594,3 +736,5 @@ def signals_raise() -> Iterator[None]:
         _RAISING.pop()
         for s, h in previous.items():
             signal.signal(s, h if h is not None else signal.SIG_DFL)
+        for again in raised[1:]:
+            logging.getLogger(__name__).info("signal %d again while stopping; the stop went on", again)

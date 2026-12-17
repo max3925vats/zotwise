@@ -26,9 +26,22 @@ def test_creates_the_tables_with_their_columns(tmp_path):
                     "last_seen", "in_library", "title_key", "library_cites", "enriched_at", "primary_topic_id",
                     "language", "preprint_doi", "library_has_preprint", "library_preprint_title", "retracted", "arxiv_id", "pmid", "pmcid", "isbn",
                     "published_checked_at", "published_source"}
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
     conn.close()
     open_store(store_path(tmp_path)).close()      # reopening an existing store changes nothing
+
+
+def test_an_older_zotwise_never_stamps_a_newer_store_back(tmp_path):
+    # A store a newer zotwise already moved past this code's schema (a long-running process, such as an app server
+    # started before an update, opening it afterwards) keeps its number: stamping it down would make the next
+    # newer open run its migrations again and the dry-run check report an upgrade still to come.
+    conn = _store(tmp_path)
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    conn.commit()
+    conn.close()
+    conn = _store(tmp_path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION + 1
+    conn.close()
 
 
 def test_readonly_open_never_creates(tmp_path):
@@ -101,6 +114,13 @@ def test_mark_in_library_by_doi_then_title_and_author(tmp_path):
     assert mark_in_library(conn, items) == 2
     flags = dict(conn.execute("SELECT cand_id, in_library FROM candidates").fetchall())
     assert flags == {by_doi: 1, by_title: 1, new: 0}
+    # Only rows whose state changes are written: the same library again writes none, and one paper leaving it
+    # writes that one row.
+    before = conn.total_changes
+    assert mark_in_library(conn, items) == 2
+    assert conn.total_changes == before
+    assert mark_in_library(conn, items[1:]) == 1
+    assert conn.total_changes == before + 1
 
 
 def test_title_key_needs_both_parts():

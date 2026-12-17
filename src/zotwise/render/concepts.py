@@ -96,6 +96,11 @@ def _occurrences(records: List[Tuple[str, dict]]) -> List[Tuple[str, str, str, s
     return out
 
 
+def record_occurrences(key: str, record: dict) -> List[Tuple[str, str, str, str]]:
+    """One record's concept occurrences, read exactly as pass A reads them; raises on a wrong-shaped field."""
+    return _occurrences([(key, record)])
+
+
 def build_entries(records: List[Tuple[str, dict]]) -> Dict[str, ConceptEntry]:
     """Pass A grouping. `records` must already be in paper order: Zotero date_added, then item key.
 

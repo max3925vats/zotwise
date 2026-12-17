@@ -10,9 +10,11 @@ Cost: before anything is sent each request is priced (no network) and the run ke
 or `--usd-total` when lower, by the ceiling (every reply at max_tokens): the papers that fit go, in order, and the
 rest wait for the next run. A paper whose PDF pages cannot be counted is left out and named, since it could
 not be priced or held to the page limit. The submitted batch is stored in `<arm>/batches.jsonl` and polled every `api_batch_poll_minutes` for
-up to `api_batch_max_wait_hours`; a later run resumes a batch left open rather than submitting its papers again. The library lock is
-taken only while results are written (lock_waiting: a held lock is waited for), so a long Batch wait never blocks
-the match. The API key comes from the Keychain into memory only (triage's apikey.py), never printed or stored.
+up to `api_batch_max_wait_hours` in all, one wait shared by every batch the run waits for; a later run resumes a
+batch left open rather than submitting its papers again. The library lock is taken twice, briefly: once to read the
+API key, so a run that cannot start never touches the Keychain, and then only while results are written (lock_waiting:
+a held lock is waited for), so a long Batch wait never blocks the match. The API key comes from the Keychain into
+memory only (triage's apikey.py), never printed or stored.
 """
 
 import hashlib
@@ -170,7 +172,7 @@ def run_api(cfg: Config, opts: ApiOptions, client: Any = None, sleep: Optional[C
         alert("--direct is for a one-paper trial: name one paper; nothing sent", out)
         return 1
     if opts.dry_run:
-        say("DRY RUN: nothing sent, nothing written.", out)
+        say("DRY RUN: nothing sent, nothing written but this run's log.", out)
         return 0
     fits = _fit(todo, arm.model, batch, cap)
     if len(fits) < len(todo):
@@ -229,10 +231,26 @@ def _send(cfg: Config, arm: Arm, mode: str, system: List[Dict[str, Any]], todo: 
     run_id = utc_stamp()
     counts: Dict[str, int] = {}
     reconcile_all(folder, client, lambda line: say(line, out))     # intents a cut-off submit left
+    # One wait for the whole run, shared by every batch it waits for (resumed or submitted), as the production
+    # rounds share theirs: N open batches wait api_batch_max_wait_hours in all, not N times that one after another.
+    # A batch reached once it is spent is still looked at once. The wait starts at the first poll.
+    full = cfg.api_batch_max_wait_hours * 3600
+    first: List[float] = []
+    run_clock = clock
+
+    def timed() -> float:
+        now = run_clock()
+        if not first:
+            first.append(now)
+        return now
+
+    def left() -> float:
+        return full if not first else max(0.0, full - (timed() - first[0]))
+
     for b in pending(folder):
         say(f"Batch API: resuming batch {b['batch_id']} ({len(b['papers'])} requests); polling every "
-            f"{minutes(cfg.api_batch_poll_minutes)} for up to {cfg.api_batch_max_wait_hours:g} hours", out)
-        _collect(cfg, arm, mode, b, root, client, sleep, clock, run_id, counts, out)
+            f"{minutes(cfg.api_batch_poll_minutes)} for up to {cfg.api_batch_max_wait_hours:g} hours in all", out)
+        _collect(cfg, arm, mode, b, root, client, sleep, timed, run_id, counts, out, left())
     stamped = [replace(p, extracted_at=utc_iso()) for p in todo]
     if stamped and not batch:
         p = stamped[0]
@@ -244,8 +262,8 @@ def _send(cfg: Config, arm: Arm, mode: str, system: List[Dict[str, Any]], todo: 
         row = submit(folder, client, requests, {p.key: _meta(p) for p in stamped})
         say(f"Batch API: submitted {len(stamped)} requests, batch {row['batch_id']}; polling every "
             f"{minutes(cfg.api_batch_poll_minutes)} for up to "
-            f"{cfg.api_batch_max_wait_hours:g} hours (a stopped run resumes it by id)", out)
-        _collect(cfg, arm, mode, row, root, client, sleep, clock, run_id, counts, out)
+            f"{cfg.api_batch_max_wait_hours:g} hours in all (a stopped run resumes it by id)", out)
+        _collect(cfg, arm, mode, row, root, client, sleep, timed, run_id, counts, out, left())
     say(f"Experiment API run {run_id}: " + (", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
                                              or "nothing to send"), out)
     # A refused paper counts as failed, as in the other Batch arms: a script or the app must not read it as clean.
@@ -264,10 +282,10 @@ def _get(obj: Any, name: str, default: Any = None) -> Any:
 
 def _collect(cfg: Config, arm: Arm, mode: str, row: Dict[str, Any], root: Path, client: Any,
              sleep: Callable[[float], None], clock: Callable[[], float], run_id: str, counts: Dict[str, int],
-             out: TextIO) -> None:
+             out: TextIO, max_wait: float) -> None:
+    """`max_wait`: the seconds left of the run's one wait."""
     batch_id = row["batch_id"]
-    if not wait_ended(client, batch_id, sleep, clock, max_wait=cfg.api_batch_max_wait_hours * 3600,
-                      poll_minutes=cfg.api_batch_poll_minutes):
+    if not wait_ended(client, batch_id, sleep, clock, max_wait=max_wait, poll_minutes=cfg.api_batch_poll_minutes):
         alert(f"Batch API: batch {batch_id} has not ended; the next run resumes it by id", out)
         return
     got: List[Tuple[str, Dict[str, Any], Any, Optional[str]]] = []

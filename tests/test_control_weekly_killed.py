@@ -37,11 +37,20 @@ def long_since_booted(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def live_pid(monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
+    """A live process standing for the weekly script. These blocks began up to three days back, and a real run's
+    process starts before its block's first line, so its start is read as four days ago; a process that started
+    after its block is another one holding a reused id (tests/test_liveness_after_restart.py)."""
+    from zotwise import waiting
     monkeypatch.setattr(subprocess, "Popen", REAL_POPEN)
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    yield proc.pid
-    proc.kill()
-    proc.wait()
+    began = datetime.now().timestamp() - 4 * 24 * 3600
+    real = waiting.process_start
+    monkeypatch.setattr(waiting, "process_start", lambda pid: began if pid == proc.pid else real(pid))
+    try:
+        yield proc.pid
+    finally:
+        proc.kill()
+        proc.wait(timeout=10)
 
 
 def _at(minutes_ago: float) -> str:
@@ -132,7 +141,8 @@ def test_the_describe_block_says_how_a_dead_block_reads(cfg: Config) -> None:
 
 
 def _probes(tmp_path: Path, alive: bool) -> c.Probes:
-    return c.Probes(alive=lambda pid: alive, home=tmp_path / "home")
+    # A made-up pid: its start is not read, so whichever real process has that id now cannot change the answer.
+    return c.Probes(alive=lambda pid: alive, started=lambda pid: None, home=tmp_path / "home")
 
 
 def test_doctor_warns_of_a_weekly_run_that_stopped_without_its_end_line(cfg: Config, tmp_path: Path) -> None:

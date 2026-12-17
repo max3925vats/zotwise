@@ -97,14 +97,14 @@ def test_repeat_major_order_and_resume(env):
     tmp, z, cfg = env
     fake = FakeExtractor({"K2": "limit"})
     code, text = _exp(cfg, fake, items=["K1", "K2", "K3"])
-    # Repeat 1: K1 ok, then K2 hits the limit and the run stops.
-    assert _keys(fake) == ["K1", "K2"] and "Stopped early: usage or rate limit" in text
-    fake = FakeExtractor()
-    _exp(cfg, fake, items=["K1", "K2", "K3"])
-    assert _keys(fake) == ["K2", "K3", "K1", "K2", "K3"]       # K1 repeat 1 already done, then repeat 2
+    # Repeat 1: K1 ok, then K2 hits the limit and the run stops, with the usage-limit code.
+    assert _keys(fake) == ["K1", "K2"] and "Stopped early: usage or rate limit" in text and code == 3
     fake = FakeExtractor()
     code, text = _exp(cfg, fake, items=["K1", "K2", "K3"])
-    assert fake.calls == [] and "nothing to run" in text
+    assert _keys(fake) == ["K2", "K3", "K1", "K2", "K3"] and code == 0   # K1 repeat 1 already done, then repeat 2
+    fake = FakeExtractor()
+    code, text = _exp(cfg, fake, items=["K1", "K2", "K3"])
+    assert fake.calls == [] and "nothing to run" in text and code == 0
 
 
 def test_three_consecutive_failures_stop(env):
@@ -451,3 +451,33 @@ def test_a_usage_limit_stops_the_run_with_exit_3(env):
     tmp, z, cfg = env
     code, text = _exp(cfg, FakeExtractor({"K2": "limit"}), items=["K1", "K2", "K3"])
     assert code == 3 and "Stopped early: usage or rate limit" in text
+
+
+def test_a_stop_signal_ends_the_run_with_128_plus_the_signal_and_keeps_what_was_finished(env):
+    import signal
+    from zotwise.lock import Interrupted
+    tmp, z, cfg = env
+    first = FakeExtractor()
+
+    def stopped_second(argv, cwd, log_path):
+        if first.calls:
+            raise Interrupted(signal.SIGTERM)
+        return first(argv, cwd, log_path)
+
+    code, text = _exp(cfg, stopped_second, items=["K1", "K2"], repeats=1)
+    assert code == 143 and "Interrupted (" in text and "the same command resumes" in text
+    lines = (cfg.data_dir / "experiments" / "effort1" / "manifest.jsonl").read_text().splitlines()
+    assert [json.loads(x)["item_key"] for x in lines] == ["K1"]
+    assert not (cfg.data_dir / LOCK_NAME).exists()
+
+
+def test_a_dry_run_takes_no_lock_either(env):
+    # The tree above leaves the lock history out (every real run appends to it); a dry run must not append there.
+    tmp, z, cfg = env
+    _exp(cfg, items=["K1"], repeats=1)
+    history = cfg.data_dir / HISTORY
+    before = {p.name: p.read_bytes() for p in history.glob("*")} if history.exists() else {}
+    code, text = _exp(cfg, FakeExtractor(), collections=["Chromatography"], repeats=3, dry_run=True)
+    assert code == 0
+    assert ({p.name: p.read_bytes() for p in history.glob("*")} if history.exists() else {}) == before
+    assert before, "the real run above should have left lock history lines"

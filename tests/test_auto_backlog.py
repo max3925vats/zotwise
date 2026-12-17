@@ -6,17 +6,18 @@ import importlib.util
 import json
 import re
 import os
+import signal
 import subprocess
+import time
 from pathlib import Path
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pytest
 
 import script_procs
 from zotwise.config import DEFAULT_API_USD_CAP, REPO_ROOT
 
-REAL_POPEN = subprocess.Popen
 SCRIPT = REPO_ROOT / "scripts" / "auto_run.sh"
 _spec = importlib.util.spec_from_file_location("auto_usage", REPO_ROOT / "scripts" / "auto_usage.py")
 au = importlib.util.module_from_spec(_spec)
@@ -112,6 +113,28 @@ if [[ "$1 $3" == "discovery status" ]]; then echo "discovery $2 status (fake)"; 
 for a in "$@"; do [[ "$a" == --left ]] && { echo "arm (fake): 0 of 500 judged, 500 left"; exit 0; }; done
 echo "$*" >> "$FAKE_DIR/calls"
 n=$(wc -l < "$FAKE_DIR/calls" | tr -d ' ')
+# With $FAKE_DIR/block, the batch starts a stand-in for a claude session in a session of its own
+# (script_procs.SESSION_PY), touches $FAKE_DIR/blocked and runs until a signal. It ends as every zotwise command does
+# on SIGTERM or SIGHUP: the first one is recorded in $FAKE_DIR/signals, ends the session and exits 128 + the signal,
+# and a later one is ignored. With $FAKE_DIR/slow_stop it takes a second first, as sessions take a moment to end,
+# and records the last line of auto_run.log as it ends, in $FAKE_DIR/log_at_end.
+if [[ -f "$FAKE_DIR/block" ]]; then
+  stop() {
+    trap '' TERM HUP
+    echo "$1" >> "$FAKE_DIR/signals"
+    kill "$(cat "$FAKE_DIR/session_pid")" 2>/dev/null || true
+    if [[ -f "$FAKE_DIR/slow_stop" ]]; then
+      touch "$FAKE_DIR/stopping"; /bin/sleep 1
+      tail -n 1 "$FAKE_DATA/auto_run.log" > "$FAKE_DIR/log_at_end"
+    fi
+    exit "$2"
+  }
+  trap 'stop TERM 143' TERM
+  trap 'stop HUP 129' HUP
+@START_SESSION@
+  touch "$FAKE_DIR/blocked"
+  while :; do /bin/sleep 0.1; done
+fi
 read -r code reason triaged usd waiting < <(sed -n "${n}p" "$FAKE_DIR/plan")
 waiting=${waiting:-0}
 mkdir -p "$FAKE_DATA/logs/runs"
@@ -123,9 +146,11 @@ line=$(printf "$prefix"'-triage-result: {"exit_reason": "%s", "queue_left": 10, 
 echo "$line" | tee "$log"
 echo "Log: $log"
 exit "$code"
-"""
+""".replace("@START_SESSION@", script_procs.START_SESSION)
 FAKE_SLEEP = r"""#!/usr/bin/env bash
 echo "$1" >> "$FAKE_DIR/sleeps"
+# A wait a signal test stops: it says it is waiting, then waits for real (the script ends it).
+if [[ -f "$FAKE_DIR/sleep_blocks" ]]; then touch "$FAKE_DIR/blocked"; exec /bin/sleep 600; fi
 """
 
 
@@ -139,10 +164,13 @@ def fake(tmp_path):
         (bin_dir / name).chmod(0o755)
     config = tmp_path / "config.toml"
     config.write_text(f'data_dir = "{data}"\napi_usd_cap_per_run = 25\n')
+    (fake_dir / "session.py").write_text(script_procs.SESSION_PY)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake_dir),
            "FAKE_DATA": str(data), "AUTO_RUN_CONFIG": str(config), "AUTO_RUN_CAFFEINATED": "1",
            "AUTO_RUN_NOW": str(_ts(2026, 11, 26, 10))}         # a Thursday: outside the ingest window
-    return {"dir": fake_dir, "data": data, "env": env}
+    yield {"dir": fake_dir, "data": data, "env": env}
+    # A session stand-in left running ends with the test, whatever happened.
+    script_procs.end_session(fake_dir)
 
 
 def _script(fake, plan: List[str], *args: str, env: Dict[str, str] = None) -> Dict[str, Any]:
@@ -219,7 +247,7 @@ def test_not_signed_in_keeps_exit_2_and_says_how_to_sign_in(fake, route):
     r = _script(fake, ["2 error 0 0", "0 done 1 0"], *more, "discovery", "backlog", "triage", "--route", route)
     assert r["code"] == 2 and len(r["calls"]) == 1, r["out"]
     assert "stop: zotwise exited 2, not signed in" in r["log"], r["log"]
-    assert "run claude, then /login" in r["log"] and "Anthropic API key" in r["log"], r["log"]
+    assert "claude auth login" in r["log"] and "Anthropic API key" in r["log"], r["log"]
     assert "(error)" not in r["log"], r["log"]
 
 
@@ -231,24 +259,24 @@ def test_a_held_lock_stops_with_a_line_that_says_so(fake):
     assert "start again once it has finished" in r["log"] and "(error)" not in r["log"]
 
 
-def test_an_error_stops_and_the_ingest_window_waits(fake):
+def test_an_error_stops(fake):
     r = _script(fake, ["1 error 0 0"], "discovery", "backlog", "triage", "--route", "subscription")
     assert r["code"] == 1 and "stop: zotwise exited 1 (error)" in r["log"]
-    tuesday = str(_ts(2026, 11, 24, 20))
-    # In the ingest window: it waits (fake sleep returns at once, the clock stays): stop the loop with --total
-    # by letting the fake clock move only through the env is not possible, so check one wait is logged.
-    proc = REAL_POPEN(["bash", str(SCRIPT), "discovery", "backlog", "triage", "--route", "subscription"],
-                      env={**fake["env"], "AUTO_RUN_NOW": tuesday}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                      text=True)
-    try:
-        proc.communicate(timeout=8)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
-    sleeps = (fake["dir"] / "sleeps").read_text().splitlines()
-    assert sleeps and int(sleeps[0]) == 10 * 3600 + 1800
-    assert "the weekly run's usage window (18:00 Tuesday to 06:30 Wednesday) is kept free; it ends Wednesday 06:30" in (
-        fake["data"] / "auto_run.log").read_text()
+
+
+@pytest.mark.timeout(120)
+def test_the_ingest_window_waits_and_a_signal_ends_the_wait(fake):
+    # In the ingest window it waits (the fake clock stays where it is, so it would wait for ever); the wait says
+    # so, and a signal ends it at once with the end line.
+    (fake["dir"] / "sleep_blocks").touch()
+    started = time.time()
+    r = _signalled(fake, 15, env={"AUTO_RUN_NOW": str(_ts(2026, 11, 24, 20))})
+    assert r["code"] == 143, r["out"]
+    assert r["sleeps"] and int(r["sleeps"][0]) == 10 * 3600 + 1800
+    assert (f"wait 37800 s (pid {r['pid']}): the weekly run's usage window (18:00 Tuesday to 06:30 Wednesday) is "
+            "kept free; it ends Wednesday 06:30") in r["lines"], r["lines"]
+    assert r["lines"][-1] == "end: stopped (SIGTERM)" and r["calls"] == []
+    assert time.time() - started < 60
 
 
 def test_check_prints_status_and_runs_nothing(fake):
@@ -383,3 +411,123 @@ def test_a_usd_cap_beside_the_total_is_each_batchs_cap(fake, cap_args):
     r = _script(fake, [], "--check", "--usd-total", "100", "discovery", "backlog", "triage", "--route", "batch_api",
                 *cap_args)
     assert r["code"] == 0 and "next --usd-cap 40" in r["out"]
+
+
+def _signalled(fake, signum: int, group: bool = False, second: int = 0, env: Optional[Dict[str, str]] = None,
+               plan: List[str] = ()) -> Dict[str, Any]:
+    """Starts a subscription backlog triage, waits for the fake to say it is blocked (a batch, or with
+    $FAKE_DIR/sleep_blocks a wait), and sends the signal: to the script alone, or with `group` to its whole process
+    group, as the app's Stop does (the script leads its group, from script_procs.start). `second`: once the fake is
+    stopping, that signal the same way, as a restart may send while the run cleans up."""
+    (fake["dir"] / "plan").write_text("".join(p + "\n" for p in plan))
+    proc = script_procs.start(["bash", str(SCRIPT), "discovery", "backlog", "triage", "--route", "subscription"],
+                              env={**fake["env"], **(env or {})}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+
+    def send(sig: int) -> None:
+        if group:
+            os.killpg(proc.pid, signal.Signals(sig))
+        else:
+            proc.send_signal(signal.Signals(sig))
+
+    def wait_for(name: str) -> None:
+        end = time.time() + 90
+        while not (fake["dir"] / name).exists():
+            if proc.poll() is not None or time.time() >= end:
+                # Read only once the group is gone, so nothing left holding the pipe keeps the read waiting.
+                script_procs.kill_group(proc)
+                raise AssertionError(f"never {name}: " + proc.communicate(timeout=10)[0])
+            time.sleep(0.05)
+    try:
+        wait_for("blocked")
+        send(signum)
+        if second:
+            wait_for("stopping")
+            send(second)
+        proc.wait(timeout=90)
+    finally:
+        script_procs.kill_group(proc)
+    out = proc.communicate(timeout=10)[0]
+
+    def read(name: str) -> List[str]:
+        path = fake["dir"] / name
+        return path.read_text().splitlines() if path.exists() else []
+    log = fake["data"] / "auto_run.log"
+    return {"code": proc.returncode, "pid": proc.pid, "out": out, "calls": read("calls"), "signals": read("signals"),
+            "sleeps": read("sleeps"), "log_at_end": read("log_at_end"),
+            "lines": [x.split(" ", 2)[2] for x in log.read_text().splitlines()] if log.exists() else []}
+
+
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("signum,sig,code,passed", [(15, "SIGTERM", 143, "TERM"), (1, "SIGHUP", 129, "HUP"),
+                                                    (2, "SIGINT", 130, "TERM")])
+def test_a_signal_during_a_batch_writes_the_end_line_first_and_tells_zotwise(fake, signum, sig, code, passed):
+    (fake["dir"] / "block").touch()
+    (fake["dir"] / "slow_stop").touch()
+    r = _signalled(fake, signum)
+    assert r["code"] == code, r["out"]
+    # The end line was in the log before zotwise had ended: it is written at once, then zotwise gets its time.
+    assert r["log_at_end"] and r["log_at_end"][0].endswith(f"end: stopped ({sig})"), r["log_at_end"]
+    assert r["lines"][-1] == f"end: stopped ({sig})", r["lines"]
+    # A Ctrl-C reaches zotwise as SIGTERM, since a command started in the background ignores SIGINT.
+    assert r["signals"] == [passed]
+    assert script_procs.session_gone(fake["dir"])
+    assert len(r["calls"]) == 1                 # no further batch
+
+
+@pytest.mark.timeout(120)
+def test_a_stop_of_the_whole_group_and_a_second_signal_end_the_run_once(fake):
+    # The app's Stop reaches the script and zotwise together; a SIGHUP lands while zotwise is still stopping.
+    (fake["dir"] / "block").touch()
+    (fake["dir"] / "slow_stop").touch()
+    r = _signalled(fake, 15, group=True, second=1)
+    assert r["code"] == 143, r["out"]
+    assert [x for x in r["lines"] if x.startswith("end: ")] == ["end: stopped (SIGTERM)"], r["lines"]
+    assert r["signals"] == ["TERM"] and script_procs.session_gone(fake["dir"])
+
+
+@pytest.mark.timeout(120)
+def test_a_wait_for_the_five_hour_window_names_its_process(fake):
+    # Over the 5-hour cap: the script waits for the reset, and its wait line names the waiting process, so status
+    # reads a wait whose process is gone as over at once. The wait is ended by a signal.
+    from test_auto_run import WARNING_LINE, _event, _log
+    now = int(time.time())
+    _log(fake["data"] / "logs" / "start.log", _event(WARNING_LINE, five=0.95, week=0.3, five_reset=now + 3600,
+                                                      week_reset=now + 86400), mtime=now - 60)
+    (fake["dir"] / "sleep_blocks").touch()
+    r = _signalled(fake, 15)
+    assert r["code"] == 143, r["out"]
+    line = next(x for x in r["lines"] if x.startswith("wait "))
+    assert line.startswith(f"wait {r['sleeps'][0]} s (pid {r['pid']}): 5-hour 95%"), line
+    from zotwise.waiting import _WAIT
+    found = _WAIT.match(f"2026-12-16 10:00:00 {line}")
+    assert found is not None and found.group(3) == str(r["pid"]), line
+    assert r["calls"] == []
+
+
+def test_on_macos_caffeinate_watches_the_scripts_own_pid(fake):
+    # Not restarted under caffeinate: the script stays the process a signal reaches (its trap writes the end line),
+    # and caffeinate watches that pid. auto_run.sh hands over with exec, so it is the same process.
+    bin_dir = Path(fake["env"]["PATH"].split(":")[0])
+    for name, body in (("uname", "#!/bin/sh\necho Darwin\n"),
+                       ("caffeinate", '#!/usr/bin/env bash\necho "$*" >> "$FAKE_DIR/caffeinate"\n')):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    env = {k: v for k, v in fake["env"].items() if k != "AUTO_RUN_CAFFEINATED"}
+    (fake["dir"] / "plan").write_text("0 done 5 0\n")
+    proc = script_procs.start(["bash", str(SCRIPT), "discovery", "backlog", "triage", "--route", "subscription"],
+                              env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True)
+    out, _ = script_procs.finish(proc, timeout=120)
+    assert proc.returncode == 0, out
+    end = time.time() + 10
+    while not (fake["dir"] / "caffeinate").exists() and time.time() < end:
+        time.sleep(0.05)
+    assert (fake["dir"] / "caffeinate").read_text().splitlines() == [f"-i -w {proc.pid}"]
+
+
+def test_the_help_names_the_stop_by_a_signal_and_its_exit_codes():
+    text = (REPO_ROOT / "scripts" / "auto_backlog.sh").read_text()
+    usage = text[text.index("Usage:"):text.index("\nEOF")]
+    assert "`end: stopped (SIGTERM)` first" in usage
+    assert "143, 129 or 130 stopped by SIGTERM, SIGHUP or SIGINT" in usage

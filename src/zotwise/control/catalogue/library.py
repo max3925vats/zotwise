@@ -9,7 +9,8 @@ GROUPS = [
     Group("papers", "Papers",
           "Extracting papers from your Zotero library into notes, and the holds that keep a paper out of the "
           "queue. An extraction starts model sessions on your subscription, one per paper, and usually takes a few "
-          "minutes per paper. Holds are cleared here when you have fixed their cause."),
+          "minutes per paper; with its Batch API fallback switched on in Settings, what a usage limit leaves goes to "
+          "the Batch API, which costs money. Holds are cleared here when you have fixed their cause."),
     Group("corpus", "Notes, hubs and database",
           "Rebuilding the paper notes and concept hubs from the stored extractions, the corpus database, the "
           "citation graph, the integrity checks and the Zotero snapshot. None of these starts a model session; "

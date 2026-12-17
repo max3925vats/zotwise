@@ -74,7 +74,7 @@ def test_logged_in_true_passes_without_the_macos_plutil(tmp_path):
 def test_anything_but_logged_in_true_refuses_without_repeating_what_claude_said(tmp_path, said, code):
     r = _check(tmp_path, said, code)
     assert r["code"] == 1
-    assert r["out"].strip() == "Claude is not signed in (run claude, then /login)"
+    assert r["out"].strip() == "Claude is not signed in (claude auth login)"
     assert ACCOUNT not in r["out"] and "loggedIn" not in r["out"]
 
 

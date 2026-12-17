@@ -12,7 +12,8 @@ from ...config import Config
 from ..labels import READ_LIKE_SQL
 from .note import _counts, note_path
 from .tables import ExploreRun, all_runs, get_run
-from .triage import still_to_triage
+from ..cuts import Removal
+from .triage import still_to_triage, triage_skip
 
 
 def _per_seed(conn: sqlite3.Connection, name: str, version: Optional[str]) -> Dict[str, Dict[str, int]]:
@@ -45,22 +46,30 @@ def list_lines(cfg: Config, conn: sqlite3.Connection, version: Optional[str]) ->
     return [f"Explore runs ({len(runs)}):"] + [f"  {run_line(cfg, conn, r, version)}" for r in runs]
 
 
-def runs_summary(cfg: Config, conn: sqlite3.Connection, version: Optional[str]) -> List[Dict[str, object]]:
-    """Each run's counts and note, for the control status (the app lists them)."""
+def runs_summary(cfg: Config, conn: sqlite3.Connection, version: Optional[str],
+                 removal: Optional[Removal] = None) -> List[Dict[str, object]]:
+    """Each run's counts and note, for the control status (the app lists them). The cut set is worked out once
+    for every run, or taken from `removal` when the screen already has it."""
     out: List[Dict[str, object]] = []
-    for run in all_runs(conn):
+    runs = all_runs(conn)
+    skip = triage_skip(cfg, conn, removal) if runs and version is not None else None
+    for run in runs:
         c = _counts(conn, run.name, version)
         out.append({"name": run.name, "target": run.target_words, "created": run.created_at[:10],
                     "papers": c["papers"], "above_bar": c["above"], "triaged": c["triaged"], "read": c["read"],
-                    "to_triage": still_to_triage(cfg, conn, run.name, version), "note": run.note_file})
+                    "to_triage": still_to_triage(cfg, conn, run.name, version, skip), "note": run.note_file})
     return out
 
 
-def waiting_line(cfg: Config, conn: sqlite3.Connection, version: Optional[str]) -> Optional[str]:
-    """For `discovery status`: explore runs with papers still to triage."""
+def waiting_line(cfg: Config, conn: sqlite3.Connection, version: Optional[str],
+                 removal: Optional[Removal] = None) -> Optional[str]:
+    """For `discovery status`: explore runs with papers still to triage. The cut set is worked out once for every
+    run, or taken from `removal` when the screen already has it."""
     waiting = []
-    for run in all_runs(conn):
-        left = still_to_triage(cfg, conn, run.name, version)
+    runs = all_runs(conn)
+    skip = triage_skip(cfg, conn, removal) if runs and version is not None else None
+    for run in runs:
+        left = still_to_triage(cfg, conn, run.name, version, skip)
         if left:
             waiting.append(f"{run.name} ({left:,})")
     return ("Explore runs waiting for triage: " + ", ".join(waiting)) if waiting else None

@@ -59,6 +59,11 @@ flowchart LR
     RV -->|zotwise merges reject| RJ[merges_rejected.yaml]
 ```
 
+Unlike the render and the corpus database, consolidate does not skip a record it cannot read: one JSON that no
+longer parses (or moved away since the corpus was read) stops the run before its session, naming the file, since the
+inputs would otherwise leave that paper's concepts out without saying so. `zotwise all` names the same file; fix or
+remove it and run consolidate again. A run stopped at a usage cap before its session still writes its run log line.
+
 Merges are applied again on every render, so deleting a line from the merges file and rendering undoes it, and
 `zotwise merges revert RUN_ID` takes one run's decisions back out. A concept page no concept claims any more is
 deleted if untouched, or moved to `_orphaned` if you wrote in it.
@@ -80,7 +85,7 @@ rewritten once two more papers have joined its concept, or when a paper it cites
 again; until then a stale summary is hidden.
 
 ```bash
-zotwise consolidate -n            # the inputs' size; writes nothing
+zotwise consolidate -n            # the inputs' size; writes nothing but its run log
 zotwise merges review             # pending merges with reasons and evidence
 zotwise merges accept 3 4         # accept by id
 zotwise summaries -n              # concepts due a summary or explainer
