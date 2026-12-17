@@ -80,7 +80,16 @@ goes away has its note removed, or moved to `_orphaned` when you wrote in it. Ev
 
 - **Every render** (the weekly run, `zotwise all`, `zotwise map place`) places new hubs in the group they share
   the most with, once that share reaches `map_place_min_share` (default 0.4). It never regroups. Hubs renamed by
-  a merge keep their place under the new name. The weekly note says `Map: N new hubs placed, M unplaced.`
+  a merge keep their place under the new name.
+- **A second pass by meaning** takes each hub that rule leaves unplaced. The hub's vector is the mean of its
+  papers' cached Related vectors, a group's the mean of its placed hubs' vectors. The hub joins its most similar
+  group when the cosine similarity reaches `map_place_min_similarity` and beats the next group by 0.02; otherwise
+  it stays unplaced. Groups that exclude the hub are skipped, your groups are valid targets, and no group is made,
+  renamed or redescribed. The pass reads only the embeddings cache: without `embedding_model`, or for a hub none of
+  whose papers is embedded yet, it is skipped with one line, and no model is ever loaded during a render.
+  `data/concept_map.yaml` records `placed_by: papers` or `meaning` for hubs placed this way; `zotwise map place
+  --dry-run` lists each meaning placement with its group, similarity and the runner-up; `zotwise map status`
+  counts them. The weekly note says `Map: N new hubs placed (M by meaning), K unplaced.`
 - **A regroup** is your call. `zotwise map regroup` runs the grouping again and writes a proposal
   (`data/concept_map_proposal.md`): the groups kept, the new ones, those retired and the hubs that move. Your
   groups, pins and exclusions are carried over. `--accept` folds it in; `--reject` drops it. New groups from an
@@ -101,10 +110,11 @@ goes away has its note removed, or moved to `_orphaned` when you wrote in it. Ev
 | `zotwise map regroup` | Write a regroup proposal; `--accept` or `--reject` it | |
 | `zotwise map status` | The map's counts | |
 
-In the app, Concepts and hubs has Place new hubs and Propose regroup, and History shows a waiting proposal with
+In the app, Concepts and hubs gives the hubs placed by meaning beside the unplaced count, and has Place new hubs
+and Propose regroup, and History shows a waiting proposal with
 Accept and Reject. Accept asks first and lists what changes.
 
 ## Settings
 
-`map_dir`, `map_place_min_share`, `map_model`, `map_effort`, `map_refusal_models` and `[usage.map]`; see
+`map_dir`, `map_place_min_share`, `map_place_min_similarity`, `map_model`, `map_effort`, `map_refusal_models` and `[usage.map]`; see
 [Configuration](../configuration.md).

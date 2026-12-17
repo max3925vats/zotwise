@@ -311,7 +311,8 @@ def test_the_status_fixture_has_each_sections_keys_and_todays_describe(tmp_path)
     assert snap["describe"] == for_sections(SECTIONS)
     # Keys an empty data folder cannot show: a map file's counts and a waiting proposal's text; and the note
     # holds() gives only when there is no state database. concepts needs a built index, so it is not computed here.
-    only_with_data = {"map": {"areas", "groups", "named", "user", "hubs_placed", "unplaced", "proposal_text"}}
+    only_with_data = {"map": {"areas", "groups", "named", "user", "hubs_placed", "by_meaning", "unplaced",
+                              "proposal_text"}}
     only_without = {"holds": {"note"}}
     # Only concepts fails on an empty data folder; any other failed section would hide its keys from this check.
     failed = {name: live[name].get("error") for name in SECTIONS if not live[name]["ok"]}

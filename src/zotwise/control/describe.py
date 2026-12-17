@@ -148,8 +148,11 @@ DESCRIBE: Dict[str, str] = {
     "map.user": "Groups you renamed or moved, which zotwise never changes.",
     "map.hubs_placed": "Concept hubs (with enough papers for a main hub) that sit in at least one group. Smaller "
                        "hubs are placed at render time and not counted here.",
+    "map.by_meaning": "Of the hubs placed, those the second pass placed by meaning (their papers' cached Related "
+                      "vectors close to a group's, at map_place_min_similarity or above), not by shared papers.",
     "map.unplaced": "Main hubs no group holds: new hubs whose best group held too little of their shared papers "
-                    "(map_place_min_share), listed on Map.md to file by hand.",
+                    "(map_place_min_share) and that no group was close enough to in meaning "
+                    "(map_place_min_similarity), listed on Map.md to file by hand.",
     "map.proposal": "A regroup proposal is waiting for Accept or Reject; nothing in the map changes until then.",
     "map.proposal_text": "The waiting regroup proposal as written to data/concept_map_proposal.md: the groups "
                          "that would appear, split, merge or retire and the hubs that would move.",

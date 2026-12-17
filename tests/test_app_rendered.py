@@ -64,6 +64,12 @@ def test_the_corpus_panel_shows_the_queue_itself_and_the_held_pile_by_name(dom: 
     assert "last successful render" in corpus
 
 
+def test_the_corpus_panel_gives_the_hubs_placed_by_meaning_beside_the_unplaced(dom: str) -> None:
+    corpus = text_of(dom, "p-corpus")
+    assert "4hubsunplaced3placedbymeaning" in corpus.replace(" ", "")
+    assert corpus.index("hubs unplaced") < corpus.index("placed by meaning")
+
+
 def test_the_usage_panel_gives_the_readings_age_source_and_cap(dom: str) -> None:
     usage = text_of(dom, "p-usage")
     assert "from a map log last written 8 h ago" in usage

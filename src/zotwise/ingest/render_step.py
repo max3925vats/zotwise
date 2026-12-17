@@ -19,7 +19,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from ..config import Config
+from ..config import DEFAULT_MAP_MIN_SIMILARITY, Config
 from ..checks.store import current_outcomes, render_digest as checks_digest
 from ..db.build import build_database
 from ..db.stand_in import stand_in_records
@@ -125,6 +125,8 @@ def fingerprint_for(cfg: Config, inventory: Dict[str, Any], refs: Optional[RefsV
         extra += ["concept_map", concept_map]
         if cfg.map_dir != MAP_DIR or cfg.map_place_min_share != 0.4:
             extra += ["map_settings", str(cfg.map_dir), cfg.map_place_min_share]
+        if cfg.map_place_min_similarity != DEFAULT_MAP_MIN_SIMILARITY:
+            extra += ["map_place_min_similarity", cfg.map_place_min_similarity]
     # The check store is a render input (notes show check flags), added the same way.
     checks = checks_digest(cfg.checks_path)
     if checks is not None:

@@ -74,7 +74,8 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 | `summary_refresh_min_added` | 2 | New papers that make a summary due again |
 | `equations_model`, `equations_effort` | `claude-opus-5-5`, `high` | Equations fill |
 | `map_model`, `map_effort` | `claude-opus-5-5`, `high` | Naming the [concept map](how-it-works/concept-map.md)'s groups |
-| `map_place_min_share` | 0.4 | How much a new hub must share with a group (shared papers over the smaller hub's papers) to be placed in it at a render; below it the hub waits as unplaced |
+| `map_place_min_share` | 0.4 | How much a new hub must share with a group (shared papers over the smaller hub's papers) to be placed in it at a render; below it the hub goes to the second pass by meaning |
+| `map_place_min_similarity` | 0.3 | The cosine similarity (of mean cached Related vectors) a hub needs to its closest group in the second pass, which also needs a 0.02 lead over the next group; below it the hub waits as unplaced. Calibrated on the library: the lowest bar at which 95 percent of placed hubs, each left out once, land back in their own group. Needs `embedding_model` |
 | `triage_model`, `triage_effort` | `claude-opus-5`, `medium` | Discovery triage |
 | `ask_model`, `ask_effort` | empty: `model` and `effort` | The ask evaluation only |
 | `ask_eval_file`, `ask_skill_dir` | `""` | The evaluation's questions file and the skill folder it tests; or `--questions-file`, `--skill-dir` |

@@ -53,13 +53,15 @@ class Group:
 @dataclass(frozen=True)
 class ConceptMap:
     """The whole map. `hubs` is the machine placement (concept key -> group ids), `unplaced` the hubs it could not
-    place, `retired` every group id used before and gone, so an id is never reused."""
+    place, `retired` every group id used before and gone, so an id is never reused. `placed_by` says how a hub that
+    joined the map after its grouping was placed: by shared papers or by meaning."""
 
     areas: Tuple[Area, ...] = ()
     groups: Tuple[Group, ...] = ()
     hubs: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
     unplaced: Tuple[str, ...] = ()
     retired: Tuple[str, ...] = ()
+    placed_by: Mapping[str, str] = field(default_factory=dict)
 
     def group(self, group_id: str) -> Optional[Group]:
         return next((g for g in self.groups if g.id == group_id), None)

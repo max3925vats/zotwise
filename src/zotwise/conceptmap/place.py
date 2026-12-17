@@ -8,6 +8,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from .grouping import Grouping, group_id, nearest
 from .inputs import MapInputs
+from .meaning import MEANING, PAPERS, ByMeaning, Meaning, missing_line, place_by_meaning
 from .model import MACHINE, USER, ConceptMap, Group, default_areas
 
 logger = logging.getLogger(__name__)
@@ -35,11 +36,18 @@ def follow_keys(cmap: ConceptMap, inputs: MapInputs, aliases: Dict[str, str]) ->
         ids.extend(i for i in cmap.hubs[key] if i not in ids)
     groups = tuple(replace(g, pinned=tuple(dict.fromkeys(to(k) for k in g.pinned)),
                            excluded=tuple(dict.fromkeys(to(k) for k in g.excluded))) for g in cmap.groups)
+    # How a hub was placed follows it to its new key, unless several keys meet there: then the merged hub's
+    # placement no longer comes from any one of them.
+    sources: Dict[str, List[str]] = {}
+    for key in set(cmap.hubs) | set(cmap.placed_by):
+        sources.setdefault(to(key), []).append(key)
+    placed_by = {to(k): how for k, how in sorted(cmap.placed_by.items()) if len(sources[to(k)]) == 1}
     moved = sorted(k for k in cmap.hubs if to(k) != k)
     if moved:
         logger.info("map: %d hub key(s) followed a merge or rename: %s", len(moved), ", ".join(moved[:5]))
     return replace(cmap, hubs={k: tuple(v) for k, v in hubs.items()}, groups=groups,
-                   unplaced=tuple(sorted({to(k) for k in cmap.unplaced})))
+                   unplaced=tuple(sorted({to(k) for k in cmap.unplaced})),
+                   placed_by=placed_by)
 
 
 @dataclass(frozen=True)
@@ -48,13 +56,18 @@ class Placed:
     placed: Tuple[str, ...]          # hubs that got a group this time
     unplaced: Tuple[str, ...]        # hubs with no group after it
     dropped: Tuple[str, ...]         # placements removed: the hub went below the main threshold or is gone
+    by_meaning: Tuple[ByMeaning, ...] = ()   # of `placed`, those the second pass placed, with what decided each
+    no_vectors: Tuple[str, ...] = ()         # of `unplaced`, those the second pass skipped for want of vectors
+    notes: Tuple[str, ...] = ()              # one line when the second pass was skipped, in whole or in part
 
 
-def place_new(cmap: ConceptMap, inputs: MapInputs, min_share: float) -> Placed:
+def place_new(cmap: ConceptMap, inputs: MapInputs, min_share: float, meaning: Optional[Meaning] = None) -> Placed:
     """Place every main hub that has no group yet (new hubs and earlier unplaced ones) into the group it shares the
-    most weight with, when that group holds at least `min_share` of its weight to all placed hubs; else it stays
-    unplaced. Each is judged against the map as it stood before this step, so the order never matters. Placements of
-    hubs that are no longer main hubs are dropped (sparse hubs are placed at render time). Never regroups."""
+    most weight with, when that group holds at least `min_share` of its weight to all placed hubs. A hub that rule
+    leaves out gets a second pass by meaning (`meaning`; none without it), against the map after the first pass;
+    else it stays unplaced. Each pass judges every hub against the map as it stood before that pass, so the order
+    never matters. Placements of hubs that are no longer main hubs are dropped (sparse hubs are placed at render
+    time). Never regroups, never makes or renames a group."""
     main = set(inputs.main_keys())
     hubs = {k: v for k, v in cmap.hubs.items() if k in main and v}
     dropped = tuple(sorted(k for k in cmap.hubs if k not in hubs))
@@ -67,15 +80,41 @@ def place_new(cmap: ConceptMap, inputs: MapInputs, min_share: float) -> Placed:
     placed: List[str] = []
     unplaced: List[str] = []
     new = dict(hubs)
+    placed_by = {k: how for k, how in cmap.placed_by.items() if k in hubs}
     for key in sorted(main - has_group):
         open_groups = {index[gid]: keys for gid, keys in members.items() if key not in excluded[gid] and keys}
         gi, best, total = nearest(key, open_groups, inputs, neighbours)
         if gi is not None and total > 0 and best / total >= min_share:
             new[key] = (cmap.groups[gi].id,)
+            placed_by[key] = PAPERS
             placed.append(key)
         else:
             unplaced.append(key)
-    return Placed(replace(cmap, hubs=new, unplaced=tuple(unplaced)), tuple(placed), tuple(unplaced), dropped)
+    by_meaning: List[ByMeaning] = []
+    missing: List[str] = []
+    notes: List[str] = []
+    if meaning is not None and unplaced:
+        vectors = meaning.load()
+        if vectors.skipped:
+            notes.append(vectors.skipped)
+        else:
+            # The map after the first pass: the hubs it placed count towards their groups' vectors.
+            after = {gid: set(keys) for gid, keys in replace(base, hubs=new).members().items()}
+            after = {gid: keys & main for gid, keys in after.items()}
+            by_meaning, missing = place_by_meaning(after, excluded, unplaced, inputs, vectors.vectors,
+                                                   meaning.min_similarity)
+            for p in by_meaning:
+                new[p.key] = (p.group,)
+                placed_by[p.key] = MEANING
+            taken = {p.key for p in by_meaning}
+            placed += sorted(taken)
+            unplaced = [k for k in unplaced if k not in taken]
+            if missing:
+                notes.append(missing_line(len(missing)))
+    # A hub left unplaced (one excluded by hand from the group it was placed in, say) has no placement to describe.
+    placed_by = {k: how for k, how in placed_by.items() if k not in set(unplaced)}
+    return Placed(replace(cmap, hubs=new, unplaced=tuple(unplaced), placed_by=placed_by), tuple(placed),
+                  tuple(unplaced), dropped, tuple(by_meaning), tuple(missing), tuple(notes))
 
 
 @dataclass
@@ -162,6 +201,7 @@ def fold_in(old: Optional[ConceptMap], grouping: Grouping, inputs: MapInputs) ->
             ids.append(machine)
         if ids:
             hubs[key] = tuple(ids)
+    # Every hub now sits where the grouping put it, so how earlier placements were made no longer applies.
     folded = ConceptMap(old.areas, tuple(ordered), hubs, (), tuple(sorted({*old.retired, *changes.gone})))
     placed = {k for keys in folded.members().values() for k in keys}
     folded = replace(folded, unplaced=tuple(sorted(set(inputs.main_keys()) - placed)))

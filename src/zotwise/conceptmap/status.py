@@ -4,13 +4,14 @@ app."""
 from typing import Any, Dict, List
 
 from ..config import Config
+from .meaning import MEANING
 from .model import USER
 from .store import load
 
 
 def counts(cfg: Config) -> Dict[str, Any]:
-    """{exists, areas, groups, named, user, hubs_placed, unplaced, proposal}; only `exists` and `proposal` without a
-    map file.
+    """{exists, areas, groups, named, user, hubs_placed, by_meaning, unplaced, proposal}; only `exists` and `proposal`
+    without a map file.
 
     Raises:
         MapError: When the map file has a bad edit.
@@ -22,7 +23,8 @@ def counts(cfg: Config) -> Dict[str, Any]:
     placed = {k for keys in cmap.members().values() for k in keys}
     return {"exists": True, "areas": len(cmap.areas), "groups": len(cmap.groups),
             "named": sum(1 for g in cmap.groups if g.named), "user": sum(1 for g in cmap.groups if g.decided_by == USER),
-            "hubs_placed": len(placed), "unplaced": len(cmap.unplaced), "proposal": proposal}
+            "hubs_placed": len(placed), "by_meaning": sum(1 for how in cmap.placed_by.values() if how == MEANING),
+            "unplaced": len(cmap.unplaced), "proposal": proposal}
 
 
 def status_lines(cfg: Config) -> List[str]:
@@ -30,7 +32,7 @@ def status_lines(cfg: Config) -> List[str]:
     if not c["exists"]:
         return ["No concept map yet: `zotwise map build` makes one."]
     lines = [f"Concept map: {c['areas']} areas, {c['groups']} groups ({c['named']} named, {c['user']} decided by "
-             f"you), {c['hubs_placed']} hubs placed, {c['unplaced']} unplaced",
+             f"you), {c['hubs_placed']} hubs placed ({c['by_meaning']} by meaning), {c['unplaced']} unplaced",
              f"File: {cfg.map_path}; notes: {cfg.map_dir}"]
     if c["named"] < c["groups"]:
         lines.append(f"{c['groups'] - c['named']} groups have no name yet: `zotwise map name`.")

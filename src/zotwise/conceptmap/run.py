@@ -29,7 +29,8 @@ from .naming import SESSION, apply_names, check_reply, due, first_groups, skill_
 from .note_files import write_notes
 from .notes import all_notes, view
 from .place import Changes, fold_in
-from .step import current
+from .meaning import dry_run_lines
+from .step import current, meaning_for
 from .store import load, save
 
 logger = logging.getLogger(__name__)
@@ -202,7 +203,7 @@ def name_plan(cfg: Config, inputs: MapInputs, out: TextIO, opts: NameOptions, tr
         if cmap is None:
             alert("No map yet: run `zotwise map build` first.", out)
             return 1
-        cmap, _ = current(cmap, inputs, cfg.index_dir, cfg.map_place_min_share)
+        cmap, _ = current(cmap, inputs, cfg.index_dir, cfg.map_place_min_share, meaning_for(cfg))
         groups, unplaced = due(cmap, rename_machine), list(cmap.unplaced)
     members = cmap.members()
     say(f"Would name {len(groups)} groups" + (f", with {len(unplaced)} unplaced hubs to place" if unplaced else "")
@@ -225,7 +226,7 @@ def name_and_save(cfg: Config, inputs: MapInputs, out: TextIO, opts: NameOptions
     if cmap is None:
         alert("No map yet: run `zotwise map build` first.", out)
         return 1
-    cmap, _ = current(cmap, inputs, cfg.index_dir, cfg.map_place_min_share)
+    cmap, _ = current(cmap, inputs, cfg.index_dir, cfg.map_place_min_share, meaning_for(cfg))
     groups = due(cmap, rename_machine)
     if not groups:
         say("Every machine group has a name: nothing to name (`--machine` names them all again).", out)
@@ -247,9 +248,16 @@ def place(cfg: Config, inputs: MapInputs, out: TextIO, dry_run: bool = False) ->
         alert("No map yet: run `zotwise map build` first.", out)
         return 1
     before = set(cmap.unplaced)
-    new_map, res = current(cmap, inputs, cfg.index_dir, cfg.map_place_min_share)
-    say(f"Placed: {len(res.placed)}; unplaced: {len(res.unplaced)} ({len([k for k in res.unplaced if k not in before])}"
-        f" new); placements dropped (hub gone or now sparse): {len(res.dropped)}", out)
+    new_map, res = current(cmap, inputs, cfg.index_dir, cfg.map_place_min_share, meaning_for(cfg))
+    say(f"Placed: {len(res.placed)} ({len(res.by_meaning)} by meaning); unplaced: {len(res.unplaced)} "
+        f"({len([k for k in res.unplaced if k not in before])} new); placements dropped (hub gone or now sparse): "
+        f"{len(res.dropped)}", out)
+    if res.by_meaning:
+        say(f"Placed by meaning (bar {cfg.map_place_min_similarity:.2f}):", out)
+        names = {g.id: g.name or g.id for g in new_map.groups}
+        canonical = {k: h.canonical for k, h in inputs.hubs.items()}
+        for line in dry_run_lines(res.by_meaning, canonical, names):
+            say(line, out)
     if dry_run:
         say("DRY RUN: the map file and the notes are unchanged.", out)
         return 0

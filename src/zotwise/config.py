@@ -52,6 +52,9 @@ DEFAULT_TRIAGE_REFUSAL_MODELS = ("claude-sonnet-5-5:medium",)
 # about 125 papers a week above the bar, almost all off the library's interests.
 DEFAULT_TOPIC_EXCLUDE = ("T10799", "T13141")
 DEFAULT_API_USD_CAP = 20.0
+# The cosine similarity a hub's best group needs in the map's second placement pass, calibrated on the library by
+# leaving one placed hub out at a time: the lowest bar at which 95 percent of the hubs placed land in their own group.
+DEFAULT_MAP_MIN_SIMILARITY = 0.3
 
 
 class ConfigError(Exception):
@@ -98,8 +101,9 @@ KNOWN_KEYS = frozenset({
     "summary_effort",
     # Equations fill.
     "equations_model", "equations_effort",
-    # The concept map: its note folder, the share a new hub's best group needs, the naming session.
-    "map_dir", "map_place_min_share", "map_model", "map_effort",
+    # The concept map: its note folder, the share a new hub's best group needs, the similarity its second pass by
+    # meaning needs, the naming session.
+    "map_dir", "map_place_min_share", "map_place_min_similarity", "map_model", "map_effort",
     # The ask tool server.
     "answers_dir",
     # The ask evaluation's question file, skill folder, model and effort. The two old usage keys still
@@ -238,6 +242,7 @@ class Config:
     # The concept map's notes, beside the hub folder, and how a new hub is placed without a model.
     map_dir: PurePosixPath = MAP_DIR
     map_place_min_share: float = 0.4
+    map_place_min_similarity: float = DEFAULT_MAP_MIN_SIMILARITY
     map_model: str = DEFAULT_CONSOLIDATE_MODEL
     map_effort: str = DEFAULT_EFFORT
     map_refusal_models: Tuple[Tuple[str, str], ...] = ()
@@ -518,8 +523,12 @@ def _settings(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
     place_share = raw.get("map_place_min_share", 0.4)
     if isinstance(place_share, bool) or not isinstance(place_share, (int, float)) or not 0 <= place_share <= 1:
         raise ConfigError(f"{path}: map_place_min_share must be a number from 0 to 1")
+    place_sim = raw.get("map_place_min_similarity", DEFAULT_MAP_MIN_SIMILARITY)
+    if isinstance(place_sim, bool) or not isinstance(place_sim, (int, float)) or not 0 <= place_sim <= 1:
+        raise ConfigError(f"{path}: map_place_min_similarity must be a number from 0 to 1")
     return dict(effort=effort, effort_missing="effort" not in raw,
-                map_dir=map_dir, map_place_min_share=float(place_share), map_model=m_model, map_effort=m_effort,
+                map_dir=map_dir, map_place_min_share=float(place_share),
+                map_place_min_similarity=float(place_sim), map_model=m_model, map_effort=m_effort,
                 consolidate_model=c_model, consolidate_effort=c_effort,
                 summary_min_papers=s_min, explainer_long_min_papers=long_min,
                 summary_refresh_min_added=_int(raw, "summary_refresh_min_added", path, 2),

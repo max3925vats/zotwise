@@ -330,6 +330,22 @@
    "settable": true
   },
   {
+   "key": "map_place_min_similarity",
+   "set": true,
+   "value": 0.3,
+   "template_value": 0.3,
+   "comment": "A hub the share rule leaves unplaced gets a second pass by meaning, from Related's cached paper vectors (no model is loaded): it joins the group closest in meaning when the cosine similarity reaches map_place_min_similarity and beats the next group by 0.02, else it stays unplaced. The default is calibrated on the library (leave one placed hub out at a time; the lowest bar at which 95 percent of them land back in their own group). Needs embedding_model; without it the second pass is skipped.",
+   "placeholder": false,
+   "verdict": "ok",
+   "kind": "current",
+   "moved_to": null,
+   "origin": "config",
+   "in_force": 0.3,
+   "in_force_text": "0.3",
+   "off": false,
+   "settable": true
+  },
+  {
    "key": "map_model",
    "set": true,
    "value": "claude-opus-5-5",

@@ -575,12 +575,14 @@ def test_the_logs_line_is_left_out_when_not_given():
 
 
 def test_the_note_gives_the_concept_map_line():
+    # The first line comes from a render before the second pass existed: no by_meaning, counted as none.
     lines = [*LINES, {"type": "map-place", "started": "2026-11-25T00:30:00Z", "placed": ["a", "b"], "unplaced": 1},
-             {"type": "map-place", "started": "2026-11-25T00:50:00Z", "placed": ["c"], "unplaced": 0}]
+             {"type": "map-place", "started": "2026-11-25T00:50:00Z", "placed": ["c", "d"], "by_meaning": ["d"],
+              "unplaced": 0}]
     w = wn.week_of(lines, SINCE)
-    assert (w.map_placed, w.map_unplaced) == (3, 0)
+    assert (w.map_placed, w.map_by_meaning, w.map_unplaced) == (4, 1, 0)
     text = wn.note_text(SINCE, "2026-11-25T01:00:00Z", STEPS_OK, w, {}, [], {}, {}, [])
-    assert "Map: 3 new hubs placed, 0 unplaced" in text
+    assert "Map: 4 new hubs placed (1 by meaning), 0 unplaced" in text
     # A week without a render on a map says nothing about the map.
     assert "## Concept map" not in wn.note_text(SINCE, "2026-11-25T01:00:00Z", STEPS_OK, wn.week_of(LINES, SINCE),
                                                {}, [], {}, {}, [])

@@ -58,6 +58,7 @@ class Week:
     after_refusal: Dict[str, str] = field(default_factory=dict)
     # The concept map: hubs placed by this run's renders, and the hubs unplaced after the last one (None: no map).
     map_placed: int = 0
+    map_by_meaning: int = 0     # of map_placed, hubs the second pass placed by meaning
     map_unplaced: Optional[int] = None
     # US dollars the week's Batch API runs spent, from their run log lines.
     usd_spent: float = 0.0
@@ -120,6 +121,7 @@ def week_of(lines: Sequence[Dict[str, Any]], since: str) -> Week:
             w.db_skipped = _keys(e.get("skipped"))
         elif kind == "map-place":
             w.map_placed += _int(e.get("placed"))
+            w.map_by_meaning += _int(e.get("by_meaning"))
             w.map_unplaced = _int(e.get("unplaced"))
         elif kind == "check":
             w.check_ran = True
@@ -450,7 +452,8 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
     lines += ["", "## Consolidate", "", f"Merges applied: {w.merges_applied}; pending review: {w.merges_pending}"
               + (" (`uv run zotwise merges review`)" if w.merges_pending else ""), *fallback_lines(w, "consolidate"),
               *([] if w.map_unplaced is None else
-                ["", "## Concept map", "", f"Map: {w.map_placed} new hubs placed, {w.map_unplaced} unplaced"
+                ["", "## Concept map", "", f"Map: {w.map_placed} new hubs placed ({w.map_by_meaning} by meaning), "
+                 f"{w.map_unplaced} unplaced"
                  + (" (listed in Map.md)" if w.map_unplaced else "")]),
               "", "## Summaries", "", f"Summaries written: {w.summaries}; explainers written: {w.explainers}",
               *fallback_lines(w, "summaries")]

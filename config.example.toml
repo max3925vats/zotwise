@@ -50,6 +50,12 @@ summary_effort = "high"
 # the smaller hub's papers) reaches map_place_min_share; below it a hub waits as unplaced. Naming groups is one
 # session (`zotwise map name`) on this model and effort.
 map_place_min_share = 0.4
+# A hub the share rule leaves unplaced gets a second pass by meaning, from Related's cached paper vectors (no model
+# is loaded): it joins the group closest in meaning when the cosine similarity reaches map_place_min_similarity and
+# beats the next group by 0.02, else it stays unplaced. The default is calibrated on the library (leave one placed
+# hub out at a time; the lowest bar at which 95 percent of them land back in their own group). Needs
+# embedding_model; without it the second pass is skipped.
+map_place_min_similarity = 0.3
 map_model = "claude-opus-5-5"
 map_effort = "high"
 

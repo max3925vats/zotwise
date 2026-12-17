@@ -852,6 +852,7 @@ function renderCorpus() {
     cmap?.exists && known(cmap.groups) ? small(`concept map groups in ${cmap.areas} areas`, cmap.groups, "map.groups", mapErr) : null,
     cmap?.exists && known(cmap.hubs_placed) ? small("hubs in the concept map", cmap.hubs_placed, "map.hubs_placed", mapErr) : null,
     cmap?.exists && known(cmap.unplaced) ? small("hubs unplaced", cmap.unplaced, "map.unplaced", mapErr) : null,
+    cmap?.exists && known(cmap.by_meaning) ? small("placed by meaning", cmap.by_meaning, "map.by_meaning", mapErr) : null,
     cmap?.proposal ? small("regroup proposal waiting", 1, "map.proposal", mapErr) : null,
   ].filter(Boolean);
   const open = S.opened.has("corpus-more");

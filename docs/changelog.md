@@ -10,7 +10,9 @@ The first public release.
 - Paper notes and concept pages rendered by code, concept merges with review, cited concept summaries and labelled
   explainers, equations transcribed from page images.
 - A concept map: areas, groups and hubs as Obsidian index notes, grouped by code, named by the `map-concepts`
-  skill, kept current at every render, with your edits in `data/concept_map.yaml` and regroups as proposals.
+  skill, kept current at every render, with your edits in `data/concept_map.yaml` and regroups as proposals. A
+  hub that shares too few papers with any group gets a second pass by meaning, from the cached Related vectors
+  (`map_place_min_similarity`), and the map records which hubs were placed that way.
 - A citation graph from OpenAlex and Crossref, and related papers from SPECTER2 embeddings and shared references.
 - `zotwise mcp`, a read-only tool server for asking questions from the Claude app, with the `ask-library` skill
   and an evaluation.

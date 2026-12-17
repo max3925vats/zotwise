@@ -83,7 +83,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise equations status` | Empty equations and stored answers; what is due counts the equations a run would send straight to a refusal model, and leaves out equations in an open Batch API batch, which have a line of their own | |
 | `zotwise map build` | Group the hubs into the [concept map](how-it-works/concept-map.md), name the groups, write the notes (`--no-name`; `--dry-run` writes nothing and takes no lock) | **model** |
 | `zotwise map name` | Name the unnamed groups (`--machine`: every machine group; `--try N`: a check file only; `-n` lists the groups it would send and starts no model) | **model** |
-| `zotwise map place` | Place new hubs and write the map notes (`--dry-run` writes nothing and takes no lock) | |
+| `zotwise map place` | Place new hubs, by shared papers then by meaning, and write the map notes (`--dry-run` writes nothing, takes no lock and lists each placement by meaning) | |
 | `zotwise map regroup` | Propose a regroup; `--accept` or `--reject` it | |
 | `zotwise map status` | The map's counts | |
 

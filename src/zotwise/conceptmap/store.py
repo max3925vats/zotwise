@@ -23,7 +23,9 @@ from .model import MACHINE, USER, Area, ConceptMap, Group, MapError
 
 logger = logging.getLogger(__name__)
 
-TOP_KEYS = ("areas", "groups", "hubs", "unplaced", "retired")
+TOP_KEYS = ("areas", "groups", "hubs", "unplaced", "retired", "placed_by")
+# How a hub placed after the grouping got its group; written by zotwise, never needed for a hand edit.
+PLACED_BY = ("papers", "meaning")
 GROUP_KEYS = ("id", "name", "area", "description", "decided_by", "named_by", "pinned", "excluded", "merge_into")
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _GROUP_ID = re.compile(r"^g-[a-z0-9][a-z0-9-]*$")
@@ -169,7 +171,24 @@ def parse(text: str, path: Path) -> ConceptMap:
     again = sorted(ids & set(retired))
     if again:
         raise MapError(f"{_where(path, data, 'retired')}: group id {again[0]} is retired and may not be used again")
-    return ConceptMap(areas, tuple(groups), placed, _strings(path, data, data.get("unplaced"), "unplaced"), retired)
+    return ConceptMap(areas, tuple(groups), placed, _strings(path, data, data.get("unplaced"), "unplaced"), retired,
+                      _placed_by(path, data, placed))
+
+
+def _placed_by(path: Path, data: Any, placed: Mapping[str, Tuple[str, ...]]) -> Dict[str, str]:
+    """`placed_by`, absent in a map written before it existed (then empty). An entry for a hub no longer placed is
+    dropped: it says how a placement was made, and there is none."""
+    node = data.get("placed_by") or {}
+    if not isinstance(node, dict):
+        raise MapError(f"{_where(path, data, 'placed_by')}: placed_by must map a hub key to papers or meaning")
+    out: Dict[str, str] = {}
+    for key, how in node.items():
+        if how not in PLACED_BY:
+            raise MapError(f"{_where(path, node, key)}: placed_by {key!r}: {how!r} is not one of "
+                           f"{', '.join(PLACED_BY)}")
+        if str(key) in placed:
+            out[str(key)] = how
+    return out
 
 
 def _flip_edited(cmap: ConceptMap, written: Mapping[str, List[str]]) -> ConceptMap:
@@ -257,11 +276,15 @@ def dump(cmap: ConceptMap) -> str:
         row["excluded"] = list(g.excluded)
         return row
 
-    data = {"areas": [{"id": a.id, "name": a.name} for a in cmap.areas],
-            "groups": [group(g) for g in cmap.groups],
-            "hubs": {k: list(cmap.hubs[k]) for k in sorted(cmap.hubs) if cmap.hubs[k]},
-            "unplaced": sorted(cmap.unplaced),
-            "retired": sorted(cmap.retired)}
+    data: Dict[str, Any] = {"areas": [{"id": a.id, "name": a.name} for a in cmap.areas],
+                            "groups": [group(g) for g in cmap.groups],
+                            "hubs": {k: list(cmap.hubs[k]) for k in sorted(cmap.hubs) if cmap.hubs[k]},
+                            "unplaced": sorted(cmap.unplaced),
+                            "retired": sorted(cmap.retired)}
+    placed_by = _kept_placed_by(cmap)
+    # Only once a hub was placed after the grouping, so a map without such hubs keeps the bytes it had before.
+    if placed_by:
+        data["placed_by"] = placed_by
     yaml = YAML(typ="safe", pure=True)
     # Leaf lists (a hub's groups, pins) inline, as the index files are written; ruamel quotes what needs it.
     yaml.default_flow_style = None
@@ -273,6 +296,10 @@ def dump(cmap: ConceptMap) -> str:
     return HEADER + buf.getvalue()
 
 
+def _kept_placed_by(cmap: ConceptMap) -> Dict[str, str]:
+    return {k: cmap.placed_by[k] for k in sorted(cmap.placed_by) if cmap.hubs.get(k)}
+
+
 def save(path: Path, cmap: ConceptMap) -> bool:
     """Write the map (and the sidecar of what was written for each machine group) when it changed; True if it did.
     The text is loaded back before it replaces the file, so a writer bug never leaves a file that fails to load.
@@ -281,7 +308,8 @@ def save(path: Path, cmap: ConceptMap) -> bool:
     cmap = replace(cmap, groups=tuple(replace(g, merge_into="") if g.merge_into else g for g in cmap.groups))
     text = dump(cmap)
     if parse(text, path) != replace(cmap, hubs={k: v for k, v in cmap.hubs.items() if v},
-                                    unplaced=tuple(sorted(cmap.unplaced)), retired=tuple(sorted(cmap.retired))):
+                                    unplaced=tuple(sorted(cmap.unplaced)), retired=tuple(sorted(cmap.retired)),
+                                    placed_by=_kept_placed_by(cmap)):
         raise MapError("internal: the map file written would not load back to the same map; nothing written")
     written = {g.id: [g.name, g.area, g.description] for g in cmap.groups if g.decided_by == MACHINE}
     side = sidecar(path)
