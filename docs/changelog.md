@@ -8,6 +8,9 @@
   retired score versions, the rematch cache's duplicate match records and parsed alert emails after
   `alerts_raw_keep_days` (30). Below-bar papers never judged become seen records after `discovery_slim_after_days`
   (183): known, so never new again, but without their text or vector. A new weekly Scholar Alert brings one back.
+  A paper whose only score rows are under a retired version is scored again under the score in use first, from
+  its cached vector (no network, no model load), so the tidy never leaves a paper with no score; the summary
+  line says how many were re-scored and how many kept their rows for want of a cached vector.
 - `zotwise discovery compact` gives the freed space back to the disk, and the app has a Compact task with a plain
   confirm.
 - `zotwise discovery alerts fetch --again --since D --until D` brings back alert emails the tidy deleted.

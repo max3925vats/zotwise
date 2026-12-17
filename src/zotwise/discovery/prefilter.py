@@ -34,7 +34,7 @@ from .enrich import EnrichStats, enrich, restore_seen
 from .features import candidate_text, features, label_matrix, profile_matrix, sighting_feeds
 from .feeds.scholar_alert import seen_to_bring_back
 from .store import NOT_SLIMMED, library_openalex_ids, mark_in_library, not_weekly
-from .vectors import cached_vectors, embed_library, embed_texts, library_matrices, separator_for
+from .vectors import LibraryVectors, cached_vectors, embed_library, embed_texts, library_matrices, separator_for
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +69,32 @@ def unscored(conn: sqlite3.Connection, model_version: str) -> List[sqlite3.Row]:
     return conn.execute(f"SELECT * FROM candidates c WHERE in_library = 0 AND {NOT_SLIMMED} AND NOT EXISTS "
                         "(SELECT 1 FROM scores s WHERE s.cand_id = c.cand_id AND s.model_version = ?) "
                         "ORDER BY cand_id", (model_version,)).fetchall()
+
+
+INSERT_SCORE = ("INSERT OR REPLACE INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
+                "VALUES (?,?,?,?,?,?)")
+
+
+def run_features(cfg: Config, conn: sqlite3.Connection, rows: Sequence[sqlite3.Row], vecs: np.ndarray,
+                 lib: LibraryVectors, profiles: np.ndarray, means: Any) -> List[Dict[str, Any]]:
+    """The features unlabelled scoring computes for these rows (row i has vector i): the labels as they stand,
+    the rows' sightings, and the bar's centering means. The tidy's re-score uses it too, so a paper scored
+    there gets exactly what a run would give it."""
+    separator = separator_for(cfg.embedding_model)
+    return features(list(rows), vecs, lib, profiles, label_matrix(conn, cfg, "pos", separator),
+                    label_matrix(conn, cfg, "neg", separator),
+                    sighting_feeds(conn, [int(r["cand_id"]) for r in rows]), means)
+
+
+def cold_score_rows(rows: Sequence[sqlite3.Row], feats: Sequence[Dict[str, Any]], bar: Bar,
+                    stamp: str) -> List[Tuple[int, str, str, float, int, str]]:
+    """`scores` rows (for INSERT_SCORE) under a cold bar: score `a`, above when at or above its kind's bar."""
+    out = []
+    for r, f in zip(rows, feats):
+        cut = bar.for_kind(bool(f["title_only"]))
+        above = int(cut is not None and f["a"] >= cut)
+        out.append((int(r["cand_id"]), bar.model_version, json.dumps(f, sort_keys=True), f["a"], above, stamp))
+    return out
 
 
 def score_candidates(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]],
@@ -139,23 +165,17 @@ def score_candidates(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict
         return stats
     with stage(f"scores ({len(have)})"):
         vecs = np.vstack([vectors[cache.profile_sha(texts[int(r["cand_id"])])] for r in have])
-        feats = features(have, vecs, lib, profiles, label_matrix(conn, cfg, "pos", separator),
-                         label_matrix(conn, cfg, "neg", separator),
-                         sighting_feeds(conn, [int(r["cand_id"]) for r in have]), stats.bar.means)
-    stamp = now.isoformat()
-    out = []
-    for r, f in zip(have, feats):
-        bar = stats.bar.for_kind(bool(f["title_only"]))
-        above = int(bar is not None and f["a"] >= bar)
-        out.append((int(r["cand_id"]), version, json.dumps(f, sort_keys=True), f["a"], above, stamp))
+        feats = run_features(cfg, conn, have, vecs, lib, profiles, stats.bar.means)
+    out = cold_score_rows(have, feats, stats.bar, now.isoformat())
+    for f, row in zip(feats, out):
+        above = row[4]
         if f["title_only"]:
             stats.scored_title_only += 1
             stats.above_title_only += above
         else:
             stats.scored_title_abstract += 1
             stats.above_title_abstract += above
-    conn.executemany("INSERT OR REPLACE INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
-                     "VALUES (?,?,?,?,?,?)", out)
+    conn.executemany(INSERT_SCORE, out)
     conn.commit()
     stats.scored = len(out)
     return stats

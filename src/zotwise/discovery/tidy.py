@@ -3,7 +3,10 @@
 1. Retired scores: score rows under a model version nothing reads any more are deleted. Kept: the cold score in
    use, the learned score in use, the newest learned fit (its shadow numbers are read), and every version an
    unfinished explore, backlog or backfill run still reads. `bars` and `fits` rows stay, and so does the one row a
-   seen record keeps (part 4).
+   seen record keeps (part 4). Before any row goes, a paper whose every row is under a retired version is scored
+   again under the score in use from its cached vector, with the run's own feature code: no network, no
+   enrichment, no model load. Without that it would be left with no score at all, and a paper with no score can
+   never become a seen record. One with no cached vector keeps its old rows.
 2. Match records: the rematch cache's copy of a match record is cleared where it equals the listing's own copy
    (alerts/cache.py CLEARABLE_RECORD); every reader of the cache then reads the listing's copy.
 3. Raw alerts: the cached .eml of a message parsed at the current parser version and fetched more than
@@ -27,11 +30,15 @@ written and the store and cache are opened read-only, so the bytes are all it ca
 Under both locks (it writes the embedding cache, a library file), taken by the caller.
 """
 
+import re
+import json
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, TextIO, Tuple
+
+import numpy as np
 
 from ..config import Config
 from ..console import is_verbose, say
@@ -42,9 +49,12 @@ from .alerts.parse import ALERT_PARSER_VERSION, PARSED
 from .alerts.rematch import pending_batch_ids
 from .bars import active_model, current_bar, learned_in_use
 from .cuts import CENTERED
-from .features import candidate_text
+from .features import candidate_text, profile_matrix
+from .fit.weekly import learned_score_rows
+from .prefilter import INSERT_SCORE, cold_score_rows, run_features
+from .score import keys_hash
 from .store import open_store_readonly, store_path
-from .vectors import openalex_abstracts, paper_texts, separator_for
+from .vectors import cached_vectors, library_matrices, openalex_abstracts, paper_texts, separator_for
 
 MB = 1_000_000
 COMPACT_ABOVE = 200 * MB     # free space inside the files above which the summary suggests `discovery compact`
@@ -192,7 +202,86 @@ def kept_versions(cfg: Config, conn: sqlite3.Connection) -> Dict[str, str]:
 _NOT_SEEN = "cand_id NOT IN (SELECT cand_id FROM candidates WHERE slimmed_at IS NOT NULL)"
 
 
-def _retired(cfg: Config, conn: sqlite3.Connection, dry: bool) -> Tuple[Part, Set[str]]:
+def _orphans(conn: sqlite3.Connection, kept: Sequence[str]) -> List[sqlite3.Row]:
+    """Papers outside the library, not seen records, with score rows and none under a kept version: once the
+    retired rows go they would have no score at all."""
+    return conn.execute(
+        "SELECT * FROM candidates c WHERE c.in_library = 0 AND c.slimmed_at IS NULL "
+        "AND EXISTS (SELECT 1 FROM scores s WHERE s.cand_id = c.cand_id) "
+        f"AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.cand_id = c.cand_id AND s.model_version IN ({_marks(len(kept))})) "
+        "ORDER BY c.cand_id", list(kept)).fetchall()
+
+
+_COLD_DIGEST = re.compile(r"^cold-\d{4}-\d{2}-\d{2}-([0-9a-f]+)")
+
+
+@dataclass
+class Rescore:
+    scored: int = 0                  # papers scored again (rows written, or that would be with -n)
+    above: int = 0                   # of them, above the bar under the score in use
+    keep: Set[int] = field(default_factory=set)     # papers whose old rows stay
+    why_kept: str = "no cached vector"
+    notes: List[str] = field(default_factory=list)
+
+
+def _rescore(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], kept: Sequence[str],
+             now: datetime, dry: bool) -> Rescore:
+    """Scores the orphans again under the cold score in use, and the learned one when one is in use, from their
+    cached vectors. Reads the embedding cache only: a text not cached is never embedded here, its paper keeps its
+    old rows."""
+    out = Rescore()
+    orphans = _orphans(conn, kept)
+    if not orphans:
+        return out
+    cold = current_bar(conn, CENTERED in cfg.discovery_cuts)
+    assert cold is not None        # kept is empty without one, and then nothing is retired
+    lib = library_matrices(cfg, items)
+    # The cold version names the library vectors its bar was computed on. Once they have changed (a run embedded
+    # new library papers but has not computed the new bar yet), a score under it now would not be the score the
+    # version stands for, so nothing is scored and every orphan keeps its rows until a run's new bar.
+    found = _COLD_DIGEST.match(cold.model_version)
+    if found is None or found.group(1) != keys_hash(lib.title_abstract_shas, lib.title_only_shas):
+        out.keep = {int(r["cand_id"]) for r in orphans}
+        out.why_kept = "the library vectors changed since the score in use was computed; a run scores them first"
+        return out
+    separator = separator_for(cfg.embedding_model)
+    texts = {int(r["cand_id"]): t for r in orphans for t in [candidate_text(r, separator)] if t}
+    vectors = cached_vectors(cfg, list(texts.values()))
+    have = [r for r in orphans if int(r["cand_id"]) in texts
+            and vector_cache.profile_sha(texts[int(r["cand_id"])]) in vectors]
+    out.keep = {int(r["cand_id"]) for r in orphans} - {int(r["cand_id"]) for r in have}
+    if not have:
+        return out
+    vecs = np.vstack([vectors[vector_cache.profile_sha(texts[int(r["cand_id"])])] for r in have])
+    profiles, _, _, note = profile_matrix(cfg)
+    if note:
+        out.notes.append(note)
+    stamp = now.isoformat()
+    rows = cold_score_rows(have, run_features(cfg, conn, have, vecs, lib, profiles, cold.means), cold, stamp)
+    learned = learned_in_use(conn, cfg)
+    learned_rows: Optional[List[Any]] = None
+    if learned is not None:
+        feats = run_features(cfg, conn, have, vecs, lib, profiles, learned.means)
+        ids = [int(r["cand_id"]) for r in have]
+        # Every orphan is an old paper: the learned score lifts it above the bar only if the cold one does too.
+        cold_above = {r[0] for r in rows if r[4]}
+        learned_rows = [r if r[0] in cold_above else (*r[:4], 0, r[5])
+                        for r in learned_score_rows(conn, learned, None, ids, feats, set(), None, stamp) or []]
+        if not learned_rows:
+            out.notes.append(f"learned score {learned.model_version} cannot score without its run's refit: "
+                             "scored under the cold score only")
+            learned_rows = None
+    out.scored = len(rows)
+    in_use = learned_rows if learned_rows is not None else rows
+    out.above = sum(int(r[4]) for r in in_use)
+    if not dry:
+        conn.executemany(INSERT_SCORE, rows + (learned_rows or []))
+        conn.commit()
+    return out
+
+
+def _retired(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: datetime,
+             dry: bool) -> Tuple[Part, Set[str]]:
     part = Part("Retired scores")
     kept = kept_versions(cfg, conn)
     if not kept:
@@ -204,18 +293,32 @@ def _retired(cfg: Config, conn: sqlite3.Connection, dry: bool) -> Tuple[Part, Se
     if not retired:
         part.line = "no retired version"
         return part, set()
+    again = _rescore(cfg, conn, items, list(kept), now, dry)
+    part.notes += again.notes
+    # The rows of a paper kept are not retired with their version: they are all it has.
+    keep = sorted(again.keep)
     marks = _marks(len(retired))
+    # As one JSON list, not an IN list: thousands of ids would pass SQLite's variable limit.
+    spare = "cand_id NOT IN (SELECT value FROM json_each(?))"
+    keep_json = json.dumps(keep)
     rows, size = conn.execute(
         f"SELECT COUNT(*), SUM(COALESCE(LENGTH(CAST(features AS BLOB)), 0) + 2 * LENGTH(model_version) "
-        f"+ {SCORE_ROW_BYTES}) FROM scores WHERE model_version IN ({marks}) AND {_NOT_SEEN}", retired).fetchone()
-    part.line = f"{int(rows or 0):,} score rows under {len(retired)} retired versions"
+        f"+ {SCORE_ROW_BYTES}) FROM scores WHERE model_version IN ({marks}) AND {_NOT_SEEN} AND {spare}",
+        (*retired, keep_json)).fetchone()
+    would = "would " if dry else ""
+    part.line = (f"{int(rows or 0):,} score rows under {len(retired)} retired versions; "
+                 f"{would}re-score{'' if dry else 'd'} {again.scored:,}, {'keep' if dry else 'kept'} "
+                 f"{len(keep):,} ({again.why_kept})")
+    if again.scored:
+        part.notes.append(f"of those scored again, {again.above:,} are above the bar under the score in use")
     if is_verbose():
         part.notes.append("retired: " + ", ".join(retired))
     if dry:
         part.store = int(size or 0)
         return part, set(retired)
     before = _free(conn)
-    conn.execute(f"DELETE FROM scores WHERE model_version IN ({marks}) AND {_NOT_SEEN}", retired)
+    conn.execute(f"DELETE FROM scores WHERE model_version IN ({marks}) AND {_NOT_SEEN} AND {spare}",
+                 (*retired, keep_json))
     conn.commit()
     part.store = max(int(size or 0), _free(conn) - before)
     return part, set(retired)
@@ -418,7 +521,7 @@ def tidy(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]],
     try:
         report = TidyReport(dry_run)
         start_store, start_cache = _free(conn), _free(vectors)
-        part, retired = _retired(cfg, conn, dry_run)
+        part, retired = _retired(cfg, conn, items, now, dry_run)
         report.parts.append(part)
         report.parts.append(_records(conn, dry_run))
         report.parts.append(_raw(cfg, conn, now, dry_run))

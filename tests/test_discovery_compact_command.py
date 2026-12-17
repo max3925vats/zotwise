@@ -25,10 +25,13 @@ def _main(argv):
 def _tidied(tmp_path, monkeypatch):
     """A store and cache with much removed by the tidy, so their files hold free pages."""
     cfg = _cfg(tmp_path)
-    conn, _ = _scored_store(cfg)
+    conn, version = _scored_store(cfg)
     _bar(conn, "cold-2026-01-01-retired00000", at="2026-01-01T00:00:00+00:00")
     for cid in range(100, 400):
         _cand(conn, cid, f"Old paper {cid}", "An abstract " * 200, first_seen=OLD)
+        # A row under the score in use as well: a paper whose only row is retired and has no cached vector keeps
+        # that row, and with no score in use it never becomes a seen record, so the tidy would free nothing here.
+        _score(conn, cid, version)
         _score(conn, cid, "cold-2026-01-01-retired00000")
     conn.commit()
     tidy(cfg, conn, LIBRARY, NOW)

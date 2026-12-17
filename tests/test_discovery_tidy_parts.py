@@ -358,7 +358,7 @@ def test_dry_run_writes_nothing_and_says_what_each_part_would_remove(tmp_path, m
     assert {p: _sha(p) for p in (store, vectors, eml)} == before
     assert not Path(str(store) + "-wal").exists() or Path(str(store) + "-wal").stat().st_size == 0
     assert "dry run, nothing written; space estimated" in text
-    assert "Retired scores: 1 score rows under 1 retired versions; would free" in text
+    assert "Retired scores: 1 score rows under 1 retired versions; would re-score 0, keep 0" in text
     assert "Match records: 1 rematch cache copies" in text
     assert "Raw alerts: 1 cached files" in text and "on disk" in text
     assert "Seen records: 2 papers" in text and "in the embedding cache" in text

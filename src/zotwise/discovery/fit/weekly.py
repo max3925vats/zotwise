@@ -103,6 +103,25 @@ def _cold_above(conn: sqlite3.Connection, version: str, ids: Sequence[int]) -> S
     return out
 
 
+def learned_score_rows(conn: sqlite3.Connection, bar: Bar, o: Optional[FitOutcome], ids: Sequence[int],
+                       feats: Sequence[Dict[str, Any]], old: AbstractSet[int], cold_version: Optional[str],
+                       stamp: str) -> Optional[List[Any]]:
+    """`scores` rows under the learned bar (score = probability); None when the model cannot score (a boosted
+    model with no refit at hand). A paper in `old` is above the learned bar only if it was above the cold bar
+    (`cold_version`) too, so a learned score never lifts a whole history into triage at once."""
+    if not ids:
+        return []
+    probs = _probabilities(conn, bar, o, feature_matrix(feats))
+    if probs is None:
+        return None
+    threshold = bar.title_abstract
+    assert threshold is not None
+    cold_ok = _cold_above(conn, cold_version, sorted(old)) if cold_version and old else set()
+    return [(i, bar.model_version, json.dumps(f, sort_keys=True), float(p),
+             int(p >= threshold and (i not in old or i in cold_ok)), stamp)
+            for i, f, p in zip(ids, feats, probs)]
+
+
 def score_learned(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], bar: Bar,
                   o: Optional[FitOutcome], skip: AbstractSet[int], now: datetime,
                   factory: Optional[EmbedderFactory], cold_version: Optional[str] = None) -> Optional[int]:
@@ -116,19 +135,12 @@ def score_learned(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[st
     have, feats = fresh_features(cfg, conn, items, rows, bar, factory)
     if not have:
         return 0
-    probs = _probabilities(conn, bar, o, feature_matrix(feats))
-    if probs is None:
-        return None
-    threshold = bar.title_abstract
-    assert threshold is not None
     since = _since_last_run(conn)
     ids = [int(r["cand_id"]) for r in have]
     old = {i for i, r in zip(ids, have) if since is not None and str(r["first_seen"]) < since}
-    cold_ok = _cold_above(conn, cold_version, sorted(old)) if cold_version and old else set()
-    stamp = now.isoformat()
-    out = [(i, bar.model_version, json.dumps(f, sort_keys=True), float(p),
-            int(p >= threshold and (i not in old or i in cold_ok)), stamp)
-           for i, f, p in zip(ids, feats, probs)]
+    out = learned_score_rows(conn, bar, o, ids, feats, old, cold_version, now.isoformat())
+    if out is None:
+        return None
     conn.executemany("INSERT OR REPLACE INTO scores (cand_id, model_version, features, score, above_bar, scored_at) "
                      "VALUES (?,?,?,?,?,?)", out)
     conn.commit()
