@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -34,6 +35,16 @@ STUB = r"""
 (() => {
   const F = __FIXTURES__;
   const PLAN = __PLAN__;
+  // A test may fix the clock (milliseconds since the epoch), so what the page works out from now (how far into a
+  // usage window it is, whether a reset has passed) reads the same on every machine and day.
+  const NOW_AT = __NOW__;
+  if (NOW_AT !== null) {
+    const Real = Date;
+    window.Date = class extends Real {
+      constructor(...a) { if (a.length) super(...a); else super(NOW_AT); }
+      static now() { return NOW_AT; }
+    };
+  }
   const calls = { tray: [], notify: [], spawned: [] };
   window.__calls = calls;
   // The answers themselves, so a test's steps can change one between two reads (a hand edit of config.toml).
@@ -136,11 +147,12 @@ def plan_answer() -> Dict[str, Any]:
 def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
              doctor: Optional[Dict[str, Any]] = None, config: Optional[Dict[str, Any]] = None,
              plan: Optional[Dict[str, Any]] = None, foreground: Optional[Dict[str, Any]] = None,
-             inventory: str = "", inventory_ms: int = 0) -> Dict[str, Any]:
+             inventory: str = "", inventory_ms: int = 0,
+             jobs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     load = lambda name: json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))  # noqa: E731
     return {"status": status if status is not None else load("status"), "actions": load("actions"),
             "log": load("log"), "doctor": doctor if doctor is not None else load("doctor"),
-            "config": config if config is not None else load("config"), "jobs": [], "plan": plan,
+            "config": config if config is not None else load("config"), "jobs": jobs or [], "plan": plan,
             "foreground": foreground, "inventory": inventory, "inventoryMs": inventory_ms,
             "settings": {"repo": "/home/example/zotwise", "uv": "/home/example/.local/bin/uv", "setupDone": True,
                          "menuBar": True, "notify": True, **(settings or {})}}
@@ -169,19 +181,23 @@ def chrome_command(exe: str, tmp: Path, page: Path) -> List[str]:
 def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
            doctor: Optional[Dict[str, Any]] = None, steps: str = "", config: Optional[Dict[str, Any]] = None,
            page: Optional[Path] = None, plan: Optional[Dict[str, Any]] = None,
-           foreground: Optional[Dict[str, Any]] = None, inventory: str = "", inventory_ms: int = 0) -> str:
+           foreground: Optional[Dict[str, Any]] = None, inventory: str = "", inventory_ms: int = 0,
+           jobs: Optional[List[Dict[str, Any]]] = None, now: Optional[datetime] = None) -> str:
     """The page's DOM after it rendered the snapshot (the fixture by default) and opened History, then ran `steps`
     (JavaScript statements, `await` allowed) as a person would click through the page. `page` is another copy of
     the app to render (a stamped publish copy); app/zotwise.html by default. `plan` replaces the answer to the
     check before a start (a refusal, say). `inventory` is what the snapshot check before each refresh prints, and
-    `inventory_ms` how long every check after the first takes. Skips the calling test where
+    `inventory_ms` how long every check after the first takes. `jobs` is what the control jobs list answers (none by
+    default), and `now` fixes the page's clock (the real one by default). Skips the calling test where
     this machine has no Chrome, unless ZOTWISE_REQUIRE_CHROME is set (CI sets it), where that is a failure."""
     exe = chrome()
     if exe is None:
         if os.environ.get("ZOTWISE_REQUIRE_CHROME"):
             raise FileNotFoundError("no Chrome or Chromium to render the app with, and ZOTWISE_REQUIRE_CHROME is set")
         pytest.skip("no Chrome or Chromium to render the app with")
-    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor, config, plan, foreground, inventory, inventory_ms)))
+    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor, config, plan, foreground, inventory,
+                                                            inventory_ms, jobs)))
+    stub = stub.replace("__NOW__", json.dumps(int(now.timestamp() * 1000) if now else None))
     stub = stub.replace("__PLAN__", json.dumps(plan_answer()))
     stub = stub.replace("__STEPS__", steps)
     with tempfile.TemporaryDirectory() as tmp:

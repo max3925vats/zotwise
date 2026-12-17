@@ -20,8 +20,19 @@
   are a footer of ages, a store line under More, and new status fields (`lookback_to_triage`, `backlog_to_triage`,
   `discovery.store`, `store_file_mb`, `free_inside_mb`, `weekly_max_papers`, `inventory_version`).
 
+- Every run in the status's last runs and every control job has a `result` (`running`, `finished`, `stopped` or
+  `error`) and a short `result_why` (`weekly usage cap`, `stopped by SIGTERM`, `exit 2`), read from end lines,
+  exit codes and outcome parts. They are in `zotwise control status --json`, the chat's `status` tool and the
+  field meanings. The app's History dot beside each run follows them: green finished, amber stopped, red error,
+  the accent colour while running, with the reason on hover.
+
 ### Changed
 
+- The app's usage card shows bars like Claude's own usage page instead of rings: `Resets <time>`, the percentage
+  with the reading's age, a tick at the weekly run's cap and a "now" marker for how far into the window you are.
+  The reading is still the newest session log's last usage line; nothing new is fetched.
+- The Corpus card colours its numbers by one rule (green done, accent queued, amber needs you; zero plain), drops
+  the "uses your usage" tag, and splits More into Concept map, Extraction and Discovery store blocks.
 - The discovery store is at schema 18 (`candidates.slimmed_at`, `alert_messages.raw_removed_at`). A read-only open
   of a store not yet upgraded reads the new columns as empty, so the status and dry runs work before the first
   write.

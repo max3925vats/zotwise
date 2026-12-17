@@ -63,7 +63,7 @@ def test_the_corpus_card_has_its_three_labelled_rows(dom: str) -> None:
     assert "28 waiting · 20 h ago" in library
     assert "The next weekly run takes up to 40 of them." in tips(dom)
     nxt = text_of(dom, "corpus-next")
-    assert nxt.startswith("Next model work uses your usage")
+    assert nxt.startswith("Next model work") and "uses your usage" not in nxt
     # concepts failed in this snapshot: n/a, with the reason on hover, never 0.
     assert "n/a summaries due" in nxt and "n/a equations due" in nxt and "merges to review" not in nxt
     assert "Not returned: LibraryError" in tips(dom)
@@ -156,8 +156,7 @@ def test_a_snapshot_check_still_running_is_not_started_again(snap: Dict[str, Any
 
 def test_the_corpus_panel_gives_the_hubs_placed_by_meaning_beside_the_unplaced(dom: str) -> None:
     corpus = text_of(dom, "p-corpus")
-    assert "4hubsunplaced3placedbymeaning" in corpus.replace(" ", "")
-    assert corpus.index("hubs unplaced") < corpus.index("placed by meaning")
+    assert "3placedbymeaning4hubsunplaced" in corpus.replace(" ", "")
 
 
 def test_the_usage_panel_gives_the_readings_age_source_and_cap(dom: str) -> None:
@@ -753,3 +752,164 @@ def test_a_young_block_with_no_pid_is_running_while_any_weekly_step_holds_the_lo
     s["last_runs"]["value"]["waiting"] = []
     s["locks"]["value"]["library"] = {"holder": holder, "since": "2026-12-08T18:30-05:00"}
     assert "Weekly run" in text_of(render(s), "now")
+
+
+# ---------- History dots follow each run's result ----------
+
+def _dots(dom: str) -> Dict[str, Dict[str, str]]:
+    """Each History row's dot, by the row's title: its class and its hover text."""
+    runs = dom[dom.index('id="h-runs"'):]
+    got = {}
+    for m in re.finditer(r'<span class="dot ?([a-z]*)"(?: data-tip="([^"]*)")?></span><span[^>]*><b>([^<]+)</b>', runs):
+        got.setdefault(m.group(3), {"cls": m.group(1), "tip": m.group(2) or ""})
+    return got
+
+
+def _job(job_id: str, action: str, result: Optional[str], why: str, started: str) -> Dict[str, Any]:
+    job = {"id": job_id, "action": action, "params": {}, "argv": ["uv", "run", "zotwise", action], "caller": "app",
+           "pid": 4300, "pgid": 4300, "started": started, "allow_batch": False, "log": f"/home/example/{job_id}.log",
+           "state": "running" if result == "running" else "ended", "exit_code": None, "ended": None}
+    if result is not None:
+        job.update(result=result, result_why=why)
+    return job
+
+
+def test_history_dots_follow_each_runs_result_with_its_why_on_hover(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    s["last_runs"]["value"]["weekly"].update(result="error", result_why="consolidate: zotwise consolidate exited 1")
+    jobs = [_job("20261208T100000Z-db", "db.build", "running", "running", "2026-12-08T10:00:00+00:00"),
+            _job("20261207T100000Z-summaries", "summaries", "stopped", "usage cap (exit 3)", "2026-12-07T10:00:00+00:00"),
+            _job("20261205T100000Z-check", "check", None, "", "2026-12-05T10:00:00+00:00")]
+    dots = _dots(render(status=s, jobs=jobs))
+    assert dots["Weekly run"] == {"cls": "fail", "tip": "consolidate: zotwise consolidate exited 1"}
+    assert dots["Discovery run"] == {"cls": "warn", "tip": "triage: 5-hour usage cap"}
+    assert dots["Rebuilding the database"] == {"cls": "run", "tip": "running"}
+    assert dots["Concept summaries written"] == {"cls": "warn", "tip": "usage cap (exit 3)"}
+    # A job from an older zotwise, with no result: a plain dot, no guess from its words.
+    assert dots["Extractions checked"] == {"cls": "", "tip": ""}
+
+
+def test_an_auto_run_that_found_nothing_is_green_though_its_words_say_failing(dom: str) -> None:
+    dots = _dots(dom)
+    assert dots["Auto run"] == {"cls": "ok", "tip": "nothing extracted"}
+    # The outcome line is the log's own words, as before.
+    assert "only held or failing papers left" in text_of(dom, "h-runs")
+    assert dots["Weekly run"] == {"cls": "ok", "tip": "completed"}
+
+
+# ---------- the usage card: bars like Claude's own usage page ----------
+
+# 10:00 on a Thursday; the 5-hour window started 3 h 33 min ago, the weekly one a day and 5 h ago.
+NOW = datetime.fromisoformat("2026-12-17T10:00:00-05:00")
+
+
+def _usage(snap: Dict[str, Any], five: Optional[float] = 52.0, week: Optional[float] = 30.0, age: float = 0.2,
+           five_resets: Optional[str] = "2026-12-17T11:27:00-05:00",
+           week_resets: Optional[str] = "2026-12-23T05:00:00-05:00", state: str = "current") -> Dict[str, Any]:
+    s = copy.deepcopy(snap)
+    u = s["usage"]["value"]
+    u["state"] = state
+    u["from_log"]["age_hours"] = age
+    u["five_hour"] = {"pct": five, "resets": five_resets, "reset_since_reading": False}
+    u["weekly"] = {"pct": week, "resets": week_resets, "reset_since_reading": False}
+    u["over"] = {k: [] for k in u["over"]}
+    return s
+
+
+def _bar(dom: str, window: str) -> str:
+    """The HTML of one window's bar, up to the next window's or the note."""
+    start = dom.index(f'id="usage-{window}"')
+    ends = [i for i in (dom.find('id="usage-', start + 10), dom.find('class="small muted usage-note"', start)) if i > 0]
+    return dom[start:min(ends)]
+
+
+def test_a_current_reading_shows_bars_with_cap_ticks_and_where_now_is(snap: Dict[str, Any]) -> None:
+    dom = render(status=_usage(snap), now=NOW)
+    five, week = text_of(dom, "usage-five_hour"), text_of(dom, "usage-weekly")
+    assert five.startswith("Current session (5 hours) Resets") and week.startswith("This week Resets")
+    assert "52% · read 12 min ago" in five and "30% · read 12 min ago" in week
+    assert "Now: 3 hr 33 min of 5 hr" in five and "Now: day 2 of 7" in week
+    # The fill is the accent below 80% of the cap; the tick sits at the weekly run's cap for that window.
+    assert "fill-acc" in _bar(dom, "five_hour") and "fill-acc" in _bar(dom, "weekly")
+    assert 'class="utick"style="left:90%' in _bar(dom, "five_hour").replace(" ", "")
+    assert 'class="utick"style="left:60%' in _bar(dom, "weekly").replace(" ", "")
+    # A fresh reading's age is grey, with no word about Claude's own page.
+    assert "age-old" not in _bar(dom, "five_hour") and "Claude's own usage page" not in tips(dom)
+    assert "read 12 min ago" in text_of(dom, "usage-sum")
+    assert "The tick on each bar" in text_of(dom, "p-usage") and "ring" not in text_of(dom, "p-usage")
+
+
+def test_a_reading_14_hours_old_says_so_in_amber_and_points_at_claudes_own_page(snap: Dict[str, Any]) -> None:
+    dom = render(status=_usage(snap, age=14.0), now=NOW)
+    assert "52% · read 14 h ago" in text_of(dom, "usage-five_hour")
+    assert "age-old" in _bar(dom, "five_hour")
+    assert "Claude's own usage page" in tips(dom)
+
+
+def test_a_window_past_its_reset_reads_new_window_with_no_marker(snap: Dict[str, Any]) -> None:
+    # The 5-hour reset was at 9:00, an hour before now; the snapshot has not caught up.
+    dom = render(status=_usage(snap, five_resets="2026-12-17T09:00:00-05:00"), now=NOW)
+    five = text_of(dom, "usage-five_hour")
+    assert "new window" in five and "52%" not in five and "Now:" not in five
+    assert "unow" not in _bar(dom, "five_hour") and "fill-idle" in _bar(dom, "five_hour")
+    # The snapshot's own word that the window reset since the reading counts the same.
+    s = _usage(snap)
+    s["usage"]["value"]["weekly"]["reset_since_reading"] = True
+    week = text_of(render(status=s, now=NOW), "usage-weekly")
+    assert "new window" in week and "Now:" not in week
+
+
+def test_no_reading_leaves_the_bars_grey(snap: Dict[str, Any]) -> None:
+    s = _usage(snap, five=None, week=None, five_resets=None, week_resets=None, state="none")
+    dom = render(status=s, now=NOW)
+    for window in ("five_hour", "weekly"):
+        assert "fill-idle" in _bar(dom, window) and "unow" not in _bar(dom, window)
+        assert "no reading" in text_of(dom, f"usage-{window}")
+    assert "0%" not in text_of(dom, "p-usage")
+
+
+def test_a_reading_at_or_over_the_cap_fills_red_and_near_it_amber(snap: Dict[str, Any]) -> None:
+    dom = render(status=_usage(snap, five=95.0, week=50.0), now=NOW)
+    # 95 is over the 5-hour cap of 90; 50 is past 80% of the weekly cap of 60.
+    assert "fill-bad" in _bar(dom, "five_hour") and "fill-warn" in _bar(dom, "weekly")
+
+
+# ---------- the corpus card's colours and More blocks ----------
+
+def _num(dom: str, element_id: str, value: str) -> str:
+    """The class of the number shown as `value` inside one element."""
+    part = dom[dom.index(f'id="{element_id}"'):]
+    m = re.search(rf'<b(?: class="([^"]*)")?>{re.escape(value)}</b>', part)
+    assert m, (element_id, value)
+    return m.group(1) or ""
+
+
+def test_corpus_numbers_are_coloured_by_kind_and_zero_is_plain(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    s["concepts"] = {"ok": True, "value": {"summaries_due": 12, "summaries_refused": 0, "equations_due": 0,
+                                           "null_equations": 0, "equations_stored": 30,
+                                           "equations_no_page_or_pdf": 0, "merges_pending": 4}}
+    s["discovery"]["value"]["ticked_added"] = 0
+    dom = render(status=s)
+    assert _num(dom, "corpus-library", "412") == "n-done"
+    assert _num(dom, "corpus-library", "28") == "n-queued"
+    assert _num(dom, "corpus-library", "3") == "n-needs"
+    assert _num(dom, "corpus-next", "12") == "n-queued"
+    assert _num(dom, "corpus-next", "0") == "n-zero"
+    assert _num(dom, "corpus-next", "4") == "n-needs"
+    assert _num(dom, "corpus-discovery", "3,668") == "n-queued"
+    assert _num(dom, "corpus-discovery", "0") == "n-zero"
+    assert _num(dom, "more-map", "4") == "n-needs"
+    assert "uses your usage" not in text_of(dom, "p-corpus")
+
+
+def test_corpus_more_is_three_blocks_and_an_empty_one_is_left_out(dom: str, snap: Dict[str, Any]) -> None:
+    assert text_of(dom, "more-map").startswith("Concept map")
+    assert text_of(dom, "more-extraction").startswith("Extraction")
+    assert "refused, not extracted" in text_of(dom, "more-extraction")
+    store = text_of(dom, "more-store")
+    assert store.startswith("Discovery store") and "Store 24,310" in store and "Reference papers" in store
+    s = copy.deepcopy(snap)
+    s["map"]["value"].update(exists=False, proposal=False)
+    plain = render(status=s)
+    assert 'id="more-map"' not in plain and 'id="more-extraction"' in plain

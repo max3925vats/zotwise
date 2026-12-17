@@ -66,6 +66,15 @@ What the status lines mean, where people misread them most:
   `feeds ok · triage stopped at 72 of 310 (usage cap: ...) · no note`. "ok" alone is only ever the feeds. A triage
   with no record of its own says "not finished" only while the run holds its lock or waits for usage, and
   "stopped" after.
+- **Result.** Every run in the last runs (weekly, discovery and auto run) and every control job has a `result`
+  and a short `result_why`. `finished` includes a run that had nothing to do ("nothing extracted", "nothing due",
+  triage skipped). `stopped` is a run that ended partway without anything breaking: a usage cap (exit 3), a lock
+  held by another run (exit 5), a signal or a stop by hand (any exit above 128), no end line with the process gone,
+  a discovery run whose triage stopped, a job with no exit code. `error` is a run that broke: exit 1, 2 or 4 (or
+  another code), a weekly `end: failed`, a discovery run whose feeds failed. `running` is a run still going. The
+  result is read from end lines, exit codes and the parts of the outcome, never from words in the outcome text, and
+  the app's History dots follow it. Examples of `result_why`: `weekly usage cap`, `stopped by SIGTERM`,
+  `nothing extracted`, `exit 2`, `consolidate: zotwise consolidate exited 1`.
 - **Waiting for usage (weekly run)**, or discovery run or auto run: a scheduled run waiting for the 5-hour usage
   window. It lets go of its locks while it waits, so it shows under no lock and no job; the line comes from the
   run's own log, says until when, and the run goes on by itself. A run stopped during its wait (its end line, a

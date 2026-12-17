@@ -144,7 +144,7 @@ body.desktop main{padding-top:34px}
 button.chip{cursor:pointer}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.fail{color:var(--bad)}
 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--idle);flex:none}
-.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.fail{background:var(--bad)}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.fail{background:var(--bad)}.dot.run{background:var(--accent)}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:9px 0;border-top:1px solid var(--grid)}
 .row:first-child{border-top:0}
 .row .grow{flex:1 1 14em}
@@ -179,29 +179,52 @@ input[type=text],input[type=number],input[type=search],input[type=time],select,t
 .cardrows{display:grid;gap:0}
 .cardrow{display:grid;grid-template-columns:11em 1fr;gap:4px 14px;align-items:baseline;padding:9px 0;border-top:1px solid var(--grid)}
 .cardrow:first-child{border-top:0;padding-top:0}
-.cardrow>.lab{font-size:.8rem;color:var(--muted);font-weight:600}
+/* row labels read as quiet headers */
+.cardrow>.lab{font-size:.84rem;color:var(--muted);font-weight:650;font-variant-caps:all-small-caps;letter-spacing:.04em}
 .cardrow .vals{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 20px;font-size:.88rem;color:var(--muted)}
 .cardrow .vals b{font-family:var(--f-mono);font-size:1.15rem;color:var(--ink);font-weight:600;margin-right:5px;font-variant-numeric:tabular-nums}
 .cardrow .vals b.na{font-size:.9rem}
 .cardrow .age{font-size:.78rem}
 .cardrow .then{padding-left:14px;border-left:1px solid var(--grid)}
 .cardrow .linkish{background:none;border:0;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline}
-.cardfoot{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:6px;font-size:.74rem;color:var(--muted)}
+.cardfoot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 18px;margin-top:6px;font-size:.74rem;color:var(--muted);font-style:italic}
+.cardfoot .t{font-family:var(--f-mono);font-style:normal;font-size:.72rem}
 .smallstats{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:14px;padding-top:12px;border-top:1px solid var(--grid)}
 .smallstats div{font-size:.82rem;color:var(--muted)}
 .smallstats b{font-family:var(--f-mono);color:var(--ink);font-weight:600;margin-right:4px}
 .smallstats b.plain{font-family:var(--f-body)}
+/* one colour rule for the corpus card's numbers: done, queued, needs a decision; zero stays plain */
+#p-corpus b.n-done{color:var(--ok)}#p-corpus b.n-queued{color:var(--accent)}#p-corpus b.n-needs{color:var(--warn)}
+.moreblocks{display:grid;gap:12px;margin-top:10px}
+.moreblocks .smallstats{margin-top:4px;padding-top:0;border-top:0}
+.mhead{font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--accent)}
 .na{color:var(--muted)!important;font-weight:400!important}
 .stat b.na{font-size:1.2rem;padding:.35rem 0}
 
-/* usage dials */
-.dials{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
-.dial{display:flex;align-items:center;gap:16px;padding:10px 14px;border-radius:10px;background:var(--panel2);border:1px solid var(--grid)}
-.dial svg{width:92px;height:92px;flex:none}
-.dial .words{display:flex;flex-direction:column;gap:2px}
-.usage-note{margin-top:10px}
-.dial .v{font-family:var(--f-mono);font-weight:600;font-size:22px;fill:var(--ink)}
-.dial .v.none{font-size:12px;fill:var(--muted);font-family:var(--f-body);font-weight:500}
+/* usage bars, laid out like Claude's own usage page: label and reset time, a thin bar, the figure */
+.ubars{display:grid;gap:18px}
+.ubar{display:grid;grid-template-columns:minmax(9em,15em) minmax(0,1fr) minmax(8em,auto);gap:4px 18px;align-items:start}
+.ubar .ulab b{display:block;font-weight:650}
+.ubar .ulab .small{display:block}
+.ubar .ucol{padding-top:7px;position:relative}
+.utrack{position:relative;height:8px;border-radius:99px;background:var(--grid)}
+.ufill{position:absolute;left:0;top:0;bottom:0;border-radius:99px}
+.ufill.fill-acc{background:var(--accent)}.ufill.fill-warn{background:var(--warn)}.ufill.fill-bad{background:var(--bad)}.ufill.fill-idle{background:var(--idle)}
+/* the cap: a tick across the bar */
+.utick{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;border-radius:1px;background:var(--ink);opacity:.55}
+/* now: a thin line through the bar, its words under it */
+.unow{position:absolute;top:-6px;bottom:-6px;width:0;border-left:1.5px dashed var(--muted)}
+.unowtxt{position:relative;height:1.4em;margin-top:6px;font-size:.74rem;color:var(--muted);white-space:nowrap}
+.unowtxt span{position:absolute;top:0}
+.ubar .uval{text-align:right;white-space:nowrap;padding-top:1px}
+.ubar .uval b{font-family:var(--f-mono);font-weight:600;font-variant-numeric:tabular-nums}
+.ubar .uval .none{color:var(--muted);font-weight:500;font-family:var(--f-body)}
+.uage{font-size:.8rem;color:var(--muted)}.uage.age-old{color:var(--warn)}
+.usage-note{margin-top:14px}
+@media (max-width:700px){
+  .ubar{grid-template-columns:minmax(0,1fr) auto}
+  .ubar .ucol{grid-column:1/-1;grid-row:2}
+}
 
 /* control */
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
@@ -416,7 +439,7 @@ const fmt = (v) => (typeof v === "number" ? v.toLocaleString() : String(v));
 const HELP = {
   corpus: "Library: papers extracted, waiting (beside it, how old the Zotero snapshot it is read from is; the app retakes the snapshot when your library changes, while Zotero is open) and on hold. Next model work: what the next runs spend your usage on. Discovery, to triage: the weekly queue, the look-back and the backlog, three piles that never share a paper and are never added up. The grey line says how old the database, the last render and the Zotero snapshot are. Hover a number to see exactly what it counts; a count zotwise did not return shows n/a, with the reason on hover.",
   holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
-  usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The mark on each ring is the cap at which zotwise starts no new session for the weekly run's extraction. With no recent reading the dial stays grey: nothing is shown as 0.",
+  usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The tick on each bar is the cap at which zotwise starts no new session for the weekly run's extraction, and the dashed line is where now is in the window, worked out from its reset time. With no recent reading the bar stays grey: nothing is shown as 0. The reading is only as fresh as the log it came from; Claude's own usage page (Settings, Usage) has the current figure.",
   runs: "The latest weekly run, discovery run and auto run, and the jobs started from this app or the terminal (a chat only looks and dry-runs), newest first. Open note opens the run's note in Obsidian and Open log shows its log; a button is greyed out when the run has none.",
   regroup: "A regroup groups the concept hubs again from scratch (Propose regroup under Concepts and hubs). Nothing in the concept map changes until you accept: the proposal lists the groups that would appear, split, merge or retire and the hubs that would move. Groups you renamed or moved, pins and exclusions are kept either way. New groups get names when Name the concept map's groups runs.",
   merges: "Concept merges the consolidate step was not sure of wait here for you, medium confidence first, then low; the buttons above the list show one kind at a time. Hover a row for its id and full reason. Accept or reject each after the review that opens; it changes the concept hubs at the next render.",
@@ -810,8 +833,9 @@ function renderBanner() {
   fill(box);
 }
 // A number for people: 0 is "0"; a value the status did not return is a muted n/a with the reason on hover.
-function figure(v, why) {
-  if (typeof v === "number") return el("b", { text: fmt(v) });
+// `kind` colours a known number on the corpus card (done, queued, needs); zero always stays plain.
+function figure(v, why, kind) {
+  if (typeof v === "number") return el("b", { class: kind ? (v === 0 ? "n-zero" : `n-${kind}`) : null, text: fmt(v) });
   return el("b", { class: "na", text: "n/a", "data-tip": why || "zotwise did not return this number." });
 }
 
@@ -863,9 +887,10 @@ function renderCorpus() {
   panelErr("p-corpus", cErr);
   const p = corpus?.papers || {};
   const why = (err) => (err ? `Not returned: ${err}` : "");
-  // One count in a row: the number, its words, and what it counts on hover.
-  const val = (v, label, tip, err) => el("span", { class: "val", "data-tip": tip || null }, figure(v, why(err)), label);
-  const small = (label, v, key, err) => el("div", { "data-tip": meaning(key) || null }, figure(v, why(err)), label);
+  // One count in a row: the number, its words, and what it counts on hover. `kind` is the number's colour: done
+  // (green), queued work (the accent) or something that needs a decision (amber).
+  const val = (v, label, tip, err, kind) => el("span", { class: "val", "data-tip": tip || null }, figure(v, why(err), kind), label);
+  const small = (label, v, key, err, kind) => el("div", { "data-tip": meaning(key) || null }, figure(v, why(err), kind), label);
   const kinds = Object.entries(p.on_hold_by_kind || {}).filter(([, n]) => n).map(([k, n]) => `${k.replace("_", " ")} ${n}`).join(", ");
   // A number that is not known (n/a) is left out rather than shown as a gap.
   const known = (v) => typeof v === "number";
@@ -873,24 +898,25 @@ function renderCorpus() {
   // Library: waiting carries the Zotero snapshot's age, since it is only as fresh as that snapshot.
   const weeklyCap = known(p.weekly_max_papers) ? ` The next weekly run takes up to ${fmt(p.weekly_max_papers)} of them.` : "";
   const library = row("corpus-library", "Library",
-    val(p.extracted, "extracted", meaning("corpus.papers.extracted"), cErr),
-    el("span", { class: "val", "data-tip": `${meaning("corpus.papers.waiting")}${weeklyCap}` || null }, figure(p.waiting, why(cErr)), "waiting",
+    val(p.extracted, "extracted", meaning("corpus.papers.extracted"), cErr, "done"),
+    el("span", { class: "val", "data-tip": `${meaning("corpus.papers.waiting")}${weeklyCap}` || null }, figure(p.waiting, why(cErr), "queued"), "waiting",
       known(p.inventory_age_hours) ? el("span", { class: "age" }, ` · ${ago(p.inventory_age_hours)}`) : null),
-    val(p.on_hold, "on hold", `${meaning("corpus.papers.on_hold")}${kinds ? ` Now: ${kinds}.` : ""}`, cErr));
+    val(p.on_hold, "on hold", `${meaning("corpus.papers.on_hold")}${kinds ? ` Now: ${kinds}.` : ""}`, cErr, "needs"));
   // Next model work: what the next runs spend usage on. Merges show only when some wait, and open History.
   const merges = concepts?.merges_pending;
-  const next = row("corpus-next", el("span", {}, "Next model work ", el("span", { class: "chip", "data-tip": "Summaries and equations are model sessions on your subscription: they use your usage." }, "uses your usage")),
-    val(concepts?.summaries_due, "summaries due", meaning("concepts.summaries_due"), kErr),
-    val(concepts?.equations_due, "equations due", meaning("concepts.equations_due"), kErr),
-    known(merges) && merges > 0 ? el("button", { class: "linkish", "data-tip": meaning("concepts.merges_pending") || null, onclick: () => goTab("history") }, `${fmt(merges)} merges to review`) : null);
+  const next = row("corpus-next", "Next model work",
+    val(concepts?.summaries_due, "summaries due", meaning("concepts.summaries_due"), kErr, "queued"),
+    val(concepts?.equations_due, "equations due", meaning("concepts.equations_due"), kErr, "queued"),
+    known(merges) && merges > 0 ? el("button", { class: "linkish", "data-tip": meaning("concepts.merges_pending") || null, onclick: () => goTab("history") }, figure(merges, "", "needs"), " merges to review") : null);
   // Discovery, to triage: three piles side by side, each by its own triage's rule, never added up.
   const triage = row("corpus-discovery", "Discovery, to triage",
-    val(disc?.waiting_for_triage, "weekly", meaning("discovery.waiting_for_triage"), dErr),
-    val(disc?.lookback_to_triage, "look-back", `${meaning("discovery.lookback_to_triage")}${disc?.held_explore_run ? ` The look-back is the explore run "${disc.held_explore_run}".` : ""}`, dErr),
-    val(disc?.backlog_to_triage, "backlog", meaning("discovery.backlog_to_triage"), dErr),
-    el("span", { class: "then" }, val(disc?.ticked_added, "added to Zotero from ticks", meaning("discovery.ticked_added"), dErr)));
-  // The footer: how old each thing the counts are read from is. Always shown, small and grey.
-  const age = (label, text, key) => el("span", { "data-tip": meaning(key) || null }, `${label} ${text}`);
+    val(disc?.waiting_for_triage, "weekly", meaning("discovery.waiting_for_triage"), dErr, "queued"),
+    val(disc?.lookback_to_triage, "look-back", `${meaning("discovery.lookback_to_triage")}${disc?.held_explore_run ? ` The look-back is the explore run "${disc.held_explore_run}".` : ""}`, dErr, "queued"),
+    val(disc?.backlog_to_triage, "backlog", meaning("discovery.backlog_to_triage"), dErr, "queued"),
+    el("span", { class: "then" }, val(disc?.ticked_added, "added to Zotero from ticks", meaning("discovery.ticked_added"), dErr, "done")));
+  // The footer: how old each thing the counts are read from is. Always shown, small and grey; the ages in the mono
+  // font so they read as values beside the italic words.
+  const age = (label, text, key) => el("span", { "data-tip": meaning(key) || null }, `${label} `, el("span", { class: "t", text }));
   const foot = el("div", { class: "cardfoot", id: "corpus-foot" },
     age("database built", corpus?.database?.built ? rel(corpus.database.built) : "never", "corpus.database.built"),
     age("last render", corpus?.render?.last ? rel(corpus.render.last) : "not recorded yet", "corpus.render.last"),
@@ -899,25 +925,32 @@ function renderCorpus() {
   const storeTip = st ? [meaning("discovery.store"), known(st.slimmed) ? `${fmt(st.slimmed)} seen records.` : "",
     known(disc.store_file_mb) ? `The file is ${fmt(disc.store_file_mb)} MB.` : "",
     known(disc.free_inside_mb) ? `${fmt(disc.free_inside_mb)} MB free inside it, which Compact discovery store gives back.` : ""].filter(Boolean).join(" ") : "";
-  const more = [
-    // The concept map's counts, once a map exists: names and counts only, the file and ids stay in the logs.
-    cmap?.exists && known(cmap.groups) ? small(`concept map groups in ${cmap.areas} areas`, cmap.groups, "map.groups", mapErr) : null,
-    cmap?.exists && known(cmap.hubs_placed) ? small("hubs in the concept map", cmap.hubs_placed, "map.hubs_placed", mapErr) : null,
-    cmap?.exists && known(cmap.unplaced) ? small("hubs unplaced", cmap.unplaced, "map.unplaced", mapErr) : null,
-    cmap?.exists && known(cmap.by_meaning) ? small("placed by meaning", cmap.by_meaning, "map.by_meaning", mapErr) : null,
-    cmap?.proposal ? small("regroup proposal waiting", 1, "map.proposal", mapErr) : null,
-    small("refused, not extracted", p.refused_waiting, "corpus.papers.refused_waiting", cErr),
-    small("refused, extracted (any version)", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr),
-    small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr),
-    known(disc?.reference_papers) ? small("Reference papers discovery ignores", disc.reference_papers, "discovery.reference_papers", dErr) : null,
-    known(disc?.no_identifier) ? small("candidates without an identifier", disc.no_identifier, "discovery.no_identifier", dErr) : null,
-    known(disc?.held_out_of_weekly) ? el("div", { "data-tip": `${meaning("discovery.held_out_of_weekly")}${disc.held_explore_run ? ` They belong to the explore run "${disc.held_explore_run}".` : ""}${known(disc.held_above_bar) ? ` ${fmt(disc.held_above_bar)} above the bar.` : ""}` }, figure(disc.held_out_of_weekly), "in the look-back pile") : null,
+  // More is three blocks, each left out when it has nothing to show; a count zotwise did not return is left out
+  // here rather than shown as n/a.
+  const map = cmap?.exists ? [
+    // The concept map's counts: names and counts only, the file and ids stay in the logs.
+    known(cmap.groups) ? small(`concept map groups in ${cmap.areas} areas`, cmap.groups, "map.groups", mapErr) : null,
+    known(cmap.hubs_placed) ? small("hubs in the concept map", cmap.hubs_placed, "map.hubs_placed", mapErr) : null,
+    known(cmap.by_meaning) ? small("placed by meaning", cmap.by_meaning, "map.by_meaning", mapErr) : null,
+    known(cmap.unplaced) ? small("hubs unplaced", cmap.unplaced, "map.unplaced", mapErr, "needs") : null,
+  ] : [];
+  if (cmap?.proposal) map.push(small("regroup proposal waiting", 1, "map.proposal", mapErr, "needs"));
+  const extraction = [
+    known(p.refused_waiting) ? small("refused, not extracted", p.refused_waiting, "corpus.papers.refused_waiting", cErr, "needs") : null,
+    known(p.refused_then_extracted) ? small("refused, extracted (any version)", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr) : null,
+    known(p.extracted_with_other_model) ? small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr) : null,
+  ];
+  const store = [
     st && known(st.total) ? el("div", { id: "corpus-store", "data-tip": storeTip || null }, "Store ", el("b", { text: fmt(st.total) }),
       `(weekly ${fmt(st.weekly)} · backlog ${fmt(st.backlog_only)} · look-back ${fmt(st.lookback)})`) : null,
-  ].filter(Boolean);
+    known(disc?.held_out_of_weekly) ? el("div", { "data-tip": `${meaning("discovery.held_out_of_weekly")}${disc.held_explore_run ? ` They belong to the explore run "${disc.held_explore_run}".` : ""}${known(disc.held_above_bar) ? ` ${fmt(disc.held_above_bar)} above the bar.` : ""}` }, figure(disc.held_out_of_weekly), "in the look-back pile") : null,
+    known(disc?.reference_papers) ? small("Reference papers discovery ignores", disc.reference_papers, "discovery.reference_papers", dErr) : null,
+    known(disc?.no_identifier) ? small("candidates without an identifier", disc.no_identifier, "discovery.no_identifier", dErr) : null,
+  ];
+  const block = (id, title, items) => (items.some(Boolean) ? el("div", { class: "mblock", id }, el("div", { class: "mhead", text: title }), el("div", { class: "smallstats" }, items.filter(Boolean))) : null);
   const open = S.opened.has("corpus-more");
   const details = el("details", { class: "more-stats", open, id: "corpus-more" }, el("summary", { class: "small muted" }, "More"),
-    el("div", { class: "smallstats" }, more));
+    el("div", { class: "moreblocks" }, block("more-map", "Concept map", map), block("more-extraction", "Extraction", extraction), block("more-store", "Discovery store", store)));
   details.addEventListener("toggle", () => { if (details.open) S.opened.add("corpus-more"); else S.opened.delete("corpus-more"); });
   fill($("#p-corpus .body"), el("div", { class: "cardrows" }, library, next, triage), foot, details);
 }
@@ -987,42 +1020,58 @@ function renderHolds() {
     foot || keptN ? el("p", { class: "small muted", style: "margin-top:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, foot,
       keptN ? el("button", { class: "btn sm ghost", onclick: () => { S.settings.kept = []; saveSettings(); renderHolds(); } }, "Show the kept ones again") : null) : null);
 }
-function dial(label, w, cap, key, none = "no reading") {
-  const R = 46, C = 2 * Math.PI * R; const pct = typeof w?.pct === "number" ? w.pct : null;
-  const ns = "http://www.w3.org/2000/svg"; const svg = document.createElementNS(ns, "svg"); svg.setAttribute("viewBox", "0 0 120 120");
-  const add = (tag, at) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(at)) n.setAttribute(k, v); svg.append(n); return n; };
-  add("circle", { cx: 60, cy: 60, r: R, fill: "none", stroke: "var(--grid)", "stroke-width": 10 });
-  const tone = pct === null ? "var(--idle)" : cap && pct >= cap ? "var(--bad)" : cap && pct >= cap * 0.8 ? "var(--warn)" : "var(--ok)";
-  if (pct !== null) add("circle", { cx: 60, cy: 60, r: R, fill: "none", stroke: tone, "stroke-width": 10, "stroke-linecap": "round", "stroke-dasharray": `${(C * Math.min(100, pct)) / 100} ${C}`, transform: "rotate(-90 60 60)" });
-  if (typeof cap === "number") {
-    // The cap as a short tick across the ring, at its share of the full circle.
-    const t = (cap / 100) * 2 * Math.PI - Math.PI / 2;
-    add("line", { x1: 60 + (R - 9) * Math.cos(t), y1: 60 + (R - 9) * Math.sin(t), x2: 60 + (R + 9) * Math.cos(t), y2: 60 + (R + 9) * Math.sin(t), stroke: "var(--ink)", "stroke-width": 2.5, "stroke-linecap": "round" });
+// One usage window as a bar, laid out like Claude's own usage page. The reading itself is not refetched: it is
+// the newest session log's, so its age sits beside the figure and turns amber once it is an hour old.
+const WINDOWS = { five_hour: { label: "Current session (5 hours)", ms: 5 * 3600e3 }, weekly: { label: "This week", ms: 7 * 86400e3 } };
+function nowWords(name, ms) {
+  if (name === "weekly") return `Now: day ${Math.min(7, Math.floor(ms / 86400e3) + 1)} of 7`;
+  const m = Math.floor(ms / 60000); const h = Math.floor(m / 60);
+  return `Now: ${h ? `${h} hr` : ""}${h && m % 60 ? " " : ""}${m % 60 || !h ? `${m % 60} min` : ""} of 5 hr`;
+}
+function usageBar(name, u, cap, capSource) {
+  const win = WINDOWS[name]; const w = u?.[name] || {};
+  const now = new Date(); const reset = toDate(w.resets);
+  // A window whose reset has passed holds none of the reading's usage: a new window, not a number and not 0.
+  const passed = !!u && (u.state === "stale" || !!w.reset_since_reading || (reset && reset <= now));
+  const pct = u?.state === "current" && !passed && typeof w.pct === "number" ? w.pct : null;
+  const hasCap = typeof cap === "number" && cap > 0;
+  const tone = pct === null ? "idle" : hasCap && pct >= cap ? "bad" : hasCap && pct >= cap * 0.8 ? "warn" : "acc";
+  const track = el("div", { class: "utrack" }, el("i", { class: `ufill fill-${tone}`, style: `width:${pct === null ? 0 : Math.min(100, Math.max(0, pct))}%` }));
+  if (hasCap) track.append(el("span", { class: "utick", style: `left:${Math.min(100, cap)}%`, "data-tip": `The weekly run's cap for this window: it starts no new extraction session at ${cap}% (${capSource || "config.toml"}).` }));
+  // Where now is in the window, from the reset time alone: the window started one window length before it.
+  let nowText = null;
+  if (reset && !passed) {
+    const into = Math.min(win.ms, Math.max(0, now - (reset.getTime() - win.ms))); const at = (100 * into) / win.ms;
+    track.append(el("span", { class: "unow", style: `left:${at}%` }));
+    // The words sit under the line, kept inside the bar's width near either end.
+    const pos = at < 15 ? `left:${at}%` : at > 85 ? `right:${100 - at}%` : `left:${at}%;transform:translateX(-50%)`;
+    nowText = el("div", { class: "unowtxt" }, el("span", { style: pos, text: nowWords(name, into) }));
   }
-  const txt = add("text", { x: 60, y: pct === null ? 64 : 68, "text-anchor": "middle", class: pct === null ? "v none" : "v" }); txt.textContent = pct === null ? (none === "no reading" ? none : "new window") : `${Math.round(pct)}%`;
-  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: ${pct === null ? none : `${pct} percent`}${cap ? `, cap ${cap} percent` : ""}`);
-  const resets = pct === null ? "" : toDate(w?.resets) ? `resets ${when(w.resets)}` : has(w?.resets) ? `resets ${w.resets}` : "";
-  return el("div", { class: "dial", "data-tip": meaning(key) || null }, svg, el("div", { class: "words" }, el("b", { text: label }),
-    resets ? el("span", { class: "small muted", text: resets }) : pct === null && none !== "no reading" ? el("span", { class: "small muted", text: none }) : null,
-    typeof cap === "number" ? el("span", { class: "small muted", text: `weekly run stops new sessions at ${cap}%` }) : null));
+  const age = u?.from_log?.age_hours;
+  const ageTip = typeof age === "number" && age > 6 ? "This reading is old: Claude's own usage page (Settings, Usage) has the current figure." : null;
+  const ageEl = u?.from_log && typeof age === "number" ? el("span", { class: `uage ${age >= 1 ? "age-old" : "age-fresh"}`, "data-tip": ageTip }, ` · read ${ago(age)}`) : null;
+  const figureText = pct !== null ? el("b", { text: `${Math.round(pct)}%` }) : el("b", { class: "none", text: passed ? "new window" : "no reading" });
+  const resets = passed ? "Reset since the reading" : reset ? `Resets ${when(reset)}` : has(w.resets) ? `Resets ${w.resets}` : "";
+  return el("div", { class: "ubar", id: `usage-${name}`, role: "group", "aria-label": `${win.label}: ${pct === null ? (passed ? "new window" : "no reading") : `${pct} percent`}${hasCap ? `, cap ${cap} percent` : ""}` },
+    el("div", { class: "ulab", "data-tip": meaning(`usage.${name}.pct`) || null }, el("b", { text: win.label }), resets ? el("span", { class: "small muted", text: resets }) : null),
+    el("div", { class: "ucol" }, track, nowText),
+    el("div", { class: "uval" }, figureText, ageEl));
 }
 function renderUsage() {
   const [u, uErr] = part("usage"); panelErr("p-usage", uErr);
-  if (!u) { fill($("#p-usage .body"), el("div", { class: "dials" }, dial("5-hour window", null), dial("Weekly window", null))); return; }
-  const cap = u.caps?.ingest || {};
+  const cap = u?.caps?.ingest || {};
+  const bars = el("div", { class: "ubars" }, usageBar("five_hour", u, cap.five_hour_max, cap.five_hour_source), usageBar("weekly", u, cap.weekly_max, cap.weekly_source));
+  if (!u) { fill($("#p-usage .body"), bars); return; }
   const current = u.state === "current";
   const fresh = (w) => (w?.reset_since_reading ? "reset since the reading" : "no reading");
   const pct = (w) => (current && typeof w?.pct === "number" ? `${Math.round(w.pct)}%` : current ? fresh(w) : "no reading");
-  $("#usage-sum").textContent = `5-hour ${pct(u.five_hour)}, weekly ${pct(u.weekly)}`;
   const src = u.from_log;
+  $("#usage-sum").textContent = `5-hour ${pct(u.five_hour)}, weekly ${pct(u.weekly)}${src && typeof src.age_hours === "number" ? ` · read ${ago(src.age_hours)}` : ""}`;
   const over = (u.over?.ingest || []).map((w) => `over the ingest ${w === "five_hour" ? "5-hour" : w} cap`);
   const rejected = u.rejected ? [`rejected until ${u.rejected_until || "its reset"}`] : [];
-  fill($("#p-usage .body"),
-    el("div", { class: "dials" },
-      dial("5-hour window", current ? u.five_hour : null, cap.five_hour_max, "usage.five_hour.pct", current ? fresh(u.five_hour) : "no reading"),
-      dial("Weekly window", current ? u.weekly : null, cap.weekly_max, "usage.weekly.pct", current ? fresh(u.weekly) : "no reading")),
+  fill($("#p-usage .body"), bars,
     el("p", { class: "small muted usage-note" },
-        current ? [`Weekly ${pct(u.weekly)}, ${readAt(src)}`, ...over, ...rejected].join("; ") + ". The mark on each ring is the weekly run's cap for extraction."
+        current ? [`Weekly ${pct(u.weekly)}, ${readAt(src)}`, ...over, ...rejected].join("; ") + ". The tick on each bar is the weekly run's cap for extraction."
           : u.state === "none" ? "No session log holds a usage reading yet." : `No recent reading: the newest was ${readAt(src)}, past its reset.`));
 }
 
@@ -1045,17 +1094,19 @@ async function renderHistory(fetchJobs) {
   const [runs, rErr] = part("last_runs"); const [notes] = part("notes");
   panelErr("h-runs", rErr || (S.jobsErr && `jobs: ${S.jobsErr}`));
   const list = [];
-  if (runs?.weekly) list.push({ title: "Weekly run", start: runs.weekly.started, end: runs.weekly.ended, outcome: runOutcome(runs.weekly), note: runs.weekly.note, log: runs.weekly.log });
+  if (runs?.weekly) list.push({ title: "Weekly run", start: runs.weekly.started, end: runs.weekly.ended, outcome: runOutcome(runs.weekly), note: runs.weekly.note, log: runs.weekly.log, result: runs.weekly.result, why: runs.weekly.result_why });
   // Crossref's 429 answers in the run, by lane, shown only when it had any.
   const c429 = runs?.sunday?.counts?.crossref_429s || {};
   const c429Text = Object.values(c429).some((n) => n > 0) ? `; crossref 429s: ${Object.entries(c429).map(([k, n]) => `${k} ${n}`).join(", ")}` : "";
-  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: runOutcome(runs.sunday) + c429Text, note: runs.sunday.note, log: runs.sunday.log });
-  if (runs?.auto_run) list.push({ title: "Auto run", start: runs.auto_run.started, outcome: String(runs.auto_run.last || "").replace(/^[\d-]+ [\d:]+ (end: )?/, ""), log: runs.auto_run.log });
-  for (const j of S.jobs || []) list.push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: j.state === "running" ? "running" : j.exit_code === 0 ? "completed" : j.exit_code === null ? "ended without an exit code" : `failed, exit ${j.exit_code}`, job: j.id });
+  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: runOutcome(runs.sunday) + c429Text, note: runs.sunday.note, log: runs.sunday.log, result: runs.sunday.result, why: runs.sunday.result_why });
+  if (runs?.auto_run) list.push({ title: "Auto run", start: runs.auto_run.started, outcome: String(runs.auto_run.last || "").replace(/^[\d-]+ [\d:]+ (end: )?/, ""), log: runs.auto_run.log, result: runs.auto_run.result, why: runs.auto_run.result_why });
+  for (const j of S.jobs || []) list.push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: j.state === "running" ? "running" : j.exit_code === 0 ? "completed" : j.exit_code === null ? "ended without an exit code" : `failed, exit ${j.exit_code}`, job: j.id, result: j.result, why: j.result_why });
   list.sort((a, b) => (toDate(b.start) || 0) - (toDate(a.start) || 0));
-  const tone = (o) => (o === "running" || /^(completed|end: completed)/.test(o) || /triage done .* · note /.test(o) ? "ok" : /fail|error|stopped/.test(o) ? "fail" : o ? "warn" : "");
+  // The dot is the run's own result, never a guess from its outcome's words ("nothing extracted (... failing
+  // papers left)" is a run that finished). A run from a zotwise that gives no result keeps a plain dot.
+  const DOT = { finished: "ok", stopped: "warn", error: "fail", running: "run" };
   const runRow = (r) => el("div", {},
-    el("span", { class: `dot ${tone(r.outcome)}` }),
+    el("span", { class: `dot ${DOT[r.result] || ""}`.trim(), "data-tip": DOT[r.result] && r.why ? r.why : null }),
     el("span", { "data-tip": [r.action, r.end ? `took ${span(r.start, r.end)}` : "", r.by ? `started by ${r.by}` : ""].filter(Boolean).join(", ") || null }, el("b", { text: r.title }), el("span", { class: "small muted" }, ` ${when(r.start)}`), el("div", { class: "small", text: r.outcome || "" })),
     el("button", { class: "btn sm", disabled: !r.note, title: r.note ? "" : r.title === "Weekly run" || r.title === "Discovery run" ? "This run wrote no note" : "This run writes no note", onclick: () => obsidian(r.note) }, "Open note"),
     el("button", { class: "btn sm", disabled: !(r.job || r.log), title: r.job || r.log ? "" : "No log is known for this run", onclick: () => (r.job ? followJob(r.job) : openFile(r.log)) }, "Open log"));

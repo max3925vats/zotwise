@@ -27,26 +27,40 @@ is still in the logs and the terminal output.
   during its wait, killed by a restart since the wait began, or whose process is gone (its waiting line names it),
   no longer shows as waiting. Below it the Corpus card, in three rows; hover any number for exactly what it counts.
   **Library**: papers extracted, waiting with the Zotero snapshot's age beside it (hover: the next weekly run takes
-  up to `[weekly_run] max_papers` of them), and on hold. **Next model work**, tagged as using your usage: summaries
+  up to `[weekly_run] max_papers` of them), and on hold. **Next model work**: summaries
   and equations due, plus `N merges to review` when there are some, which opens History. **Discovery, to triage**:
   the weekly queue, the look-back and the backlog, side by side and never added up (the three piles never share a
-  paper), then the papers added to Zotero from ticks. A small grey footer gives the ages of the database, the last
-  render and the Zotero snapshot. More has the concept map counts, refusals, papers on another model, Reference
-  papers discovery ignores, papers without an identifier, the look-back pile's total, and the store line
-  (`Store N (weekly a · backlog b · look-back c)`, with seen records, file size and space to compact on hover).
+  paper), then the papers added to Zotero from ticks. The numbers follow one colour rule, and a zero is always plain:
+  green for things done (extracted, added to Zotero), the accent colour for queued work (waiting, summaries and
+  equations due, the triage piles), amber for things that need you (on hold, merges to review, hubs unplaced, a
+  regroup proposal, papers refused and not extracted). A small footer, right-aligned in italics, gives the ages of
+  the database, the last render and the Zotero snapshot. More has three blocks, each with a small coloured heading
+  and the same number colours: **Concept map** (groups in areas, hubs placed, placed by meaning, unplaced, a regroup
+  proposal), **Extraction** (refused not extracted, refused then extracted, on another model) and **Discovery
+  store** (the store line `Store N (weekly a · backlog b · look-back c)`, with seen records, file size and space to
+  compact on hover; the look-back pile's total; Reference papers discovery ignores; papers without an identifier).
+  A block with nothing in it is left out.
   Waiting keeps itself fresh: before each refresh the app runs `zotwise zotero inventory --if-changed`, which retakes
   the snapshot only when your library changed. It never opens Zotero; while Zotero is closed, waiting shows its
   age. Then holds and refusals by paper title with a one-word reason (the key and
-  the full reason on hover; click a title to open the item in Zotero), and the two
-  usage windows as rings with the cap marked on each (this card starts folded; its title line gives both readings;
-  below the rings, how old the reading is and what wrote it, and whether it is over the ingest cap). A window that
-  reset after the reading shows "new window", not 0. A
+  the full reason on hover; click a title to open the item in Zotero), and the usage
+  card (it starts folded; its title line gives both readings and their age). It looks like Claude's own usage page:
+  for each window (`Current session (5 hours)`, `This week`) a label with `Resets <time>` under it, a thin bar, and
+  the percentage with the reading's age (`52% · read 14 h ago`). A tick across the bar marks the weekly run's cap
+  for that window (90% for 5 hours and 60% for the week by default, from your config), and a "now" marker shows how
+  far into the window you are (`Now: 3 hr 33 min of 5 hr`, `Now: day 2 of 7`), worked out from the reset time. The
+  bar is the accent colour below 80% of the cap, amber from 80%, red at or over the cap, and grey with no reading.
+  The age is grey under an hour and amber after; over 6 hours its hover says Claude's own usage page is current.
+  Once the window has reset after the reading there is no marker and the bar reads `new window`, not 0. The card
+  only shows a reading: it is the last usage line of the newest session log, and nothing new is fetched, which is
+  why it can lag behind Claude's own page. A
   count zotwise did not return shows n/a with the reason on hover, never a 0, and is left out under More. Under the holds, the refusals at the
   current skill version that still ask for a decision: papers not extracted yet, and papers extracted on a model other
   than the configured one. Extract again opens a dry run in Control. Keep accepts the extraction you have and hides
   the row in this app only; zotwise's record of the refusal stays, and "Show the kept ones again" brings them back.
 - **History.** The latest weekly, discovery and auto runs and the control jobs, newest first, by plain name
-  ("Papers extracted", "Database rebuilt"), each with its outcome (a short run cut off by its time limit shows as "timed out, ran partly") and Open note and Open log in the same place on
+  ("Papers extracted", "Database rebuilt"), each with a dot for how it ended (green finished, amber stopped, red
+  error, the accent colour while it runs; hover for the reason, such as "weekly usage cap" or "exit 2"), its outcome (a short run cut off by its time limit shows as "timed out, ran partly") and Open note and Open log in the same place on
   every row (greyed out when the run has none; the task, length and who started it are on hover). A discovery run's
   outcome is given in parts, for example "feeds ok · triage stopped at 72 of 310 · no note", and Open note opens
   that run's own note, never an older one. A weekly run with no end line is running while the process its start

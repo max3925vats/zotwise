@@ -19,9 +19,9 @@ from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, confi
 from ..lock import DISCOVERY, LIBRARY, held_by, legacy_holder, lock_path
 from ..usage import local, window
 from ..usage_caps import TASKS, caps_for
-from ..waiting import (WEEKLY_FIX, WEEKLY_START, discovery_run_live, stopped_by_signal, waiting_runs, weekly_block,
-                       weekly_log_tail)
-from . import records, versions      # at import: the commit this process loaded is read when it starts
+from ..waiting import (WEEKLY_FIX, WEEKLY_START, discovery_run_live, log_wait, stopped_by_signal, waiting_runs,
+                       weekly_block, weekly_log_tail)
+from . import records, results, versions      # at import: the commit this process loaded is read when it starts
 from .describe import for_sections
 
 __all__ = ["SECTIONS", "STATUS_SCHEMA", "holds", "snapshot"]
@@ -102,6 +102,12 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
     # A note the log names but that is no longer on disk (moved or deleted by hand) is not given as the run's
     # note: the app's open button and a chat would point at a file that is gone.
     note = named if named and Path(named).is_file() else None
+    weekly_result = results.weekly_result(state, block["end"] if block else weekly.get("end"),
+                                          _block(weekly_lines, WEEKLY_START))
+    auto_result = results.auto_result(auto_block, _auto_live(cfg, auto_block))
+    if sunday is not None:
+        results.with_result(sunday, results.discovery_result(
+            sunday["parts"], discovery_run_live(cfg.data_dir, sunday["run_id"], time.time())))
     return {
         # A block with no end line is running only while the process its start line names lives; once that is
         # gone (a restart or logout killed it) it reads stopped, with its last line's time and the way to run again.
@@ -113,16 +119,37 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
                    # nothing resumes it either.
                    "fix": WEEKLY_FIX if state == "stopped" or stopped_by_signal(weekly.get("end")) else None,
                    "note": note, "note_gone": bool(named) and note is None,
-                   "log": str(cfg.data_dir / "weekly_run.log")}
+                   "log": str(cfg.data_dir / "weekly_run.log"),
+                   "result": weekly_result[0], "result_why": weekly_result[1]}
         if weekly else None,
         "sunday": sunday,
         "auto_run": {"started": auto_block[0][:19] if auto_block else None, "first": auto_block[0][20:] if auto_block
-                     else None, "last": auto[-1] if auto else None, "log": str(cfg.data_dir / "auto_run.log")}
+                     else None, "last": auto[-1] if auto else None, "log": str(cfg.data_dir / "auto_run.log"),
+                     "result": auto_result[0], "result_why": auto_result[1]}
         if auto else None,
         # A scheduled run waiting for usage holds no lock: read from its log's waiting line, so no screen calls it
         # idle.
         "waiting": waiting_runs(cfg.data_dir, Path(sunday["log"]) if sunday else None, time.time()),
     }
+
+
+def _auto_live(cfg: Config, block: List[str]) -> bool:
+    """An auto run block with no end line is going while it waits for usage (its waiting line names a live
+    process) or while the zotwise command it runs holds a lock under that command's name (`ingest run <id>`,
+    `summaries ...`); the script itself records no process id, so this is the check that stands for one."""
+    if not block:
+        return False
+    if log_wait(block, time.time()) is not None:
+        return True
+    command = block[0][20:].partition("start: ")[2].split(" ", 1)[0]
+    if not command:
+        return False
+    for domain in (LIBRARY, DISCOVERY):
+        holder = held_by(lock_path(cfg.data_dir, domain)) or ""
+        name = holder.split(" ", 2)[2] if holder.startswith("pid ") and holder.count(" ") >= 2 else holder
+        if name.split(" ", 1)[0] == command:
+            return True
+    return False
 
 
 def _weekly_note(cfg: Config, fields: Dict[str, str]) -> Optional[str]:

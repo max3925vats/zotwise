@@ -53,6 +53,18 @@ DESCRIBE: Dict[str, str] = {
                         "its row as it starts, with outcome empty: parts.text reads feeds running while it holds the "
                         "discovery lock, and stopped before the feeds finished once its process is gone.",
     "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
+    "last_runs.result": "On weekly, sunday and auto_run: how the run ended, the one word screens colour by. "
+                        "running; finished (it ended normally, including a run that had nothing to do: 'nothing "
+                        "extracted', 'nothing due', triage skipped); stopped (it ended partway and nothing broke: a "
+                        "usage cap, a lock another run held, a signal or a stop by hand, a run with no end line whose "
+                        "process is gone, a discovery run whose triage stopped); error (something broke: exit 1, 2 or "
+                        "4, a weekly 'end: failed', discovery feeds that failed). Read from the run's end lines, exit "
+                        "codes and outcome parts, never from words in the outcome text.",
+    "last_runs.result_why": "A short reason for result, for example 'weekly usage cap', 'stopped by SIGTERM', "
+                            "'nothing extracted', 'exit 2' or the step a weekly run stopped at with its reason.",
+    "jobs.result": "On each control job: running, finished (exit 0), stopped (exit 3, a usage cap; exit 5, a lock "
+                   "another run held; a signal; or no exit code: it ended before its wrapper could write one) or "
+                   "error (exit 1, 2, 4 or any other code); result_why gives the exit code and its meaning.",
     "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run, discovery run, "
                          "or auto run when one was started on its own), read from the run's own log: its waiting "
                          "line, since, until and its message. kind is usage, or lock when the weekly run waits at "

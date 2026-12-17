@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .results import job_result
+
 __all__ = ["JOB_ID", "KEEP_DAYS", "Job", "actions_log", "append_action", "exit_path", "job_dir", "job_log_path",
            "list_jobs", "load_job", "process_start", "prune_actions", "save_job", "stop_path"]
 
@@ -96,8 +98,10 @@ class Job:
 
     def describe(self) -> Dict[str, Any]:
         keep = ("id", "action", "params", "argv", "caller", "pid", "pgid", "started", "allow_batch", "log")
-        return {**{k: self.record.get(k) for k in keep}, "state": self.state, "exit_code": self.exit_code,
-                "ended": self.ended}
+        state, code = self.state, self.exit_code
+        result, why = job_result(state == "running", code)
+        return {**{k: self.record.get(k) for k in keep}, "state": state, "exit_code": code,
+                "ended": self.ended, "result": result, "result_why": why}
 
 
 def save_job(data_dir: Path, record: Dict[str, Any]) -> None:

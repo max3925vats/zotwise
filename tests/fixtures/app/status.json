@@ -47,7 +47,9 @@
         "log": "/home/example/zotwise/data/control/jobs/20261208T185500Z-ingest.log",
         "state": "running",
         "exit_code": null,
-        "ended": null
+        "ended": null,
+        "result": "running",
+        "result_why": "running"
       }
     ]
   },
@@ -64,7 +66,9 @@
         "fix": null,
         "note": "/home/example/Vault/Literature/Runs/Weekly run 2026-12-01.md",
         "note_gone": false,
-        "log": "/home/example/zotwise/data/weekly_run.log"
+        "log": "/home/example/zotwise/data/weekly_run.log",
+        "result": "finished",
+        "result_why": "completed"
       },
       "sunday": {
         "run_id": "20261206T110000Z-discovery-run",
@@ -92,13 +96,17 @@
           }
         },
         "note": null,
-        "log": "/home/example/zotwise/data/logs/runs/20261206T110000Z-discovery-run.log"
+        "log": "/home/example/zotwise/data/logs/runs/20261206T110000Z-discovery-run.log",
+        "result": "stopped",
+        "result_why": "triage: 5-hour usage cap"
       },
       "auto_run": {
         "started": "2026-11-30 09:00:00",
         "first": "start: ingest total 30",
-        "last": "2026-11-30 11:40:12 end: completed 30",
-        "log": "/home/example/zotwise/data/auto_run.log"
+        "last": "2026-11-30 11:40:12 done: exit 0 and nothing extracted (queue empty, or only held or failing papers left)",
+        "log": "/home/example/zotwise/data/auto_run.log",
+        "result": "finished",
+        "result_why": "nothing extracted"
       },
       "waiting": []
     }
@@ -433,6 +441,9 @@
     "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its outcome and its note. Null when the log has no run yet. state is ended (it has its end line; a run stopped by a signal writes 'stopped (SIGTERM)' or the like), running (no end line yet and the process its start line names, pid, lives; see waiting: a run waiting for usage holds no lock), stopped (no end line and that process is gone, or the Mac booted after the run started, so it was killed from outside, for example by a restart: outcome then reads 'stopped (no end line)', last_line_at gives its last line's time, and fix is 'scripts/weekly_run.sh --now', since nothing resumes it on its own; a run whose end line says a signal stopped it, 'stopped (SIGTERM)' or the like, has that fix too), or unknown (a run from before the start line named its process, started after the Mac last booted and less than two days old: running, or killed; older, or started before the boot, it reads stopped). A run that stopped at a step still writes its note, so a stopped run may still have a note. note is null when the file the log names is no longer there; note_gone is then true.",
     "last_runs.sunday": "The newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone (written when they finish, which moves the weekly window); parts gives the feeds, the triage and the note apart, with parts.text the line to show (for example: feeds ok, triage stopped at 72 of 310, no note). With no triage record yet, triage reads 'not finished' only while the run holds its lock or waits for usage, and 'stopped' after; triaged then counts the verdicts stored so far. note is this run's own note, null when it wrote none; log is its run log. A run writes its row as it starts, with outcome empty: parts.text reads feeds running while it holds the discovery lock, and stopped before the feeds finished once its process is gone.",
     "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
+    "last_runs.result": "On weekly, sunday and auto_run: how the run ended, the one word screens colour by. running; finished (it ended normally, including a run that had nothing to do: 'nothing extracted', 'nothing due', triage skipped); stopped (it ended partway and nothing broke: a usage cap, a lock another run held, a signal or a stop by hand, a run with no end line whose process is gone, a discovery run whose triage stopped); error (something broke: exit 1, 2 or 4, a weekly 'end: failed', discovery feeds that failed). Read from the run's end lines, exit codes and outcome parts, never from words in the outcome text.",
+    "last_runs.result_why": "A short reason for result, for example 'weekly usage cap', 'stopped by SIGTERM', 'nothing extracted', 'exit 2' or the step a weekly run stopped at with its reason.",
+    "jobs.result": "On each control job: running, finished (exit 0), stopped (exit 3, a usage cap; exit 5, a lock another run held; a signal; or no exit code: it ended before its wrapper could write one) or error (exit 1, 2, 4 or any other code); result_why gives the exit code and its meaning.",
     "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run, discovery run, or auto run when one was started on its own), read from the run's own log: its waiting line, since, until and its message. kind is usage, or lock when the weekly run waits at its start for another run's library lock, or an auto run waits for a lock another run took during its usage wait (until is then the end of its 2-hour lock wait). A wait followed by the run's end line, begun before the Mac last booted, or whose waiting process (named on its waiting line) is gone, is over and not listed. A run that waits holds no lock, so it shows under no lock and no job; it is not idle and goes on by itself: a usage wait at until, a lock wait as soon as the lock is free, giving up at until.",
     "usage.state": "current: a subscription usage reading at least one of whose windows resets in the future. stale: every window of the newest reading has passed its reset time, so it says nothing about usage now. none: no session log holds a reading. Only a current reading gives percentages.",
     "usage.status": "The status field of that reading as the service sent it (allowed, allowed_warning, rejected), or none; it describes the moment of the reading, so it is stale with it.",
