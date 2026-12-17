@@ -41,7 +41,7 @@ body:
     id: zotwise-version
     attributes:
       label: zotwise version or commit
-      placeholder: e.g. 0.1.0 or the commit hash
+      placeholder: e.g. 0.1.1 or the commit hash
     validations:
       required: true
 
