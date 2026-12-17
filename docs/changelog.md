@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `zotwise discovery tidy [-n]`: the discovery store trims itself at the end of every real discovery run. It drops
+  retired score versions, the rematch cache's duplicate match records and parsed alert emails after
+  `alerts_raw_keep_days` (30). Below-bar papers never judged become seen records after `discovery_slim_after_days`
+  (183): known, so never new again, but without their text or vector. A new weekly Scholar Alert brings one back.
+- `zotwise discovery compact` gives the freed space back to the disk, and the app has a Compact task with a plain
+  confirm.
+- `zotwise discovery alerts fetch --again --since D --until D` brings back alert emails the tidy deleted.
+- `zotwise zotero inventory --if-changed` retakes the Zotero snapshot only when the library version moved. The app
+  runs it before each refresh, so "waiting" no longer goes stale.
+- The app's Corpus card has three rows: library, next model work, and the three discovery triage piles. Below them
+  are a footer of ages, a store line under More, and new status fields (`lookback_to_triage`, `backlog_to_triage`,
+  `discovery.store`, `store_file_mb`, `free_inside_mb`, `weekly_max_papers`, `inventory_version`).
+
+### Changed
+
+- The discovery store is at schema 18 (`candidates.slimmed_at`, `alert_messages.raw_removed_at`). A read-only open
+  of a store not yet upgraded reads the new columns as empty, so the status and dry runs work before the first
+  write.
+
 ## v0.1.1 (2026-12-17)
 
 ### Added

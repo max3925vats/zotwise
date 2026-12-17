@@ -66,7 +66,7 @@ ACTIONS: Dict[str, tuple] = {
     "labels": ("refresh the inventory and write the labels", ("sync",), (), ["discovery labels sync"]),
     "alerts": ("Scholar Alerts: fetch, parse and match the listings (network for fetch, match, rematch, "
                           "mailboxes)", ALERTS_WHATS,
-               ("since", "limit", "account", "until", "reparse", "msg_uid", "n", "apply", "partial", "redo", "override",
+               ("since", "limit", "account", "until", "again", "reparse", "msg_uid", "n", "apply", "partial", "redo", "override",
                 "rematch_status", "sample", "exclude", "out", "seed", "files", "refresh", "fill", "dry_run"),
                ["discovery alerts status", "discovery alerts confidence --dry-run"]),
     "backlog": ("the alert backlog: harvest, match, link, rank, triage (starts model sessions), notes",
@@ -84,6 +84,11 @@ ACTIONS: Dict[str, tuple] = {
                  "discovery explore triage \"Multimodal 2026-12-13\" -l 100"]),
     "fit": ("a manual learned fit and its report", None, ("no_enrich",), ["discovery fit --no-enrich"]),
     "feeds": ("yield per feed and source, and pruning proposals, read only", None, (), ["discovery feeds"]),
+    "tidy": ("store upkeep: retired scores, duplicate alert match records, old raw alert files and old below-bar "
+             "papers made seen records; says what each part removes and the space it frees inside the files "
+             "(both locks)", None, ("dry_run",), ["discovery tidy -n", "discovery tidy"]),
+    "compact": ("give the space the tidy freed back to the disk (SQLite VACUUM of the store, then the embedding "
+                "cache); refused while a lock is held or the disk is short of room", None, (), ["discovery compact"]),
     "preprints": ("published versions of stored preprints: the one-time catch-up (network)", ("published",),
                   ("dry_run", "limit", "preprints_status"),
                   ["discovery preprints published --status", "discovery preprints published --limit 300"]),
@@ -112,6 +117,8 @@ OWN_HELP: Dict[Tuple[str, str], str] = {
     ("alerts", "sample"): "alerts review-sheet: a number of listings [all]",
     ("preprints", "limit"): "preprints published: at most N preprints",
     ("enrich", "refresh"): "the field to look up again: primary-topic or language (OpenAlex), titles (local)",
+    ("tidy", "dry_run"): "say what each part would remove and estimate the space; opens the store and the embedding "
+                         "cache read-only and writes nothing",
 }
 
 

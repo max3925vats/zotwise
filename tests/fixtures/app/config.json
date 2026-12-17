@@ -997,6 +997,38 @@
    "settable": true
   },
   {
+   "key": "discovery_slim_after_days",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "Store upkeep, by `zotwise discovery tidy` at the end of every discovery run: a paper first seen more than discovery_slim_after_days ago that stayed below the bar and was never triaged, labelled, shown or added becomes a seen record (its identifiers, title and dates kept, its abstract, authors and vector dropped; 0 never), and a parsed Scholar Alert's cached .eml is deleted alerts_raw_keep_days after it was fetched (0 keeps every file; `zotwise discovery alerts fetch --again` brings older ones back).",
+   "placeholder": false,
+   "verdict": "default",
+   "kind": "current",
+   "moved_to": null,
+   "origin": "default",
+   "in_force": 183,
+   "in_force_text": "183",
+   "off": false,
+   "settable": true
+  },
+  {
+   "key": "alerts_raw_keep_days",
+   "set": false,
+   "value": null,
+   "template_value": null,
+   "comment": "",
+   "placeholder": false,
+   "verdict": "default",
+   "kind": "current",
+   "moved_to": null,
+   "origin": "default",
+   "in_force": 30,
+   "in_force_text": "30",
+   "off": false,
+   "settable": true
+  },
+  {
    "key": "scholar_imap_user",
    "set": false,
    "value": null,

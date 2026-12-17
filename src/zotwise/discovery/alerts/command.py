@@ -1,6 +1,8 @@
 """`zotwise discovery alerts fetch|parse|match|status|fixture|...`: Google Scholar Alerts by read-only IMAP.
 
 - `fetch [--account weekly|backlog|all] [--since D] [--until D]`: read-only IMAP into the raw cache (network).
+- `fetch --again --since D --until D [--account weekly|backlog|all]`: fetches back, read-only, the messages of
+  those dates whose cached file the tidy deleted, from the account that holds each, and parses them (network).
 - `parse [--reparse]`: the parser over the cache (local).
 - `match [--limit N]`: listings to DOIs through OpenAlex and Crossref (network).
 - `match-sample [--n 100] [--exclude FILE ...] [--out NAME] [--seed S]`: a stratified sample of stored Crossref
@@ -36,7 +38,8 @@ from ...console import alert, is_verbose, say
 from ...net.services import crossref_client, openalex_client
 from ..store import open_store, open_store_readonly, store_path
 from ..backlog.harvest import month_table
-from .imap import AlertAccessError, Source, close_session, fetch, fetch_summary, mailbox_names, open_session
+from .imap import (AgainResult, AlertAccessError, Source, close_session, fetch, fetch_again, fetch_summary,
+                   mailbox_names, open_session)
 from .confidence_fill import confidence_command, tiers_line
 from .dry import dry_run
 from ..cuts import alerts_feed_on
@@ -67,7 +70,101 @@ def accounts_for(cfg: Config, which: str) -> List[Tuple[str, str]]:
     return out
 
 
+AGAIN = "discovery alerts fetch --again"
+
+
+def _again_range(args: argparse.Namespace, out: Optional[TextIO]) -> Optional[Tuple[date, date]]:
+    """--since and --until, both required with --again, so a fetch back is always a range asked for."""
+    if args.since is None or args.until is None or args.since > args.until:
+        alert(f"{AGAIN}: give the range, --since YYYY-MM-DD --until YYYY-MM-DD (since not after until)", out)
+        return None
+    return args.since, args.until
+
+
+def removed_rows(conn: sqlite3.Connection, since: date, until: date) -> List[sqlite3.Row]:
+    """The messages dated in the range whose cached file the tidy deleted, oldest first."""
+    return conn.execute("SELECT * FROM alert_messages WHERE raw_removed_at IS NOT NULL AND substr(alert_date, 1, 10) "
+                        "BETWEEN ? AND ? ORDER BY alert_date, msg_uid", (since.isoformat(), until.isoformat())).fetchall()
+
+
+def _again_line(r: AgainResult, role: str) -> str:
+    return (f"account {r.account} ({role}): {r.wanted} to fetch again, {r.fetched} fetched"
+            + (f", {r.not_found} not found in the mailbox" if r.not_found else ""))
+
+
+def _others_line(rows: List[sqlite3.Row], tags: List[str]) -> Optional[str]:
+    """Messages in the range held by accounts this fetch does not read, counted by tag."""
+    others = Counter(r["account"] for r in rows if r["account"] not in tags)
+    if not others:
+        return None
+    return ("not fetched, other accounts (--account all reads every configured one): "
+            + ", ".join(f"{tag} {n}" for tag, n in sorted(others.items())))
+
+
+def _fetch_again(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:
+    """`alerts fetch --again`: the tidied messages of the range, fetched back from the accounts --account names
+    (each message from the account and mailbox it was cached from) and parsed again."""
+    span = _again_range(args, out)
+    if span is None:
+        return 2
+    accounts = accounts_for(cfg, args.account)
+    if not accounts:
+        alert(f"{AGAIN}: no {args.account} account set (scholar_imap_user, scholar_imap_backlog_users in "
+              "config.toml)", out)
+        return 1
+    say(f"{AGAIN}: {span[0].isoformat()} to {span[1].isoformat()}, {len(accounts)} account(s); read-only "
+        "(EXAMINE, BODY.PEEK)", out)
+    conn = open_store(store_path(cfg.data_dir))
+    code = 0
+    try:
+        rows = removed_rows(conn, *span)
+        fetched: List[str] = []
+        for role, user in accounts:
+            mine = [r for r in rows if r["account"] == account_tag(user)]
+            try:
+                result = fetch_again(conn, cfg.data_dir, user, mine, host=cfg.imap_host(user))
+            except AlertAccessError as exc:
+                alert(f"account {account_tag(user)} ({role}): {exc}", out)
+                code = 1
+                continue
+            say(_again_line(result, role), out)
+            fetched += result.msg_uids
+        others = _others_line(rows, [account_tag(u) for _, u in accounts])
+        if others:
+            say(others, out)
+        report = parse_cached(conn, cfg.data_dir, datetime.now(timezone.utc), only=fetched)
+    finally:
+        conn.close()
+    say(f"parsed again: parsed {report.parsed} ({report.listings} listings), unparsed {report.unparsed}, not an alert "
+        f"{report.not_alert}, rejected {report.rejected}", out)
+    return code
+
+
+def _again_dry(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:
+    """`alerts fetch --again -n`: what a real one would fetch, from the store opened read-only; sends nothing."""
+    span = _again_range(args, out)
+    if span is None:
+        return 2
+    accounts = accounts_for(cfg, args.account)
+    conn = open_store_readonly(store_path(cfg.data_dir))
+    rows = removed_rows(conn, *span) if conn is not None else []
+    if conn is not None:
+        conn.close()
+    say(f"{AGAIN} (dry run): {span[0].isoformat()} to {span[1].isoformat()}; a real run fetches these back by "
+        "read-only IMAP and parses them", out)
+    for role, user in accounts:
+        n = sum(1 for r in rows if r["account"] == account_tag(user))
+        say(f"  account {account_tag(user)} ({role}): {n} to fetch again", out)
+    others = _others_line(rows, [account_tag(u) for _, u in accounts])
+    if others:
+        say("  " + others, out)
+    say("dry run: nothing sent, nothing written", out)
+    return 0
+
+
 def _fetch(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:
+    if getattr(args, "again", False):
+        return _fetch_again(cfg, args, out)
     accounts = accounts_for(cfg, args.account)
     if not accounts:
         alert(f"discovery alerts fetch: no {args.account} account set (scholar_imap_user, "
@@ -133,6 +230,10 @@ def _parse(cfg: Config, args: argparse.Namespace, out: Optional[TextIO]) -> int:
     say(f"discovery alerts parse{' (reparse)' if args.reparse else ''}: parsed {report.parsed} "
         f"({report.listings} listings), unparsed {report.unparsed}, not an alert {report.not_alert}, "
         f"rejected {report.rejected}, cache file missing {report.missing}", out)
+    if report.removed:
+        # The tidy deleted these files after their parse; the originals are still in the mailboxes.
+        say(f"  {report.removed} of the missing were removed by the tidy: `zotwise discovery alerts fetch --again "
+            f"--since {report.removed_from} --until {report.removed_to}` fetches them back to parse", out)
     if report.rejected:
         say("  rejected by reason: " + ", ".join(f"{r} {report.rejected_by[r]}" for r in REASONS
                                                  if report.rejected_by.get(r)), out)
@@ -329,6 +430,8 @@ def alerts_command(cfg: Config, args: argparse.Namespace, out: Optional[TextIO])
     if action not in ACTIONS:
         alert(f"discovery alerts: the actions are {', '.join(ACTIONS)}", out)
         return 2
+    if getattr(args, "dry_run", False) and action == "fetch" and getattr(args, "again", False):
+        return _again_dry(cfg, args, out)
     if getattr(args, "dry_run", False) and action != "confidence":
         # A dry run reads and reports; the actions that only read anyway run as they are.
         got = dry_run(cfg, args, out)
@@ -384,6 +487,9 @@ def alerts_command(cfg: Config, args: argparse.Namespace, out: Optional[TextIO])
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--account", choices=ACCOUNTS, default="weekly", help="alerts fetch: which accounts [weekly]")
     parser.add_argument("--until", type=date.fromisoformat, help="alerts fetch: last day (YYYY-MM-DD) [today]")
+    parser.add_argument("--again", action="store_true",
+                        help="alerts fetch: fetch back the messages of --since to --until (both required) whose "
+                             "cached file the tidy deleted, and parse them")
     parser.add_argument("--reparse", action="store_true", help="alerts parse: parse every cached message again")
     parser.add_argument("--msg-uid", help="alerts fixture: the cached message to copy, scrubbed")
     parser.add_argument("--n", type=int, default=100, help="alerts match-sample: rows to draw [100]")

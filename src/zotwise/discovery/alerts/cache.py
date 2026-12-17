@@ -19,6 +19,14 @@ from typing import Optional, Set
 
 ALERTS_RAW = "alerts_raw"
 
+# The rematch cache (`alert_resolve`, aliased `r`) and its listing (`alert_listings`, aliased `l`) often hold the
+# same match record twice. The tidy clears the cache's copy where the two are equal and the cache names a DOI
+# (CLEARABLE_RECORD); every reader then takes the cache's record through RESOLVE_RECORD, which gives the listing's
+# copy back for such a row. A record the resolver did not find is NULL with no DOI too (the DOI comes from the
+# record), so a NULL record beside a DOI can only be one the tidy cleared.
+CLEARABLE_RECORD = "r.record IS NOT NULL AND r.doi IS NOT NULL AND r.record = l.record"
+RESOLVE_RECORD = "(CASE WHEN r.record IS NULL AND r.doi IS NOT NULL THEN l.record ELSE r.record END)"
+
 
 def mailbox_tag(name: str) -> str:
     return hashlib.sha256(name.encode("utf-8")).hexdigest()[:6]

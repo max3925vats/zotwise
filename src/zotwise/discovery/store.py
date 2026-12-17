@@ -56,6 +56,9 @@ Schema 17 adds `rank_unscored`: the backlog and backfill members a `backlog rank
 not score (nothing to embed), one row per member and the cold version it ranked under, so triage tells such a member
 from one no rank has tried yet, and the text it had then, so a member that gains a title or abstract waits for a
 rank again; created by SCHEMA on open, so its step has nothing to change.
+Schema 18 adds `candidates.slimmed_at`, when the tidy shrank a below-bar, never-triaged paper to a seen record
+(tidy.py), and `alert_messages.raw_removed_at`, when the tidy deleted a parsed message's cached .eml; both are ADDED
+columns, NULL on every existing row, so its step has nothing to change.
 """
 
 import json
@@ -73,7 +76,7 @@ from ..render.zotero_meta import normalize_for_compare
 from .merge import drop_left_behind, merge_candidates
 
 STORE_NAME = "discovery.sqlite"
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 # The backlog match runs beside the scheduled runs, so two
 # processes may write at once. A writer waits up to this long for the other's lock instead of failing.
 BUSY_TIMEOUT_S = 60.0
@@ -118,6 +121,19 @@ DUE_SIGHTING = ("EXISTS (SELECT 1 FROM sightings g_d LEFT JOIN runs r_d ON r_d.r
 # The same rule for one sighting `g` joined to its run `r`: the Scholar Alert path's bar skip uses it.
 DUE_RUN = f"(r.kind = 'run' OR (r.kind = 'dry_run' AND {_due_dry_run('r')}))"
 NOT_HELD = "NOT EXISTS (SELECT 1 FROM held_for_explore h WHERE h.cand_id = c.cand_id)"
+
+
+def not_slimmed(alias: str = "c") -> str:
+    """The test that leaves seen records out, for a candidates table aliased `alias`."""
+    return f"{alias}.slimmed_at IS NULL"
+
+
+# A seen record (tidy.py) has lost its abstract, authors, venue and vector: enriching, scoring, centering, looking
+# it up for a published version, queueing it for triage or listing it for the backlog, backfill or explore would
+# either spend requests on a paper already judged or judge it on a title alone. Every query that picks candidates
+# for one of those steps ANDs this in, so a reader written later has one name to reach for, not a column to
+# remember. Only merging, and a new weekly Scholar Alert (feeds/scholar_alert.py), still touch one.
+NOT_SLIMMED = not_slimmed()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS candidates (
@@ -406,7 +422,10 @@ ADDED: Dict[str, Dict[str, str]] = {
                    # that took a preprint in), and which source found it (preprints.py).
                    "published_checked_at": "TEXT", "published_source": "TEXT",
                    # Identifiers other than the DOI, kept from IDENTIFIERS_FROM on (the no_identifier cut).
-                   "arxiv_id": "TEXT", "pmid": "TEXT", "pmcid": "TEXT", "isbn": "TEXT"},
+                   "arxiv_id": "TEXT", "pmid": "TEXT", "pmcid": "TEXT", "isbn": "TEXT",
+                   # When the paper became a seen record: identifiers, title and dates kept, its text and vector
+                   # dropped, left out of everything but merging (tidy.py). NULL for a full record.
+                   "slimmed_at": "TEXT"},
     "library_topics": {"openalex_id": "TEXT"},
     # What each Sunday note lists, so later runs find a saved paper's line by its DOI, and
     # `moved` (the day its line went to Added to library, or `missing` when the line was gone).
@@ -424,7 +443,10 @@ ADDED: Dict[str, Dict[str, str]] = {
     # The alert sender check: the IMAP host the message was read from (from config at fetch; NULL
     # is Gmail), why a message was rejected, and the first Authentication-Results header's authserv-id and
     # dkim=pass domains (reported by `alerts status`; not personal).
-    "alert_messages": {"host": "TEXT", "reject_reason": "TEXT", "authserv_id": "TEXT", "dkim_domains": "TEXT"},
+    "alert_messages": {"host": "TEXT", "reject_reason": "TEXT", "authserv_id": "TEXT", "dkim_domains": "TEXT",
+                       # When the tidy deleted the cached .eml of this parsed message; the row stays, so a fetch
+                       # still skips it, and `alerts fetch --again` brings the file back.
+                       "raw_removed_at": "TEXT"},
     # The centering means computed with each bar, float64 bytes, and the candidate vectors each
     # mean took in besides the library's.
     "bars": {"mean_title_abstract": "BLOB", "mean_title_only": "BLOB", "mean_cands_title_abstract": "INTEGER",
@@ -590,6 +612,11 @@ def _to_v17(conn: sqlite3.Connection) -> None:
     """Schema 17: `rank_unscored` is created by SCHEMA on open; no stored row changes."""
 
 
+def _to_v18(conn: sqlite3.Connection) -> None:
+    """Schema 18: `candidates.slimmed_at` and `alert_messages.raw_removed_at` are ADDED columns, added on open; no
+    stored row changes."""
+
+
 def recompute_rxiv_flags(conn: sqlite3.Connection) -> int:
     """Sets `is_preprint` on every 10.1101 candidate from its stored type and DOI shape; returns how many changed.
     No commit."""
@@ -643,7 +670,7 @@ def state_value(conn: sqlite3.Connection, key: str) -> Optional[str]:
 # user_version a step upgrades from -> the step. A new store skips them all (nothing to upgrade).
 MIGRATIONS = {1: _to_v2, 2: _to_v3, 3: _to_v4, 4: _to_v5, 5: _to_v6, 6: _to_v7, 7: _to_v8, 8: _to_v9, 9: _to_v10,
               10: _to_v11, 11: _to_v12, 12: _to_v13, 13: _to_v14, 14: _to_v15, 15: _to_v16,
-              16: _to_v17}
+              16: _to_v17, 17: _to_v18}
 
 
 def open_store(path: Path) -> sqlite3.Connection:
@@ -678,7 +705,24 @@ def open_store_readonly(path: Path) -> Optional[sqlite3.Connection]:
         return None
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=BUSY_TIMEOUT_S)
     conn.row_factory = sqlite3.Row
+    _as_upgraded(conn)
     return conn
+
+
+def _as_upgraded(conn: sqlite3.Connection) -> None:
+    """Reads a store an older zotwise left, before a read-write open has added the newer ADDED columns, as it will
+    read once they are there (NULL on every row): a temporary view of the same name shadows each table that lacks
+    one, so the status and dry runs need no fallback of their own. The views live in the connection's own temp
+    schema and go with it; the store stays read-only and untouched."""
+    for table, cols in ADDED.items():
+        try:
+            have = {r[1] for r in conn.execute(f"PRAGMA main.table_info({table})")}
+        except sqlite3.DatabaseError:
+            return          # not a store we can read; the caller's own query says so
+        missing = [c for c in cols if have and c not in have]
+        if missing:
+            extra = ", ".join(f"NULL AS {c}" for c in missing)
+            conn.execute(f"CREATE TEMP VIEW {table} AS SELECT *, {extra} FROM main.{table}")
 
 
 @dataclass(frozen=True)
@@ -749,6 +793,8 @@ def upsert(conn: sqlite3.Connection, cand: Candidate, feed: str, detail: str, ru
     counted in `moved`. `commit=False` leaves the transaction open for a caller that commits once at its end.
     `sighting=False` stores the candidate with no sighting of its own (a published version found for a stored
     preprint: the preprint's sightings move to it).
+    A seen record (`slimmed_at` set) only moves `last_seen` and gains the sighting: no field is filled, no
+    enrichment is recorded, nothing is raised.
     """
     doi = normalize_doi(cand.doi)
     key = title_key(cand.title, _surname(list(cand.authors)))
@@ -776,6 +822,13 @@ def upsert(conn: sqlite3.Connection, cand: Candidate, feed: str, detail: str, ru
         # An INSERT into a rowid table always sets lastrowid; it is None only before any insert.
         assert cur.lastrowid is not None
         cand_id = int(cur.lastrowid)
+    elif row["slimmed_at"] is not None:
+        # A seen record only learns that it was seen again: filling its dropped fields back from whatever feed
+        # returned it would make it half a record that every reader then skips anyway, and would cost the space
+        # the tidy freed. A new weekly Scholar Alert brings its full record back through OpenAlex instead
+        # (enrich.restore_seen).
+        cand_id = int(row["cand_id"])
+        conn.execute("UPDATE candidates SET last_seen = ? WHERE cand_id = ?", (stamp, cand_id))
     else:
         cand_id = int(row["cand_id"])
         fill = {c: v for c, v in incoming.items() if v is not None and row[c] is None}
@@ -919,7 +972,8 @@ def backfill_only(conn: sqlite3.Connection) -> Set[int]:
     """Backlog-only candidates with at least one sighting from a backfill run."""
     rows = conn.execute("SELECT DISTINCT g.cand_id FROM sightings g JOIN runs r ON r.run_id = g.run_id "
                         "WHERE r.kind = 'backfill'")
-    return {int(r[0]) for r in rows} & not_weekly_sighted(conn)
+    # Seen records are never ranked, triaged or counted by the backfill again.
+    return ({int(r[0]) for r in rows} & not_weekly_sighted(conn)) - slimmed(conn)
 
 
 def alert_backlog_only(conn: sqlite3.Connection) -> Set[int]:
@@ -928,7 +982,17 @@ def alert_backlog_only(conn: sqlite3.Connection) -> Set[int]:
     both is in both sets; whichever triage reaches it first judges it."""
     rows = conn.execute("SELECT DISTINCT g.cand_id FROM sightings g JOIN runs r ON r.run_id = g.run_id "
                         "WHERE r.kind = 'backlog' AND g.feed = 'scholar_alert'")
-    return {int(r[0]) for r in rows} & not_weekly_sighted(conn)
+    # Seen records are never enriched, ranked, triaged or counted by the backlog again.
+    return ({int(r[0]) for r in rows} & not_weekly_sighted(conn)) - slimmed(conn)
+
+
+def slimmed(conn: sqlite3.Connection) -> Set[int]:
+    """The seen records, for callers that work with id sets rather than SQL; empty on a store from before the
+    column, opened read-only."""
+    try:
+        return {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE slimmed_at IS NOT NULL")}
+    except sqlite3.OperationalError:
+        return set()
 
 
 def unsighted(conn: sqlite3.Connection) -> Set[int]:

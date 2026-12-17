@@ -22,6 +22,7 @@ from ...experiment.plan import skill_hash
 from ..cuts import Removal, alerts_feed_on, excluded
 from ..triage.inputs import prompt_hash
 from ..triage.run import Totals
+from ..store import NOT_SLIMMED
 from ..triage.store import FAILS_TO_GIVE_UP, CacheStats, Usage, in_pending
 from ..triage.subscription import TRIAGE_SKILL_DIR, skill_missing, skill_version
 
@@ -55,7 +56,7 @@ def explore_rows(conn: sqlite3.Connection, name: str, version: str, phash: str,
     """The run's kept papers still to triage, above the bar under `version`, highest score first."""
     rows = conn.execute(
         "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) WHERE s.model_version = ? "
-        "AND s.above_bar = 1 AND c.in_library = 0 "
+        f"AND s.above_bar = 1 AND c.in_library = 0 AND {NOT_SLIMMED} "
         "AND c.cand_id IN (SELECT cand_id FROM explore_papers WHERE name = ? AND dropped IS NULL) "
         "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
         "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
@@ -94,7 +95,7 @@ def still_to_triage(cfg: Config, conn: sqlite3.Connection, name: str, version: O
         # bar, outside the library and not left out, is still to triage.
         rows = conn.execute(
             "SELECT c.cand_id FROM candidates c JOIN scores s USING (cand_id) WHERE s.model_version = ? "
-            "AND s.above_bar = 1 AND c.in_library = 0 "
+            f"AND s.above_bar = 1 AND c.in_library = 0 AND {NOT_SLIMMED} "
             "AND c.cand_id IN (SELECT cand_id FROM explore_papers WHERE name = ? AND dropped IS NULL)",
             (version, name)).fetchall()
         return sum(1 for r in rows if int(r[0]) not in skip)

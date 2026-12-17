@@ -56,12 +56,102 @@ def test_history_gives_the_discovery_run_in_parts_with_no_older_note(dom: str) -
     assert "This run wrote no note" in tips(dom)
 
 
-def test_the_corpus_panel_shows_the_queue_itself_and_the_held_pile_by_name(dom: str) -> None:
-    corpus = text_of(dom, "p-corpus")
-    assert "3,668 waiting for triage" in corpus and "about" not in corpus
-    assert "held out of weekly triage" in corpus and "held for explore" not in corpus
-    assert "Look-back, Nov to Dec 2026" in tips(dom)
-    assert "last successful render" in corpus
+def test_the_corpus_card_has_its_three_labelled_rows(dom: str) -> None:
+    library = text_of(dom, "corpus-library")
+    assert library.startswith("Library") and "412 extracted" in library and "3 on hold" in library
+    # Waiting carries the Zotero snapshot's age; the weekly run's cap is on hover.
+    assert "28 waiting · 20 h ago" in library
+    assert "The next weekly run takes up to 40 of them." in tips(dom)
+    nxt = text_of(dom, "corpus-next")
+    assert nxt.startswith("Next model work uses your usage")
+    # concepts failed in this snapshot: n/a, with the reason on hover, never 0.
+    assert "n/a summaries due" in nxt and "n/a equations due" in nxt and "merges to review" not in nxt
+    assert "Not returned: LibraryError" in tips(dom)
+    disc = text_of(dom, "corpus-discovery")
+    assert disc.startswith("Discovery, to triage")
+    assert "3,668 weekly" in disc and "705 look-back" in disc and "5,120 backlog" in disc
+    assert "3 added to Zotero from ticks" in disc
+    # Side by side, never added up.
+    assert f"{3668 + 705 + 5120:,}" not in disc and f"{3668 + 705 + 5120}" not in disc
+    # Each pile's rule on hover.
+    from zotwise.control.describe import DESCRIBE
+    for key in ("discovery.waiting_for_triage", "discovery.lookback_to_triage", "discovery.backlog_to_triage"):
+        assert DESCRIBE[key] in tips(dom), key
+    assert 'The look-back is the explore run "Look-back, Nov to Dec 2026".' in tips(dom)
+
+
+def test_the_corpus_card_footer_gives_three_ages_outside_more(dom: str) -> None:
+    foot = text_of(dom, "corpus-foot")
+    assert "database built" in foot and "last render" in foot and "Zotero snapshot 20 h ago" in foot
+    assert "database built" not in text_of(dom, "corpus-more")
+
+
+def test_the_corpus_cards_more_holds_the_rest_and_the_store_line(dom: str) -> None:
+    more = text_of(dom, "corpus-more")
+    for words in ("refused, not extracted", "refused, extracted (any version)", "on a model other than claude-opus-5-5",
+                  "184 Reference papers discovery ignores", "212 candidates without an identifier",
+                  "11,104 in the look-back pile", "hubs unplaced"):
+        assert words in more, words
+    assert text_of(dom, "corpus-store") == "Store 24,310 (weekly 4,790 · backlog 7,412 · look-back 11,104)"
+    hover = tips(dom)
+    assert "1,830 seen records." in hover and "The file is 412.6 MB." in hover
+    assert "236.4 MB free inside it, which Compact discovery store gives back." in hover
+    # The weekly queue is in its row, not repeated under More.
+    assert "waiting for triage" not in more
+
+
+def test_merges_show_in_next_model_work_only_when_some_wait_and_open_history(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    s["concepts"] = {"ok": True, "value": {"summaries_due": 12, "summaries_refused": 0, "equations_due": 5,
+                                           "null_equations": 0, "equations_stored": 30,
+                                           "equations_no_page_or_pdf": 0, "merges_pending": 4}}
+    dom = render(status=s, steps="""
+  document.querySelector('[data-tab="dashboard"]').click();
+  await wait(200);
+  [...document.querySelectorAll('#corpus-next button')].find((b) => b.textContent === '4 merges to review').click();
+  await wait(200);
+  window.__calls.tab = document.querySelector('[data-tab][aria-current="page"]')?.dataset.tab;
+""")
+    got = calls(dom)
+    assert "stepError" not in got, got.get("stepError")
+    assert got["tab"] == "history"
+    nxt = text_of(dom, "corpus-next")
+    assert "12 summaries due" in nxt and "5 equations due" in nxt
+    s["concepts"]["value"]["merges_pending"] = 0
+    assert "merges to review" not in text_of(render(status=s), "corpus-next")
+
+
+def test_with_zotero_closed_waiting_shows_its_age_and_no_error(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    s["corpus"]["value"]["papers"]["inventory_age_hours"] = 52.0
+    # A closed Zotero: the check prints nothing and exits 0, as production does.
+    dom = render(status=s, inventory="")
+    got = calls(dom)
+    assert "28 waiting · 2 days ago" in text_of(dom, "corpus-library")
+    assert "Zotero snapshot 2 days ago" in text_of(dom, "corpus-foot")
+    assert text_of(dom, "banner") == "" and text_of(dom, "sync-text").startswith("updated")
+    assert "Could not refresh" not in text_of(dom, "p-corpus")
+    # The check ran, before the first status read, and never opened Zotero.
+    spawned = [" ".join(c) for c in got["spawned"]]
+    first_check = next(i for i, c in enumerate(spawned) if "zotero inventory --if-changed" in c)
+    first_status = next(i for i, c in enumerate(spawned) if "control status" in c)
+    assert first_check < first_status
+    assert not any(c.startswith("/usr/bin/open") for c in spawned)
+
+
+def test_a_snapshot_check_still_running_is_not_started_again(snap: Dict[str, Any]) -> None:
+    # Every check after the first takes a second; three refreshes come while one runs.
+    dom = render(inventory_ms=1000, steps="""
+  for (let i = 0; i < 3; i++) { document.dispatchEvent(new Event("visibilitychange")); await wait(20); }
+  await wait(1100);
+""")
+    got = calls(dom)
+    assert "stepError" not in got, got.get("stepError")
+    checks = [c for c in got["spawned"] if "inventory" in c]
+    statuses = [c for c in got["spawned"] if "status" in c]
+    # The one at start and one for the three refreshes; each refresh still reads the status.
+    assert len(checks) == 2, checks
+    assert len(statuses) >= 4, statuses
 
 
 def test_the_corpus_panel_gives_the_hubs_placed_by_meaning_beside_the_unplaced(dom: str) -> None:

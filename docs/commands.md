@@ -60,6 +60,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise index`, `render`, `hubs` | One rendering pass alone, under the library lock; `hubs -n` shows what would change and takes no lock | |
 | `zotwise all VERSION --vault DIR --index-dir DIR` | A comparison render of one extraction version; with a version, `all`, `render` and `hubs` are refused unless both folders are given and differ from the configured vault and index; `index VERSION` needs `--index-dir` other than the configured index | |
 | `zotwise zotero inventory` | Read the library and refresh its snapshot (the copy every command reads), then report it; takes the library lock (exit 5 while another run holds it); Zotero itself is never written | |
+| `zotwise zotero inventory --if-changed` | Ask Zotero for its library version (one small request) and retake the snapshot only when it changed; quiet, exit 0 and no run log when Zotero does not answer, nothing changed or the library lock is held; never opens Zotero. The app runs it before each refresh | |
 | `zotwise migrate-keys VERSION` | One-time: rename one version's extraction files from title stems to Zotero item keys (`-n` lists the changes) | |
 | `zotwise zotero authorize` | Ask Zotero for a local API key (choose Always Allow in its dialog) and keep it in the Keychain, so ticked papers can be added | |
 | `zotwise check` | Integrity checks of changed records against their PDFs; `--suspects` runs the checks, then prints only the suspect keys; with `-n` it prints those the last check stored | |
@@ -121,6 +122,9 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery feeds` | Yield per feed and pruning proposals | |
 | `zotwise discovery topics` | The topic list and its counts | |
 | `zotwise discovery alerts ...` | Scholar Alerts: fetch, parse, match, rematch, confidence, status (network for fetch, match, rematch and mailboxes) | |
+| `zotwise discovery alerts fetch --again --since D --until D` | Fetch again the alert messages in that range whose cached file the tidy deleted, from whichever account holds them, and parse them (network; read-only IMAP); `--account weekly\|backlog\|all`, `-n` | |
+| `zotwise discovery tidy` | Store upkeep under both locks: retired score versions, the rematch cache's duplicate match records, parsed raw alerts older than `alerts_raw_keep_days`, and below-bar papers never judged that were first seen more than `discovery_slim_after_days` ago, shrunk to seen records with their vectors dropped. Prints what each part removed and the space freed; a real `discovery run` ends with it. `-n` takes no lock, writes nothing and refuses while a run holds one | |
+| `zotwise discovery compact` | Give the space the tidy freed back to the disk (SQLite `VACUUM` on the store, then the embedding cache); both locks, refused while either is held or when free disk is less than the larger file; prints sizes before and after | |
 | `zotwise discovery preprints published` | One-time catch-up: stored preprints looked up for a published version (network) | |
 | `zotwise discovery backlog ...` | One-time catch-up on old Scholar Alerts (still in development) | |
 | `zotwise discovery backfill ...` | Past months of the feeds: harvest, rank, triage (**model**), notes, status | |

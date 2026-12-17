@@ -48,6 +48,11 @@ def test_the_manifest_asks_for_exactly_what_the_page_uses(html: str) -> None:
 def test_zotwise_is_reached_only_through_control_doctor_and_config(script: str) -> None:
     calls = re.findall(r"\blvJson?\(\[\s*\"([a-z]+)\"", script)
     assert calls and set(calls) <= {"control", "doctor", "config"}, set(calls)
+    # The one call outside control, doctor and config: the snapshot check before each refresh, which writes only
+    # the Zotero snapshot and only when the library changed, so it is not a task with a job and an action line.
+    plain = re.findall(r'\blv(?:Json)?\(\[\s*"([a-z]+)"[^\]]*\]', script)
+    assert set(plain) <= {"control", "doctor", "config", "zotero"}, set(plain)
+    assert re.findall(r'\blv(?:Json)?\(\[\s*"zotero"[^\]]*\]', script) == ['lv(["zotero", "inventory", "--if-changed"]']
     # The one place a start's words are built, and the only --yes and --allow-batch in the page.
     assert script.count('"--yes"') == 1 and script.count('"--allow-batch"') == 1
     assert re.search(r'const words = \["control", "start", name\]', script)

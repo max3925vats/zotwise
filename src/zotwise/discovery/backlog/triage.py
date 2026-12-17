@@ -39,6 +39,7 @@ from ..triage.batch import BatchRoute
 from ..triage.context import Context
 from ..triage.prices import CACHE_WRITE_MULTIPLIER_1H, PRICES, UnknownModel, cost
 from ..triage.run import BATCH_API, EXIT_LIMIT, EXIT_OK, EXIT_STOP, Totals, TriageOptions, triage
+from ..store import NOT_SLIMMED
 from ..triage.store import FAILS_TO_GIVE_UP
 from . import stop
 from .windows import (BACKFILL, CHECK, CHECKING, DONE, OPEN, RANKED, STOPPED, Batch, Window, add_spend, finish_batch,
@@ -105,7 +106,7 @@ def _rows_for(conn: sqlite3.Connection, ids: Sequence[int], version: str, phash:
         return []
     rows = conn.execute(
         f"SELECT c.*, s.score, s.above_bar FROM candidates c LEFT JOIN scores s ON s.cand_id = c.cand_id "
-        f"AND s.model_version = ? WHERE c.cand_id IN ({','.join('?' * len(ids))}) "
+        f"AND s.model_version = ? WHERE c.cand_id IN ({','.join('?' * len(ids))}) AND {NOT_SLIMMED} "
         "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
         "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
         "AND f.fails >= ?) AND NOT EXISTS (SELECT 1 FROM backlog_members m WHERE m.cand_id = c.cand_id) "

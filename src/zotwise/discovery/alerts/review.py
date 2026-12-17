@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .cache import RESOLVE_RECORD
 from .match import IGNORED, candidate_from_json
 from .confidence import LOW, SUSPECT, TIERS
 from .matching import KINDS, row_title_id
@@ -32,10 +33,11 @@ HEADER = ("alert date", "alert query or author", "raw alert title", "raw author 
           "match", "confidence", "note", "preprint DOI replaced")
 WIDTHS = (11, 24, 50, 36, 50, 30, 26, 26, 50, 16, 8, 26, 16, 12, 11, 30, 26)
 
-_JOINED = """
+# The cache's record, or the listing's where the tidy cleared the cache's equal copy (cache.RESOLVE_RECORD).
+_JOINED = f"""
 SELECT l.msg_uid, l.idx, l.alert_date, l.alert_query, l.raw_title, l.raw_authors_venue, l.raw_snippet,
        l.resolved_url, l.doi AS old_doi, l.cand_id, l.match AS old_match,
-       r.match, r.doi, r.record, r.match_note, r.rank, r.preprint_doi, r.asked_at, r.confidence
+       r.match, r.doi, {RESOLVE_RECORD} AS record, r.match_note, r.rank, r.preprint_doi, r.asked_at, r.confidence
 FROM alert_resolve r JOIN alert_listings l USING (msg_uid, idx)
 """
 

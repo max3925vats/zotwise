@@ -21,7 +21,7 @@ from datetime import date, datetime
 from typing import AbstractSet, Any, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..labels import READ_LIKE
-from ..store import BACKFILL_MONTH, alert_backlog_only, backfill_only
+from ..store import BACKFILL_MONTH, NOT_SLIMMED, alert_backlog_only, backfill_only
 from ..triage.store import FAILS_TO_GIVE_UP
 from .harvest import month_bounds
 
@@ -235,7 +235,7 @@ def queue(conn: sqlite3.Connection, w: Window, version: str, phash: str, skip: A
     ids = members(conn, w) - set(skip) - _in_open_batches(conn)
     rows = conn.execute(
         "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) "
-        "WHERE s.model_version = ? AND c.in_library = 0 "
+        f"WHERE s.model_version = ? AND c.in_library = 0 AND {NOT_SLIMMED} "
         "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
         "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
         "AND f.fails >= ?)", (version, phash, FAILS_TO_GIVE_UP)).fetchall()

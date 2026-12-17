@@ -42,7 +42,7 @@ from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Tuple
 from ...config import Config
 from ...summaries.library import LibraryError, load_library
 from ...summaries.store import SUMMARY, read_current
-from ..store import ALERT_SNIPPET, DUE_RUN, DUE_SIGHTING, NOT_HELD, WEEKLY_SIGHTING
+from ..store import ALERT_SNIPPET, DUE_RUN, DUE_SIGHTING, NOT_HELD, NOT_SLIMMED, WEEKLY_SIGHTING
 
 RUNNER_VERSION = "triage-runner-3"
 CANDIDATES_FILE, HUBS_FILE, OUTPUT_FILE = "candidates.jsonl", "hubs.tsv", "verdicts.jsonl"
@@ -226,7 +226,7 @@ def due_rows(conn: sqlite3.Connection, model_version: str, phash: str, skip: Abs
     """Due candidates, highest score first (module docstring)."""
     rows = conn.execute(
         "SELECT c.*, s.score, s.above_bar FROM candidates c JOIN scores s USING (cand_id) WHERE s.model_version = ? "
-        "AND c.in_library = 0 AND (s.above_bar = 1 OR EXISTS (SELECT 1 FROM sightings g JOIN runs r USING (run_id) "
+        f"AND c.in_library = 0 AND {NOT_SLIMMED} AND (s.above_bar = 1 OR EXISTS (SELECT 1 FROM sightings g JOIN runs r USING (run_id) "
         f"WHERE g.cand_id = c.cand_id AND g.feed = 'scholar_alert' AND {DUE_RUN})) "
         f"AND {WEEKLY_SIGHTING} AND {DUE_SIGHTING} AND {NOT_HELD} "
         "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "

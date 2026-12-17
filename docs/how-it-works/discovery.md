@@ -92,6 +92,36 @@ and rechecked monthly for three years; `zotwise discovery preprints published` c
 A preprint held for an explore run passes its hold to the published version, unless the weekly feeds found the
 published version themselves: then it is a new paper to the weekly run and due in its triage.
 
+## Store upkeep
+
+The store keeps every paper it has seen, so a feed that returns one never brings it back as new. It does not keep
+everything about each one. `zotwise discovery tidy` runs at the end of every real discovery run, after the note. It
+never runs in a collect-only night or a dry run, and a tidy that fails is one line in the run's report, never a
+failed run. It does four things, in order:
+
+1. **Retired scores.** It deletes score rows under versions nothing reads any more. Kept: the cold score in use, the
+   learned score in use, the newest learned fit, and any version an explore, backlog or backfill run still reads.
+2. **One copy of each match record.** The rematch cache's copy is cleared where it equals the listing's own record,
+   and every reader then uses the listing's copy.
+3. **Parsed raw alerts.** A cached alert email parsed at the current parser version is deleted `alerts_raw_keep_days`
+   (30) after it was fetched. The originals stay in your mailboxes, and `zotwise discovery alerts fetch --again
+   --since D --until D` brings back a range for a re-parse.
+4. **Seen records.** A paper first seen more than `discovery_slim_after_days` (183) ago becomes a seen record when
+   all of these hold: it is below the bar, it is not in your library, it was never triaged, labelled, shown in a
+   note or ticked, and it is not in a pending batch. It keeps its identifiers, title, dates, sightings and one score.
+   It loses its abstract, authors, venue and its vector.
+
+A seen record stays out of the way. A feed that returns it only records the sighting: it is never enriched, scored,
+looked up for a published version, counted in the centering means, or queued for weekly, backlog, backfill or
+explore triage. The one exception is a new weekly Scholar Alert. Its paper gets its full record back from OpenAlex,
+is scored again and is due like any alert paper.
+
+The space freed stays inside the files until `zotwise discovery compact`, which rewrites them (SQLite `VACUUM`). Run
+compact by hand when no run is due for an hour, with free disk at least the size of the larger file. The tidy's
+summary suggests compact when more than 200 MB is free, and the app has a Compact task. In December 2026 the
+first tidy and compact took the store from 1.52 to 1.19 GB. Once papers start to age into seen records (from late
+May 2027), the store, the embedding cache and the raw alerts together should fall from about 3.0 GB to about 1.2 GB.
+
 ## Triage
 
 Candidates above the bar go to the pinned `paper-triage` skill, 25 per session, with the concept pages each one

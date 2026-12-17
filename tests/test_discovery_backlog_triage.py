@@ -526,7 +526,7 @@ def test_a_schema_16_store_with_windows_moves_to_17_keeping_its_data(env):
     assert waiting_rerank(ro, w, v, set()) == 1 and could_not_score(ro, w, v, set()) == 0
     ro.close()
     conn = _store(env)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 17
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 18
     assert conn.execute("SELECT COUNT(*) FROM rank_unscored").fetchone()[0] == 0
     assert {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in counts} == counts
     (w,) = windows(conn)

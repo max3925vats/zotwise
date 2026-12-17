@@ -25,8 +25,9 @@ def test_creates_the_tables_with_their_columns(tmp_path):
                     "authors", "work_type", "is_preprint", "abstract_source", "title_only", "first_seen",
                     "last_seen", "in_library", "title_key", "library_cites", "enriched_at", "primary_topic_id",
                     "language", "preprint_doi", "library_has_preprint", "library_preprint_title", "retracted", "arxiv_id", "pmid", "pmcid", "isbn",
-                    "published_checked_at", "published_source"}
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
+                    "published_checked_at", "published_source", "slimmed_at"}
+    assert "raw_removed_at" in {r[1] for r in conn.execute("PRAGMA table_info(alert_messages)")}
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
     conn.close()
     open_store(store_path(tmp_path)).close()      # reopening an existing store changes nothing
 
@@ -191,7 +192,7 @@ def test_a_version_3_store_gains_alert_messages_with_its_rows_intact(tmp_path):
     cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_messages)")}
     assert cols == {"msg_uid", "account", "uidvalidity", "uid", "mailbox", "message_id", "alert_date", "subject",
                     "kind", "alert_query", "path", "fetched_at", "parsed_at", "parser_version", "listings",
-                    "status", "host", "reject_reason", "authserv_id", "dkim_domains"}
+                    "status", "host", "reject_reason", "authserv_id", "dkim_domains", "raw_removed_at"}
     assert "alert_messages_message_id" in {r[1] for r in conn.execute("PRAGMA index_list(alert_messages)")}
     assert conn.execute("SELECT doi FROM candidates WHERE cand_id = ?", (cand_id,)).fetchone()[0] == "10.1/kept"
     assert conn.execute("SELECT raw_title FROM alert_listings").fetchone()[0] == "A listing"
@@ -296,3 +297,35 @@ def test_a_new_store_is_created_at_6_with_window_source(tmp_path):
     assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     conn.execute("INSERT INTO backlog_windows (date_from, date_to, status) VALUES ('a', 'b', 'open')")
     assert conn.execute("SELECT source FROM backlog_windows").fetchone()[0] == "alerts"
+
+
+def test_a_schema_17_store_gains_the_seen_record_and_raw_removed_marks(tmp_path):
+    conn = _store(tmp_path)
+    conn.execute("INSERT INTO candidates (cand_id, title) VALUES (1, 'kept')")
+    conn.execute("ALTER TABLE candidates DROP COLUMN slimmed_at")
+    conn.execute("ALTER TABLE alert_messages DROP COLUMN raw_removed_at")
+    conn.execute("PRAGMA user_version = 17")
+    conn.commit()
+    conn.close()
+    conn = _store(tmp_path)
+    row = conn.execute("SELECT title, slimmed_at FROM candidates WHERE cand_id = 1").fetchone()
+    assert tuple(row) == ("kept", None)
+    assert "raw_removed_at" in {r[1] for r in conn.execute("PRAGMA table_info(alert_messages)")}
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
+    conn.close()
+
+
+def test_a_read_only_open_of_a_schema_17_store_changes_nothing(tmp_path):
+    from zotwise.discovery.store import open_store_readonly
+    conn = _store(tmp_path)
+    conn.execute("ALTER TABLE candidates DROP COLUMN slimmed_at")
+    conn.execute("PRAGMA user_version = 17")
+    conn.commit()
+    conn.close()
+    before = store_path(tmp_path).read_bytes()
+    ro = open_store_readonly(store_path(tmp_path))
+    assert ro is not None
+    # Read as the upgrade will leave it: the new column is there, NULL, before any write open added it.
+    assert ro.execute("SELECT COUNT(*) FROM candidates WHERE slimmed_at IS NULL").fetchone()[0] == 0
+    ro.close()
+    assert store_path(tmp_path).read_bytes() == before

@@ -25,14 +25,22 @@ is still in the logs and the terminal output.
   one waiting at its start for another run's library lock shows as `Waiting for a lock (weekly run)`, and an auto
   run waiting for a lock another run took during its usage wait as `Waiting for a lock (auto run)`. A run stopped
   during its wait, killed by a restart since the wait began, or whose process is gone (its waiting line names it),
-  no longer shows as waiting. Below it the corpus (papers extracted, waiting and on hold; the other counts under
-  More; hover a number for what it counts), holds and refusals by paper title with a one-word reason (the key and
+  no longer shows as waiting. Below it the Corpus card, in three rows; hover any number for exactly what it counts.
+  **Library**: papers extracted, waiting with the Zotero snapshot's age beside it (hover: the next weekly run takes
+  up to `[weekly_run] max_papers` of them), and on hold. **Next model work**, tagged as using your usage: summaries
+  and equations due, plus `N merges to review` when there are some, which opens History. **Discovery, to triage**:
+  the weekly queue, the look-back and the backlog, side by side and never added up (the three piles never share a
+  paper), then the papers added to Zotero from ticks. A small grey footer gives the ages of the database, the last
+  render and the Zotero snapshot. More has the concept map counts, refusals, papers on another model, Reference
+  papers discovery ignores, papers without an identifier, the look-back pile's total, and the store line
+  (`Store N (weekly a · backlog b · look-back c)`, with seen records, file size and space to compact on hover).
+  Waiting keeps itself fresh: before each refresh the app runs `zotwise zotero inventory --if-changed`, which retakes
+  the snapshot only when your library changed. It never opens Zotero; while Zotero is closed, waiting shows its
+  age. Then holds and refusals by paper title with a one-word reason (the key and
   the full reason on hover; click a title to open the item in Zotero), and the two
   usage windows as rings with the cap marked on each (this card starts folded; its title line gives both readings;
   below the rings, how old the reading is and what wrote it, and whether it is over the ingest cap). A window that
-  reset after the reading shows "new window", not 0. The discovery count under More is the weekly triage queue
-  itself, the number `discovery status` prints; papers held out of weekly triage are counted apart, with the explore
-  run they belong to on hover. A
+  reset after the reading shows "new window", not 0. A
   count zotwise did not return shows n/a with the reason on hover, never a 0, and is left out under More. Under the holds, the refusals at the
   current skill version that still ask for a decision: papers not extracted yet, and papers extracted on a model other
   than the configured one. Extract again opens a dry run in Control. Keep accepts the extraction you have and hides

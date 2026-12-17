@@ -16,13 +16,16 @@ from ..related.embeddings import EmbedderFactory
 from .bars import Bar
 from .fit.weekly import score_learned
 from .prefilter import score_candidates
+from .store import slimmed
 
 
 def rescore(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], client: Optional[JsonClient],
             now: datetime, factory: Optional[EmbedderFactory], ids: Sequence[int], cold: Optional[Bar],
             learned: Optional[Bar], skip: AbstractSet[int]) -> int:
     """Scores these candidates again under the cold version and the learned one in use; returns how many."""
-    todo = sorted({int(i) for i in ids} - set(skip))
+    # A seen record keeps its last score row as the record of why it was slimmed; scoring skips it, so dropping
+    # that row here would leave it with none.
+    todo = sorted({int(i) for i in ids} - set(skip) - slimmed(conn))
     if not todo or cold is None:
         return 0
     versions = [cold.model_version] + ([learned.model_version] if learned is not None else [])

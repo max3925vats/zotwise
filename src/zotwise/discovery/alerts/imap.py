@@ -462,6 +462,101 @@ def fetch(conn: sqlite3.Connection, data_dir: Path, user: str, since: date, unti
     return result
 
 
+@dataclass
+class AgainResult:
+    """One account's `alerts fetch --again`: the messages whose cached file the tidy deleted, fetched back.
+    Names the account by tag only."""
+
+    account: str
+    wanted: int = 0
+    fetched: int = 0
+    not_found: int = 0       # no longer in the mailbox, or its Message-ID no longer matches
+    bytes: int = 0
+    msg_uids: List[str] = field(default_factory=list)
+
+
+def _by_message_id(session: Session, uids: Sequence[int]) -> Dict[str, int]:
+    """Message-ID -> UID for these UIDs of the examined mailbox (headers only, BODY.PEEK)."""
+    out: Dict[str, int] = {}
+    for i in range(0, len(uids), CHUNK):
+        chunk = list(uids[i:i + CHUNK])
+        answer = _ok(session.imap.command("UID FETCH", ",".join(map(str, chunk)),
+                                          "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"), session.host)
+        for meta, raw in _records(answer):
+            m = _UID.search(meta)
+            mid = _message_id(raw)
+            if m and mid:
+                out.setdefault(mid, int(m.group(1)))
+    return out
+
+
+def _again_mailbox(session: Session, conn: sqlite3.Connection, data_dir: Path, mailbox: str,
+                   rows: Sequence[sqlite3.Row], result: AgainResult) -> None:
+    """Fetches these rows' messages back from one mailbox into their own cache paths. A UID is the message's
+    under the UIDVALIDITY it was cached under; after a UIDVALIDITY change it is found by its Message-ID among the
+    alerts of its dates instead. A message whose Message-ID differs from the cached one is not taken."""
+    uidvalidity = examine(session, mailbox)
+    by_uid: Dict[int, sqlite3.Row] = {}
+    moved = []
+    for r in rows:
+        if int(r["uidvalidity"] or 0) == uidvalidity:
+            by_uid[int(r["uid"])] = r
+        else:
+            moved.append(r)
+    if moved:
+        days = [date.fromisoformat((r["alert_date"] or "")[:10]) for r in moved if (r["alert_date"] or "")[:10]]
+        found = _by_message_id(session, search_range(session, min(days) - timedelta(days=1),
+                                                     max(days) + timedelta(days=1))) if days else {}
+        for r in moved:
+            uid = found.get(r["message_id"] or "")
+            if uid is not None and uid not in by_uid:
+                by_uid[uid] = r
+    uids = sorted(by_uid)
+    for i in range(0, len(uids), CHUNK):
+        chunk = uids[i:i + CHUNK]
+        answer = _ok(session.imap.command("UID FETCH", ",".join(map(str, chunk)), "(BODY.PEEK[] INTERNALDATE)"),
+                     session.host)
+        for meta, raw in _records(answer):
+            m = _UID.search(meta)
+            row = by_uid.get(int(m.group(1))) if m else None
+            if row is None or (row["message_id"] and _message_id(raw) != row["message_id"]):
+                continue
+            # Back to the path the row names, so every reader finds it where it was.
+            cache.write_once(data_dir / row["path"], raw)
+            conn.execute("UPDATE alert_messages SET raw_removed_at = NULL WHERE msg_uid = ?", (row["msg_uid"],))
+            conn.commit()
+            result.fetched += 1
+            result.bytes += len(raw)
+            result.msg_uids.append(row["msg_uid"])
+
+
+def fetch_again(conn: sqlite3.Connection, data_dir: Path, user: str, rows: Sequence[sqlite3.Row],
+                connect: Optional[Callable[[], Any]] = None, password_reader: Optional[Callable[[str], str]] = None,
+                host: str = GMAIL_HOST) -> AgainResult:
+    """Fetches back, read-only as every fetch, the messages of these `alert_messages` rows (all of this account)
+    whose cached file the tidy deleted, each from the mailbox it was cached from, and clears their
+    `raw_removed_at`."""
+    source = Source(user, host)
+    result = AgainResult(account=source.tag, wanted=len(rows))
+    if not rows:
+        return result
+    session = open_session(source, connect, password_reader)
+    try:
+        boxes: Dict[str, List[sqlite3.Row]] = {}
+        for r in rows:
+            boxes.setdefault(r["mailbox"] or "INBOX", []).append(r)
+        for mailbox, mine in sorted(boxes.items()):
+            _again_mailbox(session, conn, data_dir, mailbox, mine, result)
+    except imaplib.IMAP4.error:
+        raise AlertAccessError(_server_error(host)) from None
+    except OSError:
+        raise AlertAccessError(_unreachable(host)) from None
+    finally:
+        close_session(session)
+    result.not_found = result.wanted - result.fetched
+    return result
+
+
 def fetch_summary(r: FetchResult) -> str:
     """One output line; the account by tag, never the address."""
     return (f"account {r.account}: mailbox {r.mailbox or '-'}, {r.found} alert messages in range, {r.cached} "

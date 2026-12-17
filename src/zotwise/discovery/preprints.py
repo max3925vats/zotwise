@@ -42,7 +42,7 @@ from .alerts.matching import build_resolver, more_clients
 from .alerts.registry import Record, Stop
 from .merge import merge_candidates
 from .published import CANDIDATE_ORDER, PREPRINT_PREFIXES, PreprintFinder
-from .store import Candidate, library_openalex_ids, mark_in_library, upsert
+from .store import NOT_SLIMMED, Candidate, library_openalex_ids, mark_in_library, upsert
 
 CHUNK = 50                    # preprints per OpenAlex prefetch and per commit
 WAITING = "merges waiting for a batch"
@@ -51,7 +51,8 @@ _PREPRINT = ("(c.is_preprint = 1 OR lower(c.work_type) IN ('posted-content', 'pr
              + " OR ".join("c.doi LIKE ?" for _ in PREPRINT_PREFIXES) + ")")
 _PREFIXES = tuple(f"{p}%" for p in PREPRINT_PREFIXES)
 _COLUMNS = "c.cand_id, c.doi, c.title, c.authors, c.year, c.pub_date, c.work_type, c.is_preprint, c.in_library"
-_BASE = f"SELECT {_COLUMNS} FROM candidates c WHERE c.doi IS NOT NULL AND {_PREPRINT}"
+# Never a seen record: it is below the bar and never shown, so its published version would serve nothing.
+_BASE = f"SELECT {_COLUMNS} FROM candidates c WHERE c.doi IS NOT NULL AND {NOT_SLIMMED} AND {_PREPRINT}"
 # In the library, or above the bar under the version given (the score in use).
 _WORTH = (" AND (c.in_library = 1 OR EXISTS (SELECT 1 FROM scores s WHERE s.cand_id = c.cand_id "
           "AND s.model_version = ? AND s.above_bar = 1))")

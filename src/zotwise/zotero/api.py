@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 100          # the API's maximum per request
 TIMEOUT_S = 30
+# The version question is asked before every app refresh; a Zotero that takes longer than this to answer it is
+# treated as not answering, so the app never waits on it.
+PROBE_TIMEOUT_S = 3
 
 # A fetch takes a full URL and returns (response headers, parsed JSON body).
 Fetch = Callable[[str], Tuple[Mapping[str, str], Any]]
@@ -30,14 +33,14 @@ class InventoryUnstable(ZoteroUnreachable):
     1 for it, since Zotero answered; only a Zotero that does not answer is exit 2."""
 
 
-def http_fetch(url: str) -> Tuple[Mapping[str, str], Any]:
+def http_fetch(url: str, timeout: float = TIMEOUT_S) -> Tuple[Mapping[str, str], Any]:
     """GET one URL from the local API.
 
     Raises:
         ZoteroUnreachable: Connection refused, timeout, or an HTTP error status.
     """
     try:
-        with urllib.request.urlopen(url, timeout=TIMEOUT_S) as resp:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
             headers, raw = dict(resp.headers.items()), resp.read()
     except urllib.error.HTTPError as exc:
         # 403 is what Zotero sends when the local API setting is off.
@@ -49,6 +52,26 @@ def http_fetch(url: str) -> Tuple[Mapping[str, str], Any]:
         return headers, json.loads(raw)
     except ValueError:
         raise ZoteroUnreachable(f"a reply that is not JSON from {url}") from None
+
+
+def probe_fetch(url: str) -> Tuple[Mapping[str, str], Any]:
+    """http_fetch with the short timeout of the version question."""
+    return http_fetch(url, timeout=PROBE_TIMEOUT_S)
+
+
+def current_version(fetch: Fetch, base: str) -> int:
+    """The library's version now, from one request for a single item's version: the Last-Modified-Version header
+    every list reply carries, the same value the full read records as `library_version`.
+
+    Raises:
+        ZoteroUnreachable: No answer, or a reply without the header.
+    """
+    url = f"{base.rstrip('/')}/items?format=versions&limit=1"
+    headers, _ = fetch(url)
+    version = _int(_header(headers, "Last-Modified-Version"), "Last-Modified-Version", url)
+    if version is None:
+        raise ZoteroUnreachable(f"no Last-Modified-Version from {url}")
+    return version
 
 
 def _header(headers: Mapping[str, str], name: str) -> Optional[str]:

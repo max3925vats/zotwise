@@ -176,6 +176,17 @@ input[type=text],input[type=number],input[type=search],input[type=time],select,t
 .stat b{display:block;font-family:var(--f-mono);font-size:1.9rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
 .stat span{color:var(--muted);font-size:.8rem}
 .stat.warn b{color:var(--warn)}.stat.good b{color:var(--ok)}
+.cardrows{display:grid;gap:0}
+.cardrow{display:grid;grid-template-columns:11em 1fr;gap:4px 14px;align-items:baseline;padding:9px 0;border-top:1px solid var(--grid)}
+.cardrow:first-child{border-top:0;padding-top:0}
+.cardrow>.lab{font-size:.8rem;color:var(--muted);font-weight:600}
+.cardrow .vals{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 20px;font-size:.88rem;color:var(--muted)}
+.cardrow .vals b{font-family:var(--f-mono);font-size:1.15rem;color:var(--ink);font-weight:600;margin-right:5px;font-variant-numeric:tabular-nums}
+.cardrow .vals b.na{font-size:.9rem}
+.cardrow .age{font-size:.78rem}
+.cardrow .then{padding-left:14px;border-left:1px solid var(--grid)}
+.cardrow .linkish{background:none;border:0;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline}
+.cardfoot{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:6px;font-size:.74rem;color:var(--muted)}
 .smallstats{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:14px;padding-top:12px;border-top:1px solid var(--grid)}
 .smallstats div{font-size:.82rem;color:var(--muted)}
 .smallstats b{font-family:var(--f-mono);color:var(--ink);font-weight:600;margin-right:4px}
@@ -403,7 +414,7 @@ const fmt = (v) => (typeof v === "number" ? v.toLocaleString() : String(v));
 
 // ---------- the help text written in the app ----------
 const HELP = {
-  corpus: "How many papers are extracted, waiting or held, and what the concept layer and discovery have queued. Hover a number to see exactly what it counts. A count zotwise did not return shows n/a, with the reason on hover.",
+  corpus: "Library: papers extracted, waiting (beside it, how old the Zotero snapshot it is read from is; the app retakes the snapshot when your library changes, while Zotero is open) and on hold. Next model work: what the next runs spend your usage on. Discovery, to triage: the weekly queue, the look-back and the backlog, three piles that never share a paper and are never added up. The grey line says how old the database, the last render and the Zotero snapshot are. Hover a number to see exactly what it counts; a count zotwise did not return shows n/a, with the reason on hover.",
   holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
   usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The mark on each ring is the cap at which zotwise starts no new session for the weekly run's extraction. With no recent reading the dial stays grey: nothing is shown as 0.",
   runs: "The latest weekly run, discovery run and auto run, and the jobs started from this app or the terminal (a chat only looks and dry-runs), newest first. Open note opens the run's note in Obsidian and Open log shows its log; a button is greyed out when the run has none.",
@@ -421,7 +432,7 @@ const DEFAULTS = { repo: "", uv: "", menuBar: false, notify: true, theme: "syste
 const S = { desktop: null, settings: { ...DEFAULTS }, env: null, home: "", catalogue: null, status: null, prev: {},
   config: null, doctor: null, myJobs: new Map(), follow: null, tab: "dashboard", timer: null, notified: new Set(),
   jobs: null, ctl: { view: "home", group: null, focus: null, preset: null, query: "" }, lastGood: null, opened: new Set(),
-  checkOpen: new Map(), mergeFilter: "" };
+  checkOpen: new Map(), mergeFilter: "", inventoryCheck: null };
 const SETTINGS = "~/Library/Application Support/zotwise-app/settings.json";
 // The settings from before the rename: read once when the new file is missing, then saved under the new folder.
 const OLD_SETTINGS = "";
@@ -465,6 +476,10 @@ const call = {
   configShow: () => lvJson(["config", "show", "--json"]),
   configSet: (key, value, apply) => lv(["config", "set", key, value, ...(apply ? ["--apply"] : [])]),
   configInit: () => lv(["config", "init"]),
+  // Keeps the Zotero snapshot that "waiting" is read from fresh: a sub-second question to Zotero for its library
+  // version, a new snapshot only when it moved. It never opens Zotero; a closed Zotero or a held lock is a quiet
+  // exit 0, so its answer is never shown.
+  inventoryCheck: () => lv(["zotero", "inventory", "--if-changed"], 120000),
 };
 // A start: the action's name and its typed parameters, nothing else. Without --yes it only checks and plans.
 function startWords(name, params, allowBatch, yes, foreground) {
@@ -709,8 +724,17 @@ function tooOld() {
   if (S.status.schema !== 2 || missing.length) return missing;
   return null;
 }
+// Before each refresh the app asks zotwise to retake the Zotero snapshot if the library changed. One check at a
+// time: a check still running when the next refresh comes (a new snapshot takes about 10 seconds) is not started
+// again, and that refresh reads the status without waiting for it.
+async function checkInventory() {
+  if (S.inventoryCheck) return;
+  S.inventoryCheck = call.inventoryCheck().catch(() => null).finally(() => { S.inventoryCheck = null; });
+  await S.inventoryCheck;
+}
 async function refresh() {
   setSync("idle", "refreshing");
+  await checkInventory();
   try {
     const snap = await call.status();
     S.prev = Object.fromEntries(Object.entries(S.status || {}).filter(([, v]) => v?.ok).map(([k, v]) => [k, v.value]));
@@ -839,43 +863,63 @@ function renderCorpus() {
   panelErr("p-corpus", cErr);
   const p = corpus?.papers || {};
   const why = (err) => (err ? `Not returned: ${err}` : "");
-  const stat = (label, v, key, err, cls) => el("div", { class: `stat ${typeof v === "number" && v > 0 ? cls || "" : ""}`, "data-tip": meaning(key) || null }, figure(v, why(err)), el("span", { text: label }));
+  // One count in a row: the number, its words, and what it counts on hover.
+  const val = (v, label, tip, err) => el("span", { class: "val", "data-tip": tip || null }, figure(v, why(err)), label);
   const small = (label, v, key, err) => el("div", { "data-tip": meaning(key) || null }, figure(v, why(err)), label);
   const kinds = Object.entries(p.on_hold_by_kind || {}).filter(([, n]) => n).map(([k, n]) => `${k.replace("_", " ")} ${n}`).join(", ");
   // A number that is not known (n/a) is left out rather than shown as a gap.
   const known = (v) => typeof v === "number";
+  const row = (id, label, ...vals) => el("div", { class: "cardrow", id }, el("div", { class: "lab" }, label), el("div", { class: "vals" }, vals));
+  // Library: waiting carries the Zotero snapshot's age, since it is only as fresh as that snapshot.
+  const weeklyCap = known(p.weekly_max_papers) ? ` The next weekly run takes up to ${fmt(p.weekly_max_papers)} of them.` : "";
+  const library = row("corpus-library", "Library",
+    val(p.extracted, "extracted", meaning("corpus.papers.extracted"), cErr),
+    el("span", { class: "val", "data-tip": `${meaning("corpus.papers.waiting")}${weeklyCap}` || null }, figure(p.waiting, why(cErr)), "waiting",
+      known(p.inventory_age_hours) ? el("span", { class: "age" }, ` · ${ago(p.inventory_age_hours)}`) : null),
+    val(p.on_hold, "on hold", `${meaning("corpus.papers.on_hold")}${kinds ? ` Now: ${kinds}.` : ""}`, cErr));
+  // Next model work: what the next runs spend usage on. Merges show only when some wait, and open History.
+  const merges = concepts?.merges_pending;
+  const next = row("corpus-next", el("span", {}, "Next model work ", el("span", { class: "chip", "data-tip": "Summaries and equations are model sessions on your subscription: they use your usage." }, "uses your usage")),
+    val(concepts?.summaries_due, "summaries due", meaning("concepts.summaries_due"), kErr),
+    val(concepts?.equations_due, "equations due", meaning("concepts.equations_due"), kErr),
+    known(merges) && merges > 0 ? el("button", { class: "linkish", "data-tip": meaning("concepts.merges_pending") || null, onclick: () => goTab("history") }, `${fmt(merges)} merges to review`) : null);
+  // Discovery, to triage: three piles side by side, each by its own triage's rule, never added up.
+  const triage = row("corpus-discovery", "Discovery, to triage",
+    val(disc?.waiting_for_triage, "weekly", meaning("discovery.waiting_for_triage"), dErr),
+    val(disc?.lookback_to_triage, "look-back", `${meaning("discovery.lookback_to_triage")}${disc?.held_explore_run ? ` The look-back is the explore run "${disc.held_explore_run}".` : ""}`, dErr),
+    val(disc?.backlog_to_triage, "backlog", meaning("discovery.backlog_to_triage"), dErr),
+    el("span", { class: "then" }, val(disc?.ticked_added, "added to Zotero from ticks", meaning("discovery.ticked_added"), dErr)));
+  // The footer: how old each thing the counts are read from is. Always shown, small and grey.
+  const age = (label, text, key) => el("span", { "data-tip": meaning(key) || null }, `${label} ${text}`);
+  const foot = el("div", { class: "cardfoot", id: "corpus-foot" },
+    age("database built", corpus?.database?.built ? rel(corpus.database.built) : "never", "corpus.database.built"),
+    age("last render", corpus?.render?.last ? rel(corpus.render.last) : "not recorded yet", "corpus.render.last"),
+    age("Zotero snapshot", known(p.inventory_age_hours) ? ago(p.inventory_age_hours) : "none yet", "corpus.papers.inventory_age_hours"));
+  const st = disc?.store;
+  const storeTip = st ? [meaning("discovery.store"), known(st.slimmed) ? `${fmt(st.slimmed)} seen records.` : "",
+    known(disc.store_file_mb) ? `The file is ${fmt(disc.store_file_mb)} MB.` : "",
+    known(disc.free_inside_mb) ? `${fmt(disc.free_inside_mb)} MB free inside it, which Compact discovery store gives back.` : ""].filter(Boolean).join(" ") : "";
   const more = [
-    known(concepts?.summaries_due) ? small("summaries due", concepts.summaries_due, "concepts.summaries_due", kErr) : null,
-    known(concepts?.equations_due) ? small("equations due", concepts.equations_due, "concepts.equations_due", kErr) : null,
-    known(concepts?.merges_pending) ? small("merges to review", concepts.merges_pending, "concepts.merges_pending", kErr) : null,
     // The concept map's counts, once a map exists: names and counts only, the file and ids stay in the logs.
     cmap?.exists && known(cmap.groups) ? small(`concept map groups in ${cmap.areas} areas`, cmap.groups, "map.groups", mapErr) : null,
     cmap?.exists && known(cmap.hubs_placed) ? small("hubs in the concept map", cmap.hubs_placed, "map.hubs_placed", mapErr) : null,
     cmap?.exists && known(cmap.unplaced) ? small("hubs unplaced", cmap.unplaced, "map.unplaced", mapErr) : null,
     cmap?.exists && known(cmap.by_meaning) ? small("placed by meaning", cmap.by_meaning, "map.by_meaning", mapErr) : null,
     cmap?.proposal ? small("regroup proposal waiting", 1, "map.proposal", mapErr) : null,
+    small("refused, not extracted", p.refused_waiting, "corpus.papers.refused_waiting", cErr),
+    small("refused, extracted (any version)", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr),
+    small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr),
+    known(disc?.reference_papers) ? small("Reference papers discovery ignores", disc.reference_papers, "discovery.reference_papers", dErr) : null,
+    known(disc?.no_identifier) ? small("candidates without an identifier", disc.no_identifier, "discovery.no_identifier", dErr) : null,
+    known(disc?.held_out_of_weekly) ? el("div", { "data-tip": `${meaning("discovery.held_out_of_weekly")}${disc.held_explore_run ? ` They belong to the explore run "${disc.held_explore_run}".` : ""}${known(disc.held_above_bar) ? ` ${fmt(disc.held_above_bar)} above the bar.` : ""}` }, figure(disc.held_out_of_weekly), "in the look-back pile") : null,
+    st && known(st.total) ? el("div", { id: "corpus-store", "data-tip": storeTip || null }, "Store ", el("b", { text: fmt(st.total) }),
+      `(weekly ${fmt(st.weekly)} · backlog ${fmt(st.backlog_only)} · look-back ${fmt(st.lookback)})`) : null,
   ].filter(Boolean);
   const open = S.opened.has("corpus-more");
-  const details = el("details", { class: "more-stats", open }, el("summary", { class: "small muted" }, "More"),
-    el("div", { class: "smallstats" }, more,
-      small("refused, not extracted", p.refused_waiting, "corpus.papers.refused_waiting", cErr),
-      small("refused, extracted (any version)", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr),
-      small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr),
-      small("waiting for triage", disc?.waiting_for_triage, "discovery.waiting_for_triage", dErr),
-      known(disc?.held_out_of_weekly) ? el("div", { "data-tip": `${meaning("discovery.held_out_of_weekly")}${disc.held_explore_run ? ` They belong to the explore run "${disc.held_explore_run}".` : ""}${known(disc.held_above_bar) ? ` ${fmt(disc.held_above_bar)} above the bar.` : ""}` }, figure(disc.held_out_of_weekly), "held out of weekly triage") : null,
-      known(disc?.explore_only) && disc.explore_only > 0 ? small("explore only", disc.explore_only, "discovery.explore_only", dErr) : null,
-      known(disc?.reference_papers) ? small("Reference papers discovery ignores", disc.reference_papers, "discovery.reference_papers", dErr) : null,
-      known(disc?.no_identifier) ? small("candidates without an identifier", disc.no_identifier, "discovery.no_identifier", dErr) : null,
-      disc?.add_collection && known(disc?.ticked_added) ? small("ticked papers added to Zotero", disc.ticked_added, "discovery.ticked_added", dErr) : null,
-      el("div", { "data-tip": meaning("corpus.database.built") || null }, "database built ", el("b", { class: "plain", text: corpus?.database?.built ? rel(corpus.database.built) : "never" })),
-      el("div", { "data-tip": meaning("corpus.render.last") || null }, "last successful render ", el("b", { class: "plain", text: corpus?.render?.last ? rel(corpus.render.last) : "not recorded yet" }))));
+  const details = el("details", { class: "more-stats", open, id: "corpus-more" }, el("summary", { class: "small muted" }, "More"),
+    el("div", { class: "smallstats" }, more));
   details.addEventListener("toggle", () => { if (details.open) S.opened.add("corpus-more"); else S.opened.delete("corpus-more"); });
-  fill($("#p-corpus .body"),
-    el("div", { class: "big" },
-      stat("papers extracted", p.extracted, "corpus.papers.extracted", cErr, "good"),
-      stat("waiting", p.waiting, "corpus.papers.waiting", cErr),
-      el("div", { class: `stat ${p.on_hold > 0 ? "warn" : ""}`, "data-tip": `${meaning("corpus.papers.on_hold") || ""}${kinds ? ` Now: ${kinds}.` : ""}` || null }, figure(p.on_hold, why(cErr)), el("span", { text: "on hold" }))),
-    details);
+  fill($("#p-corpus .body"), el("div", { class: "cardrows" }, library, next, triage), foot, details);
 }
 // Long lists show five rows and a button for the rest. Which lists are open is kept in S.opened, so a background
 // refresh redraws an opened list open.
@@ -1131,7 +1175,7 @@ const GROUPS = [
   { id: "discovery", title: "Discovery", line: "The discovery run, feeds, Scholar Alerts, the backlog.", icon: "compass" },
   { id: "checks", title: "Checks and database", line: "Integrity checks, the corpus database, references, doctor.", icon: "shield" },
   { id: "schedules", title: "Schedules", line: "The weekly and discovery runs, auto runs in batches.", icon: "calendar" },
-  { id: "housekeeping", title: "Logs and housekeeping", line: "Log sizes and slimming the transcripts.", icon: "broom" },
+  { id: "housekeeping", title: "Logs and housekeeping", line: "Log sizes, slimming the transcripts, tidying and compacting the discovery store.", icon: "broom" },
 ];
 // The catalogue has finer groups than the tiles; this folds them in, by the catalogue's group and the action name.
 // The tasks each group shows first; the others are one click away under "All tasks". A group not listed shows all.
@@ -1145,6 +1189,8 @@ const EVERYDAY = {
     "weekly_run.now", "weekly_run.dry_run", "discovery_run.dry_run"],
 };
 function groupOf(a) {
+  // Store upkeep sits with the other housekeeping, though the catalogue files it under discovery.
+  if (["discovery.tidy", "discovery.compact"].includes(a.name)) return "housekeeping";
   if (["all", "index", "render", "hubs", "hubs.dry_run"].includes(a.name) || a.group === "concepts") return "concepts";
   if (["discovery", "explore", "alerts", "backlog"].includes(a.group)) return "discovery";
   if (a.group === "papers") return "papers";
@@ -1492,6 +1538,7 @@ async function review(a, card, given) {
     cost ? el("p", { class: "small", text: cost }) : null,
     overCap ? el("p", { class: "small fail", text: overCap }) : null,
     TICKS_FIRST.has(a.name) ? el("p", { class: "small", text: ticksFirstLine() }) : null,
+    a.name === "discovery.compact" ? el("p", { class: "small", text: compactLine() }) : null,
     el("p", { class: "small muted", text: "Command:" }), el("pre", { class: "cmd", text: (planned.argv || []).join(" ") }),
     // The plan's "would run:" line repeats the command just shown; any other message is kept.
     /^would run\b/.test(planned.message || "") ? null : el("p", { class: "small", text: planned.message || "" }));
@@ -1523,6 +1570,13 @@ async function review(a, card, given) {
 }
 // What the red dialog says a Batch API start may spend, worded for the start: the dollar number it was given, or
 // the config cap when it was given none (a config-paid run).
+// What a compact gives back, from the status: the store's size and the space freed inside it. The embedding cache's
+// sizes are printed by the compact itself.
+function compactLine() {
+  const [d] = part("discovery");
+  if (typeof d?.store_file_mb !== "number") return "The discovery store's size is not known yet; the compact prints each file's size before and after.";
+  return `The discovery store is ${fmt(d.store_file_mb)} MB, ${typeof d.free_inside_mb === "number" ? `${fmt(d.free_inside_mb)} MB of it free inside` : "its free space not known"}; the compact gives that back to the disk and then does the same for the embedding cache. It loses nothing.`;
+}
 function batchLine(a, params, fallback, configFallback, dollarField) {
   const cap = configValue("api_usd_cap_per_run");
   const capText = cap !== undefined && cap !== null && cap !== "" ? `api_usd_cap_per_run ($${cap})` : "api_usd_cap_per_run in config.toml";
@@ -1859,7 +1913,7 @@ async function renderConfig() {
   const keys = S.config.keys || [];
   const first = keys.filter((k) => k.placeholder || ["vault_root", "data_dir", "zotero_api", "zotero_data_dir"].includes(k.key));
   // The discovery settings people change most, shown open; their meaning is on hover.
-  const DISCOVERY_KEYS = ["discovery_add_collection", "discovery_reference_collections", "discovery_bulk_import_warn", "discovery_note_top_not", "api_batch_poll_minutes"];
+  const DISCOVERY_KEYS = ["discovery_add_collection", "discovery_reference_collections", "discovery_bulk_import_warn", "discovery_note_top_not", "api_batch_poll_minutes", "discovery_slim_after_days", "alerts_raw_keep_days"];
   const disco = keys.filter((k) => !first.includes(k) && DISCOVERY_KEYS.includes(k.key));
   const rest = keys.filter((k) => !first.includes(k) && !disco.includes(k));
   const filter = el("input", { type: "search", placeholder: "filter the keys" });

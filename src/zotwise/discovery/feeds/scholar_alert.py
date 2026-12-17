@@ -29,12 +29,18 @@ from ..alerts.imap import fetch
 from ..alerts.match import IGNORED, MATCHED_KINDS, TitleRule, candidate_from_json
 from ..alerts.matching import MoreClients, match_listings
 from ..alerts.parse import parse_cached, split_author_line
-from ..store import ALERT_SNIPPET, BY_KEY, Candidate, title_key
+from ..store import ALERT_SNIPPET, BY_KEY, DUE_RUN, Candidate, title_key
 from .common import Clients, FeedResult, Window
 
 NAME = "scholar_alert"
 LATE_DAYS = 28
 OFF_LINE = "scholar_alert: off, scholar_imap_user not set"
+
+# A seen record (a below-bar paper the store slimmed) that a new weekly alert sights is due as any alert paper is:
+# an alert is the reader being told about this paper now, which weighs more than an old score's judgement. So it
+# gets its full record back and is scored again before triage. False lets the seen mark win instead: the alert then
+# only adds its sighting, as any other feed's does.
+ALERT_BRINGS_BACK_SEEN = True
 
 
 @dataclass(frozen=True)
@@ -169,3 +175,16 @@ def link_listings(conn: sqlite3.Connection, sighted: Iterable[Tuple[str, int]] =
     if commit:
         conn.commit()
     return linked
+
+
+def seen_to_bring_back(conn: sqlite3.Connection) -> List[int]:
+    """Seen records outside the library with a weekly alert sighting newer than their slimming, from a run whose
+    sightings make a paper due (a backlog alert never brings one back); empty when ALERT_BRINGS_BACK_SEEN is off."""
+    if not ALERT_BRINGS_BACK_SEEN:
+        return []
+    rows = conn.execute(
+        "SELECT c.cand_id FROM candidates c WHERE c.slimmed_at IS NOT NULL AND c.in_library = 0 AND EXISTS "
+        "(SELECT 1 FROM sightings g JOIN runs r ON r.run_id = g.run_id WHERE g.cand_id = c.cand_id "
+        f"AND g.feed = '{NAME}' AND {DUE_RUN} AND julianday(g.first_seen) > julianday(c.slimmed_at)) "
+        "ORDER BY c.cand_id").fetchall()
+    return [int(r[0]) for r in rows]

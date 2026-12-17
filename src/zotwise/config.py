@@ -81,6 +81,9 @@ KNOWN_KEYS = frozenset({
     "anthropic_key_expires", "triage_refusal_models", "topic_exclude", "triage_interests_file",
     # The monthly recheck of preprints for a published version.
     "preprint_recheck_days", "preprint_recheck_per_run", "preprint_recheck_years",
+    # Store upkeep (`discovery tidy`): when an old below-bar paper becomes a seen record, and how long a parsed
+    # alert's raw .eml is kept.
+    "discovery_slim_after_days", "alerts_raw_keep_days",
     # The Scholar Alerts accounts (addresses, never printed).
     "scholar_imap_user", "scholar_imap_backlog_users", "scholar_imap_hosts", "scholar_imap_mailboxes",
     # The alert title match cut-offs (coverage 0 is off). `alert_title_rule` is gone: known so an old config
@@ -295,6 +298,10 @@ class Config:
     preprint_recheck_days: int = 30
     preprint_recheck_per_run: int = 500
     preprint_recheck_years: int = 3
+    # The tidy: a below-bar, never-triaged paper first seen longer ago than this becomes a seen record (0 never);
+    # a parsed alert's cached .eml is deleted this long after it was fetched (0 keeps every file).
+    discovery_slim_after_days: int = 183
+    alerts_raw_keep_days: int = 30
     # Learned score: `off` keeps the cold score in use; the model the switch rule uses.
     discovery_learned: str = "auto"
     discovery_learned_model: str = "logistic"
@@ -559,6 +566,8 @@ def _settings(raw: Dict[str, Any], path: Path) -> Dict[str, Any]:
                 preprint_recheck_days=_int(raw, "preprint_recheck_days", path, 30),
                 preprint_recheck_per_run=_int(raw, "preprint_recheck_per_run", path, 500, minimum=0),
                 preprint_recheck_years=_int(raw, "preprint_recheck_years", path, 3),
+                discovery_slim_after_days=_int(raw, "discovery_slim_after_days", path, 183, minimum=0),
+                alerts_raw_keep_days=_int(raw, "alerts_raw_keep_days", path, 30, minimum=0),
                 discovery_learned=_choice(raw, "discovery_learned", path, DISCOVERY_LEARNED, "auto"),
                 discovery_learned_model=_choice(raw, "discovery_learned_model", path, DISCOVERY_LEARNED_MODELS,
                                                 "logistic"),

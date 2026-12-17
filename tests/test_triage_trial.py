@@ -213,7 +213,8 @@ def test_real_run_records_kind_run_then_triages(tmp_path, monkeypatch):
     # The feeds stage's line names only the feeds; the run's outcome in parts is its last line, after the note.
     assert "Feeds: ok" in text and "Outcome: ok" not in text, text
     lines = [line for line in text.splitlines() if not line.startswith("Log: ")]
-    assert lines[-2].startswith("Note: ")
+    # The store upkeep follows the note; the outcome stays the last line.
+    assert lines[-3].startswith("Note: ") and lines[-2].startswith("Tidy: ")
     assert lines[-1].startswith("Outcome: feeds ok · triage done (1 triaged) · note "), lines[-1]
     conn = open_store(store_path(cfg.data_dir))
     assert conn.execute("SELECT kind FROM runs").fetchone()[0] == "run"

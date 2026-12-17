@@ -29,6 +29,10 @@
 - `feeds`: yield per feed and source, and pruning proposals; reads only; pruning.py.
 - `preprints published [--limit N] [--dry-run] [--status]`: the one-time catch-up of published versions for stored
   preprints, under the discovery lock (network); preprints_command.py.
+- `tidy [-n]`: store upkeep (retired scores, duplicate match records, old raw alerts, seen records), under both locks
+  since it writes the embedding cache too; `-n` opens both read-only. A real `run` ends with it too. tidy.py.
+- `compact`: VACUUM the store, then the embedding cache, under both locks, refused at once while either is held;
+  compact.py.
 """
 
 import argparse
@@ -90,7 +94,9 @@ from .title_refresh import summary_lines as title_summary
 from .refresh import due as refresh_due
 from .report import report_lines, topic_names
 from .findpapers_feed import LazyEngine
-from .run import RUN, SeedFeeds, choose_feeds, drop_start_row, dry_run, start_row, window_for
+from .run import RUN, SeedFeeds, choose_feeds, drop_start_row, dry_run, start_row, tidy_after_run, window_for
+from .compact import compact_command
+from .tidy import tidy_command
 from .store import open_store, open_store_readonly, store_path
 from .status import status_lines
 from .topics import topics_command
@@ -335,9 +341,12 @@ def _run(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
                             version=learned.get("version"), wait=bool(getattr(args, "scheduled", False)),
                             sleep=pause or time.sleep)
         if tri.hand_stop:
+            # No note, and after a lock give-up no lock either: no tidy.
             return sunday.hand_stop(cfg, conn, args.run_id, before, tri.code, tri.stopped, out)
+        # The store upkeep runs after the note, still under both locks; it never changes the run's exit.
         return sunday.after_triage(cfg, conn, args.run_id, now, before, code, tri.code, tri.stopped, out,
-                                   skipped=tri.skipped)
+                                   skipped=tri.skipped,
+                                   after_note=lambda: tidy_after_run(cfg, conn, items, args.run_id, out))
     finally:
         conn.close()
 
@@ -568,6 +577,10 @@ def _unlocked_writer(cfg: Config, items: Sequence[Dict[str, Any]], args: argpars
         "vectors": (BOTH, lambda: _vectors(cfg, items, out)),
         "score": (BOTH, lambda: _score(cfg, items, args, out, factory)),
         "enrich": ((DISCOVERY,), lambda: _refresh(cfg, args, out)),
+        # The tidy writes the store and the embedding cache, so it takes both locks. Its dry run takes none (a lock
+        # taken is a line in the lock history, and a dry run writes nothing) but refuses while either is held, so it
+        # never reads a store a run is halfway through rewriting.
+        "tidy": (() if args.dry_run else BOTH, lambda: _tidy(cfg, items, args.dry_run, out)),
     }
     if args.action == "topics" and args.recompute:
         return (DISCOVERY,), lambda: _topics(cfg, items, args, out)
@@ -575,6 +588,17 @@ def _unlocked_writer(cfg: Config, items: Sequence[Dict[str, Any]], args: argpars
         # The catch-up takes the discovery lock itself (its --status and --dry-run only read).
         return None
     return bodies.get(args.action)
+
+
+def _tidy(cfg: Config, items: Sequence[Dict[str, Any]], dry_run: bool, out: Optional[TextIO]) -> int:
+    if dry_run:
+        for domain in BOTH:
+            holder = held_by(lock_path(cfg.data_dir, domain))
+            if holder is not None:
+                alert(f"discovery tidy --dry-run: the {domain} lock is held ({holder}); run it again when that run "
+                      "has finished", out)
+                return EXIT_LOCK
+    return tidy_command(cfg, items, dry_run, datetime.now(timezone.utc), out)
 
 
 def add_deps() -> AddDeps:
@@ -620,6 +644,13 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
         args.run_id = run_id_for("discovery-note")
         with run_console(cfg.data_dir, args.run_id, out) as con:
             return note_command(cfg, args.dry_run, args.run_id, con.out)
+    if args.action == "compact":
+        # Needs no Zotero snapshot. Never waits for a lock: a compact rewrites whole files, so it runs only when
+        # nothing else holds either.
+        args.run_id = run_id_for("discovery-compact")
+        with run_console(cfg.data_dir, args.run_id, out) as con:
+            return run_locked(cfg.data_dir, BOTH, f"discovery compact {args.run_id}",
+                              lambda: compact_command(cfg, con.out), lambda m: alert(m, con.out))
     items = _inventory(cfg)
     if items is None:
         return 1

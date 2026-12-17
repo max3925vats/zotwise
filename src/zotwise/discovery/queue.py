@@ -18,7 +18,7 @@ from ..experiment.plan import skill_hash
 from .bars import active_model
 from .cuts import Removal, alerts_feed_on, excluded
 from .lookback import held_above_bar, held_count
-from .store import not_weekly_sighted
+from .store import not_weekly_sighted, slimmed
 from .store import explore_only as explore_sighted
 from .triage.inputs import due_rows, prompt_hash
 from .triage.store import in_pending
@@ -92,8 +92,9 @@ def held_out(cfg: Config, conn: Optional[sqlite3.Connection]) -> Dict[str, Any]:
 
 
 def _outside_library(conn: sqlite3.Connection, ids: Set[int]) -> Set[int]:
+    """`ids` less library papers and seen records: a seen record waits for nothing, so no line counts it."""
     library = {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 1")}
-    return ids - library
+    return ids - library - slimmed(conn)
 
 
 def explore_only_ids(conn: Optional[sqlite3.Connection]) -> Set[int]:

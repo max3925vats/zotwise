@@ -16,6 +16,7 @@ from ..collect import week_start
 from ..bars import Bar
 from ..cuts import alerts_feed_on, excluded
 from ..features import candidate_text, features, label_matrix, profile_matrix, sighting_feeds
+from ..store import NOT_SLIMMED
 from ..vectors import cached_vectors, embed_texts, library_matrices, separator_for
 from .data import feature_matrix
 
@@ -45,7 +46,7 @@ def week_ids(conn: sqlite3.Connection, run: sqlite3.Row) -> List[int]:
     the first night that collected for it), not in the library."""
     start = week_start(conn, str(run["run_id"]), str(run["start"]))
     rows = conn.execute("SELECT DISTINCT c.cand_id FROM candidates c JOIN sightings g USING (cand_id) "
-                        "WHERE g.run_id = ? AND c.first_seen >= ? AND c.in_library = 0 ORDER BY c.cand_id",
+                        f"WHERE g.run_id = ? AND c.first_seen >= ? AND c.in_library = 0 AND {NOT_SLIMMED} ORDER BY c.cand_id",
                         (run["run_id"], start)).fetchall()
     return [int(r[0]) for r in rows]
 

@@ -93,6 +93,6 @@ def test_a_version_9_store_gains_alias_map_with_its_batches_kept(tmp_path):
     conn.commit()
     conn.close()
     conn = open_store(path)
-    assert SCHEMA_VERSION == 17 and conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert SCHEMA_VERSION == 18 and conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     row = conn.execute("SELECT * FROM triage_batches").fetchone()
     assert row["batch_id"] == "msgbatch_old" and row["cand_ids"] == "[4]" and row["alias_map"] is None

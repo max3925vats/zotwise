@@ -15,6 +15,9 @@ the topic feed asks by primary topic. Above the bar counts leave out candidates 
 Window: from the start of the last ok run of kind `run`, less `discovery_overlap_days`, to
 today; with no such run, the last FIRST_WINDOW_DAYS days. `--since` overrides the start. Dry runs do not
 move the window: they triage nothing, so the next real run must still cover what they saw.
+
+A real run ends with the tidy (tidy.py) after its note (`tidy_after_run`); a collect-only night and a dry run never
+tidy.
 """
 
 import json
@@ -24,6 +27,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
+from ..config import Config
 from ..console import alert, say
 from ..net.hosts import crossref_429s, format_crossref_429s, requests_by_service
 from ..net.http import Blocked, BudgetExhausted, NetworkError
@@ -358,3 +362,25 @@ def choose_feeds(configured: Sequence[str], asked: Optional[str]) -> List[str]:
             raise ValueError(f"--feeds: {bad[0]!r} is not a built feed; built so far: {', '.join(BUILT)}")
         return [f for f in BUILT if f in names]
     return [f for f in BUILT if f in configured]
+
+
+def tidy_after_run(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], run_id: str,
+                   out: Optional[TextIO]) -> None:
+    """The tidy at the end of a real run, on its open store under its locks. Upkeep is no part of what the run is
+    for, so a tidy that fails is one line in the run's output and in its `runs` row and never fails the run; what
+    it finished stays done, and the next run tries again."""
+    from .sunday import record_counts       # imported late: sunday imports the run's steps
+    from .tidy import tidy
+    try:
+        report = tidy(cfg, conn, items, datetime.now(timezone.utc))
+    except Exception as exc:        # noqa: BLE001 - any failure is reported, never raised into the finished run
+        alert(f"Tidy: not finished ({type(exc).__name__}: {exc}); the run is not affected, the next run tries again",
+              out)
+        try:
+            conn.rollback()
+            record_counts(conn, run_id, {"tidy": {"error": f"{type(exc).__name__}: {exc}"}})
+        except sqlite3.Error:
+            pass        # the line above already says it; the run's row keeps what the run itself wrote
+        return
+    say(f"Tidy: {'; '.join(p.name.lower() + ' ' + p.line for p in report.parts)}. {report.summary()}", out)
+    record_counts(conn, run_id, {"tidy": {**report.counts(), "free_bytes": report.free}})

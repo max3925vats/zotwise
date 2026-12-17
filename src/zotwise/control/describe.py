@@ -100,6 +100,11 @@ DESCRIBE: Dict[str, str] = {
                                "keeps extracted papers out of on_hold.",
     "corpus.papers.inventory_age_hours": "How old the Zotero snapshot (inventory.json) that waiting is read from "
                                          "is, in hours; null when there is none.",
+    "corpus.papers.inventory_version": "The Zotero library version the snapshot (inventory.json) was taken at; "
+                                       "null with no snapshot. `zotero inventory --if-changed`, which the app runs "
+                                       "before each refresh, retakes it only when Zotero's version differs.",
+    "corpus.papers.weekly_max_papers": "[weekly_run] max_papers: the most papers the next weekly run extracts of "
+                                       "those waiting; the rest wait for the run after.",
     "corpus.papers.state_age_hours": "How old the state database that on_hold and the refusals are read from is, "
                                      "in hours; null when there is none.",
     "corpus.papers.waiting": "Papers the next ingest would queue, by the queue's own rule on the last saved Zotero "
@@ -178,6 +183,27 @@ DESCRIBE: Dict[str, str] = {
     "discovery.backlog_only": "Candidates outside the library seen only by Scholar Alert backlog or backfill runs "
                               "(an explore sighting beside it allowed), less those a cut that is on removes: their "
                               "own triage reaches them, never the weekly queue.",
+    "discovery.lookback_to_triage": "Papers the held papers' explore run (the look-back, held_explore_run) "
+                                    "still has to triage, by that run's own count (its to_triage in "
+                                    "explore_runs); 0 when no explore run holds them. One of three triage piles "
+                                    "with waiting_for_triage and backlog_to_triage, which never share a paper and "
+                                    "are never added up.",
+    "discovery.backlog_to_triage": "Backlog and backfill papers waiting for their triage, by the queue backlog "
+                                   "and backfill triage take from, over every alert date and month: above the bar "
+                                   "in use, outside the library, not triaged, not failed twice, not a seen record, "
+                                   "less cut papers, open backlog batches and pending Batch API batches. One of "
+                                   "three triage piles with waiting_for_triage and lookback_to_triage, which never "
+                                   "share a paper and are never added up. A backlog window triages only down to "
+                                   "its stop point, so not all of these will be judged. Null when it cannot be "
+                                   "told (no bar, no pinned triage skill).",
+    "discovery.store": "The store and where its papers came from: total (as candidates); weekly, outside the "
+                       "library with a weekly sighting, not held and not cut; backlog_only (as that field); "
+                       "lookback, the held pile (held_out_of_weekly); slimmed, seen records (old papers below the "
+                       "bar and never triaged, kept with identifiers, title and dates only). Library papers, "
+                       "explore-only, cut and unsighted papers make up the rest.",
+    "discovery.store_file_mb": "The size of discovery.sqlite in MB, from SQLite's page count; null with no store.",
+    "discovery.free_inside_mb": "Space freed inside discovery.sqlite (by the tidy or deletes) that `discovery "
+                                "compact` would give back to the disk, in MB; null with no store.",
     "discovery.no_identifier": "Candidates outside the library with no DOI, arXiv, PubMed or PMC ID, or ISBN: what "
                                "the no_identifier cut removes (whether or not it is on).",
     "discovery.ticked_added": "Papers ticked in Discovery notes and added to Zotero so far.",

@@ -43,6 +43,7 @@ from ...net.http import JsonClient
 from ..feeds.scholar_alert import NAME as ALERT_FEED
 from ..feeds.scholar_alert import link_listings, listing_candidate
 from ..store import mark_in_library, normalize_doi, upsert
+from .cache import RESOLVE_RECORD
 from .match import IGNORED, UNMATCHED, TitleRule, candidate_json
 from .matching import CHUNK, MatchReport, MoreClients, build_resolver, earlier_titles, resolve_rows, tier_of
 from .parse import split_author_line
@@ -240,10 +241,16 @@ class ApplyReport:
 _COLS = ("match", "match_score", "doi", "record", "match_note", "resolved_from", "confidence")
 
 
+def _cached(column: str) -> str:
+    """The cache's value of a column; its record is the listing's where the tidy cleared the cache's equal copy,
+    so a cleared record neither reads as a change nor is written over the listing's."""
+    return RESOLVE_RECORD if column == "record" else f"r.{column}"
+
+
 def _changed_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
-    sql = ("SELECT l.*, m.msg_uid AS message, " + ", ".join(f"r.{c} AS r_{c}" for c in _COLS) +
+    sql = ("SELECT l.*, m.msg_uid AS message, " + ", ".join(f"{_cached(c)} AS r_{c}" for c in _COLS) +
            " FROM alert_listings l JOIN alert_resolve r USING (msg_uid, idx) LEFT JOIN alert_messages m USING (msg_uid) "
-           "WHERE " + " OR ".join(f"l.{c} IS NOT r.{c}" for c in _COLS) + " ORDER BY l.msg_uid, l.idx")
+           "WHERE " + " OR ".join(f"l.{c} IS NOT {_cached(c)}" for c in _COLS) + " ORDER BY l.msg_uid, l.idx")
     return conn.execute(sql).fetchall()
 
 

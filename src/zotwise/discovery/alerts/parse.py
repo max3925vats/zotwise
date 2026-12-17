@@ -21,7 +21,7 @@ from email.message import Message
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from .verify import GMAIL_HOST, verify
@@ -288,12 +288,26 @@ class ParseReport:
     rejected: int = 0
     listings: int = 0
     missing: int = 0
+    # Of the missing, the files the tidy deleted (`raw_removed_at` set), and the range of their alert dates, for the
+    # `alerts fetch --again` that brings them back.
+    removed: int = 0
+    removed_from: str = ""
+    removed_to: str = ""
     retired: int = 0          # candidates left with no sighting after a newly rejected message lost its own
     unparsed_ids: List[str] = field(default_factory=list)
     rejected_by: Counter = field(default_factory=Counter)
 
 
-def _due(conn: sqlite3.Connection, reparse: bool, version: int) -> List[sqlite3.Row]:
+def _due(conn: sqlite3.Connection, reparse: bool, version: int,
+         only: Optional[Sequence[str]] = None) -> List[sqlite3.Row]:
+    if only is not None:
+        # Just these messages, whatever their state: `alerts fetch --again` parses what it fetched back.
+        rows: List[sqlite3.Row] = []
+        for start in range(0, len(only), 500):
+            chunk = list(only[start:start + 500])
+            rows += conn.execute(f"SELECT * FROM alert_messages WHERE msg_uid IN ({', '.join('?' * len(chunk))})",
+                                 chunk).fetchall()
+        return sorted(rows, key=lambda r: r["msg_uid"])
     if reparse:
         return conn.execute("SELECT * FROM alert_messages ORDER BY msg_uid").fetchall()
     return conn.execute("SELECT * FROM alert_messages WHERE parsed_at IS NULL OR parser_version IS NULL "
@@ -347,15 +361,21 @@ def _write(conn: sqlite3.Connection, row: sqlite3.Row, parsed: ParsedMessage, no
 
 
 def parse_cached(conn: sqlite3.Connection, data_dir: Path, now: datetime, reparse: bool = False,
-                 version: int = ALERT_PARSER_VERSION) -> ParseReport:
-    """Parses every cached message not parsed yet or parsed under an older version (all with `reparse`)."""
+                 version: int = ALERT_PARSER_VERSION, only: Optional[Sequence[str]] = None) -> ParseReport:
+    """Parses every cached message not parsed yet or parsed under an older version (all with `reparse`; just
+    `only` when given)."""
     report = ParseReport()
     lost: Set[int] = set()
-    for row in _due(conn, reparse, version):
+    for row in _due(conn, reparse, version, only):
         try:
             raw = (data_dir / row["path"]).read_bytes()
         except OSError:
             report.missing += 1
+            if "raw_removed_at" in row.keys() and row["raw_removed_at"]:
+                day = (row["alert_date"] or "")[:10]
+                report.removed += 1
+                report.removed_from = min(report.removed_from or day, day)
+                report.removed_to = max(report.removed_to, day)
             continue
         # The host the message was read from comes from its row (set at fetch from config), never the message;
         # rows cached before the column existed were all read from Gmail.

@@ -15,6 +15,7 @@ from ...config import Config
 from ...console import alert, say
 from ...lock import DISCOVERY, run_locked
 from ..store import open_store, open_store_readonly, store_path
+from .cache import RESOLVE_RECORD
 from .confidence import confidence, rank_of, tiers_text
 from .match import MATCHED_KINDS, candidate_from_json
 
@@ -28,9 +29,10 @@ def _rows(conn: sqlite3.Connection, table: str) -> List[sqlite3.Row]:
         sql = ("SELECT msg_uid, idx, match, record, match_note, NULL AS rank, raw_title, raw_authors_venue, confidence "
                f"FROM alert_listings WHERE match IN ({_MARKS}) AND record IS NOT NULL")
     else:
-        sql = ("SELECT r.msg_uid, r.idx, r.match, r.record, r.match_note, r.rank, l.raw_title, l.raw_authors_venue, "
-               "r.confidence FROM alert_resolve r JOIN alert_listings l USING (msg_uid, idx) "
-               f"WHERE r.match IN ({_MARKS}) AND r.record IS NOT NULL")
+        # The cache's record, or the listing's where the tidy cleared the cache's equal copy.
+        sql = (f"SELECT r.msg_uid, r.idx, r.match, {RESOLVE_RECORD} AS record, r.match_note, r.rank, l.raw_title, "
+               "l.raw_authors_venue, r.confidence FROM alert_resolve r JOIN alert_listings l USING (msg_uid, idx) "
+               f"WHERE r.match IN ({_MARKS}) AND {RESOLVE_RECORD} IS NOT NULL")
     return conn.execute(sql, MATCHED_KINDS).fetchall()
 
 

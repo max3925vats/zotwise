@@ -8,7 +8,9 @@ new version under which everything is scored again.
 
 Score is `a`; `above_bar` is the score at or above the bar for the candidate's kind (title only or not).
 
-Staged cuts: candidates a cut that is on removes (cuts.py) are not enriched or scored. With
+Staged cuts: candidates a cut that is on removes (cuts.py) are not enriched or scored. Seen records (store.py) are
+never enriched, scored or counted in the centering means; one a new weekly Scholar Alert sighted is brought back as
+a full record first (enrich.restore_seen) and then scored like any other. With
 `centered` on, the bar is the centered one and every feature uses centered vectors.
 """
 
@@ -28,9 +30,10 @@ from ..related import cache
 from ..related.embeddings import EmbedderFactory
 from .bars import Bar, candidate_vectors, ensure_bar
 from .cuts import alerts_feed_on, CENTERED, Removal, excluded
-from .enrich import EnrichStats, enrich
+from .enrich import EnrichStats, enrich, restore_seen
 from .features import candidate_text, features, label_matrix, profile_matrix, sighting_feeds
-from .store import library_openalex_ids, mark_in_library, not_weekly
+from .feeds.scholar_alert import seen_to_bring_back
+from .store import NOT_SLIMMED, library_openalex_ids, mark_in_library, not_weekly
 from .vectors import cached_vectors, embed_library, embed_texts, library_matrices, separator_for
 
 logger = logging.getLogger(__name__)
@@ -49,6 +52,7 @@ class ScoreStats:
     no_vector: int = 0                     # candidates whose text could not be embedded
     profiles: int = 0
     profiles_missing: int = 0
+    seen_back: Optional[EnrichStats] = None    # seen records a new weekly alert brought back (None: none due)
     notes: List[str] = field(default_factory=list)
     cuts_on: Tuple[str, ...] = ()
     removal: Removal = field(default_factory=Removal)
@@ -60,7 +64,9 @@ def _all_ids(conn: sqlite3.Connection) -> List[int]:
 
 
 def unscored(conn: sqlite3.Connection, model_version: str) -> List[sqlite3.Row]:
-    return conn.execute("SELECT * FROM candidates c WHERE in_library = 0 AND NOT EXISTS "
+    """Candidates outside the library with no score under the version; never a seen record, so a new cold bar or
+    learned version does not score again what the store already judged and slimmed."""
+    return conn.execute(f"SELECT * FROM candidates c WHERE in_library = 0 AND {NOT_SLIMMED} AND NOT EXISTS "
                         "(SELECT 1 FROM scores s WHERE s.cand_id = c.cand_id AND s.model_version = ?) "
                         "ORDER BY cand_id", (model_version,)).fetchall()
 
@@ -82,6 +88,13 @@ def score_candidates(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict
     on = tuple(cfg.discovery_cuts)
     stats = ScoreStats(cuts_on=on)
     mark_in_library(conn, items)
+    back = seen_to_bring_back(conn) if client is not None and only is None else []
+    if back and client is not None:
+        # Before anything else reads the store: once back, the paper is a full record that the bar, enrichment
+        # and scoring below take like any other. Without a client (--no-enrich) it stays a seen record until a
+        # run that can ask OpenAlex.
+        with stage(f"seen records back ({len(back)})"):
+            stats.seen_back = restore_seen(client, conn, back, library_openalex_ids(conn, items), now)
     with stage("library vectors"):
         embed_library(cfg, items, factory)
         lib = library_matrices(cfg, items)
@@ -164,6 +177,10 @@ def summary_lines(stats: ScoreStats) -> List[str]:
             lines.append(f"  enrichment stopped: {e.stopped}; the rest scored with what they have")
     else:
         lines.append("Enrichment skipped (--no-enrich)")
+    back = stats.seen_back
+    if back is not None:
+        lines.append(f"Seen records back from a weekly alert: {back.enriched} with their full record from OpenAlex, "
+                     f"{back.unknown} with what they kept (OpenAlex had nothing), {back.failed} still waiting")
     lines.append(f"Scored {stats.scored}; above the bar: title and abstract {stats.above_title_abstract} of "
                  f"{stats.scored_title_abstract}, title only {stats.above_title_only} of {stats.scored_title_only}")
     if stats.no_vector:

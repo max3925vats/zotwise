@@ -45,6 +45,9 @@ STUB = r"""
     if (w.startsWith("control jobs")) return { schema: 1, jobs: F.jobs || [] };
     if (w.startsWith("control log")) return F.log;
     if (w.startsWith("doctor")) return F.doctor;
+    // The snapshot check before each refresh: production prints nothing when Zotero does not answer, the library is
+    // unchanged or the lock is held (exit 0), and a summary when it retook the snapshot. Plain text, not JSON.
+    if (w.startsWith("zotero inventory")) { calls.inventory = (calls.inventory || 0) + 1; return { text: F.inventory || "" }; }
     if (w.startsWith("config show")) return F.config;
     // A start without --yes is the check before it: what production's plan answers (see PLAN), or the refusal a
     // test gives. The command is the words given, as zotwise would print them.
@@ -61,9 +64,9 @@ STUB = r"""
     }
     return { schema: 1 };
   };
-  const child = (out) => {
+  const child = (out, ms = 5) => {
     const handlers = { stdout: [], stderr: [], close: [], error: [] };
-    setTimeout(() => { handlers.stdout.forEach((h) => h(out)); handlers.close.forEach((h) => h(0)); }, 5);
+    setTimeout(() => { handlers.stdout.forEach((h) => h(out)); handlers.close.forEach((h) => h(0)); }, ms);
     return { stdout: { on: (e, h) => handlers.stdout.push(h) }, stderr: { on: (e, h) => handlers.stderr.push(h) },
              on: (e, h) => (handlers[e] || []).push(h), kill: () => Promise.resolve() };
   };
@@ -79,7 +82,10 @@ STUB = r"""
       calls.spawned.push([program, ...args]);
       if (program === "/bin/zsh") return child(String(args[1]).includes("env") ? ["PATH=/usr/bin:/bin", "HOME=/home/example", ""].join(String.fromCharCode(0)) : "/home/example/.local/bin/uv\n");
       const i = args.indexOf("zotwise");
-      return child(JSON.stringify(answer(args.slice(i + 1))));
+      const got = answer(args.slice(i + 1));
+      // A test may make every snapshot check after the first slow (a retake takes about 10 seconds).
+      if (got && typeof got.text === "string") return child(got.text, calls.inventory > 1 && F.inventoryMs ? F.inventoryMs : 5);
+      return child(JSON.stringify(got));
     } },
     pty: { spawn: () => ({ onData: () => {}, kill: ok }) },
     shell: { openPath: ok },
@@ -129,12 +135,13 @@ def plan_answer() -> Dict[str, Any]:
 
 def fixtures(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
              doctor: Optional[Dict[str, Any]] = None, config: Optional[Dict[str, Any]] = None,
-             plan: Optional[Dict[str, Any]] = None, foreground: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+             plan: Optional[Dict[str, Any]] = None, foreground: Optional[Dict[str, Any]] = None,
+             inventory: str = "", inventory_ms: int = 0) -> Dict[str, Any]:
     load = lambda name: json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))  # noqa: E731
     return {"status": status if status is not None else load("status"), "actions": load("actions"),
             "log": load("log"), "doctor": doctor if doctor is not None else load("doctor"),
             "config": config if config is not None else load("config"), "jobs": [], "plan": plan,
-            "foreground": foreground,
+            "foreground": foreground, "inventory": inventory, "inventoryMs": inventory_ms,
             "settings": {"repo": "/home/example/zotwise", "uv": "/home/example/.local/bin/uv", "setupDone": True,
                          "menuBar": True, "notify": True, **(settings or {})}}
 
@@ -162,18 +169,19 @@ def chrome_command(exe: str, tmp: Path, page: Path) -> List[str]:
 def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str, Any]] = None,
            doctor: Optional[Dict[str, Any]] = None, steps: str = "", config: Optional[Dict[str, Any]] = None,
            page: Optional[Path] = None, plan: Optional[Dict[str, Any]] = None,
-           foreground: Optional[Dict[str, Any]] = None) -> str:
+           foreground: Optional[Dict[str, Any]] = None, inventory: str = "", inventory_ms: int = 0) -> str:
     """The page's DOM after it rendered the snapshot (the fixture by default) and opened History, then ran `steps`
     (JavaScript statements, `await` allowed) as a person would click through the page. `page` is another copy of
     the app to render (a stamped publish copy); app/zotwise.html by default. `plan` replaces the answer to the
-    check before a start (a refusal, say). Skips the calling test where
+    check before a start (a refusal, say). `inventory` is what the snapshot check before each refresh prints, and
+    `inventory_ms` how long every check after the first takes. Skips the calling test where
     this machine has no Chrome, unless ZOTWISE_REQUIRE_CHROME is set (CI sets it), where that is a failure."""
     exe = chrome()
     if exe is None:
         if os.environ.get("ZOTWISE_REQUIRE_CHROME"):
             raise FileNotFoundError("no Chrome or Chromium to render the app with, and ZOTWISE_REQUIRE_CHROME is set")
         pytest.skip("no Chrome or Chromium to render the app with")
-    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor, config, plan, foreground)))
+    stub = STUB.replace("__FIXTURES__", json.dumps(fixtures(status, settings, doctor, config, plan, foreground, inventory, inventory_ms)))
     stub = stub.replace("__PLAN__", json.dumps(plan_answer()))
     stub = stub.replace("__STEPS__", steps)
     with tempfile.TemporaryDirectory() as tmp:

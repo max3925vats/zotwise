@@ -137,6 +137,23 @@ DISCOVERY: List[Action] = [
            fixed=("--dry-run",), line="Which papers a new note would list",
            help="Lists the read papers the note would add and the file it would write or rewrite, from the store "
                 "opened read-only. Writes nothing."),
+    Action(name="discovery.tidy", group="discovery", kind="write", words=("discovery", "tidy"), locks="both",
+           line="Tidy the discovery store: retired scores, old alert emails, seen records",
+           help="Deletes score rows no run reads any more, the second copy of each alert match record and the "
+                "cached alert emails parsed more than alerts_raw_keep_days ago, and turns old papers below the bar "
+                "that were never triaged, shown or ticked into seen records (identifiers, title and dates kept). "
+                "No paper is deleted, so a feed that returns one never brings it back as new. Every real "
+                "discovery run ends with it; no network and no model, and it takes under a minute."),
+    Action(name="discovery.tidy.dry_run", group="discovery", kind="read", words=("discovery", "tidy"),
+           fixed=("--dry-run",), line="What a tidy of the discovery store would remove",
+           help="Counts what the tidy would remove in each of its four steps and the space it would free inside "
+                "the files. Writes nothing."),
+    Action(name="discovery.compact", group="discovery", kind="write", words=("discovery", "compact"), locks="both",
+           line="Give the space freed inside the discovery store back to the disk",
+           help="Rewrites the discovery store and then the embedding cache without their free pages (SQLite "
+                "VACUUM), printing each file's size before and after. It loses nothing, and refuses while a run "
+                "holds either lock or when the disk has less free space than the larger file. Takes a few "
+                "minutes on a large store."),
     Action(name="discovery.labels.sync", group="discovery", kind="write", words=("discovery", "labels", "sync"),
            locks="both", line="Refresh the inventory and write the labels",
            help="Refreshes the Zotero snapshot (Zotero must be open) and records which candidates you saved, as "

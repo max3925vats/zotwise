@@ -20,7 +20,7 @@ from ...console import alert, cut, result, say
 from ...experiment.plan import skill_hash
 from ...run_lines import start_line
 from ..bars import active_model
-from ..store import open_store_readonly, store_path
+from ..store import NOT_SLIMMED, open_store_readonly, store_path
 from ..triage.inputs import load_hubs, prompt_hash
 from ..triage.subscription import TRIAGE_SKILL_DIR, skill_missing, skill_version
 from .estimate import SIMILAR_MAX, Estimate, Options, SeedCount, store_share, window_start
@@ -153,7 +153,7 @@ def _due(cfg: Config, conn: sqlite3.Connection, name: str) -> Any:
     # bar is due.
     rows = conn.execute(
         "SELECT c.cand_id FROM candidates c JOIN scores s USING (cand_id) WHERE s.model_version = ? "
-        "AND s.above_bar = 1 AND c.in_library = 0 "
+        f"AND s.above_bar = 1 AND c.in_library = 0 AND {NOT_SLIMMED} "
         "AND c.cand_id IN (SELECT cand_id FROM explore_papers WHERE name = ? AND dropped IS NULL)",
         (bar.model_version, name)).fetchall()
     return [r for r in rows if int(r[0]) not in skip]

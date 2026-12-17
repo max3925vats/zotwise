@@ -26,6 +26,7 @@ from ..config import Config
 from ..related import cache
 from .cuts import CENTERED
 from .features import candidate_text
+from .store import NOT_SLIMMED
 from .score import BAR_PERCENTILE, cold_version, keys_hash, leave_one_out, mean_of, means_hash, percentile
 from .vectors import LibraryVectors, cached_vectors, separator_for
 
@@ -118,8 +119,9 @@ def candidate_vectors(cfg: Config, conn: sqlite3.Connection, skip: AbstractSet[i
     """The cached vectors of stored candidates not in the library and not in `skip`, most recently seen
     first, at most `limit` of each kind. Embeds nothing: a candidate not embedded yet is left out."""
     separator = separator_for(cfg.embedding_model)
-    rows = conn.execute("SELECT cand_id, title, abstract, title_only FROM candidates WHERE in_library = 0 "
-                        "ORDER BY last_seen DESC, cand_id DESC").fetchall()
+    # Never a seen record: its text is a title alone, and the mean is of the papers the run still judges.
+    rows = conn.execute("SELECT cand_id, title, abstract, title_only FROM candidates c WHERE in_library = 0 "
+                        f"AND {NOT_SLIMMED} ORDER BY last_seen DESC, cand_id DESC").fetchall()
     texts = [(bool(r["title_only"]), candidate_text(r, separator)) for r in rows if int(r["cand_id"]) not in skip]
     vectors = cached_vectors(cfg, [t for _, t in texts if t])
     kinds: Dict[bool, List[np.ndarray]] = {False: [], True: []}

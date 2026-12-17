@@ -315,10 +315,19 @@ def corpus(cfg: Config) -> Dict[str, Any]:
                        "extracted_with_other_model_and_refused_before": len(other & ever),
                        "refusal_fallback": [m for m, _ in cfg.extract_refusal_models],
                        "inventory_age_hours": _age_hours(cfg.zotero_out_dir / "inventory.json"),
+                       "inventory_version": _inventory_version(cfg),
+                       "weekly_max_papers": cfg.weekly_run.max_papers,
                        "state_age_hours": _age_hours(cfg.data_dir / "state.sqlite")},
             "database": {"path": str(cfg.data_dir / "corpus.sqlite"),
                          "built": _iso(_mtime(cfg.data_dir / "corpus.sqlite"))},
             "render": _last_render(cfg)}
+
+
+def _inventory_version(cfg: Config) -> Optional[int]:
+    """The Zotero library version the snapshot was taken at, read as `zotero inventory --if-changed` reads it, so
+    the app's "is the snapshot current" and the check that retakes it agree."""
+    from ..zotero.command import _snapshot_version
+    return _snapshot_version(cfg.zotero_out_dir / "inventory.json")
 
 
 def _waiting(cfg: Config, extracted: set, held: set) -> Optional[int]:
@@ -402,7 +411,10 @@ def discovery(cfg: Config) -> Dict[str, Any]:
     if conn is None:
         return {"candidates": 0, "waiting_for_triage": None, "held_out_of_weekly": 0, "held_above_bar": 0,
                 "held_explore_run": None, "explore_only": 0, "backlog_only": 0, "no_identifier": 0,
-                "ticked_added": 0, "ticked_already": 0, "explore_runs": [], **extra}
+                "ticked_added": 0, "ticked_already": 0, "explore_runs": [], "lookback_to_triage": 0,
+                "backlog_to_triage": None,
+                "store": {"total": 0, "weekly": 0, "backlog_only": 0, "lookback": 0, "slimmed": 0},
+                "store_file_mb": None, "free_inside_mb": None, **extra}
     try:
         total = int(conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0])
         # The cut set reads the whole store and the app polls this: worked out once for the three counts that
@@ -420,13 +432,90 @@ def discovery(cfg: Config) -> Dict[str, Any]:
             if _count(conn, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'zotero_adds'") else {}
         runs = _explore_runs(cfg, conn, removal)
         explore_only, backlog_only = queue.explore_only(conn, cfg, gone), queue.backlog_only(conn, cfg, gone)
+        backlog = _backlog_to_triage(cfg, conn, removal)
+        from ..discovery.store import slimmed
+        seen = slimmed(conn)
+        store = {"total": total, "weekly": _weekly_papers(conn, gone, seen), "backlog_only": backlog_only,
+                 "lookback": held["held"], "slimmed": len(seen)}
+        file_mb, free_mb = _file_sizes(conn)
     finally:
         conn.close()
+    # The look-back is the held papers' explore run: its own count of what its triage would take now.
+    lookback = next((int(r["to_triage"]) for r in runs if r["name"] == held["explore_run"]), 0)
     return {"candidates": total, "waiting_for_triage": waiting, "held_out_of_weekly": held["held"],
             "held_above_bar": held["above_bar"], "held_explore_run": held["explore_run"],
             "explore_only": explore_only, "backlog_only": backlog_only, "no_identifier": bare,
             "ticked_added": int(adds.get("added", 0)), "ticked_already": int(adds.get("already", 0)),
-            "explore_runs": runs, **extra}
+            "explore_runs": runs, "lookback_to_triage": lookback, "backlog_to_triage": backlog,
+            "store": store, "store_file_mb": file_mb, "free_inside_mb": free_mb, **extra}
+
+
+def _backlog_to_triage(cfg: Config, conn: Any, removal: Any) -> Optional[int]:
+    """Backlog and backfill papers waiting for their triage: the window queue those triages take from
+    (windows.queue: a window's members, not in the library, not a seen record, not triaged, not failed twice, not
+    in an open backlog batch, less what triage skips: the cuts that are on and pending Batch API batches), over
+    every alert date and every month, under the bar in use, above it. Those piles are disjoint from the weekly
+    queue (no weekly sighting) and from the look-back (whose papers have one). None when it cannot be told: no bar,
+    no pinned triage skill, or a store from before a table it reads.
+
+    The queue's own rows carry each paper's whole record and are read once per source; the app polls this, so the
+    same tests are run here once, on ids alone (a test holds the two to the same answer)."""
+    from ..discovery.backlog.windows import ALERTS, BACKFILL, OPEN, Window, _in_open_batches, members
+    from ..discovery.bars import active_model
+    from ..discovery.explore.triage import triage_skip
+    from ..discovery.store import NOT_SLIMMED
+    from ..discovery.triage.inputs import prompt_hash
+    from ..discovery.triage.store import FAILS_TO_GIVE_UP
+    from ..discovery.triage.subscription import TRIAGE_SKILL_DIR, skill_missing, skill_version
+    from ..experiment.plan import skill_hash
+    if skill_missing(TRIAGE_SKILL_DIR):
+        return None
+    try:
+        bar = active_model(conn, cfg)
+        if bar is None:
+            return None
+        phash = prompt_hash(skill_hash(TRIAGE_SKILL_DIR), skill_version(TRIAGE_SKILL_DIR))
+        # A source no run has sighted a paper for has no members; asking anyway reads every sighting for nothing.
+        sources = [ALERTS] + ([BACKFILL] if _count(conn, "SELECT COUNT(*) FROM runs WHERE kind = 'backfill'") else [])
+        ids = set().union(*(members(conn, Window(0, "0001-01-01", "9999-12-31", OPEN, source=source))
+                            for source in sources))
+        ids -= triage_skip(cfg, conn, removal) | _in_open_batches(conn)
+        rows = conn.execute(
+            "SELECT c.cand_id FROM candidates c JOIN scores s USING (cand_id) "
+            f"WHERE s.model_version = ? AND s.above_bar = 1 AND c.in_library = 0 AND {NOT_SLIMMED} "
+            "AND NOT EXISTS (SELECT 1 FROM triage t WHERE t.cand_id = c.cand_id) "
+            "AND NOT EXISTS (SELECT 1 FROM triage_failures f WHERE f.cand_id = c.cand_id AND f.prompt_hash = ? "
+            "AND f.fails >= ?)", (bar.model_version, phash, FAILS_TO_GIVE_UP)).fetchall()
+        return len({int(r[0]) for r in rows} & ids)
+    except sqlite3.OperationalError:
+        return None
+
+
+def _weekly_papers(conn: Any, gone: Optional[set], seen: set) -> int:
+    """Store papers a weekly run saw: a weekly sighting (a run of a kind the weekly queue counts as weekly),
+    outside the library, not held for the look-back and not a seen record (`seen`), less the cut papers (`gone`),
+    as backlog_only leaves them out."""
+    from ..discovery.lookback import held_ids
+    from ..discovery.store import _NOT_WEEKLY_KINDS
+    try:
+        sighted = {int(r[0]) for r in conn.execute(
+            "SELECT DISTINCT g.cand_id FROM sightings g LEFT JOIN runs r ON r.run_id = g.run_id "
+            "WHERE COALESCE(r.kind, '') NOT IN " + _NOT_WEEKLY_KINDS)}
+        library = {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 1")}
+    except sqlite3.OperationalError:
+        return 0        # a store from before the sightings or runs tables
+    return len(sighted - library - held_ids(conn) - seen - set(gone or ()))
+
+
+def _file_sizes(conn: Any) -> Tuple[Optional[float], Optional[float]]:
+    """The store file's size and the space freed inside it (what a compact gives back), in MB, from SQLite's own
+    page counts on the read-only connection: no file is stat'ed or opened to write."""
+    try:
+        pages, free, size = (int(conn.execute(f"PRAGMA {p}").fetchone()[0])
+                             for p in ("page_count", "freelist_count", "page_size"))
+    except sqlite3.OperationalError:
+        return None, None
+    return round(pages * size / 1e6, 1), round(free * size / 1e6, 1)
 
 
 def _explore_runs(cfg: Config, conn: Any, removal: Any = None) -> List[Dict[str, Any]]:

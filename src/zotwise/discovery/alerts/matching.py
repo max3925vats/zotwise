@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from ...net.http import JsonClient, NetworkError, TextClient
 from ...net.services import arxiv_client, biorxiv_client, datacite_client, europepmc_client, page_client
 from ..store import normalize_doi
+from .cache import RESOLVE_RECORD
 from .confidence import DOUBTFUL, SUSPECT, Listing, confidence, rank_of
 from .match import (CROSSREF, DOI_IN_URL, ID_CONVERTED, IGNORED, MATCHED_KINDS, PAGE, UNMATCHED, TitleRule,
                     _title_id, candidate_from_json, candidate_json)
@@ -114,7 +115,9 @@ def earlier_titles(conn: sqlite3.Connection, table: str = "alert_listings") -> D
     wrote counts (`title rank N`, `no title match`, `doubtful match`): a refused or failed link lookup says nothing
     about the title, and copying it would leave every later listing of that title unmatched unasked."""
     out: Dict[str, Resolution] = {}
-    sql = (f"SELECT r.*, l.raw_title, l.raw_authors_venue FROM {table} r JOIN alert_listings l USING (msg_uid, idx) "
+    # The rematch cache's record, or the listing's where the tidy cleared the cache's equal copy.
+    sql = (f"SELECT r.match, r.match_note, r.resolved_from, r.match_score, {RESOLVE_RECORD} AS record, l.raw_title, "
+           f"l.raw_authors_venue FROM {table} r JOIN alert_listings l USING (msg_uid, idx) "
            "WHERE r.match IN (?, ?) AND r.match_note IS NOT NULL ORDER BY msg_uid, idx") if table != "alert_listings" \
         else "SELECT * FROM alert_listings WHERE match IN (?, ?) AND match_note IS NOT NULL ORDER BY msg_uid, idx"
     for r in conn.execute(sql, (CROSSREF, UNMATCHED)):

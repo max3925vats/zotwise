@@ -16,7 +16,7 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence, TextIO
+from typing import Any, Callable, Dict, List, Optional, Sequence, TextIO
 
 from ..config import Config
 from ..console import alert, say
@@ -164,9 +164,11 @@ def hand_stop(cfg: Config, conn: sqlite3.Connection, run_id: str, before: "Befor
 
 
 def after_triage(cfg: Config, conn: sqlite3.Connection, run_id: str, now: datetime, before: Before,
-                 code: int, triage_code: int, triage_stopped: str, out: Optional[TextIO], skipped: str = "") -> int:
+                 code: int, triage_code: int, triage_stopped: str, out: Optional[TextIO], skipped: str = "",
+                 after_note: Optional[Callable[[], None]] = None) -> int:
     """Writes the note and records the run's results in its `runs` row; returns the run's exit code. `skipped`:
-    the line saying triage was skipped at a usage cap, in the note's footer and the notification."""
+    the line saying triage was skipped at a usage cap, in the note's footer and the notification. `after_note` runs
+    once the note is saved and before the outcome line, so that line stays the run's last."""
     row = conn.execute("SELECT counts FROM runs WHERE run_id = ?", (run_id,)).fetchone()
     counts = json.loads(row[0]) if row and row[0] else {}
     ensure_tables(conn)          # a first run that skipped triage has not made the triage tables yet
@@ -178,6 +180,8 @@ def after_triage(cfg: Config, conn: sqlite3.Connection, run_id: str, now: dateti
     counts.update({"note": {"file": note.rel, "name": note.name, **c}, **_counts_after(before)})
     conn.execute("UPDATE runs SET counts = ? WHERE run_id = ?", (json.dumps(counts), run_id))
     conn.commit()
+    if after_note is not None:
+        after_note()
     _outcome_line(conn, run_id, counts, out)
     return triage_code or code
 

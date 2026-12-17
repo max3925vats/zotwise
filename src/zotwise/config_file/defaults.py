@@ -33,8 +33,10 @@ OFF_WHEN_EMPTY = frozenset({
 })
 
 # Set to 0, these are off too, and 0 for check_workers is a count of its own.
-ZERO_OFF = frozenset({"discovery_bulk_import_warn", "discovery_note_top_not", "alert_title_min_coverage"})
-ZERO_MEANS = {"check_workers": "0: the core count minus 1, at least 1"}
+ZERO_OFF = frozenset({"discovery_bulk_import_warn", "discovery_note_top_not", "alert_title_min_coverage",
+                      "discovery_slim_after_days"})
+ZERO_MEANS = {"check_workers": "0: the core count minus 1, at least 1",
+              "alerts_raw_keep_days": "0: every cached alert file is kept"}
 
 # Left empty, these mean something other than off.
 EMPTY_MEANS: Dict[str, str] = {

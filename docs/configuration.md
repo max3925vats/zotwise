@@ -182,6 +182,8 @@ See [Integrity checks](how-it-works/checks.md#defaults-and-calibrating-your-own)
 | `explore_years` | 2 | Explore asks for citers and similar papers published in the last this many years (`--years` for one run) |
 | `explore_classics_line` | 1000 | A seed with more citing papers than this in the window is a classic: its similar papers are pulled, its citers not (`--all-citers` for one run). See [Explore](how-it-works/explore.md) |
 | `explore_max_papers` | 3000 | An explore estimate above this stops before pulling unless `--yes` |
+| `discovery_slim_after_days` | 183 | `discovery tidy` shrinks a paper below the bar and never judged to a seen record once it was first seen this many days ago; 0 turns that off. See [Discovery](how-it-works/discovery.md#store-upkeep) |
+| `alerts_raw_keep_days` | 30 | `discovery tidy` deletes a parsed Scholar Alert's cached email this many days after it was fetched (`alerts fetch --again` brings it back); 0 keeps every file |
 | `anthropic_key_expires` | unset | Warns a week before the API key expires; after it, Batch API runs refuse |
 
 The journal, author and query lists are separate files in `data/discovery/`; see

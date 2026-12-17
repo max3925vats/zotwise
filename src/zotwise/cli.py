@@ -11,6 +11,7 @@ go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/
     zotwise all    0.4.4 --vault compare/0.4.4 --index-dir compare/0.4.4/.index
                                                 # comparison render: a version needs both other folders
     zotwise zotero inventory                   # read Zotero, refresh the snapshot <data_dir>/zotero/inventory.json
+    zotwise zotero inventory --if-changed      # the same, only when Zotero's library version moved; quiet otherwise
     zotwise zotero authorize                   # ask Zotero for a local API key (discovery adds ticked papers)
     zotwise migrate-keys 0.5.2 [--dry-run]     # one-time: stems to Zotero item keys
     zotwise ingest [--limit N] [--items KEY ...] [--collection C ...] [--model M] [--effort L] [--dry-run]
@@ -34,6 +35,8 @@ go to <vault>/Literature/Extractions and hubs to <vault>/Literature/Connections/
     zotwise discovery run (--dry-run | --plan) [--feeds F,...] [--since DATE]
                                                 # fetch the feeds and store candidates; --plan sends nothing
     zotwise discovery enrich --refresh primary-topic | language   # OpenAlex fields for stored candidates
+    zotwise discovery tidy [-n]                # store upkeep; a real discovery run ends with it (both locks)
+    zotwise discovery compact                  # give the space the tidy freed back to the disk (VACUUM)
     zotwise related compare                    # both embedding candidates side by side
     zotwise logs status | slim [--apply]       # the logs' sizes; slim session transcripts (--apply writes)
     zotwise doctor [--no-zotero] [--json]      # is this install ready: one line per check; reads only,
@@ -83,7 +86,7 @@ from .render.hubs import pass_c
 from .render.passes import INDEX_NAME, _load_yaml, load_notenames, pass_a, render_notes
 from .render.paths import check_paths
 from .render.zotero_meta import load_snapshot
-from .zotero import run_authorize, run_inventory
+from .zotero import run_authorize, run_if_changed, run_inventory
 
 logger = logging.getLogger("renderer")
 
@@ -237,6 +240,11 @@ def _dispatch(argv: List[str]) -> int:
                         help="`hubs` and `migrate-keys` only: print every change without making it")
     parser.add_argument("--index-dir", type=Path,
                         help="the index files' folder [<data_dir>/index]; a version render or index needs another one")
+    parser.add_argument("--if-changed", action="store_true",
+                        help="`zotero inventory` only: ask Zotero for its library version first and retake the "
+                             "snapshot only when it changed; quiet, exit 0 and no run log when Zotero does not "
+                             "answer, nothing changed or the library lock is held (the app runs this before each "
+                             "refresh); never opens Zotero")
     parser.add_argument("--version", action="store_true",
                         help="alone, before any command: print the version and the commit this checkout is at; "
                              "keeps no run log")
@@ -246,6 +254,8 @@ def _dispatch(argv: List[str]) -> int:
         parser.error("--version goes alone: zotwise --version")
     if args.command == "zotero" and args.dry_run:
         parser.error("--dry-run applies to `hubs` and `migrate-keys` only; `zotero` has no --dry-run")
+    if args.if_changed and (args.command, args.target) != ("zotero", "inventory"):
+        parser.error("--if-changed applies to `zotero inventory` only")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
     try:
         cfg = load_config()
@@ -256,6 +266,9 @@ def _dispatch(argv: List[str]) -> int:
     if refused:
         sys.stderr.write(f"zotwise: {refused}\n")
         return 2
+    if args.if_changed:
+        # Keeps a run log only when it retakes the snapshot, so a check every 30 seconds leaves no trail.
+        return run_if_changed(cfg)
     # A header, progress for long steps, a short summary, the log path.
     run_name = args.command if args.command != "zotero" else f"zotero-{args.target or 'inventory'}"
     with run_console(cfg.data_dir, run_id_for(run_name)):
