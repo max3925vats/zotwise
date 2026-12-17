@@ -31,11 +31,26 @@
 - The app's usage card shows bars like Claude's own usage page instead of rings: `Resets <time>`, the percentage
   with the reading's age, a tick at the weekly run's cap and a "now" marker for how far into the window you are.
   The reading is still the newest session log's last usage line; nothing new is fetched.
-- The Corpus card colours its numbers by one rule (green done, accent queued, amber needs you; zero plain), drops
-  the "uses your usage" tag, and splits More into Concept map, Extraction and Discovery store blocks.
+- The Corpus card colours its numbers by one rule (green done, accent queued, amber needs you, teal information;
+  zero plain), drops the "uses your usage" tag, and splits More into Concept map, Extraction and Discovery store
+  blocks. The look-back pile is called explore on screen, and its separate More line is gone (its hover moved to
+  the store line's explore part). The footer is one quiet line, `Built · Rendered · Zotero read`, with any age
+  over a day in amber. Its values are upright in the normal UI font, a shade darker than the italic labels.
+- A weekly step that exits 1, 2 or 4 now fails the run (`end: failed (<step> exited N)`, a failed note and
+  notification, result `error`) instead of reading stopped. A consolidate the session refused partway still
+  reads stopped (why `consolidate refused partway`), old records included. Control jobs that hit a usage cap or a held lock read
+  `stopped at a usage cap` and `stopped: another run holds the lock`.
+- The app no longer scrolls sideways in a narrow window (about 420 px): hold and refusal buttons go under the
+  title, Setup's columns fit the panel, and the Corpus row labels go above their counts.
 - The discovery store is at schema 18 (`candidates.slimmed_at`, `alert_messages.raw_removed_at`). A read-only open
   of a store not yet upgraded reads the new columns as empty, so the status and dry runs work before the first
   write.
+
+### Fixed
+
+- `zotwise consolidate` no longer crashes on a proposal whose names YAML did not read as text (an unquoted
+  `[1,2-diaminoethane]` reads as the number 1 and a string): the entry is dropped with the reason `a name is not
+  text (an unquoted comma in a list?)`, the run report names it, and the rest are applied.
 
 ## v0.1.1 (2026-12-17)
 

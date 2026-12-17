@@ -51,9 +51,60 @@ def test_weekly_failed_is_an_error() -> None:
 
 def test_weekly_stopped_at_a_step_gives_that_steps_why() -> None:
     block = [START, _line("ingest: ok (25 in all)"),
-             _line("consolidate: stopped (zotwise consolidate exited 1; see its run log)"),
+             _line("consolidate: stopped (zotwise consolidate stopped: another zotwise run holds a lock)"),
              _line("summaries: skipped (an earlier step stopped)"), _line("end: stopped")]
-    assert weekly_result("ended", "stopped", block) == ("stopped", "consolidate: zotwise consolidate exited 1")
+    assert weekly_result("ended", "stopped", block) == (
+        "stopped", "consolidate: zotwise consolidate stopped: another zotwise run holds a lock")
+
+
+def test_weekly_failed_at_a_step_is_an_error_naming_the_step_and_its_code() -> None:
+    block = [START, _line("consolidate: failed (zotwise consolidate exited 1; see its run log)"),
+             _line("end: failed (consolidate exited 1)")]
+    assert weekly_result("ended", "failed (consolidate exited 1)", block) == ("error", "consolidate exited 1")
+    # A signal during the note leaves the failure first in the end line: still an error.
+    during = "failed (consolidate exited 1); stopped during the note by SIGTERM"
+    assert weekly_result("ended", during, block) == ("error", "consolidate exited 1")
+
+
+def test_a_consolidate_refused_partway_reads_stopped_new_and_old_records_alike() -> None:
+    refused = _line("consolidate: partial (consolidate refused partway: parts 4 of 10 applied; part 5 refused)")
+    assert weekly_result("ended", "stopped", [START, refused, _line("end: stopped")]) == (
+        "stopped", "consolidate refused partway")
+    # Runs from before: the partial line names the refused part, and the run ended stopped, or failed while a
+    # refusal's exit 1 failed the run.
+    old = _line("consolidate: partial (parts 4 of 10 applied; part 5 refused (safety check))")
+    assert weekly_result("ended", "stopped", [START, old, _line("end: stopped")]) == (
+        "stopped", "consolidate refused partway")
+    for end in ("failed (consolidate exited 1)", "failed (consolidate exited 1); stopped during the note by SIGTERM"):
+        assert weekly_result("ended", end, [START, old, _line(f"end: {end}")]) == (
+            "stopped", "consolidate refused partway")
+    # A later step that broke still makes the run an error.
+    render = _line("render: failed (zotwise all exited 1; see its run log)")
+    assert weekly_result("ended", "failed (consolidate exited 1)",
+                         [START, old, render, _line("end: failed (consolidate exited 1)")]) == ("error", "render exited 1")
+    # Some parts applied, then an error: still an error.
+    broke = _line("consolidate: partial (parts 4 of 10 applied; part 5 failed)")
+    assert weekly_result("ended", "failed (consolidate exited 1)",
+                         [START, broke, _line("end: failed (consolidate exited 1)")]) == ("error", "consolidate exited 1")
+
+
+@pytest.mark.parametrize("why, code", [("zotwise consolidate exited 1; see its run log", 1),
+                                       ("zotwise exited 2; its full output: x.log", 2),
+                                       ("auto_run.sh exited 4", 4)])
+def test_an_old_stopped_end_whose_step_exited_1_2_or_4_reads_as_an_error(why: str, code: int) -> None:
+    # Runs from before the failed end line wrote `end: stopped` for a step that broke; its why names the code.
+    block = [START, _line("ingest: stopped (weekly cap reached (weekly 61% >= 60%))"),
+             _line(f"consolidate: stopped ({why})"), _line("end: stopped")]
+    assert weekly_result("ended", "stopped", block) == ("error", f"consolidate exited {code}")
+
+
+@pytest.mark.parametrize("why", ["zotwise consolidate stopped on a usage limit",
+                                 "zotwise exited 5, another zotwise run holds a lock",
+                                 "zotwise exited 3 on the Batch API route (a usage or rate limit)",
+                                 "auto_run.sh exited 143"])
+def test_an_old_stopped_end_at_a_cap_a_lock_or_a_signal_stays_stopped(why: str) -> None:
+    block = [START, _line(f"ingest: stopped ({why})"), _line("end: stopped")]
+    assert weekly_result("ended", "stopped", block)[0] == "stopped"
 
 
 def test_weekly_stopped_at_a_usage_cap_names_the_cap() -> None:
@@ -177,7 +228,26 @@ def test_a_job_record_describes_its_result(tmp_path: Path) -> None:
     job = records.load_job(tmp_path, rec["id"])
     assert job is not None
     got = job.describe()
-    assert (got["result"], got["result_why"]) == ("stopped", "usage cap (exit 3)")
+    assert (got["result"], got["result_why"]) == ("stopped", "stopped at a usage cap")
+
+
+@pytest.mark.parametrize("code, why", [(3, "stopped at a usage cap"), (5, "stopped: another run holds the lock"),
+                                       (143, "stopped by SIGTERM"), (130, "stopped by SIGINT"), (1, "exit 1")])
+def test_a_jobs_outcome_words_follow_its_exit_code(code: int, why: str) -> None:
+    assert job_result(False, code)[1] == why
+
+
+def test_control_jobs_prints_each_jobs_outcome_words() -> None:
+    from zotwise.control.text import job_lines
+
+    def row(code: object, result: str, why: str) -> dict:
+        return {"id": f"J{code}", "state": "finished", "exit_code": code, "ended": "2026-12-17T12:00:00+00:00",
+                "caller": "app", "log": "x.log", "result": result, "result_why": why}
+    lines = job_lines([row(3, *job_result(False, 3)), row(5, *job_result(False, 5)), row(1, *job_result(False, 1)),
+                       row(0, *job_result(False, 0))])
+    assert lines[0].startswith("J3  stopped at a usage cap, exit 3 at "), lines
+    assert lines[1].startswith("J5  stopped: another run holds the lock, exit 5 at "), lines
+    assert lines[2].startswith("J1  error, exit 1 at ") and lines[3].startswith("J0  finished, exit 0 at "), lines
 
 
 # ---------- the status snapshot ----------

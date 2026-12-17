@@ -14,6 +14,7 @@
   --bg:#eef0f7;--panel:#fff;--panel2:#f5f6fb;--ink:#161a2e;--muted:#5d6480;--line:#dcdfeb;--grid:#e9ebf4;
   --accent:#4f46e5;--accent-ink:#fff;--accent-soft:#e7e6fc;
   --ok:#1f8a4c;--ok-soft:#dff3e7;--warn:#b86b00;--warn-soft:#fbefd9;--bad:#c4283a;--bad-soft:#fbe3e6;--idle:#8a90a8;
+  --info:#0f7482;
   --code:#f1f2f8;
   --f-display:"Avenir Next",system-ui,-apple-system,"Segoe UI",sans-serif;
   --f-body:system-ui,-apple-system,"Segoe UI",sans-serif;
@@ -23,11 +24,13 @@
   --bg:#0e0f1c;--panel:#161830;--panel2:#1b1e39;--ink:#e6e8f6;--muted:#9ba1c2;--line:#2b2f50;--grid:#202442;
   --accent:#8f8bff;--accent-ink:#0c0b2a;--accent-soft:#25244d;
   --ok:#5ccf8a;--ok-soft:#163626;--warn:#f0b04e;--warn-soft:#3a2c12;--bad:#f06b7b;--bad-soft:#3d1820;--idle:#6f7596;
+  --info:#45c9cf;
   --code:#12142a;color-scheme:dark}}
 :root[data-theme=dark]{
   --bg:#0e0f1c;--panel:#161830;--panel2:#1b1e39;--ink:#e6e8f6;--muted:#9ba1c2;--line:#2b2f50;--grid:#202442;
   --accent:#8f8bff;--accent-ink:#0c0b2a;--accent-soft:#25244d;
   --ok:#5ccf8a;--ok-soft:#163626;--warn:#f0b04e;--warn-soft:#3a2c12;--bad:#f06b7b;--bad-soft:#3d1820;--idle:#6f7596;
+  --info:#45c9cf;
   --code:#12142a;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -111,7 +114,15 @@ body.desktop main{padding-top:34px}
 .conrows>div{grid-template-columns:minmax(0,1fr) auto}
 .grid-rows>.more{display:block;grid-column:1/-1;border-top:0;padding:4px 0 0}
 .grid-rows .btn{justify-content:center}
-.cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px 22px;align-items:start}
+/* on a narrow window the fixed button columns no longer fit beside the title: the buttons go under it */
+@media (max-width:600px){
+  .holdrows>div{grid-template-columns:minmax(0,1fr) auto}
+  .holdrows>div>:last-child{grid-column:1/-1;justify-self:start}
+  .refrows>div{grid-template-columns:minmax(0,1fr) auto}
+  .refrows>div>.btn{justify-self:start}
+}
+/* a column is never wider than the panel, so a narrow window keeps one column instead of overflowing */
+.cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:4px 22px;align-items:start}
 .cols>.row{border-top:0;padding:4px 0}
 .groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;align-items:stretch}
 .group{border:1px solid var(--grid);border-radius:10px;padding:10px 12px;background:var(--panel2);display:flex;flex-direction:column;min-width:0}
@@ -132,6 +143,8 @@ body.desktop main{padding-top:34px}
 #pop{position:fixed;z-index:30;max-width:340px;background:var(--ink);color:var(--bg);padding:10px 12px;border-radius:8px;font-size:13px;line-height:1.45;box-shadow:0 6px 24px #0004}
 .btn{border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:6px 12px;min-height:32px;cursor:pointer;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .btn:hover{border-color:var(--accent)}
+/* a long label that may wrap on a narrow window rather than push the page sideways */
+.btn.wrap{white-space:normal;text-align:left;max-width:100%}
 .btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .btn.danger{border-color:var(--bad);color:var(--bad);font-weight:600}
 .btn.danger.primary{background:var(--bad);color:#fff}
@@ -187,14 +200,23 @@ input[type=text],input[type=number],input[type=search],input[type=time],select,t
 .cardrow .age{font-size:.78rem}
 .cardrow .then{padding-left:14px;border-left:1px solid var(--grid)}
 .cardrow .linkish{background:none;border:0;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline}
-.cardfoot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 18px;margin-top:6px;font-size:.74rem;color:var(--muted);font-style:italic}
-.cardfoot .t{font-family:var(--f-mono);font-style:normal;font-size:.72rem}
+/* on a narrow window the row label goes above its counts, so the counts get the card's whole width */
+@media (max-width:600px){.cardrow{grid-template-columns:minmax(0,1fr)}}
+.cardfoot{text-align:right;margin-top:6px;font-size:.74rem;line-height:1.6;color:var(--muted)}
+/* each part stays whole, so a narrow card wraps between parts; the dot rides at the end of the part before it */
+.cardfoot .fpart{white-space:nowrap}
+.cardfoot .flab{font-style:italic}
+/* values upright, a shade darker than the labels; an age over a day in amber */
+/* the UI font, not mono: the values read as words (12 h ago), not as code */
+.cardfoot .t{font-style:normal;color:color-mix(in srgb,var(--muted) 55%,var(--ink))}
+.cardfoot .t.age-old{color:var(--warn)}
+.cardfoot .fsep{color:var(--muted);opacity:.7}
 .smallstats{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:14px;padding-top:12px;border-top:1px solid var(--grid)}
 .smallstats div{font-size:.82rem;color:var(--muted)}
 .smallstats b{font-family:var(--f-mono);color:var(--ink);font-weight:600;margin-right:4px}
 .smallstats b.plain{font-family:var(--f-body)}
-/* one colour rule for the corpus card's numbers: done, queued, needs a decision; zero stays plain */
-#p-corpus b.n-done{color:var(--ok)}#p-corpus b.n-queued{color:var(--accent)}#p-corpus b.n-needs{color:var(--warn)}
+/* one colour rule for the corpus card's numbers: done, queued, needs a decision, or just information; zero stays plain */
+#p-corpus b.n-done{color:var(--ok)}#p-corpus b.n-queued{color:var(--accent)}#p-corpus b.n-needs{color:var(--warn)}#p-corpus b.n-info{color:var(--info)}
 .moreblocks{display:grid;gap:12px;margin-top:10px}
 .moreblocks .smallstats{margin-top:4px;padding-top:0;border-top:0}
 .mhead{font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--accent)}
@@ -437,7 +459,7 @@ const fmt = (v) => (typeof v === "number" ? v.toLocaleString() : String(v));
 
 // ---------- the help text written in the app ----------
 const HELP = {
-  corpus: "Library: papers extracted, waiting (beside it, how old the Zotero snapshot it is read from is; the app retakes the snapshot when your library changes, while Zotero is open) and on hold. Next model work: what the next runs spend your usage on. Discovery, to triage: the weekly queue, the look-back and the backlog, three piles that never share a paper and are never added up. The grey line says how old the database, the last render and the Zotero snapshot are. Hover a number to see exactly what it counts; a count zotwise did not return shows n/a, with the reason on hover.",
+  corpus: "Library: papers extracted, waiting (beside it, how old the Zotero snapshot it is read from is; the app retakes the snapshot when your library changes, while Zotero is open) and on hold. Next model work: what the next runs spend your usage on. Discovery, to triage: the weekly queue, explore (the papers the old two-year look-back pulled in) and the backlog, three piles that never share a paper and are never added up. The grey line says when the database was built, the notes were last rendered and Zotero was last read; an age over a day shows in amber. Hover a number to see exactly what it counts; a count zotwise did not return shows n/a, with the reason on hover.",
   holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
   usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The tick on each bar is the cap at which zotwise starts no new session for the weekly run's extraction, and the dashed line is where now is in the window, worked out from its reset time. With no recent reading the bar stays grey: nothing is shown as 0. The reading is only as fresh as the log it came from; Claude's own usage page (Settings, Usage) has the current figure.",
   runs: "The latest weekly run, discovery run and auto run, and the jobs started from this app or the terminal (a chat only looks and dry-runs), newest first. Open note opens the run's note in Obsidian and Open log shows its log; a button is greyed out when the run has none.",
@@ -854,6 +876,15 @@ function renderNow() {
   fill(box, el("span", { class: "pulse" }), el("span", {}, el("b", {}, "Idle."), next ? ` Next: ${next[0]} ${when(next[1].next)}.` : " No schedule installed."),
     last ? el("span", { class: "small", style: "margin-left:auto" }, `Last: ${last[0]} ${rel(last[1].started)}, ${runOutcome(last[1])}`) : null);
 }
+// A control job's outcome in words that follow its result: a usage cap or a held lock stopped it, nothing broke.
+function jobOutcome(j) {
+  if (j.state === "running") return "running";
+  if (j.exit_code === 0) return "completed";
+  if (j.exit_code === null || j.exit_code === undefined) return "ended without an exit code";
+  if (j.exit_code === 3) return "stopped at a usage cap";
+  if (j.exit_code === 5) return "stopped: another run holds the lock";
+  return j.result === "stopped" ? `stopped, exit ${j.exit_code}` : `failed, exit ${j.exit_code}`;
+}
 // A run's outcome as people should read it: a discovery run in parts (feeds, triage, note), since its own outcome
 // field is the feeds' alone; a weekly run with no end line is running, or stopped (killed from outside), with its
 // last line's time and the command that runs it again, since nothing resumes it; one stopped by a signal gives
@@ -888,7 +919,7 @@ function renderCorpus() {
   const p = corpus?.papers || {};
   const why = (err) => (err ? `Not returned: ${err}` : "");
   // One count in a row: the number, its words, and what it counts on hover. `kind` is the number's colour: done
-  // (green), queued work (the accent) or something that needs a decision (amber).
+  // (green), queued work (the accent), something that needs a decision (amber) or just information (teal).
   const val = (v, label, tip, err, kind) => el("span", { class: "val", "data-tip": tip || null }, figure(v, why(err), kind), label);
   const small = (label, v, key, err, kind) => el("div", { "data-tip": meaning(key) || null }, figure(v, why(err), kind), label);
   const kinds = Object.entries(p.on_hold_by_kind || {}).filter(([, n]) => n).map(([k, n]) => `${k.replace("_", " ")} ${n}`).join(", ");
@@ -911,16 +942,24 @@ function renderCorpus() {
   // Discovery, to triage: three piles side by side, each by its own triage's rule, never added up.
   const triage = row("corpus-discovery", "Discovery, to triage",
     val(disc?.waiting_for_triage, "weekly", meaning("discovery.waiting_for_triage"), dErr, "queued"),
-    val(disc?.lookback_to_triage, "look-back", `${meaning("discovery.lookback_to_triage")}${disc?.held_explore_run ? ` The look-back is the explore run "${disc.held_explore_run}".` : ""}`, dErr, "queued"),
+    // Named explore on screen, as the explore runs are; the hover keeps where these papers came from.
+    val(disc?.lookback_to_triage, "explore", `${meaning("discovery.lookback_to_triage")} Pulled by the old two-year look-back${disc?.held_explore_run ? `: the explore run "${disc.held_explore_run}"` : ""}.`, dErr, "queued"),
     val(disc?.backlog_to_triage, "backlog", meaning("discovery.backlog_to_triage"), dErr, "queued"),
     el("span", { class: "then" }, val(disc?.ticked_added, "added to Zotero from ticks", meaning("discovery.ticked_added"), dErr, "done")));
-  // The footer: how old each thing the counts are read from is. Always shown, small and grey; the ages in the mono
-  // font so they read as values beside the italic words.
-  const age = (label, text, key) => el("span", { "data-tip": meaning(key) || null }, `${label} `, el("span", { class: "t", text }));
-  const foot = el("div", { class: "cardfoot", id: "corpus-foot" },
-    age("database built", corpus?.database?.built ? rel(corpus.database.built) : "never", "corpus.database.built"),
-    age("last render", corpus?.render?.last ? rel(corpus.render.last) : "not recorded yet", "corpus.render.last"),
-    age("Zotero snapshot", known(p.inventory_age_hours) ? ago(p.inventory_age_hours) : "none yet", "corpus.papers.inventory_age_hours"));
+  // The footer: how old each thing the counts are read from is, one quiet line. Always shown; labels italic, the
+  // ages upright in the mono font so they read as values, and an age over a day in amber, since counts read from
+  // it may be stale by then.
+  const hoursSince = (v) => { const d = toDate(v); return d ? (Date.now() - d.getTime()) / 3600000 : null; };
+  const ages = [
+    ["Built", corpus?.database?.built ? rel(corpus.database.built) : "never", hoursSince(corpus?.database?.built), "corpus.database.built"],
+    ["Rendered", corpus?.render?.last ? rel(corpus.render.last) : "not recorded yet", hoursSince(corpus?.render?.last), "corpus.render.last"],
+    ["Zotero read", known(p.inventory_age_hours) ? ago(p.inventory_age_hours) : "none yet", known(p.inventory_age_hours) ? p.inventory_age_hours : null, "corpus.papers.inventory_age_hours"]];
+  // The dot between parts sits inside the part before it, joined by a no-break space, so a wrapped line never
+  // starts with a dot.
+  const foot = el("div", { class: "cardfoot", id: "corpus-foot" }, ages.map(([label, text, hours, key], i) => [
+    el("span", { class: "fpart", "data-tip": meaning(key) || null }, el("span", { class: "flab", text: label }), " ",
+      el("span", { class: hours !== null && hours > 24 ? "t age-old" : "t", text }), i < ages.length - 1 ? el("span", { class: "fsep", text: "\u00a0·" }) : null),
+    i < ages.length - 1 ? " " : null]).flat());
   const st = disc?.store;
   const storeTip = st ? [meaning("discovery.store"), known(st.slimmed) ? `${fmt(st.slimmed)} seen records.` : "",
     known(disc.store_file_mb) ? `The file is ${fmt(disc.store_file_mb)} MB.` : "",
@@ -929,23 +968,26 @@ function renderCorpus() {
   // here rather than shown as n/a.
   const map = cmap?.exists ? [
     // The concept map's counts: names and counts only, the file and ids stay in the logs.
-    known(cmap.groups) ? small(`concept map groups in ${cmap.areas} areas`, cmap.groups, "map.groups", mapErr) : null,
-    known(cmap.hubs_placed) ? small("hubs in the concept map", cmap.hubs_placed, "map.hubs_placed", mapErr) : null,
-    known(cmap.by_meaning) ? small("placed by meaning", cmap.by_meaning, "map.by_meaning", mapErr) : null,
+    known(cmap.groups) ? small(`concept map groups in ${cmap.areas} areas`, cmap.groups, "map.groups", mapErr, "info") : null,
+    known(cmap.hubs_placed) ? small("hubs in the concept map", cmap.hubs_placed, "map.hubs_placed", mapErr, "done") : null,
+    known(cmap.by_meaning) ? small("placed by meaning", cmap.by_meaning, "map.by_meaning", mapErr, "done") : null,
     known(cmap.unplaced) ? small("hubs unplaced", cmap.unplaced, "map.unplaced", mapErr, "needs") : null,
   ] : [];
   if (cmap?.proposal) map.push(small("regroup proposal waiting", 1, "map.proposal", mapErr, "needs"));
   const extraction = [
     known(p.refused_waiting) ? small("refused, not extracted", p.refused_waiting, "corpus.papers.refused_waiting", cErr, "needs") : null,
-    known(p.refused_then_extracted) ? small("refused, extracted (any version)", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr) : null,
-    known(p.extracted_with_other_model) ? small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr) : null,
+    known(p.refused_then_extracted) ? small("refused, extracted (any version)", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr, "done") : null,
+    known(p.extracted_with_other_model) ? small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr, "needs") : null,
   ];
+  // The explore part carries its own hover (the run it belongs to, how many are above the bar), which a line of
+  // its own used to give while repeating the same number.
+  const exploreTip = [meaning("discovery.held_out_of_weekly"), disc?.held_explore_run ? `They belong to the explore run "${disc.held_explore_run}".` : "",
+    known(disc?.held_above_bar) ? `${fmt(disc.held_above_bar)} above the bar.` : ""].filter(Boolean).join(" ");
   const store = [
-    st && known(st.total) ? el("div", { id: "corpus-store", "data-tip": storeTip || null }, "Store ", el("b", { text: fmt(st.total) }),
-      `(weekly ${fmt(st.weekly)} · backlog ${fmt(st.backlog_only)} · look-back ${fmt(st.lookback)})`) : null,
-    known(disc?.held_out_of_weekly) ? el("div", { "data-tip": `${meaning("discovery.held_out_of_weekly")}${disc.held_explore_run ? ` They belong to the explore run "${disc.held_explore_run}".` : ""}${known(disc.held_above_bar) ? ` ${fmt(disc.held_above_bar)} above the bar.` : ""}` }, figure(disc.held_out_of_weekly), "in the look-back pile") : null,
-    known(disc?.reference_papers) ? small("Reference papers discovery ignores", disc.reference_papers, "discovery.reference_papers", dErr) : null,
-    known(disc?.no_identifier) ? small("candidates without an identifier", disc.no_identifier, "discovery.no_identifier", dErr) : null,
+    st && known(st.total) ? el("div", { id: "corpus-store", "data-tip": storeTip || null }, "Store ", figure(st.total, "", "info"),
+      `(weekly ${fmt(st.weekly)} · backlog ${fmt(st.backlog_only)} · `, el("span", { "data-tip": exploreTip || null, text: `explore ${fmt(st.lookback)}` }), ")") : null,
+    known(disc?.reference_papers) ? small("Reference papers discovery ignores", disc.reference_papers, "discovery.reference_papers", dErr, "info") : null,
+    known(disc?.no_identifier) ? small("candidates without an identifier", disc.no_identifier, "discovery.no_identifier", dErr, "info") : null,
   ];
   const block = (id, title, items) => (items.some(Boolean) ? el("div", { class: "mblock", id }, el("div", { class: "mhead", text: title }), el("div", { class: "smallstats" }, items.filter(Boolean))) : null);
   const open = S.opened.has("corpus-more");
@@ -1100,7 +1142,7 @@ async function renderHistory(fetchJobs) {
   const c429Text = Object.values(c429).some((n) => n > 0) ? `; crossref 429s: ${Object.entries(c429).map(([k, n]) => `${k} ${n}`).join(", ")}` : "";
   if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: runOutcome(runs.sunday) + c429Text, note: runs.sunday.note, log: runs.sunday.log, result: runs.sunday.result, why: runs.sunday.result_why });
   if (runs?.auto_run) list.push({ title: "Auto run", start: runs.auto_run.started, outcome: String(runs.auto_run.last || "").replace(/^[\d-]+ [\d:]+ (end: )?/, ""), log: runs.auto_run.log, result: runs.auto_run.result, why: runs.auto_run.result_why });
-  for (const j of S.jobs || []) list.push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: j.state === "running" ? "running" : j.exit_code === 0 ? "completed" : j.exit_code === null ? "ended without an exit code" : `failed, exit ${j.exit_code}`, job: j.id, result: j.result, why: j.result_why });
+  for (const j of S.jobs || []) list.push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: jobOutcome(j), job: j.id, result: j.result, why: j.result_why });
   list.sort((a, b) => (toDate(b.start) || 0) - (toDate(a.start) || 0));
   // The dot is the run's own result, never a guess from its outcome's words ("nothing extracted (... failing
   // papers left)" is a run that finished). A run from a zotwise that gives no result keeps a plain dot.
@@ -1981,7 +2023,7 @@ const FIXES = {
     el("button", { class: "btn", onclick: async () => { await openApp("Zotero"); await sleep(4000); renderChecks(); } }, "Open Zotero and re-check")),
   folder: () => el("ol", { class: "steps small" }, el("li", {}, "Check the folder in step 2 exists (for the vault, the folder Obsidian opens)."),
     el("li", {}, "If it exists but is not writable, the vault may be in iCloud or another protected place: open System Settings, Privacy and Security, Full Disk Access, and turn it on for Claude (which runs zotwise for this app) and for your terminal app."), el("li", {}, "Press Re-check.")),
-  terminal: (cmd, words) => el("div", {}, el("p", { class: "small", text: words }), el("button", { class: "btn", onclick: () => openTerminal(cmd) }, "Open a terminal with the command typed")),
+  terminal: (cmd, words) => el("div", {}, el("p", { class: "small", text: words }), el("button", { class: "btn wrap", onclick: () => openTerminal(cmd) }, "Open a terminal with the command typed")),
 };
 // What a check is about, where Setup has it: a config key's field, or a card.
 const CHECK_TARGET = { config: "#s-config", vault_root: "vault_root", data_dir: "data_dir", zotero: "zotero_api", "scholar alerts": "scholar_imap_user", launchd: "#s-sched" };

@@ -32,7 +32,8 @@ DESCRIBE: Dict[str, str] = {
             "locks.",
     "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its "
                         "outcome and its note. Null when the log has no run yet. state is ended (it has its end "
-                        "line; a run stopped by a signal writes 'stopped (SIGTERM)' or the like), running (no end "
+                        "line; a run stopped by a signal writes 'stopped (SIGTERM)' or the like, and one a step "
+                        "broke 'failed (consolidate exited 1)' or the like), running (no end "
                         "line yet and the process its start line names, pid, lives; see waiting: a run waiting for "
                         "usage holds no lock), stopped (no end line and that process is gone, or the Mac booted "
                         "after the run started, so it was killed from outside, for example by a restart: outcome then reads 'stopped (no end line)', "
@@ -57,14 +58,20 @@ DESCRIBE: Dict[str, str] = {
                         "running; finished (it ended normally, including a run that had nothing to do: 'nothing "
                         "extracted', 'nothing due', triage skipped); stopped (it ended partway and nothing broke: a "
                         "usage cap, a lock another run held, a signal or a stop by hand, a run with no end line whose "
-                        "process is gone, a discovery run whose triage stopped); error (something broke: exit 1, 2 or "
-                        "4, a weekly 'end: failed', discovery feeds that failed). Read from the run's end lines, exit "
+                        "process is gone, a discovery run whose triage stopped, a consolidate the session refused partway: "
+                        "'consolidate refused partway'); error (something broke: exit 1, 2 or "
+                        "4, a weekly 'end: failed (<step> exited N)' when a step broke, discovery feeds that failed). "
+                        "A weekly run from before that end line, whose 'end: stopped' step ended on exit 1, 2 or 4, "
+                        "reads error too. Read from the run's end lines, exit "
                         "codes and outcome parts, never from words in the outcome text.",
     "last_runs.result_why": "A short reason for result, for example 'weekly usage cap', 'stopped by SIGTERM', "
-                            "'nothing extracted', 'exit 2' or the step a weekly run stopped at with its reason.",
+                            "'nothing extracted', 'exit 2', the step a weekly run stopped at with its reason, or "
+                            "the step that broke with its exit code ('consolidate exited 1').",
     "jobs.result": "On each control job: running, finished (exit 0), stopped (exit 3, a usage cap; exit 5, a lock "
                    "another run held; a signal; or no exit code: it ended before its wrapper could write one) or "
-                   "error (exit 1, 2, 4 or any other code); result_why gives the exit code and its meaning.",
+                   "error (exit 1, 2, 4 or any other code). result_why gives its outcome words: 'stopped at a "
+                   "usage cap' (exit 3), 'stopped: another run holds the lock' (exit 5), 'stopped by SIGTERM' (a "
+                   "signal), 'ended without an exit code', or 'exit N'.",
     "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run, discovery run, "
                          "or auto run when one was started on its own), read from the run's own log: its waiting "
                          "line, since, until and its message. kind is usage, or lock when the weekly run waits at "

@@ -9,6 +9,7 @@ extracted (queue empty, or only held or failing papers left)" is a finished run,
 """
 
 import re
+from signal import Signals
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK
@@ -24,6 +25,19 @@ _SIGNAL = re.compile(r"\b(SIG[A-Z]+)\b")
 _EXITED = re.compile(r"zotwise exited (\d+)")
 # A weekly step line: `2026-12-16 19:07:25 consolidate: stopped (zotwise consolidate exited 1; see its run log)`.
 _STEP_STOPPED = re.compile(r"^(\w+): (?:stopped|partial) \((.*)\)\s*$")
+# The weekly end line of a run a step broke: `failed (consolidate exited 1)`, perhaps with `; stopped during the
+# note by SIGTERM` after it.
+_WEEKLY_FAILED = re.compile(r"^failed \((\w+) exited (\d+)\)")
+# The why of a weekly step that ended on an exit code, as the script words it: `zotwise consolidate exited 1; ...`
+# (a command step), `zotwise exited 1; ...` (zotwise under auto_run.sh) or `auto_run.sh exited 1`. Runs from before
+# the failed end line recorded such a step as stopped and ended `end: stopped`; the code still tells breakage apart.
+_STEP_EXITED = re.compile(r"^(?:zotwise (?:\w+ )?|auto_run\.sh )exited (\d+)\b")
+# A weekly step line of a step that broke: `render: failed (zotwise all exited 1; see its run log)`.
+_STEP_FAILED = re.compile(r"^(\w+): failed \((.*)\)\s*$")
+# A consolidate the session refused partway (a safety refusal, not breakage): the weekly script's own why, or, in
+# runs from before it, the parts line naming the part refused (`parts 4 of 10 applied; part 5 refused`).
+REFUSED_PARTWAY = "consolidate refused partway"
+_PART_REFUSED = re.compile(r"(?:^|; )part \d+ refused\b")
 WHY_MAX = 80
 
 
@@ -48,15 +62,18 @@ def _cap_why(text: str) -> Optional[str]:
 
 def _code(code: int) -> Result:
     """A zotwise exit code as a result. 3 and 5 are stops that wait or give way, never breakage; a shell's
-    128 + signal is a stop by that signal."""
+    128 + signal is a stop by that signal. A stop's why is its outcome words, as a job's line prints them."""
     if code == EXIT_OK:
         return "finished", "exit 0"
     if code == EXIT_LIMIT:
-        return "stopped", "usage cap (exit 3)"
+        return "stopped", "stopped at a usage cap"
     if code == EXIT_LOCK:
-        return "stopped", "a lock another run held (exit 5)"
+        return "stopped", "stopped: another run holds the lock"
     if code > 128:
-        return "stopped", f"stopped by a signal (exit {code})"
+        try:
+            return "stopped", f"stopped by {Signals(code - 128).name}"
+        except ValueError:
+            return "stopped", f"stopped by a signal (exit {code})"
     # EXIT_STOP, EXIT_UNREACHABLE, EXIT_UNSET and any code zotwise does not use: something broke.
     return "error", f"exit {code}"
 
@@ -74,28 +91,57 @@ def job_result(running: bool, exit_code: Optional[int]) -> Result:
 def weekly_result(state: Optional[str], end: Optional[str], block: Sequence[str]) -> Result:
     """The weekly run's last block. `state` is the block's (running, unknown, stopped, ended), `end` its end
     line's outcome. The script's outcomes are `completed`, `stopped` (a step stopped; the first such step line
-    says why), `stopped (SIGTERM)`, `<outcome>; stopped during the note by SIGTERM` and `failed` (the report could
-    not be read)."""
+    says why), `failed (<step> exited N)` (a step broke), `stopped (SIGTERM)`, `<outcome>; stopped during the note
+    by SIGTERM` and `failed` (the report could not be read). An old `stopped` whose step ended on exit 1, 2 or 4
+    is read as the error it was."""
     if state in ("running", "unknown"):
         return "running", "running" if state == "running" else "no end line yet"
     if state == "stopped" or not end:
         return "stopped", "no end line; its process is gone"
     if end == "completed":
         return "finished", "completed"
+    failed = _WEEKLY_FAILED.match(end)
+    if failed:
+        if failed.group(1) == "consolidate" and _refused_partway(block):
+            # A run from before a refusal read stopped: its refusal's exit 1 failed it. Another step that broke
+            # still makes it an error.
+            for found in (_STEP_FAILED.match(_text(line)) for line in block):
+                exited = _STEP_EXITED.match(found.group(2)) if found else None
+                if found and exited:
+                    return "error", f"{found.group(1)} exited {exited.group(1)}"
+            return "stopped", REFUSED_PARTWAY
+        # Before the signal test: a failure stays an error when a signal came during the note after it.
+        return "error", f"{failed.group(1)} exited {failed.group(2)}"
     signal = _SIGNAL.search(end)
     if end.startswith("stopped (SIG") or "stopped during the note by" in end:
         return "stopped", f"stopped by {signal.group(1)}" if signal else "stopped by a signal"
     if end == "stopped":
-        for line in block:
-            found = _STEP_STOPPED.match(_text(line))
-            if found:
-                # The step's why up to its first `; `: the rest points at a log the run's own Open log reaches.
-                step, why = found.group(1), found.group(2).split("; ", 1)[0]
-                return "stopped", _short(f"{step}: {_cap_why(why) or why}")
+        steps = [m for m in (_STEP_STOPPED.match(_text(line)) for line in block) if m]
+        for found in steps:
+            exited = _STEP_EXITED.match(found.group(2))
+            if exited and _code(int(exited.group(1)))[0] == "error":
+                return "error", f"{found.group(1)} exited {exited.group(1)}"
+        if steps:
+            if _refused(steps[0]):
+                return "stopped", REFUSED_PARTWAY
+            # The first stopped step's why up to its first `; `: the rest points at a log the run's own Open log
+            # reaches.
+            step, why = steps[0].group(1), steps[0].group(2).split("; ", 1)[0]
+            return "stopped", _short(f"{step}: {_cap_why(why) or why}")
         return "stopped", "a step stopped"
     if end == "failed":
         return "error", "failed: the report could not be read"
     return "error", _short(end)
+
+
+def _refused(found: "re.Match[str]") -> bool:
+    """Whether a stopped or partial weekly step line is a consolidate the session refused partway."""
+    why = found.group(2)
+    return found.group(1) == "consolidate" and (why.startswith(REFUSED_PARTWAY) or bool(_PART_REFUSED.search(why)))
+
+
+def _refused_partway(block: Sequence[str]) -> bool:
+    return any(found and _refused(found) for found in (_STEP_STOPPED.match(_text(line)) for line in block))
 
 
 def auto_result(block: Sequence[str], live: bool) -> Result:

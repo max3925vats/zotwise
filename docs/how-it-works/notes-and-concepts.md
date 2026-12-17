@@ -47,7 +47,9 @@ vocabulary with the pinned `consolidate` skill, which proposes three kinds of de
 | relate | Look alike, kept separate | A Related line on both pages |
 
 Each proposal carries a reason, evidence and a confidence. Code drops any that use a name not in the vocabulary,
-contradict an earlier decision or another proposal, or would make a cycle of broader links.
+have a name that is not text (YAML reads an unquoted `[1,2-diaminoethane]` as the number 1 and a string),
+contradict an earlier decision or another proposal, or would make a cycle of broader links. A dropped proposal
+of any shape is still named in the run report, so one bad entry never stops the rest being applied.
 
 ```mermaid
 flowchart LR

@@ -85,8 +85,10 @@ def test_auto_step_reads_this_steps_auto_run_lines():
     assert wr.auto_step(cap, 0) == {"status": "stopped", "why": "weekly cap reached (weekly 61% >= 60%); the "
                                                                 "window resets 2026-12-01 18:00 EST", "cap": "1"}
     err = ["2026-11-24 19:00:00 stop: zotwise exited 1; its full output: x.log", "2026-11-24 19:00:00 its last lines:"]
-    assert wr.auto_step(err, 1) == {"status": "stopped", "why": "zotwise exited 1; its full output: x.log"}
-    assert wr.auto_step([], 2)["status"] == "stopped"
+    assert wr.auto_step(err, 1) == {"status": "failed", "why": "zotwise exited 1; its full output: x.log",
+                                    "code": "1"}
+    assert wr.auto_step([], 2) == {"status": "failed", "why": "auto_run.sh refused its arguments (exit 2)",
+                                   "code": "2"}
     assert wr.auto_step([], 0) == {"status": "ok", "why": ""}
 
 
@@ -136,11 +138,79 @@ def test_code_step_by_exit_code():
     assert wr.code_step("consolidate", 0) == {"status": "ok", "why": ""}
     assert "usage limit" in wr.code_step("consolidate", 3)["why"]
     assert "not logged in" in wr.code_step("consolidate", 2)["why"]
-    assert wr.code_step("all", 1) == {"status": "stopped", "why": "zotwise all exited 1; see its run log"}
+    assert wr.code_step("all", 1) == {"status": "failed", "why": "zotwise all exited 1; see its run log", "code": "1"}
     # Only consolidate starts a model session: for the render, 2 is Zotero unreachable or refused arguments.
     assert wr.code_step("all", 2) == {
-        "status": "stopped",
-        "why": "zotwise all could not reach Zotero, or refused its arguments (exit 2); see its run log"}
+        "status": "failed",
+        "why": "zotwise all could not reach Zotero, or refused its arguments (exit 2); see its run log", "code": "2"}
+
+
+# A step that exits 1, 2 or 4 broke, so the run fails; a cap (3), a held lock (5) or a signal is a stop.
+
+@pytest.mark.parametrize("code", [1, 2, 4, 9])
+def test_a_code_step_that_breaks_is_failed_with_its_code(code):
+    got = wr.code_step("consolidate", code)
+    assert (got["status"], got["code"]) == ("failed", str(code)) and "cap" not in got
+
+
+@pytest.mark.parametrize("code", [3, 5, 143, 129, 130])
+def test_a_code_step_at_a_cap_a_lock_or_a_signal_is_stopped_with_no_code(code):
+    got = wr.code_step("consolidate", code)
+    assert got["status"] == "stopped" and "code" not in got
+
+
+def test_auto_step_takes_zotwises_own_code_from_its_stop_line():
+    for code in (1, 2, 4, 9):
+        got = wr.auto_step([f"2026-11-24 19:00:00 stop: zotwise exited {code}; its full output: x.log"], 1)
+        assert (got["status"], got["code"]) == ("failed", str(code)), got
+    for stop in ("stop: zotwise exited 3 on the Batch API route (a usage or rate limit); no usage reading changes "
+                 "that, so not retrying",
+                 "stop: zotwise exited 5, another zotwise run holds a lock (a command started by hand, or a "
+                 "scheduled run); start again once it has finished",
+                 "stop: the lock another zotwise run took while this run waited is still held after 2 hours"):
+        got = wr.auto_step([f"2026-11-24 19:00:00 {stop}"], 1)
+        assert got["status"] == "stopped" and "code" not in got, stop
+    every = ["2026-11-24 19:00:00 stop: exit 0 but all 3 batches failed (none stored, none refused); its full "
+             "output: x.log"]
+    assert wr.auto_step(every, 1)["status"] == "failed" and wr.auto_step(every, 1)["code"] == "1"
+    # auto_run.sh itself ended by a signal, with no stop line: a stop.
+    assert wr.auto_step([], 143) == {"status": "stopped", "why": "auto_run.sh exited 143"}
+    assert wr.auto_step([], 1) == {"status": "failed", "why": "auto_run.sh exited 1", "code": "1"}
+
+
+def test_a_failed_step_fails_the_run_and_names_its_exit_code_in_the_end_line():
+    failed = {"status": "failed", "why": "zotwise consolidate exited 1; see its run log", "code": "1"}
+    out = wn.outcome({**STEPS_OK, "consolidate": failed})
+    assert out == {"outcome": "failed", "step": "consolidate", "why": failed["why"], "code": "1"}
+    assert wn.end_line(out) == "failed (consolidate exited 1)"
+    assert wn.notification(wn.Week(), 0, out) == "Weekly run failed: zotwise consolidate exited 1; see its run log"
+    text = wn.note_text(SINCE, SINCE, {**STEPS_OK, "consolidate": failed}, wn.Week(), {}, [], {}, {}, [])
+    assert "outcome: failed" in text
+    assert "Outcome: failed at consolidate: zotwise consolidate exited 1; see its run log." in text
+    assert "- Consolidate: failed (zotwise consolidate exited 1; see its run log)" in text
+    line = wn.weekly_line(SINCE, SINCE, {**STEPS_OK, "consolidate": failed}, wn.Week(), 0, {}, {}, "n.md")
+    assert (line["outcome"], line["stopped_at"]) == ("failed", "consolidate")
+    assert wn.end_line(wn.outcome(STEPS_OK)) == "completed"
+    stopped = wn.outcome({**STEPS_OK, "ingest": {"status": "stopped", "why": "weekly cap reached"}})
+    assert wn.end_line(stopped) == "stopped"
+
+
+def test_a_failure_outranks_an_earlier_stop_but_not_a_signal():
+    cap = {"status": "stopped", "why": "weekly cap reached", "cap": "1"}
+    broke = {"status": "failed", "why": "zotwise all exited 1; see its run log", "code": "1"}
+    out = wn.outcome({**STEPS_OK, "ingest": cap, "render": broke})
+    assert (out["outcome"], out["step"]) == ("failed", "render")
+    # A signal ended the run where it was: its end line is already written as stopped, and the outcome agrees.
+    sig = {"status": "stopped", "why": "stopped by SIGTERM (a Stop from the app, a restart or logout, or the job "
+                                       "was unloaded)"}
+    out = wn.outcome({**STEPS_OK, "consolidate": broke, "render": sig})
+    assert (out["outcome"], out["step"]) == ("stopped", "render")
+
+
+def test_a_failed_add_ticked_never_fails_the_run():
+    # Its ticks wait for the next run, so it records no code and the run still completes.
+    steps = {**STEPS_OK, "add_ticked": {"status": "failed", "why": "Zotero did not answer; the ticks wait"}}
+    assert wn.outcome(steps)["outcome"] == "completed"
 
 
 # The note
@@ -479,14 +549,25 @@ def test_a_consolidate_that_applied_some_parts_is_partial_and_stops_the_run(tmp_
     log = tmp_path / "data" / "run_log.jsonl"
     log.write_text(json.dumps(old) + "\n" + json.dumps(line) + "\n")
     step = wr.consolidate_step(cfg, 1, SINCE)
-    assert step == {"status": "partial", "why": "parts 4 of 10 applied; part 5 refused (safety check)"}
+    # A safety refusal (the session's outcome refused, exit 1) is a stop, not breakage: the step stays partial
+    # in the note, carries no exit code, and the run reads stopped.
+    why = "consolidate refused partway: parts 4 of 10 applied; part 5 refused (safety check)"
+    assert step == {"status": "partial", "why": why}
+    assert wn.outcome({**STEPS_OK, "consolidate": step}) == {"outcome": "stopped", "step": "consolidate", "why": why}
+    assert "- Consolidate: partial (consolidate refused partway: parts 4 of 10 applied; part 5 refused" in \
+        wn.note_text(SINCE, SINCE, {**STEPS_OK, "consolidate": step}, wn.Week(), {}, [], {}, {}, [])
+    # The same parts ending on an error (exit 1, outcome failed) broke: still partial, and the run fails.
+    log.write_text(json.dumps({**line, "outcome": "failed", "parts": "parts 4 of 10 applied; part 5 failed"}) + "\n")
+    step = wr.consolidate_step(cfg, 1, SINCE)
+    assert step == {"status": "partial", "why": "parts 4 of 10 applied; part 5 failed (safety check)", "code": "1"}
     out = wn.outcome({**STEPS_OK, "consolidate": step})
-    assert out == {"outcome": "stopped", "step": "consolidate", "why": step["why"]}
-    assert "- Consolidate: partial (parts 4 of 10 applied; part 5 refused" in wn.note_text(
-        SINCE, SINCE, {**STEPS_OK, "consolidate": step}, wn.Week(), {}, [], {}, {}, [])
-    # Every part applied, none applied, or no run since: the exit code decides, as before.
-    for applied in (10, 0):
-        log.write_text(json.dumps({**line, "parts_applied": applied}) + "\n")
+    assert out == {"outcome": "failed", "step": "consolidate", "why": step["why"], "code": "1"}
+    # A refusal before any part applied is a stop too; every part applied, or an error, goes by the exit code.
+    log.write_text(json.dumps({**line, "parts_applied": 0, "parts": "parts 0 of 10 applied; part 1 refused"}) + "\n")
+    assert wr.consolidate_step(cfg, 1, SINCE) == {
+        "status": "stopped", "why": "consolidate refused partway: parts 0 of 10 applied; part 1 refused (safety check)"}
+    for applied, outcome in ((10, "refused"), (0, "failed")):
+        log.write_text(json.dumps({**line, "parts_applied": applied, "outcome": outcome}) + "\n")
         assert wr.consolidate_step(cfg, 1, SINCE) == wr.code_step("consolidate", 1)
     log.write_text(json.dumps(old) + "\n")
     assert wr.consolidate_step(cfg, 0, SINCE) == {"status": "ok", "why": ""}

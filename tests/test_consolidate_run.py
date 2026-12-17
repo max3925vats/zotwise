@@ -482,6 +482,21 @@ NUMBERED = PROPOSALS + """\
   reason: an int to relate
   evidence: [Fennimore 2001]
   confidence: low
+- absorb_into: salt mediated adsorption
+  absorb: [1,2-diaminoethane]
+  reason: an unquoted comma, as a model wrote it
+  evidence: [Fennimore 2001]
+  confidence: high
+- absorb_into: salt mediated adsorption
+  absorb: [[pore salt depletion], ~]
+  reason: a nested list and a null
+  evidence: [Fennimore 2001]
+  confidence: high
+- broader: salt mediated adsorption
+  reason: no narrower key at all
+  evidence: [Fennimore 2001]
+  confidence: high
+- just a string where an entry belongs
 """
 
 
@@ -490,17 +505,20 @@ def test_a_proposal_with_a_number_for_a_name_is_dropped_and_the_run_finishes(env
     cfg, z, skill = env
     code, text = _run(cfg, skill, FakeConsolidate(NUMBERED), verbose=verbose)
     assert code == 0, text
-    assert "Dropped: 5" in text
+    assert "Dropped: 9" in text
     if verbose:
-        assert "  absorb 3 into cluster size dependence of retention: name list must be a list of strings" in text
-        assert "  absorb salt expulsion into 7: absorb_into must be one name" in text
-        assert "  5 broader than pore salt depletion, 2: broader must be one name" in text
-        assert "  relate mean field theory / 4: name list must be a list of strings" in text
+        why = "a name is not text (an unquoted comma in a list?)"
+        assert f"  absorb 3 into cluster size dependence of retention: {why}" in text
+        assert f"  absorb salt expulsion into 7: {why}" in text
+        assert f"  5 broader than pore salt depletion, 2: {why}" in text
+        assert f"  relate mean field theory / 4: {why}" in text
+        assert f"  absorb 1, 2-diaminoethane into salt mediated adsorption: {why}" in text
+        assert "broader needs a narrower list" in text and "not a mapping" in text
     # Only the clean high entry is applied, and nothing with a number reaches the pending list.
     assert len(read_entries(cfg.merges_path)) == 1
     assert all(isinstance(n, str) for e in read_entries(review_path(cfg)) for n in e.get("relate", []))
     line = json.loads((cfg.data_dir / "run_log.jsonl").read_text().splitlines()[-1])
-    assert line["type"] == "consolidate" and line["outcome"] == "ok" and len(line["dropped"]) == 5
+    assert line["type"] == "consolidate" and line["outcome"] == "ok" and len(line["dropped"]) == 9
     assert last_run(cfg) is not None
 
 
@@ -515,3 +533,14 @@ def test_a_report_that_fails_to_build_still_leaves_the_run_log_line(env, monkeyp
         _run(cfg, skill)
     line = json.loads((cfg.data_dir / "run_log.jsonl").read_text().splitlines()[-1])
     assert line["type"] == "consolidate" and line["applied"] == 1 and len(line["dropped"]) == 1
+
+
+def test_merges_review_prints_a_hand_edited_entry_of_any_shape(env):
+    # merges_review.yaml is a file people edit by hand; a number or null in it must not stop the listing.
+    cfg, z, skill = env
+    append_entries(review_path(cfg), [{"id": "x-1", "absorb_into": 7, "absorb": [1, None], "evidence": [3],
+                                       "confidence": None}, {"id": "x-2", "relate": None, "evidence": "one"}])
+    out = io.StringIO()
+    assert review(cfg, out) == 0
+    text = out.getvalue()
+    assert "Pending: 2" in text and "absorb 1, None into 7" in text and "[3]" in text and "[one]" in text

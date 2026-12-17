@@ -29,17 +29,20 @@ is still in the logs and the terminal output.
   **Library**: papers extracted, waiting with the Zotero snapshot's age beside it (hover: the next weekly run takes
   up to `[weekly_run] max_papers` of them), and on hold. **Next model work**: summaries
   and equations due, plus `N merges to review` when there are some, which opens History. **Discovery, to triage**:
-  the weekly queue, the look-back and the backlog, side by side and never added up (the three piles never share a
+  the weekly queue, explore (the papers the old two-year look-back pulled in) and the backlog, side by side and never added up (the three piles never share a
   paper), then the papers added to Zotero from ticks. The numbers follow one colour rule, and a zero is always plain:
   green for things done (extracted, added to Zotero), the accent colour for queued work (waiting, summaries and
   equations due, the triage piles), amber for things that need you (on hold, merges to review, hubs unplaced, a
-  regroup proposal, papers refused and not extracted). A small footer, right-aligned in italics, gives the ages of
-  the database, the last render and the Zotero snapshot. More has three blocks, each with a small coloured heading
-  and the same number colours: **Concept map** (groups in areas, hubs placed, placed by meaning, unplaced, a regroup
-  proposal), **Extraction** (refused not extracted, refused then extracted, on another model) and **Discovery
-  store** (the store line `Store N (weekly a · backlog b · look-back c)`, with seen records, file size and space to
-  compact on hover; the look-back pile's total; Reference papers discovery ignores; papers without an identifier).
-  A block with nothing in it is left out.
+  regroup proposal, papers refused and not extracted, papers on another model), and teal for counts that are just
+  information (concept map groups, the store total, Reference papers, papers without an identifier). A quiet
+  footer line, right-aligned, gives the ages: `Built 12 h ago · Rendered 12 h ago · Zotero read 1 h ago` (the
+  database, the last render, the Zotero snapshot), labels in muted italics, values upright in the same font and a shade darker, and any age over
+  a day in amber; on a narrow card it wraps between parts. More has three blocks, each with a heading in the accent
+  colour and the same number colours: **Concept map** (groups in areas, hubs placed, placed by meaning, unplaced, a
+  regroup proposal), **Extraction** (refused not extracted, refused then extracted, on another model) and
+  **Discovery store** (the store line `Store N (weekly a · backlog b · explore c)`, with seen records, file size
+  and space to compact on hover, and the explore part's own hover naming the explore run and how many are above the
+  bar; Reference papers discovery ignores; papers without an identifier). A block with nothing in it is left out.
   Waiting keeps itself fresh: before each refresh the app runs `zotwise zotero inventory --if-changed`, which retakes
   the snapshot only when your library changed. It never opens Zotero; while Zotero is closed, waiting shows its
   age. Then holds and refusals by paper title with a one-word reason (the key and
@@ -60,7 +63,8 @@ is still in the logs and the terminal output.
   the row in this app only; zotwise's record of the refusal stays, and "Show the kept ones again" brings them back.
 - **History.** The latest weekly, discovery and auto runs and the control jobs, newest first, by plain name
   ("Papers extracted", "Database rebuilt"), each with a dot for how it ended (green finished, amber stopped, red
-  error, the accent colour while it runs; hover for the reason, such as "weekly usage cap" or "exit 2"), its outcome (a short run cut off by its time limit shows as "timed out, ran partly") and Open note and Open log in the same place on
+  error, the accent colour while it runs; hover for the reason, such as "weekly usage cap" or "exit 2"), its outcome (a control job that hit a usage cap
+  reads "stopped at a usage cap", one that met a held lock "stopped: another run holds the lock"; a short run cut off by its time limit shows as "timed out, ran partly") and Open note and Open log in the same place on
   every row (greyed out when the run has none; the task, length and who started it are on hover). A discovery run's
   outcome is given in parts, for example "feeds ok · triage stopped at 72 of 310 · no note", and Open note opens
   that run's own note, never an older one. A weekly run with no end line is running while the process its start

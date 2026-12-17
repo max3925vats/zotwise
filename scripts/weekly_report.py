@@ -35,6 +35,9 @@ import auto_usage  # noqa: E402  (a sibling script, not a package)
 import weekly_note  # noqa: E402
 
 from zotwise.config import REPO_ROOT, Config, ConfigError, load_config  # noqa: E402
+from zotwise.consolidate.session import REFUSED  # noqa: E402
+from zotwise.control.results import REFUSED_PARTWAY  # noqa: E402
+from zotwise.exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE  # noqa: E402
 from zotwise.launch_agents import STOP_GRACE_SECONDS  # noqa: E402
 from zotwise.usage_caps import caps_for  # noqa: E402
 from zotwise.waiting import boot_time  # noqa: E402
@@ -51,6 +54,22 @@ SUBSCRIPTION_STOPS = (WEEKLY_CAP, "stop: 5-hour ", "stop: zotwise stopped on a u
 # `zotwise check --items`'s refusal when the thresholds or match rules changed since the stored results: it deletes
 # nothing, and a full `zotwise check` clears it.
 CHECK_REFUSED = "check --items refused: the thresholds or match rules changed since the stored results"
+# auto_run.sh's stop line when zotwise itself exited with a code auto_run.sh does not wait out or give way on:
+# `stop: zotwise exited 1; its full output: ...` (exit 2 adds `, claude is not logged in` on a line before it).
+_ZOTWISE_EXITED = re.compile(r"^zotwise exited (\d+)[;,]")
+# auto_run.sh's stop when zotwise exited 0 but every batch of the run failed: nothing was stored, so it broke.
+_EVERY_BATCH_FAILED = re.compile(r"^(?:group \d+: )?exit 0 but all \d+ batches failed")
+
+
+def broke(code: int) -> bool:
+    """Whether a step's exit code means something broke: 1, 2, 4 or any code zotwise does not use. A usage cap
+    (3), a lock another run holds (5) and a signal (128 plus its number) are stops, not breakage."""
+    return code not in (EXIT_OK, EXIT_LIMIT, EXIT_LOCK) and code <= 128
+
+
+def _failed(why: str, code: int) -> Dict[str, str]:
+    """A step that broke: `failed`, with the exit code the run's end line names."""
+    return {"status": "failed", "why": why, "code": str(code)}
 
 
 def config() -> Config:
@@ -200,7 +219,9 @@ def _message(line: str) -> str:
 def auto_step(log_lines: Sequence[str], code: int) -> Dict[str, str]:
     """One auto_run.sh step's result from its exit code and the auto_run.log lines it wrote:
     exit 0 is done, or stopped when it reached the weekly cap; any other exit stopped, why from its last stop
-    line. `cap` marks a stop on subscription usage, which a later step on the Batch API route does not read."""
+    line, or failed when that line says zotwise broke (its own exit code, since auto_run.sh exits 1 for every
+    stop) or every batch failed, or auto_run.sh itself broke. `cap` marks a stop on subscription usage, which a
+    later step on the Batch API route does not read."""
     said = [_message(x) for x in log_lines if x.strip()]
     stops = [x for x in said if x.startswith("stop: ")]
     if code == 0:
@@ -209,11 +230,19 @@ def auto_step(log_lines: Sequence[str], code: int) -> Dict[str, str]:
             return {"status": "stopped", "why": cap[-1][len("stop: "):], "cap": "1"}
         done = [x for x in said if x.startswith("done: ")]
         return {"status": "ok", "why": done[-1][len("done: "):] if done else ""}
-    if code == 2:
-        return {"status": "stopped", "why": "auto_run.sh refused its arguments (exit 2)"}
+    if code == EXIT_UNREACHABLE:
+        return _failed("auto_run.sh refused its arguments (exit 2)", code)
     if not stops:
-        return {"status": "stopped", "why": f"auto_run.sh exited {code}"}
-    step = {"status": "stopped", "why": stops[-1][len("stop: "):]}
+        # No stop line: auto_run.sh itself ended early, by a signal (a stop) or by breaking.
+        why = f"auto_run.sh exited {code}"
+        return _failed(why, code) if broke(code) else {"status": "stopped", "why": why}
+    why = stops[-1][len("stop: "):]
+    exited = _ZOTWISE_EXITED.match(why)
+    if exited and broke(int(exited.group(1))):
+        return _failed(why, int(exited.group(1)))
+    if _EVERY_BATCH_FAILED.match(why):
+        return _failed(why, code)
+    step = {"status": "stopped", "why": why}
     if stops[-1].startswith(SUBSCRIPTION_STOPS):
         step["cap"] = "1"
     return step
@@ -222,7 +251,7 @@ def auto_step(log_lines: Sequence[str], code: int) -> Dict[str, str]:
 def code_step(step: str, code: int, said: str = "") -> Dict[str, str]:
     """A step run as one zotwise command (consolidate, check, render), by its exit code; `said`, what the
     command printed on stderr, tells a refused check from a failed one. Consolidate's exit 3 is a stop on
-    subscription usage (`cap`), as auto_step marks one."""
+    subscription usage (`cap`), as auto_step marks one. Exit 1, 2 or 4 broke: `failed`, with its code."""
     if code == 0:
         return {"status": "ok", "why": ""}
     if step == "check" and code == 1 and CHECK_REFUSED in said:
@@ -234,6 +263,8 @@ def code_step(step: str, code: int, said: str = "") -> Dict[str, str]:
         # Only consolidate starts a model session; for the others 2 is Zotero unreachable or refused arguments.
         why = ("claude is not logged in or not found (log in: claude auth login)" if step == "consolidate"
                else "could not reach Zotero, or refused its arguments (exit 2); see its run log")
+    if broke(code):
+        return _failed(f"zotwise {step} {why}", code)
     out = {"status": "stopped", "why": f"zotwise {step} {why}"}
     if step == "consolidate" and code == 3:
         out["cap"] = "1"
@@ -252,12 +283,21 @@ def consolidate_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
         return step
     line = runs[-1]
     total, applied = weekly_note._int(line.get("parts_total")), weekly_note._int(line.get("parts_applied"))
+    reason = line.get("reason")
+    detail = " ".join(x for x in (str(line.get("parts") or ""), f"({reason})" if reason else "") if x)
+    if code == EXIT_STOP and line.get("outcome") == REFUSED and applied < total:
+        # A safety refusal exits 1 as an error does, but nothing broke: the parts before it stay applied and the
+        # rest wait for the next run. So it stops the run instead of failing it, and records no exit code.
+        return {"status": "partial" if applied else "stopped",
+                "why": REFUSED_PARTWAY + (f": {detail}" if detail else "")}
     if not (0 < applied < total):
         return step
-    reason = line.get("reason")
-    out = {"status": "partial", "why": f"{line.get('parts')}" + (f" ({reason})" if reason else "")}
+    out = {"status": "partial", "why": detail}
     if code == 3:
         out["cap"] = "1"
+    if broke(code):
+        # Still partial in the note (some parts did apply), but the exit code says it broke: the run fails.
+        out["code"] = str(code)
     return out
 
 
@@ -474,7 +514,8 @@ def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
     started = state["started"]
     ended = datetime.fromtimestamp(now).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
     ended_utc = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    steps = {name: {"status": state[f"step_{name}"], "why": state.get(f"why_{name}", "")}
+    steps = {name: {"status": state[f"step_{name}"], "why": state.get(f"why_{name}", ""),
+                    **({"code": state[f"code_{name}"]} if state.get(f"code_{name}") else {})}
              for name in weekly_note.STEPS if f"step_{name}" in state}
     run_lines = weekly_note.read_lines(cfg.data_dir / "run_log.jsonl")
     week = weekly_note.week_of(run_lines, started)
@@ -508,7 +549,7 @@ def report(cfg: Config, state: Dict[str, str], now: float) -> Dict[str, str]:
                                           bool(cfg.extract_refusal_models), logs_line(cfg), previous),
                     encoding="utf-8")
     out = weekly_note.outcome(steps)
-    return {"note": str(note), "outcome": str(out["outcome"]), "ended": ended,
+    return {"note": str(note), "outcome": str(out["outcome"]), "end": weekly_note.end_line(out), "ended": ended,
             "notification": weekly_note.notification(week, ref["count"], out)}
 
 

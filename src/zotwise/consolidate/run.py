@@ -127,9 +127,9 @@ def report_text(run_id: str, res: SessionResult, proposals: List[Any], checked: 
         lines.append(f"Applied to concepts_merges.yaml: {len(applied)}")
         lines += [f"  {describe(e)}" for e in applied] if verbose else []
         lines.append(f"Pending in merges_review.yaml: {len(pending)} (zotwise merges review)")
-        lines += [f"  {e['id']}  {describe(e)}  ({e['confidence']})" for e in pending] if verbose else []
+        lines += [f"  {e.get('id')}  {describe(e)}  ({e.get('confidence')})" for e in pending] if verbose else []
         lines.append(f"Dropped: {len(checked.dropped)}")
-        lines += [f"  {describe(e) if isinstance(e, dict) else e}: {why}" for e, why in checked.dropped] \
+        lines += [f"  {describe(e)}: {why}" for e, why in checked.dropped] \
             if verbose else []
     lines.append(_usage_line(res))
     return "\n".join(lines)
@@ -330,7 +330,7 @@ def _run(cfg: Config, run_id: str, extractor: Extractor, out: TextIO, skill_dir:
         "reason": res.reason, "model": cfg.consolidate_model, "effort": cfg.consolidate_effort,
         "skill_hash": skill_hash(skill_dir), "served": res.served, "proposals": len(proposals),
         "applied": len(applied), "pending": [e["id"] for e in pending],
-        "dropped": [[describe(e) if isinstance(e, dict) else str(e), why] for e, why in (checked.dropped if checked else [])],
+        "dropped": [[describe(e), why] for e, why in (checked.dropped if checked else [])],
         "usage": res.usage, "seconds": res.seconds, "tool_warning": res.tool_warning,
         # The parts: what weekly_run.sh reads to show a partial run.
         "parts_total": taken.total, "parts_written": taken.written, "parts_applied": taken.taken,

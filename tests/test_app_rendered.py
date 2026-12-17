@@ -4,15 +4,17 @@ dashboard, History, the menu bar and the notification say. Only the tests that r
 Chromium is installed (and fail instead where ZOTWISE_REQUIRE_CHROME is set, as in CI)."""
 
 import copy
+import html
 import json
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, Optional
+from html.parser import HTMLParser
+from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 
-from app_render import FIXTURES, calls, render, text_of, tips
+from app_render import FIXTURES, _ById, calls, render, text_of, tips
 
 @pytest.fixture(scope="module")
 def snap() -> Dict[str, Any]:
@@ -69,7 +71,7 @@ def test_the_corpus_card_has_its_three_labelled_rows(dom: str) -> None:
     assert "Not returned: LibraryError" in tips(dom)
     disc = text_of(dom, "corpus-discovery")
     assert disc.startswith("Discovery, to triage")
-    assert "3,668 weekly" in disc and "705 look-back" in disc and "5,120 backlog" in disc
+    assert "3,668 weekly" in disc and "705 explore" in disc and "5,120 backlog" in disc
     assert "3 added to Zotero from ticks" in disc
     # Side by side, never added up.
     assert f"{3668 + 705 + 5120:,}" not in disc and f"{3668 + 705 + 5120}" not in disc
@@ -77,22 +79,31 @@ def test_the_corpus_card_has_its_three_labelled_rows(dom: str) -> None:
     from zotwise.control.describe import DESCRIBE
     for key in ("discovery.waiting_for_triage", "discovery.lookback_to_triage", "discovery.backlog_to_triage"):
         assert DESCRIBE[key] in tips(dom), key
-    assert 'The look-back is the explore run "Look-back, Nov to Dec 2026".' in tips(dom)
+    assert 'Pulled by the old two-year look-back: the explore run "Look-back, Nov to Dec 2026".' in tips(dom)
+    # The pile is named explore on screen; the old name stays only in what pulled it, on hover.
+    assert "look-back" not in text_of(dom, "p-corpus")
 
 
 def test_the_corpus_card_footer_gives_three_ages_outside_more(dom: str) -> None:
     foot = text_of(dom, "corpus-foot")
-    assert "database built" in foot and "last render" in foot and "Zotero snapshot 20 h ago" in foot
-    assert "database built" not in text_of(dom, "corpus-more")
+    assert foot.startswith("Built ") and " · Rendered " in foot and foot.endswith(" · Zotero read 20 h ago")
+    assert "Built" not in text_of(dom, "corpus-more")
 
 
 def test_the_corpus_cards_more_holds_the_rest_and_the_store_line(dom: str) -> None:
     more = text_of(dom, "corpus-more")
     for words in ("refused, not extracted", "refused, extracted (any version)", "on a model other than claude-opus-5-5",
                   "184 Reference papers discovery ignores", "212 candidates without an identifier",
-                  "11,104 in the look-back pile", "hubs unplaced"):
+                  "hubs unplaced"):
         assert words in more, words
-    assert text_of(dom, "corpus-store") == "Store 24,310 (weekly 4,790 · backlog 7,412 · look-back 11,104)"
+    # The explore part is an element of its own, so the text reader puts a space before the closing bracket.
+    assert text_of(dom, "corpus-store").replace(" )", ")") == "Store 24,310 (weekly 4,790 · backlog 7,412 · explore 11,104)"
+    # The separate look-back pile line is gone (it repeated the explore part); its hover moved onto that part.
+    assert "look-back pile" not in dom and "look-back" not in more
+    explore = re.search(r'id="corpus-store"[^>]*>.*?<span data-tip="([^"]*)">explore 11,104</span>', dom)
+    assert explore, "the store line's explore part has its own hover"
+    assert 'They belong to the explore run "Look-back, Nov to Dec 2026".' in html.unescape(explore.group(1))
+    assert "2,436 above the bar." in explore.group(1)
     hover = tips(dom)
     assert "1,830 seen records." in hover and "The file is 412.6 MB." in hover
     assert "236.4 MB free inside it, which Compact discovery store gives back." in hover
@@ -128,7 +139,7 @@ def test_with_zotero_closed_waiting_shows_its_age_and_no_error(snap: Dict[str, A
     dom = render(status=s, inventory="")
     got = calls(dom)
     assert "28 waiting · 2 days ago" in text_of(dom, "corpus-library")
-    assert "Zotero snapshot 2 days ago" in text_of(dom, "corpus-foot")
+    assert "Zotero read 2 days ago" in text_of(dom, "corpus-foot")
     assert text_of(dom, "banner") == "" and text_of(dom, "sync-text").startswith("updated")
     assert "Could not refresh" not in text_of(dom, "p-corpus")
     # The check ran, before the first status read, and never opened Zotero.
@@ -913,3 +924,193 @@ def test_corpus_more_is_three_blocks_and_an_empty_one_is_left_out(dom: str, snap
     s["map"]["value"].update(exists=False, proposal=False)
     plain = render(status=s)
     assert 'id="more-map"' not in plain and 'id="more-extraction"' in plain
+
+
+# ---------- information counts in teal, More's colours, the one-line footer ----------
+
+class _Numbers(HTMLParser):
+    """Every number (a <b>) inside the element with one id: its class and its text."""
+
+    def __init__(self, wanted: str) -> None:
+        super().__init__()
+        self.wanted, self.depth, self.open = wanted, 0, None   # type: ignore[var-annotated]
+        self.got: List[Tuple[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        a = dict(attrs)
+        if tag in _ById.VOID:
+            return
+        if self.depth:
+            self.depth += 1
+            if tag == "b":
+                self.open = [a.get("class") or "", ""]
+        elif a.get("id") == self.wanted:
+            self.depth = 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self.depth or tag in _ById.VOID:
+            return
+        self.depth -= 1
+        if tag == "b" and self.open is not None:
+            self.got.append((self.open[1].strip(), self.open[0]))
+            self.open = None
+
+    def handle_data(self, data: str) -> None:
+        if self.open is not None:
+            self.open[1] += data
+
+
+def _numbers(dom: str, element_id: str) -> List[Tuple[str, str]]:
+    p = _Numbers(element_id)
+    p.feed(dom)
+    return p.got
+
+
+def test_every_more_number_has_its_colour(snap: Dict[str, Any]) -> None:
+    dom = render(status=snap)
+    # Information counts teal; done things green; things that need a decision amber.
+    assert _numbers(dom, "more-map") == [("24", "n-info"), ("878", "n-done"), ("3", "n-done"), ("4", "n-needs"),
+                                         ("1", "n-needs")]
+    assert _numbers(dom, "more-extraction") == [("1", "n-needs"), ("6", "n-done"), ("9", "n-needs")]
+    assert _numbers(dom, "more-store") == [("24,310", "n-info"), ("184", "n-info"), ("212", "n-info")]
+
+
+def test_every_more_number_at_zero_is_plain(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    s["map"]["value"].update(groups=0, hubs_placed=0, by_meaning=0, unplaced=0, proposal=False)
+    s["corpus"]["value"]["papers"].update(refused_waiting=0, refused_then_extracted=0, extracted_with_other_model=0)
+    s["discovery"]["value"].update(reference_papers=0, no_identifier=0)
+    s["discovery"]["value"]["store"]["total"] = 0
+    dom = render(status=s)
+    for block, n in (("more-map", 4), ("more-extraction", 3), ("more-store", 3)):
+        got = _numbers(dom, block)
+        assert len(got) == n and all(cls == "n-zero" for _, cls in got), (block, got)
+
+
+def test_the_info_colour_reads_in_both_themes() -> None:
+    """--info is set in the light theme and in both dark blocks, and as text on the card it passes WCAG AA (4.5:1)."""
+    css = (Path(__file__).resolve().parents[1] / "app" / "zotwise.html").read_text(encoding="utf-8")
+    css = css[css.index("<style>"):css.index("</style>")]
+
+    def lum(hex_: str) -> float:
+        if len(hex_) == 4:      # #fff
+            hex_ = "#" + "".join(ch * 2 for ch in hex_[1:])
+        c = [int(hex_[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+    def ratio(a: str, b: str) -> float:
+        hi, lo = sorted((lum(a), lum(b)), reverse=True)
+        return (hi + 0.05) / (lo + 0.05)
+
+    blocks = [css[css.index(":root{"):], css[css.index("@media (prefers-color-scheme:dark)"):],
+              css[css.index(":root[data-theme=dark]{"):]]
+    for block in blocks:
+        block = block[:block.index("}")]
+        info = re.search(r"--info:(#[0-9a-f]{6})", block)
+        panel = re.search(r"--panel:(#[0-9a-f]{6}|#[0-9a-f]{3})\b", block)
+        assert info and panel, block[:60]
+        assert ratio(info.group(1), panel.group(1)) >= 4.5, (info.group(1), panel.group(1))
+    assert "b.n-info{color:var(--info)}" in css
+
+
+FOOT_NOW = datetime.fromisoformat("2026-12-17T10:00:00-05:00")
+
+
+def _foot_parts(dom: str) -> List[Tuple[str, str, str]]:
+    """The footer's parts in order: label, value and the value's class."""
+    foot = dom[dom.index('id="corpus-foot"'):]
+    foot = foot[:foot.index("</div>")]
+    return [(m.group(1).strip(), html.unescape(m.group(3)), m.group(2))
+            for m in re.finditer(r'<span class="flab">([^<]*)</span>\s*<span class="([^"]*)">([^<]*)</span>', foot)]
+
+
+def test_the_footer_is_one_line_in_order_with_ages_over_a_day_in_amber(snap: Dict[str, Any]) -> None:
+    dom = render(status=snap, now=FOOT_NOW)
+    # The fixture's database and render are from Dec 1, over two weeks old; the Zotero snapshot is 20 h old.
+    assert text_of(dom, "corpus-foot") == "Built 16 days ago · Rendered 16 days ago · Zotero read 20 h ago"
+    assert _foot_parts(dom) == [("Built", "16 days ago", "t age-old"), ("Rendered", "16 days ago", "t age-old"),
+                                ("Zotero read", "20 h ago", "t")]
+    s = copy.deepcopy(snap)
+    s["corpus"]["value"]["database"]["built"] = "2026-12-16T22:00:00-05:00"
+    s["corpus"]["value"]["render"]["last"] = "2026-12-16T09:00:00-05:00"
+    s["corpus"]["value"]["papers"]["inventory_age_hours"] = 30.0
+    parts = _foot_parts(render(status=s, now=FOOT_NOW))
+    # 12 h is fresh, 25 h is past a day, and a 30 h old snapshot is too.
+    assert parts == [("Built", "12 h ago", "t"), ("Rendered", "25 h ago", "t age-old"),
+                     ("Zotero read", "30 h ago", "t age-old")]
+
+
+FOOT_STYLE = r"""
+  document.querySelector('[data-tab="dashboard"]').click();
+  await wait(120);
+  const css = (e) => getComputedStyle(e);
+  const part = document.querySelector("#corpus-foot .fpart");
+  const lab = css(part.querySelector(".flab")), val = css(part.querySelector(".t"));
+  window.__calls.foot = {body: css(document.body).fontFamily, labFont: lab.fontFamily, valFont: val.fontFamily,
+    labStyle: lab.fontStyle, valStyle: val.fontStyle, labColor: lab.color, valColor: val.color};
+"""
+
+
+def test_the_footer_values_are_upright_in_the_ui_font_and_darker_than_the_italic_labels(snap: Dict[str, Any]) -> None:
+    got = calls(render(status=snap, steps=FOOT_STYLE))
+    assert "stepError" not in got, got.get("stepError")
+    foot = got["foot"]
+    # The values read as the labels' own words, not as code: the page's UI font, not the mono one.
+    assert foot["valFont"] == foot["labFont"] == foot["body"] and "monospace" not in foot["valFont"], foot
+    assert (foot["labStyle"], foot["valStyle"]) == ("italic", "normal"), foot
+    assert foot["valColor"] != foot["labColor"], foot
+
+
+# ---------- History: a control job's words follow its result ----------
+
+def test_a_jobs_outcome_words_follow_its_result(snap: Dict[str, Any]) -> None:
+    s = _idle(snap)
+    jobs = []
+    for day, (action, code, result) in enumerate((("summaries", 3, "stopped"), ("equations.fill", 5, "stopped"),
+                                                   ("db.build", 1, "error"), ("check", 0, "finished"))):
+        job = _job(f"2026121{day}T100000Z-{action}", action, result, f"exit {code}", f"2026-12-1{day}T10:00:00+00:00")
+        job.update(exit_code=code, ended=f"2026-12-1{day}T10:05:00+00:00")
+        jobs.append(job)
+    runs = text_of(render(status=s, jobs=jobs), "h-runs")
+    assert "stopped at a usage cap" in runs and "stopped: another run holds the lock" in runs
+    assert "failed, exit 1" in runs and "completed" in runs
+    assert "failed, exit 3" not in runs and "failed, exit 5" not in runs
+
+
+# ---------- a narrow window ----------
+
+NARROW = r"""
+  const out = {};
+  for (const tab of ["dashboard", "history", "control", "setup", "help", "settings"]) {
+    document.querySelector(`[data-tab="${tab}"]`)?.click();
+    await wait(120);
+    out[tab] = [document.documentElement.scrollWidth, document.documentElement.clientWidth];
+  }
+  document.querySelector('[data-tab="dashboard"]').click();
+  await wait(120);
+  // Each footer part on one line: the footer wraps between parts, never inside one.
+  // Lines are counted by distinct tops: an inline part can give several rects on one line (one per fragment,
+  // which depends on the platform's fonts).
+  out.footParts = [...document.querySelectorAll("#corpus-foot .fpart")].map((e) => {
+    const tops = [...e.getClientRects()].filter((r) => r.width > 0).map((r) => r.top).sort((a, b) => a - b);
+    return tops.filter((t, i) => i === 0 || t - tops[i - 1] > 8).length;
+  });
+  // Nothing on the corpus card reaches past the card's own edge (a page can fit and a card still spill).
+  const card = document.querySelector("#p-corpus");
+  out.spills = card.scrollWidth - card.clientWidth;
+  window.__calls.narrow = out;
+"""
+
+
+def test_at_420_px_no_page_scrolls_sideways_and_the_footer_wraps_between_parts(snap: Dict[str, Any]) -> None:
+    got = calls(render(status=snap, steps=NARROW, width=420))
+    assert "stepError" not in got, got.get("stepError")
+    narrow = got["narrow"]
+    for tab in ("dashboard", "history", "control", "setup", "help", "settings"):
+        scroll, client = narrow[tab]
+        # 420 less a vertical scrollbar where the platform draws one (15 px on Linux, none on macOS); a client
+        # this narrow also shows the frame did not fall back to Chrome's 500 px window minimum.
+        assert 400 <= client <= 420 and scroll <= client, (tab, scroll, client)
+    assert narrow["footParts"] == [1, 1, 1]
+    assert narrow["spills"] <= 0

@@ -200,4 +200,65 @@ def test_describe_names_an_entry_whatever_its_names_are():
 ])
 def test_a_proposal_with_any_name_not_a_string_is_dropped(entry):
     got = check([{**entry, "reason": "r", "evidence": ["E"], "confidence": "high"}], [], [], [])
-    assert not got.kept and len(got.dropped) == 1 and "must be" in got.dropped[0][1]
+    assert not got.kept and got.dropped[0][1] == NOT_TEXT
+
+
+NOT_TEXT = "a name is not text (an unquoted comma in a list?)"
+
+
+def test_an_unquoted_comma_in_a_flow_list_drops_the_entry_with_its_own_reason():
+    # YAML reads `[1,2-diaminoethane]` as the number 1 and the string 2-diaminoethane.
+    rows = parse_proposals("""\
+- absorb_into: ethylenediamine
+  absorb: [1,2-diaminoethane]
+  reason: 1,2-diaminoethane is the systematic name of ethylenediamine
+  evidence: [Fennimore et al. 2015]
+  confidence: high
+""")
+    assert rows[0]["absorb"] == [1, "2-diaminoethane"]
+    got = check(rows, [{"canonical": "ethylenediamine", "aliases": []}], [], [])
+    assert not got.kept and [why for _, why in got.dropped] == [NOT_TEXT]
+
+
+@pytest.mark.parametrize("entry", [
+    {"absorb_into": None, "absorb": ["x"]},
+    {"absorb_into": "x", "absorb": [["nested"]]},
+    {"absorb_into": "x", "absorb": [None]},
+    {"broader": "x", "narrower": [{"a": 1}]},
+    {"relate": ["x", 1.5]},
+    {"relate": ["x", True]},
+])
+def test_any_name_yaml_did_not_read_as_text_gets_the_same_reason(entry):
+    got = check([{**entry, "reason": "r", "evidence": ["E"], "confidence": "high"}], [], [], [])
+    assert not got.kept and got.dropped[0][1] == NOT_TEXT
+
+
+@pytest.mark.parametrize("entry, why", [
+    ({"absorb_into": "x", "absorb": "not a list"}, "name list must be a list of strings"),
+    ({"absorb_into": "", "absorb": ["y"]}, "absorb_into must be one name"),
+    ({"relate": ["only one"]}, "relate needs at least two names"),
+])
+def test_shape_problems_keep_their_own_reasons(entry, why):
+    got = check([{**entry, "reason": "r", "evidence": ["E"], "confidence": "high"}], [], [], [])
+    assert got.dropped[0][1] == why
+
+
+ODD = [
+    {}, {"absorb_into": "x"}, {"absorb": ["a"]}, {"broader": "x"}, {"narrower": ["a"]}, {"relate": None},
+    {"absorb_into": None, "absorb": None}, {"absorb_into": ["x", ["y"]], "absorb": [[1, [2]], None, {"k": 3}]},
+    {"broader": {"a": 1}, "narrower": 7}, {"relate": "a string"}, {"relate": [None, None]},
+    {"absorb_into": 1.5, "absorb": [b"bytes"]}, {"evidence": None, "confidence": 3},
+    None, 7, "text", ["a", 1], 3.2,
+]
+
+
+@pytest.mark.parametrize("entry", ODD)
+def test_describe_prints_an_entry_of_any_shape(entry):
+    from zotwise.consolidate.apply import describe
+    assert isinstance(describe(entry), str)
+
+
+@pytest.mark.parametrize("entry", ODD)
+def test_check_drops_an_entry_of_any_shape_with_a_reason(entry):
+    got = check([entry], VOCAB, [], [])
+    assert not got.kept and isinstance(got.dropped[0][1], str) and got.dropped[0][1]

@@ -35,7 +35,7 @@ FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 # A command past the end of its plan finds nothing to do. consolidate exits $FAKE_DIR/consolidate_code (0) and
 # writes its parts from $FAKE_DIR/consolidate_parts;
 # discovery add-ticked exits $FAKE_DIR/add_ticked_code (0) and skips $FAKE_DIR/add_no_identifier papers (none) for
-# want of an identifier. check refuses (exit 1, the refusal line on stderr) while $FAKE_DIR/check_refuses exists.
+# want of an identifier. all (the render) exits $FAKE_DIR/render_code (0). check refuses (exit 1, the refusal line on stderr) while $FAKE_DIR/check_refuses exists.
 # A command named in $FAKE_DIR/block (one per line, `<command> [<call number>]`, every call when none) starts a
 # stand-in for a claude session in a session of its own (script_procs.SESSION_PY), touches $FAKE_DIR/blocked and
 # runs until a signal. By default it ends as every zotwise command does on SIGTERM or SIGHUP: the first one is
@@ -132,7 +132,7 @@ case "$cmd" in
     fi
     printf '{"type": "check", "run_id": "%s", "started": "%s", "checked": [], "new_suspects": ["AAAA1111"], "flagged_rows": 2, "flagged_keys": ["AAAA1111"]}\n' "$run_id" "$started" >> "$FAKE_DATA/run_log.jsonl"
     exit 0 ;;
-  all) exit 0 ;;
+  all) exit "$(cat "$FAKE_DIR/render_code" 2>/dev/null || echo 0)" ;;
   discovery)
     if [[ "${2:-}" == "add-ticked" ]]; then
       # The result line as the command words it (no "0 waiting" part when none wait), kept in its run log under
@@ -441,12 +441,12 @@ def test_equations_fill_runs_when_due_after_summaries(fake):
     assert r["weekly"][0]["equations_filled"] == {"transcribed": 5, "ambiguous": 1}
 
 
-def test_a_summaries_stop_skips_the_equations_fill(fake):
+def test_a_failed_summaries_skips_the_equations_fill(fake):
     _facts(fake, summaries_due=2, equations_due=7)
     _plan(fake, "summaries_plan", ["1 0.1 0.1 0 0"])
     r = _run(fake, "--now")
     assert "equations" not in _commands(r) and "all" in _commands(r)
-    assert "Equations fill: skipped (an earlier step stopped)" in r["note"]
+    assert "Equations fill: skipped (an earlier step failed)" in r["note"]
 
 
 def test_an_unreadable_gate_stops_only_its_own_step_and_fails_the_run(fake):
@@ -878,20 +878,21 @@ def test_a_batch_api_summaries_step_runs_after_any_subscription_stop(fake, kind)
     assert r["sleeps"] == []
 
 
-def test_a_batch_api_summaries_step_is_still_skipped_after_a_stop_that_is_no_usage_stop(fake):
+def test_a_batch_api_summaries_step_is_still_skipped_after_a_failed_step(fake):
     _batch_summaries(fake)
     _facts(fake, summaries_due=3)
     _plan(fake, "ingest_plan", ["9 0.1 0.2 - - -"])
     r = _run(fake, "--now")
     _ok(r)
     assert r["code"] == 1 and not any(c.startswith("summaries") for c in r["calls"]), r["calls"]
-    assert "- Summaries: skipped (an earlier step stopped)" in r["note"]
+    assert "- Summaries: skipped (an earlier step failed)" in r["note"]
 
 
-@pytest.mark.parametrize("code,outcome,runs", [(3, "usage_limit", True), (1, "refused", False)])
+@pytest.mark.parametrize("code,outcome,runs", [(3, "usage_limit", True), (1, "refused", False),
+                                                (1, "failed", False)])
 def test_a_partial_consolidate_lets_a_batch_api_step_run_only_after_a_usage_stop(fake, code, outcome, runs):
     # Some parts applied, then exit 3: a subscription stop, so the Batch API summaries still run. Then exit 1 (a
-    # refusal): the later model steps stop, the Batch API one included.
+    # refusal or an error): the later model steps stop, the Batch API one included.
     _batch_summaries(fake)
     _facts(fake, summaries_due=3, consolidate_new=2)
     _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
@@ -901,13 +902,122 @@ def test_a_partial_consolidate_lets_a_batch_api_step_run_only_after_a_usage_stop
     r = _run(fake, "--now")
     _ok(r)
     assert r["code"] == 1, r["out"]
-    assert "- Consolidate: partial (parts 4 of 10 applied; part 5 " in r["note"], r["note"]
+    assert "- Consolidate: partial (" in r["note"] and "parts 4 of 10 applied; part 5 " in r["note"], r["note"]
     ran = any(c.startswith("summaries") for c in r["calls"])
     assert ran is runs, (r["calls"], r["log"])
     if runs:
         assert "on the Batch API route after consolidate stopped: " in _summaries_line(r["note"])
     else:
-        assert "- Summaries: skipped (an earlier step stopped)" in r["note"]
+        word = "stopped" if outcome == "refused" else "failed"
+        assert f"- Summaries: skipped (an earlier step {word})" in r["note"]
+
+
+@pytest.mark.parametrize("outcome, end, result, why", [
+    ("refused", "end: stopped", "stopped", "consolidate refused partway"),
+    ("failed", "end: failed (consolidate exited 1)", "error", "consolidate exited 1")])
+def test_a_consolidate_refused_partway_stops_the_run_and_one_that_broke_partway_fails_it(fake, outcome, end, result,
+                                                                                         why):
+    from zotwise.config import load_config
+    from zotwise.control.status import last_runs
+    _facts(fake, consolidate_new=2, summaries_due=3)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "consolidate_code").write_text("1")
+    (fake["dir"] / "consolidate_parts").write_text(f"10 4 {outcome}\n")
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1, r["out"]
+    assert _end_lines(r)[-1] == end, r["log"]
+    word = "stopped" if outcome == "refused" else "failed"
+    assert f"outcome: {word}" in r["note"] and f"Outcome: {word} at consolidate: " in r["note"], r["note"]
+    assert r["osascript"][-1].count(f"Weekly run {word}: ") == 1, r["osascript"]
+    if outcome == "refused":
+        assert "Weekly run stopped: consolidate refused partway: parts 4 of 10" in r["osascript"][-1]
+        assert "code" not in r["weekly"][-1]["steps"]["consolidate"]
+    weekly = last_runs(load_config(Path(fake["env"]["AUTO_RUN_CONFIG"])))["weekly"]
+    assert (weekly["result"], weekly["result_why"]) == (result, why), weekly
+
+
+# A step whose command exits 1, 2 or 4 broke: the run fails, with the step and its exit code in the end line. A cap
+# (3), a held lock (5) or a signal is no breakage, so those still read stopped.
+
+def _end_lines(r) -> List[str]:
+    return [x.split(" ", 2)[2] for x in r["log"].splitlines() if x[:2] == "20" and " end: " in x]
+
+
+@pytest.mark.parametrize("code", [1, 2, 4])
+def test_a_consolidate_that_exits_1_2_or_4_fails_the_run(fake, code):
+    _facts(fake, consolidate_new=2, summaries_due=3)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "consolidate_code").write_text(str(code))
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1, r["out"]
+    # As after a stop: the later model steps are skipped, the render still runs.
+    assert "summaries" not in _commands(r) and _commands(r)[-1] == "all", r["calls"]
+    assert _end_lines(r) == [f"end: failed (consolidate exited {code})"], r["log"]
+    assert " consolidate: failed (zotwise consolidate " in r["log"], r["log"]
+    assert "outcome: failed" in r["note"] and "Outcome: failed at consolidate: zotwise consolidate " in r["note"]
+    assert "- Consolidate: failed (" in r["note"] and "- Summaries: skipped (an earlier step failed)" in r["note"]
+    assert r["osascript"][0].count("Weekly run failed: zotwise consolidate ") == 1, r["osascript"]
+    w = r["weekly"][0]
+    assert (w["outcome"], w["stopped_at"]) == ("failed", "consolidate"), w
+    assert w["steps"]["consolidate"]["status"] == "failed" and w["steps"]["consolidate"]["code"] == str(code)
+
+
+@pytest.mark.parametrize("code, why", [(3, "stopped on a usage limit"),
+                                       (5, "stopped: another zotwise run holds a lock")])
+def test_a_consolidate_at_a_cap_or_a_held_lock_still_stops_the_run(fake, code, why):
+    _facts(fake, consolidate_new=2, summaries_due=3)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "consolidate_code").write_text(str(code))
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1, r["out"]
+    assert _end_lines(r) == ["end: stopped"], r["log"]
+    assert f" consolidate: stopped (zotwise consolidate {why})" in r["log"], r["log"]
+    assert "- Summaries: skipped (an earlier step stopped)" in r["note"]
+    assert 'display notification "Weekly run stopped: zotwise consolidate ' in r["osascript"][0], r["osascript"]
+    w = r["weekly"][0]
+    assert (w["outcome"], w["stopped_at"]) == ("stopped", "consolidate") and "code" not in w["steps"]["consolidate"]
+
+
+def test_an_ingest_whose_zotwise_exits_1_fails_the_run_with_zotwises_code(fake):
+    # auto_run.sh exits 1 for every stop; the step's code is the one zotwise exited with, from its stop line.
+    _facts(fake, summaries_due=3)
+    _plan(fake, "ingest_plan", ["1 0.1 0.2 - - -"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1, r["out"]
+    assert _end_lines(r) == ["end: failed (ingest exited 1)"], r["log"]
+    assert " ingest: failed (zotwise exited 1; its full output: " in r["log"], r["log"]
+    assert "summaries" not in _commands(r) and "Weekly run failed: zotwise exited 1" in r["osascript"][0]
+
+
+def test_a_failed_step_after_a_cap_stop_still_fails_the_run(fake):
+    # Ingest stops at the weekly cap, then the render breaks: something broke, so the run is an error.
+    _facts(fake)
+    _plan(fake, "ingest_plan", ["0 0.1 0.65 AAAA1111 - -"])
+    (fake["dir"] / "render_code").write_text("1")
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 1, r["out"]
+    assert _end_lines(r) == ["end: failed (render exited 1)"], r["log"]
+    assert "- Ingest: stopped (weekly cap reached" in r["note"] and "- Render: failed (" in r["note"]
+
+
+def test_a_failed_step_then_a_signal_during_the_note_keeps_the_failure_in_the_end_line(fake):
+    from zotwise.config import load_config
+    from zotwise.control.status import last_runs
+    _facts(fake, consolidate_new=2)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "consolidate_code").write_text("1")
+    _uv_signalling_the_report(fake)
+    (fake["dir"] / "signal_in_report").touch()
+    r = _run(fake, "--now")
+    assert r["code"] == 1, r["out"]
+    assert _end_lines(r) == ["end: failed (consolidate exited 1); stopped during the note by SIGTERM"], r["log"]
+    weekly = last_runs(load_config(Path(fake["env"]["AUTO_RUN_CONFIG"])))["weekly"]
+    assert (weekly["result"], weekly["result_why"]) == ("error", "consolidate exited 1"), weekly
 
 
 # A check refused because the thresholds or match rules changed is a stop with the command that clears it.

@@ -71,10 +71,17 @@ What the status lines mean, where people misread them most:
   triage skipped). `stopped` is a run that ended partway without anything breaking: a usage cap (exit 3), a lock
   held by another run (exit 5), a signal or a stop by hand (any exit above 128), no end line with the process gone,
   a discovery run whose triage stopped, a job with no exit code. `error` is a run that broke: exit 1, 2 or 4 (or
-  another code), a weekly `end: failed`, a discovery run whose feeds failed. `running` is a run still going. The
+  another code), a weekly `end: failed (<step> exited N)`, a discovery run whose feeds failed. `running` is a run still going. The
   result is read from end lines, exit codes and the parts of the outcome, never from words in the outcome text, and
   the app's History dots follow it. Examples of `result_why`: `weekly usage cap`, `stopped by SIGTERM`,
-  `nothing extracted`, `exit 2`, `consolidate: zotwise consolidate exited 1`.
+  `nothing extracted`, `exit 2`, `consolidate exited 1`. A weekly step whose command exits 1, 2 or 4 fails the
+  run: the step is recorded `failed` with its code, the run ends `end: failed (consolidate exited 1)` and the note
+  and notification say failed; a cap, a held lock or a signal still reads stopped. So does a consolidate the
+  session refused partway (a safety refusal, which exits 1 as an error does): the step and the run read stopped,
+  why `consolidate refused partway`, while one that applied some parts and then broke still fails. An older weekly
+  record that ended `end: stopped` on a step that exited 1, 2 or 4 is read as an error too, and an older refusal
+  partway reads stopped whichever way it ended. A control job's outcome words follow its
+  result: exit 3 reads `stopped at a usage cap`, exit 5 `stopped: another run holds the lock`.
 - **Waiting for usage (weekly run)**, or discovery run or auto run: a scheduled run waiting for the 5-hour usage
   window. It lets go of its locks while it waits, so it shows under no lock and no job; the line comes from the
   run's own log, says until when, and the run goes on by itself. A run stopped during its wait (its end line, a

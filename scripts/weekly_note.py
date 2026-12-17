@@ -351,18 +351,33 @@ def mark_during_note(text: str, sig: str) -> str:
 
 
 def outcome(steps: Dict[str, Dict[str, str]]) -> Dict[str, Optional[str]]:
-    """Completed, or stopped at the first step that stopped, with why; a step a signal stopped comes first, as
-    the run ended there. A partial consolidate (some parts applied, not all) stops the run as a stopped step
-    does."""
+    """Completed, failed at the first step that broke (its exit code recorded), or stopped at the first step
+    that stopped, with why. A step a signal stopped comes first, as the run ended there and its end line already
+    says stopped; then a step that broke, as something broke whatever stopped before it. A partial consolidate
+    (some parts applied, not all) stops the run as a stopped step does, or fails it when its exit code says it
+    broke. A failed add_ticked records no code: its ticks wait for the next run, so it fails nothing."""
     for name in STEPS:
         step = steps.get(name) or {}
         if step.get("status") == "stopped" and str(step.get("why") or "").startswith(SIGNAL_WHY):
             return {"outcome": "stopped", "step": name, "why": step.get("why")}
     for name in STEPS:
         step = steps.get(name) or {}
+        if step.get("code"):
+            return {"outcome": "failed", "step": name, "why": step.get("why") or "no reason recorded",
+                    "code": step.get("code")}
+    for name in STEPS:
+        step = steps.get(name) or {}
         if step.get("status") in ("stopped", "partial"):
             return {"outcome": "stopped", "step": name, "why": step.get("why") or "no reason recorded"}
     return {"outcome": "completed", "step": None, "why": None}
+
+
+def end_line(out: Dict[str, Optional[str]]) -> str:
+    """What follows `end: ` in weekly_run.log: the outcome, and for a failed run the step and its exit code
+    (`failed (consolidate exited 1)`), which the status reads as an error without opening the note."""
+    if out["outcome"] == "failed" and out.get("step") and out.get("code"):
+        return f"failed ({out['step']} exited {out['code']})"
+    return str(out["outcome"])
 
 
 def notification(w: Week, concepts_refused: int, out: Dict[str, Optional[str]]) -> str:
@@ -381,7 +396,7 @@ def notification(w: Week, concepts_refused: int, out: Dict[str, Optional[str]]) 
     if why.startswith(SIGNAL_WHY):
         # Nothing resumes it: the line says what does.
         return f"Weekly run {why} at {out['step']}{counts}; {RESUME}"
-    return f"Weekly run stopped: {why}{counts}"
+    return f"Weekly run {out['outcome']}: {why}{counts}"
 
 
 def _local(iso: str) -> str:
@@ -412,7 +427,7 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
     `previous`: the run before, when it ended without an end line (previous_without_end)."""
     out = outcome(steps)
     date = _local(started)[:10]
-    said = "completed" if out["outcome"] == "completed" else f"stopped at {out['step']}: {out['why']}"
+    said = "completed" if out["outcome"] == "completed" else f"{out['outcome']} at {out['step']}: {out['why']}"
     lines = ["---", "type: weekly-run", f"date: {date}", f"outcome: {out['outcome']}", "---",
              f"# Weekly run {date}", "",
              f"Started {_local(started)}, ended {_local(ended)}.", f"Outcome: {said}."]

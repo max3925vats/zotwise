@@ -135,6 +135,19 @@ def test_a_completed_or_failed_run_has_no_fix(cfg: Config, dead_pid: int, tmp_pa
         assert c.weekly_run(cfg, _probes(tmp_path, alive=False)).status == c.OK, end
 
 
+def test_a_run_that_failed_at_a_step_reads_as_an_error_everywhere(cfg: Config, dead_pid: int, tmp_path: Path) -> None:
+    # `end: failed (<step> exited N)`: the status gives the end line as the outcome and an error, its text shows
+    # the line, and doctor reads a run that ended (no fix: running it again is not what a failure needs first).
+    _write(cfg, _start(60, dead_pid) + f"{_at(55)} consolidate: failed (zotwise consolidate exited 1; see its run "
+                                       f"log)\n{_at(50)} end: failed (consolidate exited 1)\n")
+    weekly = status.last_runs(cfg)["weekly"]
+    assert weekly["state"] == "ended" and weekly["outcome"] == "failed (consolidate exited 1)"
+    assert (weekly["result"], weekly["result_why"], weekly["fix"]) == ("error", "consolidate exited 1", None)
+    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if "last weekly run" in x)
+    assert line.endswith("failed (consolidate exited 1)"), line
+    assert c.weekly_run(cfg, _probes(tmp_path, alive=False)).status == c.OK
+
+
 def test_the_describe_block_says_how_a_dead_block_reads(cfg: Config) -> None:
     text = status.snapshot(cfg, ["last_runs"])["describe"]["last_runs.weekly"]
     assert "stopped (no end line)" in text and FIX in text

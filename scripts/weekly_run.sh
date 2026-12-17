@@ -40,7 +40,9 @@ resumes it on its own: run scripts/weekly_run.sh --now. A signal during the note
 result, stops nothing: the run counts as it stands, and the note, the notification and the end line (`end:
 completed; stopped during the note by SIGTERM`) say so. An uninstall removes the plist before it stops a run.
 
-Exit: 0 completed; 1 stopped at a step; 2 bad arguments; 3 --now typed in a terminal found a usage cap
+Exit: 0 completed; 1 stopped or failed at a step (a step whose command exits 1, 2 or 4 broke: the run ends
+`end: failed (<step> exited N)`; a usage cap, a held lock, a signal or a consolidate refused partway reads
+stopped); 2 bad arguments; 3 --now typed in a terminal found a usage cap
 reached before its first step (nothing started); 5 --install or --uninstall refused while the scheduled run is
 running (pass --force to stop it); 143, 129 or 130 stopped by SIGTERM, SIGHUP or SIGINT (0 or 1, as for a run
 that ended, when the signal came during the note). Lines go to
@@ -106,10 +108,10 @@ read_into() {
   local prefix="$1" key value; shift
   while IFS='=' read -r key value; do printf -v "$prefix$key" '%s' "$value"; done < <("$@")
 }
-# A step's result (R_status, R_why, and R_cap=1 when it stopped only at a usage cap), preset so an empty helper
-# output reads as a stopped step instead of ending the run under set -u.
+# A step's result (R_status, R_why, R_cap=1 when it stopped only at a usage cap, and R_code, the exit code of a
+# step that broke), preset so an empty helper output reads as a stopped step instead of ending the run under set -u.
 step_result() {
-  R_status=stopped R_why="its result could not be read" R_cap=0
+  R_status=stopped R_why="its result could not be read" R_cap=0 R_code=""
   read_into R_ "$@"
 }
 
@@ -173,10 +175,12 @@ say() {
   if to_terminal "$line"; then echo "$line" 2>/dev/null || true; fi
 }
 
-# Records a step's result for the report: status ok, skipped or stopped, and why.
+# Records a step's result for the report: status ok, skipped, stopped, partial or failed, and why; $4 the exit code
+# of a step that broke, which fails the run and is named in its end line.
 record() {
-  local step="$1" status="$2" why="${3:-}"
+  local step="$1" status="$2" why="${3:-}" code="${4:-}"
   printf 'step_%s=%s\nwhy_%s=%s\n' "$step" "$status" "$step" "${why//$'\n'/ }" >> "$STATE"
+  [[ -z "$code" ]] || printf 'code_%s=%s\n' "$step" "$code" >> "$STATE"
   # The step has its result: a signal from here on stops the next one.
   [[ "$step" != "${CURRENT_STEP:-}" ]] || { CURRENT_STEP=""; STEP_FROM=""; }
   say "$step: $status${why:+ ($why)}"
@@ -401,7 +405,7 @@ during_note() {   # $1 the signal's name without SIG
     say "notification: $N_notification"
     notify_report
   fi
-  say "end: $N_outcome; stopped during the note by $sig"
+  say "end: $N_end; stopped during the note by $sig"
   [[ $N_outcome == completed ]] && exit 0
   exit 1
 }
@@ -412,6 +416,7 @@ report() {
   REPORTING=1
   REPORT_STAGE=1
   N_note="none written" N_notification="Weekly run: the report could not be read; see weekly_run.log" N_outcome=failed
+  N_end=failed
   run_child write_report
   read_report
   say "note: $N_note"
@@ -461,18 +466,25 @@ fi
 if [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
   PRE_WHY="$ZOTERO_WHY"
 fi
-# MODEL_STOP: a step stopped, so the later model steps are skipped. HARD_STOP: it stopped for a reason other than
-# subscription usage (the weekly cap, a 5-hour limit past max_wait_hours, a usage limit, consolidate's exit 3); a
-# step on the Batch API route reads no subscription usage, so only that skips it. STOP_WHY: the first stop, named
-# in the note's line of a Batch API step that ran after it.
+# MODEL_STOP: a step stopped or failed, so the later model steps are skipped. HARD_STOP: it stopped for a reason
+# other than subscription usage (the weekly cap, a 5-hour limit past max_wait_hours, a usage limit, consolidate's
+# exit 3), or failed; a step on the Batch API route reads no subscription usage, so only that skips it. STOP_WHY:
+# the first stop, named in the note's line of a Batch API step that ran after it; STOP_WORD: stopped or failed, as
+# the skipped steps say it.
 MODEL_STOP=0
 HARD_STOP=0
 STOP_WHY=""
-stopped_here() {   # $1 the step that stopped
+STOP_WORD=stopped
+stopped_here() {   # $1 the step that stopped or failed
   MODEL_STOP=1
   [[ ${R_cap:-0} == 1 ]] || HARD_STOP=1
-  [[ -n "$STOP_WHY" ]] || STOP_WHY="$1 stopped: $R_why"
+  if [[ -z "$STOP_WHY" ]]; then
+    [[ -z "${R_code:-}" ]] || STOP_WORD=failed
+    STOP_WHY="$1 $STOP_WORD: $R_why"
+  fi
 }
+# The steps whose results stop the later model steps: a stop, a partial consolidate, or a failure.
+stops_run() { [[ $R_status == stopped || $R_status == partial || $R_status == failed ]]; }
 # The why of a Batch API step that ran though an earlier step stopped on subscription usage, so the note says both.
 after_stop() { if [[ $MODEL_STOP -eq 1 ]]; then echo "$1; on the Batch API route after $STOP_WHY"; else echo "$1"; fi; }
 if [[ -n "$PRE_WHY" ]]; then
@@ -498,7 +510,7 @@ fi
 auto_lines() { if [[ -f "$AUTO_LOG" ]]; then wc -l < "$AUTO_LOG" | tr -d ' '; else echo 0; fi; }
 # The auto_run.log lines a step wrote, kept for the note: a batch started by hand outside them is not this run's.
 record_span() { printf 'autospan_%s=%s,%s\n' "$1" "$2" "$(auto_lines)" >> "$STATE"; }
-skip_reason() { if [[ -n "$PRE_WHY" ]]; then echo "a precondition failed"; else echo "an earlier step stopped"; fi; }
+skip_reason() { if [[ -n "$PRE_WHY" ]]; then echo "a precondition failed"; else echo "an earlier step $STOP_WORD"; fi; }
 
 # Step 2: ingest, within the caps of auto_run.sh.
 if [[ $MODEL_STOP -eq 1 ]]; then
@@ -511,8 +523,8 @@ else
   run_child "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --total "$S_max_papers" ingest
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record_span ingest "$FROM"
-  record ingest "$R_status" "$R_why"
-  [[ $R_status == stopped ]] && stopped_here ingest
+  record ingest "$R_status" "$R_why" "$R_code"
+  stops_run && stopped_here ingest
 fi
 
 # Steps 3 and 4 run only when due, and are skipped when the weekly cap is already reached.
@@ -544,7 +556,7 @@ if [[ -z "$GATE_WHY" ]]; then
 fi
 if [[ ${CW_LOCK:-0} -eq 1 ]]; then
   # Another run held the library lock for 2 hours after the wait: the later model steps would meet it too.
-  R_why="$GATE_WHY" R_cap=0
+  R_why="$GATE_WHY" R_cap=0 R_code=""
   record consolidate stopped "$GATE_WHY"
   stopped_here consolidate
 elif [[ -n "$GATE_WHY" ]]; then
@@ -553,10 +565,10 @@ else
   say "consolidate: $G_consolidate_new new concept names; running zotwise consolidate"
   run_child "${ZOTWISE[@]}" consolidate ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   step_result "${HELPER[@]}" code-step --step consolidate --code "$CODE" --since "$STARTED"
-  record consolidate "$R_status" "$R_why"
+  record consolidate "$R_status" "$R_why" "$R_code"
   # partial: some parts applied, not all; it stops the model steps as stopped does. Exit 3 marks it a cap stop
   # (R_cap), so a step on the Batch API route still runs; a partial on a refusal or an error stops them all.
-  if [[ $R_status == stopped || $R_status == partial ]]; then stopped_here consolidate; fi
+  if stops_run; then stopped_here consolidate; fi
   # Applied merges change what is due: read the summaries gate again.
   [[ $HARD_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
 fi
@@ -572,8 +584,8 @@ else
   run_child "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 40 summaries --no-render
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record_span summaries "$FROM"
-  record summaries "$R_status" "$(after_stop "$R_why")"
-  [[ $R_status == stopped ]] && stopped_here summaries
+  record summaries "$R_status" "$(after_stop "$R_why")" "$R_code"
+  stops_run && stopped_here summaries
 fi
 
 # Step 5: fill null equations from page images when any is due.
@@ -588,7 +600,7 @@ else
   run_child "${AUTO_RUN[@]}" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"} "${CAPS[@]}" --batch 80 equations fill --no-render
   step_result "${HELPER[@]}" auto-step --code "$CODE" --from-line "$FROM"
   record_span equations "$FROM"
-  record equations "$R_status" "$(after_stop "$R_why")"
+  record equations "$R_status" "$(after_stop "$R_why")" "$R_code"
 fi
 
 # Step 5b: check the week's new extractions. Code only, no model; skipped until the
@@ -623,7 +635,7 @@ else
   exec 3>&-
   step_result "${HELPER[@]}" code-step --step check --code "$CODE" --said "$CHECK_SAID"
   rm -f "$CHECK_SAID"
-  record check "$R_status" "$R_why"
+  record check "$R_status" "$R_why" "$R_code"
 fi
 
 # Step 6: render once, whatever stopped before, unless a precondition failed.
@@ -633,13 +645,13 @@ else
   begin render
   run_child "${ZOTWISE[@]}" all ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   step_result "${HELPER[@]}" code-step --step all --code "$CODE"
-  record render "$R_status" "$R_why"
+  record render "$R_status" "$R_why" "$R_code"
 fi
 
 # Step 7: the note and the notification (report, above), whatever happened.
 report
 # The run is over: a signal from here on has nothing left to stop.
 trap '' TERM HUP INT
-say "end: $N_outcome"
+say "end: $N_end"
 [[ $N_outcome == completed ]] && exit 0
 exit 1

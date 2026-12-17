@@ -26,19 +26,22 @@ def _ordered(entry: Dict[str, Any], **extra: Any) -> Dict[str, Any]:
 
 
 def _names(value: Any, sep: str) -> str:
-    # A model reply may hold a number or a lone string where a name list belongs; the entry is dropped by the
-    # checks, and the line that says so must still print, so anything is shown as written.
+    # A model reply may hold a number, a null or a nested list where a name list belongs; the entry is dropped
+    # by the checks, and the line that says so must still print, so anything is shown as written.
     if isinstance(value, list):
         return sep.join(str(n) for n in value)
     return "" if value is None else str(value)
 
 
-def describe(entry: Dict[str, Any]) -> str:
-    """One line naming what an entry decides, whatever shape its names have."""
+def describe(entry: Any) -> str:
+    """One line naming what an entry decides, whatever its shape: a missing key, a number, a null or a
+    non-mapping prints as written rather than failing the run report."""
+    if not isinstance(entry, dict):
+        return str(entry)
     if "absorb_into" in entry:
-        return f"absorb {_names(entry.get('absorb'), ', ')} into {entry['absorb_into']}"
+        return f"absorb {_names(entry.get('absorb'), ', ')} into {_names(entry['absorb_into'], ', ')}"
     if "broader" in entry:
-        return f"{entry['broader']} broader than {_names(entry.get('narrower'), ', ')}"
+        return f"{_names(entry['broader'], ', ')} broader than {_names(entry.get('narrower'), ', ')}"
     if "relate" in entry:
         return f"relate {_names(entry['relate'], ' / ')}"
     return str(entry)
@@ -61,7 +64,7 @@ def review(cfg: Config, out: TextIO) -> int:
     out.write(f"Pending: {len(pending)}\n")
     for e in pending:
         out.write(f"  {e.get('id')}  {verb(e)}  {describe(e)}  ({e.get('confidence')})\n"
-                  f"      {e.get('reason') or ''}  [{', '.join(e.get('evidence') or [])}]\n")
+                  f"      {e.get('reason') or ''}  [{_names(e.get('evidence'), ', ')}]\n")
     return 0
 
 

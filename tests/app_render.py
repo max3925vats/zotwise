@@ -119,6 +119,8 @@ STUB = r"""
   setTimeout(() => {
     const pre = document.createElement("pre"); pre.id = "__calls"; pre.textContent = JSON.stringify(calls);
     document.body.append(pre);
+    // Rendered inside a frame of a set width: Chrome prints only the outer page, so the calls go up to it.
+    if (window.parent !== window) window.parent.postMessage(JSON.stringify(calls), "*");
   }, 3000);
 })();
 </script>
@@ -169,6 +171,18 @@ def page_for_chrome(html_text: str, stub: str) -> str:
     return page[:at] + stub + page[at:]
 
 
+# The outer page for a render at a set width. Headless Chrome will not make its window narrower than 500 px, so the
+# app runs in a frame of the width asked for; the frame's own viewport is then that wide, as a narrow window is.
+FRAME = """<!DOCTYPE html><html><body style="margin:0">
+<iframe src="index.html" style="border:0;width:__WIDTH__px;height:900px"></iframe>
+<script>
+window.addEventListener("message", (e) => {
+  const pre = document.createElement("pre"); pre.id = "__calls"; pre.textContent = e.data; document.body.append(pre);
+});
+</script></body></html>
+"""
+
+
 def chrome_command(exe: str, tmp: Path, page: Path) -> List[str]:
     """Headless Chrome printing the page's DOM. Its own background traffic (updates, sync) is off, and every host
     name resolves to nothing, so neither Chrome nor the page reaches the network."""
@@ -182,13 +196,15 @@ def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str,
            doctor: Optional[Dict[str, Any]] = None, steps: str = "", config: Optional[Dict[str, Any]] = None,
            page: Optional[Path] = None, plan: Optional[Dict[str, Any]] = None,
            foreground: Optional[Dict[str, Any]] = None, inventory: str = "", inventory_ms: int = 0,
-           jobs: Optional[List[Dict[str, Any]]] = None, now: Optional[datetime] = None) -> str:
+           jobs: Optional[List[Dict[str, Any]]] = None, now: Optional[datetime] = None,
+           width: Optional[int] = None) -> str:
     """The page's DOM after it rendered the snapshot (the fixture by default) and opened History, then ran `steps`
     (JavaScript statements, `await` allowed) as a person would click through the page. `page` is another copy of
     the app to render (a stamped publish copy); app/zotwise.html by default. `plan` replaces the answer to the
     check before a start (a refusal, say). `inventory` is what the snapshot check before each refresh prints, and
     `inventory_ms` how long every check after the first takes. `jobs` is what the control jobs list answers (none by
-    default), and `now` fixes the page's clock (the real one by default). Skips the calling test where
+    default), and `now` fixes the page's clock (the real one by default). With `width` the page runs in a frame that
+    many pixels wide, and the DOM returned holds only the recorded calls (what `steps` measured). Skips the calling test where
     this machine has no Chrome, unless ZOTWISE_REQUIRE_CHROME is set (CI sets it), where that is a failure."""
     exe = chrome()
     if exe is None:
@@ -203,6 +219,9 @@ def render(status: Optional[Dict[str, Any]] = None, settings: Optional[Dict[str,
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "index.html"
         target.write_text(page_for_chrome((page or APP).read_text(encoding="utf-8"), stub), encoding="utf-8")
+        if width is not None:
+            target = Path(tmp) / "frame.html"
+            target.write_text(FRAME.replace("__WIDTH__", str(width)), encoding="utf-8")
         # Its own group, so a Chrome that hangs is ended with every helper process it started.
         proc = REAL_POPEN(chrome_command(exe, Path(tmp), target), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, start_new_session=True)

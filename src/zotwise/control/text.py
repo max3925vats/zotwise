@@ -237,5 +237,9 @@ def job_lines(rows: List[Dict[str, Any]]) -> List[str]:
     out = []
     for j in rows:
         end = f", exit {j['exit_code']} at {j['ended']}" if j["exit_code"] is not None else ""
-        out.append(f"{j['id']}  {j['state']}{end}  ({j['caller']}; log {j['log']})")
+        # A stopped job's words say how it stopped (`stopped at a usage cap`); otherwise its result, so a job
+        # that exited 3 never reads `finished` as its process state would.
+        result = j.get("result")
+        word = j.get("result_why") if result == "stopped" else result
+        out.append(f"{j['id']}  {word or j['state']}{end}  ({j['caller']}; log {j['log']})")
     return out or ["no control jobs yet"]

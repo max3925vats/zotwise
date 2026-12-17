@@ -76,9 +76,25 @@ class Resolver:
         return {frozenset((self(a), self(b))) for a in one for b in other}
 
 
+NOT_TEXT = "a name is not text (an unquoted comma in a list?)"
+
+
+def _name_not_text(entry: Dict[str, Any]) -> bool:
+    """True when a name YAML read as something other than a string. The usual cause is a model writing a
+    chemical name with a comma into a flow list unquoted: `[1,2-diaminoethane]` reads as 1 and '2-diaminoethane'.
+    A list key that is not a list at all is a shape problem, left to the entry validation's own reason."""
+    for key in ("absorb_into", "broader"):
+        if key in entry and not isinstance(entry[key], str):
+            return True
+    return any(isinstance(entry.get(key), list) and not all(isinstance(n, str) for n in entry[key])
+               for key in ("absorb", "narrower", "relate"))
+
+
 def _problem(entry: Any) -> str:
     if not isinstance(entry, dict):
         return "not a mapping"
+    if _name_not_text(entry):
+        return NOT_TEXT
     why = entry_problem(entry)
     if why:
         return why
