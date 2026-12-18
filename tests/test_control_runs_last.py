@@ -170,3 +170,32 @@ def test_the_nights_collect_is_named_for_the_night(cfg: Config, monkeypatch) -> 
     monkeypatch.setattr(history, "_top", top)
     last = _last(cfg)
     assert last is not None and last["name"] == "Nightly discovery collect" and last["result"] == "finished"
+
+
+def test_the_apps_snapshot_check_is_skipped_so_the_run_before_shows(cfg: Config) -> None:
+    older, newer = _ago(3), _ago(1)
+    _exited(_log(cfg, older, "check", ["Check: 3 papers checked"]), 0)
+    _lock(cfg, older + timedelta(seconds=1), "check", older + timedelta(minutes=2))
+    _exited(_log(cfg, newer, "zotero-inventory", ["Zotero inventory: 812 items"]), 0)
+    _lock(cfg, newer + timedelta(seconds=1), "zotero inventory --if-changed", newer + timedelta(seconds=9), pid=8)
+    last = _last(cfg)
+    assert last is not None and last["command"] == "check"
+
+
+def test_a_typed_zotero_inventory_still_shows(cfg: Config) -> None:
+    older, newer = _ago(3), _ago(1)
+    _exited(_log(cfg, older, "check", ["Check: 3 papers checked"]), 0)
+    _lock(cfg, older + timedelta(seconds=1), "check", older + timedelta(minutes=2))
+    _exited(_log(cfg, newer, "zotero-inventory", ["Zotero inventory: 812 items"]), 0)
+    _lock(cfg, newer + timedelta(seconds=1), "zotero inventory", newer + timedelta(seconds=9), pid=8)
+    last = _last(cfg)
+    assert last is not None and last["command"] == "zotero inventory" and last["result"] == "finished"
+
+
+def test_only_snapshot_checks_in_the_history_gives_none(cfg: Config) -> None:
+    for hours in (1, 2):
+        at = _ago(hours)
+        _exited(_log(cfg, at, "zotero-inventory", ["Zotero inventory: 812 items"]), 0)
+        _lock(cfg, at + timedelta(seconds=1), "zotero inventory --if-changed", at + timedelta(seconds=9),
+              pid=hours)
+    assert _last(cfg) is None

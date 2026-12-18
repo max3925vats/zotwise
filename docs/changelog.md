@@ -61,6 +61,9 @@
 
 ### Changed
 
+- The Now strip's Last line passes over the app's background Zotero snapshot check, so the run before it shows. That
+  check now holds the library lock as `zotero inventory --if-changed`; a `zotero inventory` typed in the terminal
+  keeps `zotero inventory` and still shows.
 - History keeps the scheduled runs on top and puts the six kind groups behind one `More runs` fold, closed until
   opened once.
 - The scheduled runs have the History names everywhere: `Scheduled ingest` (was Weekly run), `Scheduled

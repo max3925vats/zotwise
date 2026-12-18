@@ -154,3 +154,19 @@ def test_a_reader_never_sees_half_a_snapshot(tmp_path):
     assert not torn
     assert seen and set(seen) <= set(range(1, 12))
     assert not [p for p in os.listdir(tmp_path) if p != "inventory.json"]
+
+
+def _holders(env) -> list:
+    """The holder words each take in the lock history recorded."""
+    found = sorted((env["data_dir"] / "logs" / "lock_history").glob("*.jsonl"))
+    rows = [json.loads(line) for path in found for line in path.read_text().splitlines() if line.strip()]
+    return [r["holder"] for r in rows if r["event"] == "take"]
+
+
+def test_the_check_records_its_own_holder_and_a_typed_inventory_keeps_the_plain_one(env):
+    from zotwise.zotero.command import run_inventory
+    _snapshot(env, 12)
+    fake = VersionedApi(env, 39)
+    assert run_if_changed(env["cfg"], fetch=fake, probe=fake) == 0
+    assert run_inventory(env["cfg"], fake) == 0
+    assert _holders(env) == ["zotero inventory --if-changed", "zotero inventory"]

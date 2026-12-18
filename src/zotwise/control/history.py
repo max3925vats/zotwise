@@ -552,9 +552,15 @@ def _lock_events(data_dir: Path, now: float) -> List[Dict[str, Any]]:
     return events
 
 
-def _dry_holder(holder: str) -> bool:
-    words = holder.split()
-    return "--dry-run" in words or "-n" in words or "--plan" in words
+# Lock takes the Last line passes over, so the run before shows. A dry run changes nothing, though some take a lock
+# (`discovery run --dry-run` does). The app's background Zotero snapshot check runs before every refresh, so it would
+# hide every real run; it records its own holder words so that a `zotero inventory` typed in the terminal still shows.
+_SKIPPED_FLAGS = frozenset({"--dry-run", "-n", "--plan"})
+_SKIPPED_HOLDERS = frozenset({"zotero inventory --if-changed"})
+
+
+def _skipped_holder(holder: str) -> bool:
+    return " ".join(holder.split()) in _SKIPPED_HOLDERS or not _SKIPPED_FLAGS.isdisjoint(holder.split())
 
 
 def _last(cfg: Config, now: float, found: Sequence[Tuple[float, str, str]], rows: Sequence[Dict[str, Any]],
@@ -568,7 +574,7 @@ def _last(cfg: Config, now: float, found: Sequence[Tuple[float, str, str]], rows
     takes = sorted((e for e in events if e.get("event") == "take"), key=lambda e: e["t"], reverse=True)
     for take in takes[:_LAST_TRIES]:
         holder = str(take.get("holder") or "").strip()
-        if not holder or _dry_holder(holder):
+        if not holder or _skipped_holder(holder):
             continue
         t = float(take["t"])
         released = [e["t"] for e in events if e.get("event") == "release" and e.get("pid") == take.get("pid")

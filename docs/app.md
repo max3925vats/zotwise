@@ -25,7 +25,8 @@ is still in the logs and the terminal output.
   schedule, the app): named as History names it, so a step of a scheduled or batched run is named for that run
   (`Last: Scheduled ingest 40 min ago, ok`, the step on hover), aged from when it ended, `ok` in the strip's grey,
   `stopped` in amber and `failed` in red, with its outcome and reason on hover; a click opens History. Experiments
-  count, dry runs do not. A lock held by a command typed in the terminal shows the command in plain words
+  count; dry runs and the app's own background Zotero snapshot check (`zotero inventory --if-changed`) do
+  not, so the run before shows. A `zotero inventory` typed in the terminal still does. A lock held by a command typed in the terminal shows the command in plain words
   (`Merging concepts`, as a job of it would read) with `started in a terminal` on hover. A scheduled run waiting for the 5-hour usage window shows as
   `Waiting for usage (Scheduled ingest)` with when it goes on, never as idle, though it holds no lock while it
   waits; one waiting at its start for another run's library lock shows as `Waiting for a lock (Scheduled ingest)`,

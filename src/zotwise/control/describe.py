@@ -295,7 +295,8 @@ DESCRIBE: Dict[str, str] = {
                          "command the lock holder's words, started when it took the lock, ended when it let go (null "
                          "while it holds it), result, result_why and outcome as History reads its run log (the "
                          "runner's own result when a runner started it), and log. Experiments and ask eval count; dry "
-                         "runs do not. A take with no run log keeps the holder's words as name and a null result. "
+                         "runs and the app's background snapshot check (holder `zotero inventory --if-changed`) do "
+                         "not, so the run before shows; a typed `zotero inventory` does. A take with no run log keeps the holder's words as name and a null result. "
                          "Null with no take on file.",
 }
 

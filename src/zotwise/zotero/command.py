@@ -56,7 +56,7 @@ def run_if_changed(cfg: Config, fetch: Optional[Fetch] = None, probe: Optional[F
     when Zotero's library version differs from the snapshot's. Every reason not to (no config, Zotero not answering,
     the version unchanged, the library lock held) is quiet, exit 0, with no run log: a run holding the lock takes its
     own snapshot, and a closed Zotero is normal. It never opens Zotero. The retake itself keeps a run log as a plain
-    `zotero inventory` does."""
+    `zotero inventory` does, and holds the lock as `zotero inventory --if-changed`."""
     if not cfg.zotero_api or not cfg.zotero_data_dir or _library_lock_held(cfg):
         return 0
     try:
@@ -66,21 +66,22 @@ def run_if_changed(cfg: Config, fetch: Optional[Fetch] = None, probe: Optional[F
     if version == _snapshot_version(cfg.zotero_out_dir / "inventory.json"):
         return 0
     with run_console(cfg.data_dir, run_id_for("zotero-inventory")):
-        code = run_inventory(cfg, fetch or http_fetch, out=out)
+        # Its own holder words, so the app's Last line can pass over this background check.
+        code = run_inventory(cfg, fetch or http_fetch, out=out, holder="zotero inventory --if-changed")
         # Zotero closing between the question and the read, or a run taking the lock in that moment (it takes its
         # own snapshot), are the same quiet cases as before the question.
         return 0 if code in (EXIT_UNREACHABLE, EXIT_LOCK) else code
 
 
 def run_inventory(cfg: Config, fetch: Fetch = http_fetch, page_size: int = PAGE_SIZE,
-                  out: Optional[Any] = None) -> int:
+                  out: Optional[Any] = None, holder: str = "zotero inventory") -> int:
     if not cfg.zotero_api or not cfg.zotero_data_dir:
         logger.error("config.toml needs zotero_api and zotero_data_dir (see config.example.toml)")
         return 1
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     try:
         # The library lock: nothing else writes inventory.json while an ingest runs.
-        with locks(cfg.data_dir, (LIBRARY,), "zotero inventory", lambda m: say(m, out)):
+        with locks(cfg.data_dir, (LIBRARY,), holder, lambda m: say(m, out)):
             return _inventory(cfg, fetch, page_size, out)
     except LockHeld as exc:
         alert(str(exc), out)
