@@ -44,7 +44,12 @@ The status's `runs_history` section is the list the app's History page shows. `t
 adds `run_id` and `revert` (`applies`, `still_applied`, `applied`, `reverted`). A typed command's `result` comes from the
 `exit: N` line its run log ends with; a log from before that line is read from its own end and the run record. Dry runs, read-only commands and lab
 experiments are left out. `bounds` gives the caps: at most `max_runs` (50) runs per group within `max_days` (90)
-days, and `left_out_by_cap`, how many runs within the days the cap left out.
+days, and `left_out_by_cap`, how many runs within the days the cap left out. `last` is the most recent zotwise command that took the library
+or the discovery lock, from the lock history (`logs/lock_history/`, this month's file, or last month's when this month
+has no take): `name` (its History name; the scheduled or batched run that started it when one did), `command` (the
+holder's words), `started`, `ended` (null while it holds the lock), `result`, `result_why`, `outcome` and `log` as
+History reads its run log. Experiments and `ask eval` count, dry runs do not; a take with no run log keeps the
+holder's words as `name` and a null `result`; with no take on file `last` is null.
 
 A weekly run killed from outside (a restart or logout during the run) leaves no end line in `weekly_run.log`. The
 status reads the process id the run's start line names: while it lives the run is running, unless the Mac booted after the run began (the

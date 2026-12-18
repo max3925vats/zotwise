@@ -20,7 +20,13 @@ is still in the logs and the terminal output.
 
 - **Dashboard.** A slim Now strip at the top: grey with the next scheduled run when nothing runs, green with what
   runs in plain words ("Extracting papers"), a progress count where its log has one, and Stop (the task name and how
-  long it has run are on hover). A scheduled run waiting for the 5-hour usage window shows as
+  long it has run are on hover). Idle, its right side reads `Last: <name> <age>, <ok|stopped|failed>` for the last
+  zotwise command that took the library or the discovery lock, wherever it was started (a terminal, a batched run, a
+  schedule, the app): named as History names it, so a step of a scheduled or batched run is named for that run
+  (`Last: Scheduled ingest 40 min ago, ok`, the step on hover), aged from when it ended, `ok` in the strip's grey,
+  `stopped` in amber and `failed` in red, with its outcome and reason on hover; a click opens History. Experiments
+  count, dry runs do not. A lock held by a command typed in the terminal shows the command in plain words
+  (`Merging concepts`, as a job of it would read) with `started in a terminal` on hover. A scheduled run waiting for the 5-hour usage window shows as
   `Waiting for usage (Scheduled ingest)` with when it goes on, never as idle, though it holds no lock while it
   waits; one waiting at its start for another run's library lock shows as `Waiting for a lock (Scheduled ingest)`,
   and a batched run waiting for a lock another run took during its usage wait as `Waiting for a lock (Batched run)`.
@@ -68,7 +74,8 @@ is still in the logs and the terminal output.
   scheduled runs, each with its last run and its next start as small text: `Scheduled ingest` (the weekly run),
   `Scheduled discovery` (the discovery run) and `Nightly discovery collect`, for example `next Tue 6:30 pm`, or
   `not installed` in amber when the schedule is off (no weekday in the names, since the day is set per install).
-  Below, one group per kind, in this order: Batched runs (each `scripts/auto_run.sh` run, named for the command it
+  Below, one fold headed `More runs`, closed until you open it and then kept open, holds one group per kind (the
+  header is the words alone; with no run in any group there is no fold), in this order: Batched runs (each `scripts/auto_run.sh` run, named for the command it
   batched, such as `Batched run · summaries`), Consolidate (consolidate runs and merge decisions), Summaries and
   equations, Triage, Checks and map, and Other. Each group has a small heading and shows its latest run; the older
   ones, newest first, sit behind the group's own `Show all N`, which stays open once opened. A group with no run is

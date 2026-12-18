@@ -92,6 +92,7 @@ body.desktop main{padding-top:34px}
 /* a card folds from its title; the fold is remembered */
 .fold{border:0;background:none;padding:0;cursor:pointer;display:flex;align-items:center;gap:8px;text-align:left}
 .fold::before{content:"";width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin:0 4px 3px 2px;transition:transform .12s}
+.more-runs{margin:14px 0 6px;font-weight:600;color:var(--text)}.more-runs[aria-expanded=false]::before{transform:rotate(-45deg);margin-bottom:0}
 .panel.folded .fold::before{transform:rotate(-45deg);margin-bottom:0}
 .panel.folded>.body{display:none}
 .panel.folded>.phead{margin-bottom:0}
@@ -180,6 +181,7 @@ input[type=text],input[type=number],input[type=search],input[type=time],select,t
 /* Now strip */
 .now{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--muted);flex-wrap:wrap}
 .now.run{background:var(--ok-soft);border-color:color-mix(in srgb,var(--ok) 50%,transparent);color:var(--ink)}
+.now .last{background:none;border:0;padding:0;color:inherit;font-family:inherit;cursor:pointer;text-align:right}.now .last:hover{text-decoration:underline}
 .now .pulse{width:10px;height:10px;border-radius:50%;background:var(--idle);flex:none}
 .now.run .pulse{background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 25%,transparent)}
 @media (prefers-reduced-motion:no-preference){.now.run .pulse{animation:beat 1.6s ease-in-out infinite}@keyframes beat{50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--ok) 10%,transparent)}}}
@@ -465,7 +467,7 @@ const HELP = {
   corpus: "Library: papers extracted, waiting (beside it, how old the Zotero snapshot it is read from is; the app retakes the snapshot when your library changes, while Zotero is open) and on hold. Next model work: what the next runs spend your usage on. Discovery, to triage: the weekly queue, explore (the papers the old two-year look-back pulled in) and the backlog, three piles that never share a paper and are never added up. The grey line says when the database was built, the notes were last rendered and Zotero was last read; an age over a day shows in amber. Hover a number to see exactly what it counts; a count zotwise did not return shows n/a, with the reason on hover.",
   holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
   usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The tick on each bar is the cap at which zotwise starts no new session for Scheduled ingest's extraction, and the dashed line is where now is in the window, worked out from its reset time. With no recent reading the bar stays grey: nothing is shown as 0. The reading is only as fresh as the log it came from; Claude's own usage page (Settings, Usage) has the current figure.",
-  runs: "Every run, wherever it was started: in a terminal, from this app or by a schedule. On top, the scheduled runs, each with its last run and when it runs next (not installed, in amber, when its schedule is off; Setup installs it). Below, one group per kind, newest first: each shows its latest run, and Show all lists the older ones. A batched run (Batched run · summaries) runs a command in batches; the runs it started say so. A consolidate run whose merges are still in the concept hubs has Revert, which takes all of that run's applied merges back out at the next render; one taken back out reads reverted. Dry runs, read-only commands and experiments are left out. Open log shows a run's own log.",
+  runs: "Every run, wherever it was started: in a terminal, from this app or by a schedule. On top, the scheduled runs, each with its last run and when it runs next (not installed, in amber, when its schedule is off; Setup installs it). Below, More runs (closed until you open it, then it stays open) holds one group per kind, newest first: each shows its latest run, and Show all lists the older ones. A batched run (Batched run · summaries) runs a command in batches; the runs it started say so. A consolidate run whose merges are still in the concept hubs has Revert, which takes all of that run's applied merges back out at the next render; one taken back out reads reverted. Dry runs, read-only commands and experiments are left out. Open log shows a run's own log.",
   merges: "Concept merges the consolidate step was not sure of wait here for you, medium confidence first, then low; the buttons above the list show one kind at a time. Hover a row for its id and full reason. Accept or reject each after the review that opens; it changes the concept hubs at the next render.",
   "s-find": "The app runs zotwise from its repository folder with uv, the Python tool zotwise is installed with. Give the folder that holds zotwise's pyproject.toml; uv is looked for on its own.",
   "s-config": "config.toml holds the paths and settings zotwise runs with. Fields with a placeholder come first. Each change shows the exact edit before anything is written; Save writes them, keeping a copy of the old file. Secrets and alert addresses are edited by hand, never here.",
@@ -828,7 +830,21 @@ function running() {
   // reads the wait from the run's own log. Waiting is not idle.
   // kind "lock": the weekly run waiting at its start for another run's library lock.
   for (const v of runs?.waiting || []) out.push({ label: `Waiting for ${v.kind === "lock" ? "a lock" : "usage"} (${RUN_NAME[v.run] || v.run})`, started: v.since, by: "the schedule", wait: v });
-  if (!out.length) for (const [d, v] of Object.entries(locks || {})) if (v && v.holder) out.push({ label: `${d} lock held`, started: v.since, by: v.holder });
+  // A lock held with no job or scheduled run to show for it: the command holding it, in the words a job of it
+  // would have. Both locks held by one process (a discovery run takes both) show once.
+  if (!out.length) {
+    const seen = new Set();
+    for (const [d, v] of Object.entries(locks || {})) {
+      if (!v || !v.holder) continue;
+      const pid = (/^pid (\d+)/.exec(v.holder) || [])[1]; const words = String(v.holder).replace(/^pid \d+ /, "");
+      if (pid && seen.has(pid)) continue;
+      if (pid) seen.add(pid);
+      const first = words.split(" ")[0];
+      const scheduled = first === "discovery" && runs?.sunday?.result === "running";
+      out.push(PLAIN[first] ? { label: plainName(first), started: v.since, by: scheduled ? "the schedule" : null, where: scheduled ? null : "started in a terminal", command: words }
+        : { label: `${d} lock held`, started: v.since, by: v.holder });
+    }
+  }
   return out;
 }
 function setSync(state, text) { const s = $("#sync"); s.dataset.s = state; $("#sync-text").textContent = text; }
@@ -873,9 +889,18 @@ function renderNow() {
   box.classList.toggle("run", run.length > 0);
   if (run.length) { fill(box, el("span", { class: "pulse" }), el("div", { class: "jobs" }, run.map(nowJob))); return; }
   const next = [["Scheduled ingest", sched?.weekly], ["Scheduled discovery", sched?.sunday]].filter(([, s]) => s?.installed && toDate(s.next)).sort((a, b) => toDate(a[1].next) - toDate(b[1].next))[0];
-  const last = [["Scheduled ingest", runs?.weekly], ["Scheduled discovery", runs?.sunday]].filter(([, r]) => toDate(r?.started)).sort((a, b) => toDate(b[1].started) - toDate(a[1].started))[0];
   fill(box, el("span", { class: "pulse" }), el("span", {}, el("b", {}, "Idle."), next ? ` Next: ${next[0]} ${when(next[1].next)}.` : " No schedule installed."),
-    last ? el("span", { class: "small", style: "margin-left:auto" }, `Last: ${last[0]} ${rel(last[1].started)}, ${runOutcome(last[1])}`) : null);
+    lastLine(part("runs_history")[0]?.last));
+}
+// The last zotwise command that took a lock, wherever it was started, named as History names it; its age counts
+// from when it let go. A click opens History.
+const LAST_WORD = { finished: ["ok", ""], stopped: ["stopped", "warn"], error: ["failed", "fail"] };
+function lastLine(last) {
+  if (!last) return null;
+  const [word, cls] = LAST_WORD[last.result] || [last.result || "", ""];
+  const tip = [last.command && last.command !== last.name ? last.command : "", last.outcome, last.result_why && last.result_why !== last.result ? last.result_why : ""].filter(Boolean).join("; ");
+  return el("button", { id: "now-last", class: "last small", style: "margin-left:auto", "data-tip": tip || null, onclick: () => show("history") },
+    `Last: ${last.name} ${rel(last.ended || last.started)}`, word ? [", ", el("span", { class: cls || null, text: word })] : null);
 }
 // A control job's outcome in words that follow its result: a usage cap or a held lock stopped it, nothing broke.
 function jobOutcome(j) {
@@ -899,7 +924,7 @@ function runOutcome(r) {
 }
 function nowJob(r) {
   const prog = el("span", { class: "small muted" });
-  const tip = r.wait ? `${r.wait.message}; it holds no lock while it waits and goes on by itself` : `${r.label}, running ${span(r.started)}${r.by ? `, started by ${r.by}` : ""}`;
+  const tip = r.wait ? `${r.wait.message}; it holds no lock while it waits and goes on by itself` : `${r.label}${r.command ? ` (${r.command})` : ""}, running ${span(r.started)}${r.by ? `, started by ${r.by}` : ""}${r.where ? `, ${r.where}` : ""}`;
   const row = el("div", { class: "job", "data-tip": tip }, el("b", { text: r.job ? plainName(r.label) : r.label[0].toUpperCase() + r.label.slice(1) }), prog);
   if (r.wait && toDate(r.wait.until)) prog.textContent = ` until ${clock(toDate(r.wait.until))}`;
   if (r.job) {
@@ -1209,8 +1234,20 @@ async function renderHistory(fetchJobs) {
     rows.sort((a, b) => (toDate(b.start) || 0) - (toDate(a.start) || 0));
     return rows.length ? el("div", { class: "run-group", "data-kind": g.kind }, el("h3", { class: "small muted run-group-title", text: g.title }), el("div", { class: "grid-rows runrows" }, latestThenAll(rows.map(runRow), `h-runs-${g.kind}`))) : null;
   }).filter(Boolean);
-  fill($("#h-runs .body"), last, el("div", { class: "grid-rows runrows run-top" }, top), ...groups);
+  fill($("#h-runs .body"), last, el("div", { class: "grid-rows runrows run-top" }, top), moreRuns(groups));
   renderMerges();
+}
+// Every group behind one fold, closed until opened once; then it stays open, like Show all. The header is the
+// words alone. No run in any group, no fold.
+function moreRuns(groups) {
+  if (!groups.length) return null;
+  const id = "h-runs-more";
+  const inner = el("div", { id: "h-more-body" }, groups);
+  const head = el("button", { id: "h-more", class: "fold more-runs", type: "button" }, "More runs");
+  const set = (open) => { inner.hidden = !open; head.setAttribute("aria-expanded", String(open)); };
+  head.addEventListener("click", () => { const open = inner.hidden; setFold(id, !open); set(open); });
+  set(isFolded(id, true) === false);
+  return el("div", { class: "more-runs-box" }, head, inner);
 }
 function renderMerges() {
   const [m, mErr] = part("merges"); panelErr("h-merges", mErr);
@@ -1753,7 +1790,7 @@ const GUIDE = {
     { t: "Clear a failed paper", steps: ["A paper whose extraction failed more than once is held and skipped.", "Fix the cause if you know it (often the PDF), then Control, Papers, Clear a failure hold.", "It is tried again in the next extraction."], act: "ingest.clear_hold" },
     { t: "Fix a wrong PDF", steps: ["A paper is held when its PDF looks like a different paper.", "Open the PDF in Zotero and check it.", "If it is the right paper: Control, Papers, Release a wrong-PDF hold, and it is extracted.", "If it is not: attach the right PDF in Zotero, then extract that paper again."], act: "ingest.release" },
     { t: "Review merges", steps: ["History, Merges to review, lists concept merges that are not certain.", "Accept or reject each; both can be redone.", "Accepted merges show in the hubs at the next render."], act: "merges.review" },
-    { t: "Take a consolidate run back", steps: ["History, Runs, the Consolidate group (Show all for older runs).", "Revert the run; its merges come back out of the hubs at the next render."], act: "merges.revert" },
+    { t: "Take a consolidate run back", steps: ["History, More runs, the Consolidate group (Show all for older runs).", "Revert the run; its merges come back out of the hubs at the next render."], act: "merges.revert" },
     { t: "Update notes and hubs", steps: ["Control, Concepts and hubs, Index, database, notes and hubs.", "Run. No model work: it renders from what is already extracted."], act: "all" },
     { t: "Write concept summaries", steps: ["Control, Concepts and hubs, Concept summaries.", "Dry run shows how many hubs are due.", "Run... on your subscription."], act: "summaries" },
     { t: "Fill missing equations", steps: ["Control, Concepts and hubs, Fill equations.", "Dry run, then Run...."], act: "equations.fill" },

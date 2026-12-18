@@ -289,6 +289,14 @@ DESCRIBE: Dict[str, str] = {
                          "merges file, reverted once every merge it applied has been taken back out.",
     "runs_history.bounds": "The read caps: the newest max_runs runs of each group within max_days days; "
                            "left_out_by_cap counts the runs within the days past that number, over every group.",
+    "runs_history.last": "The most recent zotwise command that took the library or the discovery lock, wherever it "
+                         "was started, from the lock history (logs/lock_history/, this month's file or last month's): "
+                         "name is its History name (the scheduled or batched run that started it, when one did), "
+                         "command the lock holder's words, started when it took the lock, ended when it let go (null "
+                         "while it holds it), result, result_why and outcome as History reads its run log (the "
+                         "runner's own result when a runner started it), and log. Experiments and ask eval count; dry "
+                         "runs do not. A take with no run log keeps the holder's words as name and a null result. "
+                         "Null with no take on file.",
 }
 
 

@@ -801,6 +801,16 @@
         "max_runs": 50,
         "max_days": 90,
         "left_out_by_cap": 0
+      },
+      "last": {
+        "name": "Consolidate",
+        "command": "consolidate 20261204T101500Z",
+        "started": "2026-12-04T10:15-05:00",
+        "ended": "2026-12-04T10:42-05:00",
+        "result": "finished",
+        "result_why": "exit 0",
+        "outcome": "38 applied, 120 to review",
+        "log": "/home/example/zotwise/data/logs/runs/20261204T151500Z-consolidate.log"
       }
     }
   },
@@ -902,6 +912,7 @@
     "runs_history.top": "The scheduled runs, each with its last run and its next start: Scheduled ingest (the weekly run), Scheduled discovery (the discovery run) and Nightly discovery collect. installed false means the schedule is not installed and next is null; last is null before the first run.",
     "runs_history.groups": "Every other run, newest first, in groups by kind: batched (each scripts/auto_run.sh run, naming the command it batched), consolidate, summaries (summaries and equations), triage, checks_map (checks and the concept map) and other. Read from each command's run log in data/logs/runs/, the run records, data/auto_run.log and the control jobs. Left out: dry runs, read-only commands and lab experiments (experiment, ask eval).",
     "runs_history.rows": "Each run: name, started, ended, a short outcome, result and result_why (as on last_runs; a typed command keeps no exit code, so its result comes from its run log's last lines and its run record), log, started_by (typed, app, batched, scheduled_ingest or scheduled_discovery) with started_in naming the runner, and job when the app started it. A consolidate run carries run_id and revert: applies while its merges are still in the merges file, reverted once every merge it applied has been taken back out.",
-    "runs_history.bounds": "The read caps: the newest max_runs runs of each group within max_days days; left_out_by_cap counts the runs within the days past that number, over every group."
+    "runs_history.bounds": "The read caps: the newest max_runs runs of each group within max_days days; left_out_by_cap counts the runs within the days past that number, over every group.",
+    "runs_history.last": "The most recent zotwise command that took the library or the discovery lock, wherever it was started, from the lock history (logs/lock_history/, this month's file or last month's): name is its History name (the scheduled or batched run that started it, when one did), command the lock holder's words, started when it took the lock, ended when it let go (null while it holds it), result, result_why and outcome as History reads its run log (the runner's own result when a runner started it), and log. Experiments and ask eval count; dry runs do not. A take with no run log keeps the holder's words as name and a null result. Null with no take on file."
   }
 }

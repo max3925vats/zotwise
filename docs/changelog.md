@@ -4,6 +4,12 @@
 
 ### Added
 
+- The dashboard's Now strip names the last zotwise command that took a lock, wherever it was started:
+  `Last: Consolidate 2 h ago, ok`, or the scheduled or batched run that started it (`Last: Scheduled ingest 40 min
+  ago, ok`), with `stopped` in amber and `failed` in red; a click opens History. The control status gives it as
+  `runs_history.last`, read from the lock history (an added field; the schema stays 2). A lock held by a command
+  typed in the terminal shows that command in plain words, not `library lock held`.
+
 - Every zotwise command ends its run log in `data/logs/runs/` with `exit: N`, its exit code, also on a signal
   (128 plus the signal) and an exception (1). History reads a command typed in the terminal from that line, so one
   that exits 1 without an exception is an error, no longer finished; older logs are read as before.
@@ -55,6 +61,8 @@
 
 ### Changed
 
+- History keeps the scheduled runs on top and puts the six kind groups behind one `More runs` fold, closed until
+  opened once.
 - The scheduled runs have the History names everywhere: `Scheduled ingest` (was Weekly run), `Scheduled
   discovery` (was Discovery run), `Nightly discovery collect` and `Batched run · <command>` (was Auto run), on the
   Now strip, Setup's schedules, the Control tiles and task titles, the menu bar item, the help texts, the

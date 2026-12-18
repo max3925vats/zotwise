@@ -208,12 +208,13 @@ def test_a_weekly_block_without_an_end_is_not_running_once_its_lock_and_job_are_
     # Any other holder of the library lock is that holder, not the weekly run.
     s["locks"]["value"]["library"] = {"holder": "pid 4242 ask eval v1", "since": since}
     now = text_of(render(s), "now")
-    assert now == "Library lock held"
+    # Named in the words a job of it would have, started in a terminal.
+    assert now == "Running the ask eval"
     # A block a week old is a dead run's, whatever holds the lock now: a hand ingest is that ingest. A zotwise that
     # gives the state says "stopped" past two days; the app's own age rule is for one that gives none.
     s["last_runs"]["value"]["weekly"].update({"started": _local(7 * 24), "state": None})
     s["locks"]["value"]["library"] = {"holder": "pid 4242 ingest run 20261208T183005Z", "since": since}
-    assert text_of(render(s), "now") == "Library lock held"
+    assert text_of(render(s), "now") == "Extracting papers"
 
 
 def test_a_weekly_block_whose_process_is_gone_reads_stopped_with_its_last_line_and_the_fix(
@@ -227,7 +228,7 @@ def test_a_weekly_block_whose_process_is_gone_reads_stopped_with_its_last_line_a
     s["locks"]["value"]["library"] = {"holder": "pid 4343 ingest run 20261208T183005Z",
                                       "since": "2026-12-08T18:30-05:00"}
     dom = render(s)
-    assert text_of(dom, "now") == "Library lock held"
+    assert text_of(dom, "now") == "Extracting papers"
     runs = text_of(dom, "h-runs")
     assert "stopped (no end line), last line" in runs and "run scripts/weekly_run.sh --now" in runs
     # A live process is the running weekly run, between its steps too, when no lock is held.
@@ -1087,7 +1088,14 @@ NARROW = r"""
     await wait(120);
     out[tab] = [document.documentElement.scrollWidth, document.documentElement.clientWidth];
     // A run's words keep the row's width; its buttons go below them.
-    if (tab === "history") out.runText = document.querySelector("#h-runs .runrows>div>:nth-child(2)").getBoundingClientRect().width;
+    if (tab === "history") {
+      out.runText = document.querySelector("#h-runs .runrows>div>:nth-child(2)").getBoundingClientRect().width;
+      // Open, the fold and its groups fit too.
+      document.querySelector("#h-more").click();
+      await wait(120);
+      out.historyOpen = [document.documentElement.scrollWidth, document.documentElement.clientWidth];
+      out.groupText = document.querySelector("#h-more-body .runrows>div>:nth-child(2)").getBoundingClientRect().width;
+    }
   }
   document.querySelector('[data-tab="dashboard"]').click();
   await wait(120);
@@ -1115,6 +1123,7 @@ def test_at_420_px_no_page_scrolls_sideways_and_the_footer_wraps_between_parts(s
         # this narrow also shows the frame did not fall back to Chrome's 500 px window minimum.
         assert 400 <= client <= 420 and scroll <= client, (tab, scroll, client)
     assert narrow["runText"] >= 200, narrow["runText"]
+    assert narrow["historyOpen"][0] <= narrow["historyOpen"][1] and narrow["groupText"] >= 200, narrow
     assert narrow["footParts"] == [1, 1, 1]
     assert narrow["spills"] <= 0
 
@@ -1265,3 +1274,104 @@ def test_a_batched_job_is_named_for_its_command(snap: Dict[str, Any]) -> None:
                                         "started": "2026-12-18T12:00:00+00:00", "params": {}}]}
     now = text_of(render(s), "now")
     assert "Batched run \u00b7 ingest" in now, now
+
+
+# ---------- History: one More runs fold; the Now strip's Last line ----------
+
+def test_more_runs_is_one_closed_fold_holding_the_groups_in_order(dom: str) -> None:
+    head = re.search(r'<button id="h-more" class="fold more-runs" type="button" aria-expanded="(\w+)">([^<]*)</button>',
+                     dom)
+    # The header is the words alone: no count, no newest run.
+    assert head is not None and head.groups() == ("false", "More runs")
+    body = dom[dom.index('<div id="h-more-body"'):dom.index('id="h-merges"')]
+    assert body.startswith('<div id="h-more-body" hidden="">')
+    titles = re.findall(r'<h3 class="small muted run-group-title">([^<]+)</h3>', body)
+    assert titles == ["Batched runs", "Consolidate", "Summaries and equations", "Triage", "Checks and map", "Other"]
+    # The scheduled rows stay on top, outside the fold, and the merges to review are their own panel below it.
+    runs = dom[dom.index('id="h-runs"'):dom.index('<div id="h-more-body"')]
+    assert "Scheduled ingest" in runs and "Nightly discovery collect" in runs
+    assert dom.index('id="h-merges"') > dom.index('<div id="h-more-body"')
+
+
+def test_more_runs_stays_open_once_opened(snap: Dict[str, Any]) -> None:
+    steps = """
+  document.querySelector("#h-more").click();
+  await wait(100);
+  const shown = !document.querySelector("#h-more-body").hidden;
+  // Show all still works inside the fold.
+  document.querySelector('#h-runs .run-group[data-kind="summaries"] .more .btn').click();
+  await wait(100);
+  document.querySelector('[data-tab="dashboard"]').click();
+  await wait(150);
+  document.querySelector('[data-tab="history"]').click();
+  await wait(300);
+  window.__calls.fold = { shown, after: !document.querySelector("#h-more-body").hidden,
+    expanded: document.querySelector("#h-more").getAttribute("aria-expanded"),
+    more: document.querySelector('#h-runs .run-group[data-kind="summaries"] .more .btn').textContent };
+"""
+    got = calls(render(steps=steps))
+    assert "stepError" not in got, got.get("stepError")
+    assert got["fold"] == {"shown": True, "after": True, "expanded": "true", "more": "Show fewer"}
+    # Kept in the settings: open on the next start too.
+    dom = render(settings={"folds": {"h-runs-more": False}})
+    assert '<div id="h-more-body">' in dom
+
+
+def test_no_run_in_any_group_means_no_fold(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    for g in s["runs_history"]["value"]["groups"]:
+        g["rows"], g["count"] = [], 0
+    s["jobs"]["value"] = []
+    dom = render(s)
+    assert 'id="h-more"' not in dom and "Scheduled ingest" in text_of(dom, "h-runs")
+
+
+def _last_line(s: Dict[str, Any]) -> Tuple[str, str]:
+    dom = render(s)
+    m = re.search(r'<button id="now-last" class="last small"[^>]*?(?: data-tip="([^"]*)")?[^>]*>(.*?)</button>', dom)
+    assert m is not None, text_of(dom, "now")
+    return re.sub(r"<[^>]+>", "", m.group(2)), m.group(0)
+
+
+def test_the_last_line_names_the_last_lock_taking_run(snap: Dict[str, Any]) -> None:
+    s = _idle(snap)
+    text, tag = _last_line(s)
+    # A typed consolidate: its own name, how long ago it ended, ok in the strip's grey; its outcome on hover.
+    assert re.fullmatch(r"Last: Consolidate \d+ (?:days|h|min) ago, ok", text), text
+    assert "38 applied, 120 to review" in html.unescape(tag) and '<span class="warn">' not in tag
+    # A step of a scheduled run is named for the run, the step on hover.
+    s["runs_history"]["value"]["last"].update(name="Scheduled ingest", command="consolidate 20261204T151500Z")
+    text, tag = _last_line(s)
+    assert text.startswith("Last: Scheduled ingest ") and "consolidate 20261204T151500Z" in tag
+    # Stopped in amber, failed in red, the why on hover.
+    s["runs_history"]["value"]["last"].update(result="stopped", result_why="stopped at a usage cap")
+    text, tag = _last_line(s)
+    assert text.endswith(", stopped") and '<span class="warn">stopped</span>' in tag and "usage cap" in tag
+    s["runs_history"]["value"]["last"].update(result="error", result_why="exit 1")
+    assert '<span class="fail">failed</span>' in _last_line(s)[1]
+    # No run in the lock history: nothing on the right.
+    s["runs_history"]["value"]["last"] = None
+    dom = render(s)
+    assert 'id="now-last"' not in dom and "Last:" not in text_of(dom, "now")
+
+
+def test_the_last_line_opens_history(snap: Dict[str, Any]) -> None:
+    steps = """
+  document.querySelector('[data-tab="dashboard"]').click();
+  await wait(100);
+  document.querySelector("#now-last").click();
+  await wait(150);
+  window.__calls.tab = document.querySelector("#view-history").hidden ? "other" : "history";
+"""
+    got = calls(render(_idle(snap), steps=steps))
+    assert "stepError" not in got, got.get("stepError")
+    assert got["tab"] == "history"
+
+
+def test_a_lock_held_by_a_typed_command_is_named_in_plain_words(snap: Dict[str, Any]) -> None:
+    s = _idle(snap)
+    s["locks"]["value"]["library"] = {"holder": "pid 5150 consolidate 20261218T120000Z", "since": "2026-12-18T07:00-05:00"}
+    dom = render(s)
+    now = text_of(dom, "now")
+    assert "Merging concepts" in now and "lock held" not in now
+    assert "consolidate 20261218T120000Z), running" in tips(dom) and "started in a terminal" in tips(dom)

@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..config import Config
 from ..console import RUNS_DIR
-from ..lock import DISCOVERY, LIBRARY, held_by, lock_path
+from ..lock import DISCOVERY, HISTORY_DIR, LIBRARY, held_by, lock_path
 from . import records, results
 
 __all__ = ["GROUP_ORDER", "GROUP_TITLES", "MAX_DAYS", "MAX_RUNS", "left_out", "runs_history"]
@@ -421,6 +421,8 @@ def runs_history(cfg: Config, runs: Optional[Mapping[str, Any]] = None, sched: O
     rows += [dict(b) for b in batched[:MAX_RUNS]]
     _starters(cfg, rows, windows, batched, since, now, found)
     _consolidate_revert(cfg, rows, recs, merges if merges is not None else _merges_or_none(cfg, merges_section))
+    top = _top(runs, sched, nightly_log)
+    last = _last(cfg, now, found, rows, windows, batched, top, recs, holders)
     groups = []
     for kind in GROUP_ORDER:
         members = sorted((r for r in rows if r["kind"] == kind), key=lambda r: r["at"], reverse=True)
@@ -432,7 +434,7 @@ def runs_history(cfg: Config, runs: Optional[Mapping[str, Any]] = None, sched: O
             r["ended"] = _iso(r.pop("end", None))
             r.pop("slug", None)
         groups.append({"kind": kind, "title": GROUP_TITLES[kind], "count": len(members), "rows": members})
-    return {"top": _top(runs, sched, nightly_log), "groups": groups,
+    return {"top": top, "groups": groups, "last": last,
             "bounds": {"max_runs": MAX_RUNS, "max_days": MAX_DAYS, "left_out_by_cap": capped}}
 
 
@@ -481,13 +483,8 @@ def _starters(cfg: Config, rows: List[Dict[str, Any]], windows: Sequence[_Window
         row.setdefault("started_by", "typed")
         row.setdefault("started_in", None)
         row.setdefault("job", None)
-        if row["kind"] == "batched":
-            inside = [w for w in windows if w.holds(row["at"])]
-        else:
-            inside = [w for w, slug in batch_windows if w.holds(row["at"]) and _same_command(slug, row["command"])]
-            inside = inside or [w for w in windows if w.holds(row["at"])]
-        if inside:
-            nearest = max(inside, key=lambda w: w.start)
+        nearest = _runner_of(row, windows, batch_windows)
+        if nearest is not None:
             row["started_by"], row["started_in"] = nearest.by, nearest.label
     for job in (j.describe() for j in records.list_jobs(cfg.data_dir, MAX_JOBS)):
         start = _job_time(job, "started")
@@ -512,6 +509,137 @@ def _starters(cfg: Config, rows: List[Dict[str, Any]], windows: Sequence[_Window
                      else _name(command), "at": start, "end": _job_time(job, "ended"), "outcome": "",
                      "result": job["result"], "result_why": job["result_why"], "log": job.get("log"),
                      "started_by": "app", "started_in": None, "job": job["id"]})
+
+
+def _runner_of(row: Mapping[str, Any], windows: Sequence[_Window],
+               batch_windows: Sequence[Tuple[_Window, str]]) -> Optional[_Window]:
+    """The runner whose time holds a run: a batched run of the same command first, else the weekly or discovery
+    run; the latest to start when several do."""
+    if row["kind"] == "batched":
+        inside = [w for w in windows if w.holds(row["at"])]
+    else:
+        inside = [w for w, slug in batch_windows if w.holds(row["at"]) and _same_command(slug, row["command"])]
+        inside = inside or [w for w in windows if w.holds(row["at"])]
+    return max(inside, key=lambda w: w.start) if inside else None
+
+
+# ---------- the last run: the newest lock take ----------
+
+# How many takes back the last run is looked for, past dry runs and runs whose log says they were dry.
+_LAST_TRIES = 20
+# A run log is opened before its command takes its lock; a run that waited long for usage first took it late.
+_LOG_BEFORE_TAKE_S = 12 * 3600
+_RUN_ID = re.compile(r"^\d{8}T\d{6}Z(?:-[\w-]+)?$")
+
+
+def _lock_events(data_dir: Path, now: float) -> List[Dict[str, Any]]:
+    """This month's lock history, or last month's too when this month has no take yet (the month files are UTC)."""
+    def read(month: str) -> List[Dict[str, Any]]:
+        out = []
+        for line in _read_lines(data_dir / HISTORY_DIR / f"{month}.jsonl"):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and isinstance(event.get("t"), (int, float)):
+                out.append(event)
+        return out
+    month = time.strftime("%Y-%m", time.gmtime(now))
+    events = read(month)
+    if not any(e.get("event") == "take" for e in events):
+        year, mon = int(month[:4]), int(month[5:])
+        events = read(f"{year - 1}-12" if mon == 1 else f"{year}-{mon - 1:02d}") + events
+    return events
+
+
+def _dry_holder(holder: str) -> bool:
+    words = holder.split()
+    return "--dry-run" in words or "-n" in words or "--plan" in words
+
+
+def _last(cfg: Config, now: float, found: Sequence[Tuple[float, str, str]], rows: Sequence[Dict[str, Any]],
+          windows: Sequence[_Window], batched: Sequence[Dict[str, Any]], top: Sequence[Dict[str, Any]],
+          recs: Mapping[Tuple[str, str], Any], holders: Sequence[str]) -> Optional[Dict[str, Any]]:
+    """The most recent zotwise command that took the library or the discovery lock, wherever it was started: its
+    History name (the scheduled or batched run that started it, when one did), the holder's words, when it took
+    and let go of the lock, and the result and outcome its run log gives, as History reads them. Every command
+    that takes a lock counts, experiments too; a dry run does not. None with no take on file."""
+    events = _lock_events(cfg.data_dir, now)
+    takes = sorted((e for e in events if e.get("event") == "take"), key=lambda e: e["t"], reverse=True)
+    for take in takes[:_LAST_TRIES]:
+        holder = str(take.get("holder") or "").strip()
+        if not holder or _dry_holder(holder):
+            continue
+        t = float(take["t"])
+        released = [e["t"] for e in events if e.get("event") == "release" and e.get("pid") == take.get("pid")
+                    and e.get("lock") == take.get("lock") and e["t"] >= t]
+        ended = min(released) if released else None
+        got = _last_row(cfg, holder, t, found, rows, recs, holders, ended is None)
+        if got is False:
+            continue        # its own log says it was a dry run
+        base = {"command": holder, "started": _iso(t), "ended": _iso(ended)}
+        if got is None:
+            words = " ".join(w for w in holder.split() if not _RUN_ID.match(w))
+            return {"name": words, **base, "result": None, "result_why": None, "outcome": None, "log": None}
+        row = got
+        name, result, why = row["name"], row["result"], row["result_why"]
+        batch_windows = [(_Window(b["at"], b["end"], b["name"], "batched"), b["slug"]) for b in batched]
+        runner = _runner_of(row, windows, batch_windows) if "at" in row else None
+        label = row.get("started_in") or (runner.label if runner else None)
+        night = next((r for r in top if r["kind"] == "nightly_collect"), None)
+        if (night and night.get("last") and row.get("log") and night["last"].get("log") == row.get("log")):
+            label = night["name"]   # the night's own collect, which History shows on top
+        if label:
+            name = label
+            own = _runner_result(label, row.get("at"), batched, top)
+            if own is not None:
+                result, why = own
+        return {"name": name, **base, "result": result, "result_why": why, "outcome": row.get("outcome") or None,
+                "log": row.get("log")}
+    return None
+
+
+def _last_row(cfg: Config, holder: str, t: float, found: Sequence[Tuple[float, str, str]],
+              rows: Sequence[Dict[str, Any]], recs: Mapping[Tuple[str, str], Any], holders: Sequence[str],
+              holding: bool) -> Any:
+    """The run log row of a lock take: History's own row when it lists the run, else one read the same way. None
+    when no run log matches, False when the matched log says it was a dry run. A holder that names its run id is
+    matched by it; else the newest log of the same command opened up to 12 hours before the take."""
+    path = None
+    folder = cfg.data_dir / RUNS_DIR
+    ids = [w for w in holder.split() if _RUN_ID.match(w)]
+    command = _holder_command(holder)
+    for run_id in ids:
+        hit = next(((at, c, n) for at, c, n in found if n == f"{run_id}.log" or n.startswith(f"{run_id}-")
+                    or n[:-4] == run_id), None)
+        if hit:
+            at, command, name = hit
+            path = folder / name
+            break
+    if path is None:
+        near = [(at, c, n) for at, c, n in found
+                if t - _LOG_BEFORE_TAKE_S <= at <= t + 5 and _same_command(command, c)]
+        if not near:
+            return None
+        at, command, name = max(near)
+        path = folder / name
+    mine = next((r for r in rows if r.get("id") == path.stem and "at" in r), None)
+    if mine is not None:
+        return mine
+    row = _log_row(cfg, path, at, command, recs, holders if holding else [], True)
+    return False if row is None else row
+
+
+def _runner_result(label: str, at: Optional[float], batched: Sequence[Dict[str, Any]],
+                   top: Sequence[Dict[str, Any]]) -> Optional[Tuple[Any, Any]]:
+    """A runner's own result: a batched run's from its block, a scheduled run's from its last run."""
+    for b in batched:
+        if b["name"] == label and at is not None and b["at"] - 1 <= at <= b["end"] + 1:
+            return b["result"], b["result_why"]
+    for row in top:
+        if row["name"] == label and row.get("last"):
+            return row["last"].get("result"), row["last"].get("result_why")
+    return None
 
 
 # Command words whose run log is named otherwise: `equations fill` logs as `equations`, `ingest run` as an ingest.
