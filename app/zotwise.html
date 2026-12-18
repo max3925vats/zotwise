@@ -111,7 +111,8 @@ body.desktop main{padding-top:34px}
 .mergerows>div>.chip{justify-self:center;justify-content:center;min-width:4.6em}
 .clip{min-width:0}
 .clip .line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.conrows>div{grid-template-columns:minmax(0,1fr) auto}
+.run-group{margin-top:14px}
+.run-group-title{margin:0 0 2px;font-weight:600;text-transform:none}
 .grid-rows>.more{display:block;grid-column:1/-1;border-top:0;padding:4px 0 0}
 .grid-rows .btn{justify-content:center}
 /* on a narrow window the fixed button columns no longer fit beside the title: the buttons go under it */
@@ -120,6 +121,10 @@ body.desktop main{padding-top:34px}
   .holdrows>div>:last-child{grid-column:1/-1;justify-self:start}
   .refrows>div{grid-template-columns:minmax(0,1fr) auto}
   .refrows>div>.btn{justify-self:start}
+  /* A run's words take the row; its two buttons go on the line below them. */
+  .runrows>div{grid-template-columns:auto minmax(0,7.5em) minmax(0,7.5em) 1fr}
+  .runrows>div>:nth-child(2){grid-column:2/-1}
+  .runrows>div>:nth-child(3){grid-column:2}
 }
 /* a column is never wider than the panel, so a narrow window keeps one column instead of overflowing */
 .cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:4px 22px;align-items:start}
@@ -359,8 +364,6 @@ dialog h2{margin:0 0 8px;font-size:1.2rem}
       <div class="head"><h1>History</h1></div>
       <div class="panel" id="h-runs"><div class="phead"><h2>Runs</h2><button class="q" data-help="runs">?</button><span class="right err"></span></div><div class="body"></div></div>
       <div class="panel" id="h-merges"><div class="phead"><h2>Merges to review</h2><button class="q" data-help="merges">?</button><span class="right err"></span></div><div class="body"></div></div>
-      <div class="panel" id="h-regroup"><div class="phead"><h2>Regroup proposal</h2><button class="q" data-help="regroup">?</button><span class="right err"></span></div><div class="body"></div></div>
-      <div class="panel" id="h-consolidate"><div class="phead"><h2>Consolidate runs</h2><button class="q" data-help="consolidate">?</button><span class="right err"></span></div><div class="body"></div></div>
     </div>
   </section>
 
@@ -462,10 +465,8 @@ const HELP = {
   corpus: "Library: papers extracted, waiting (beside it, how old the Zotero snapshot it is read from is; the app retakes the snapshot when your library changes, while Zotero is open) and on hold. Next model work: what the next runs spend your usage on. Discovery, to triage: the weekly queue, explore (the papers the old two-year look-back pulled in) and the backlog, three piles that never share a paper and are never added up. The grey line says when the database was built, the notes were last rendered and Zotero was last read; an age over a day shows in amber. Hover a number to see exactly what it counts; a count zotwise did not return shows n/a, with the reason on hover.",
   holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
   usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The tick on each bar is the cap at which zotwise starts no new session for the weekly run's extraction, and the dashed line is where now is in the window, worked out from its reset time. With no recent reading the bar stays grey: nothing is shown as 0. The reading is only as fresh as the log it came from; Claude's own usage page (Settings, Usage) has the current figure.",
-  runs: "The latest weekly run, discovery run and auto run, and the jobs started from this app or the terminal (a chat only looks and dry-runs), newest first. Open note opens the run's note in Obsidian and Open log shows its log; a button is greyed out when the run has none.",
-  regroup: "A regroup groups the concept hubs again from scratch (Propose regroup under Concepts and hubs). Nothing in the concept map changes until you accept: the proposal lists the groups that would appear, split, merge or retire and the hubs that would move. Groups you renamed or moved, pins and exclusions are kept either way. New groups get names when Name the concept map's groups runs.",
+  runs: "Every run, wherever it was started: in a terminal, from this app or by a schedule. On top, the scheduled runs, each with its last run and when it runs next (not installed, in amber, when its schedule is off; Setup installs it). Below, one group per kind, newest first: each shows its latest run, and Show all lists the older ones. A batched run (Batched run · summaries) runs a command in batches; the runs it started say so. A consolidate run whose merges are still in the concept hubs has Revert, which takes all of that run's applied merges back out at the next render; one taken back out reads reverted. Dry runs, read-only commands and experiments are left out. Open log shows a run's own log.",
   merges: "Concept merges the consolidate step was not sure of wait here for you, medium confidence first, then low; the buttons above the list show one kind at a time. Hover a row for its id and full reason. Accept or reject each after the review that opens; it changes the concept hubs at the next render.",
-  consolidate: "Each consolidate run that applied merges on its own (the ones it was sure of), newest first. Revert takes all of one run's applied merges back out; the hubs change at the next render.",
   "s-find": "The app runs zotwise from its repository folder with uv, the Python tool zotwise is installed with. Give the folder that holds zotwise's pyproject.toml; uv is looked for on its own.",
   "s-config": "config.toml holds the paths and settings zotwise runs with. Fields with a placeholder come first. Each change shows the exact edit before anything is written; Save writes them, keeping a copy of the old file. Secrets and alert addresses are edited by hand, never here.",
   "s-checks": "Click a check to go to the setting it is about. zotwise doctor checks the install: Python and packages, the config, the claude command and its sign-in, the vault and data folders, Zotero's local API, the Keychain entries and the scheduled agents. Each warning or failure has its fix below it.",
@@ -1131,34 +1132,84 @@ function readAt(src) {
 }
 
 // ---------- history ----------
+// The runs, as status runs_history gives them: the scheduled runs on top with their next start, then one group per
+// kind, each showing its latest run and keeping the older ones behind its own fold. A command typed in a terminal
+// and a job from this app show alike; a job the status does not know yet (it started after the last read) joins
+// its group from the job list.
+const DOT = { finished: "ok", stopped: "warn", error: "fail", running: "run" };
+const STARTED_BY = { typed: "typed in a terminal", app: "this app", batched: "a batched run", scheduled_ingest: "Scheduled ingest", scheduled_discovery: "Scheduled discovery" };
+const nextText = (iso) => { const d = toDate(iso); return d ? `next ${DAYS[d.getDay()]} ${clock(d).toLowerCase()}` : ""; };
+function jobKind(action) {
+  const a = String(action || "");
+  if (/^(weekly_run|discovery_run)/.test(a)) return null;
+  if (/^auto_run/.test(a)) return "batched";
+  if (/^(consolidate|merges)/.test(a)) return "consolidate";
+  if (/^(summaries|equations)/.test(a)) return "summaries";
+  if (/triage/.test(a)) return "triage";
+  if (/^(check|map)/.test(a)) return "checks_map";
+  return "other";
+}
+// A group shows its latest run; the rest sit behind Show all N. An opened fold stays open (kept in the settings).
+function latestThenAll(rows, id) {
+  if (rows.length <= 1) return rows;
+  const rest = rows.slice(1);
+  const isOpen = () => isFolded(id, true) === false;
+  const set = (open) => { rest.forEach((r) => { r.hidden = !open; }); more.textContent = open ? "Show fewer" : `Show all ${rows.length}`; more.setAttribute("aria-expanded", String(open)); };
+  const more = el("button", { class: "btn sm ghost", style: "justify-self:start", onclick: () => { const open = !isOpen(); setFold(id, !open); set(open); } });
+  set(isOpen());
+  return [...rows, el("div", { class: "more" }, more)];
+}
 async function renderHistory(fetchJobs) {
   if (fetchJobs || !S.jobs) { try { S.jobs = (await call.jobs()).jobs || []; S.jobsErr = null; } catch (e) { S.jobsErr = e.message; } }
-  const [runs, rErr] = part("last_runs"); const [notes] = part("notes");
-  panelErr("h-runs", rErr || (S.jobsErr && `jobs: ${S.jobsErr}`));
-  const list = [];
-  if (runs?.weekly) list.push({ title: "Weekly run", start: runs.weekly.started, end: runs.weekly.ended, outcome: runOutcome(runs.weekly), note: runs.weekly.note, log: runs.weekly.log, result: runs.weekly.result, why: runs.weekly.result_why });
-  // Crossref's 429 answers in the run, by lane, shown only when it had any.
-  const c429 = runs?.sunday?.counts?.crossref_429s || {};
-  const c429Text = Object.values(c429).some((n) => n > 0) ? `; crossref 429s: ${Object.entries(c429).map(([k, n]) => `${k} ${n}`).join(", ")}` : "";
-  // A partial run (some feeds failed, the rest finished) is a good run; its why names the failed feeds, in amber.
-  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: runOutcome(runs.sunday) + c429Text, note: runs.sunday.note, log: runs.sunday.log, result: runs.sunday.result, why: runs.sunday.result_why, warn: runs.sunday.feeds_partial?.length ? runs.sunday.result_why : "" });
-  if (runs?.auto_run) list.push({ title: "Auto run", start: runs.auto_run.started, outcome: String(runs.auto_run.last || "").replace(/^[\d-]+ [\d:]+ (end: )?/, ""), log: runs.auto_run.log, result: runs.auto_run.result, why: runs.auto_run.result_why });
-  for (const j of S.jobs || []) list.push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: jobOutcome(j), job: j.id, result: j.result, why: j.result_why });
-  list.sort((a, b) => (toDate(b.start) || 0) - (toDate(a.start) || 0));
+  const [hist, hErr] = part("runs_history"); const [runs] = part("last_runs");
+  panelErr("h-runs", hErr || (S.jobsErr && `jobs: ${S.jobsErr}`));
   // The dot is the run's own result, never a guess from its outcome's words ("nothing extracted (... failing
   // papers left)" is a run that finished). A run from a zotwise that gives no result keeps a plain dot.
-  const DOT = { finished: "ok", stopped: "warn", error: "fail", running: "run" };
   const runRow = (r) => el("div", {},
     el("span", { class: `dot ${DOT[r.result] || ""}`.trim(), "data-tip": DOT[r.result] && r.why ? r.why : null }),
-    el("span", { "data-tip": [r.action, r.end ? `took ${span(r.start, r.end)}` : "", r.by ? `started by ${r.by}` : ""].filter(Boolean).join(", ") || null }, el("b", { text: r.title }), el("span", { class: "small muted" }, ` ${when(r.start)}`), el("div", { class: "small", text: r.outcome || "" }), r.warn ? el("div", { class: "small warn run-warn", text: r.warn }) : null),
-    el("button", { class: "btn sm", disabled: !r.note, title: r.note ? "" : r.title === "Weekly run" || r.title === "Discovery run" ? "This run wrote no note" : "This run writes no note", onclick: () => obsidian(r.note) }, "Open note"),
+    el("span", { "data-tip": [r.action, r.end ? `took ${span(r.start, r.end)}` : "", r.by ? `started by ${r.by}` : ""].filter(Boolean).join(", ") || null },
+      el("b", { text: r.title }),
+      r.top ? el("span", { class: `small ${r.next ? "muted" : "warn"} run-next` }, ` ${r.next || "not installed"}`) : null,
+      el("span", { class: "small muted" }, r.start ? `${r.top ? " · last" : ""} ${when(r.start)}` : ""),
+      r.within ? el("span", { class: "small muted run-in" }, ` · in ${r.within}`) : null,
+      el("div", { class: "small", text: r.outcome || "" }), r.warn ? el("div", { class: "small warn run-warn", text: r.warn }) : null),
+    r.top ? el("button", { class: "btn sm", disabled: !r.note, title: r.note ? "" : r.start ? "This run wrote no note" : "No run yet", onclick: () => obsidian(r.note) }, "Open note")
+      : r.revert?.applies ? dangerButton("Revert", "merges.revert", { run_id: r.runId })
+        : r.revert?.reverted ? el("span", { class: "small muted run-reverted", "data-tip": `Every merge this run applied (${r.revert.applied}) has been taken back out.` }, "reverted") : el("span"),
     el("button", { class: "btn sm", disabled: !(r.job || r.log), title: r.job || r.log ? "" : "No log is known for this run", onclick: () => (r.job ? followJob(r.job) : openFile(r.log)) }, "Open log"));
   const last = S.lastOutput ? el("p", { class: "small", style: "display:flex;gap:10px;align-items:center;margin:0 0 8px" }, el("span", { class: "muted" }, "Last output in this app: "), el("b", { text: S.lastOutput.title }), el("span", { class: "muted", text: when(S.lastOutput.at) }),
     el("button", { class: "btn sm", onclick: () => { Object.assign(RP, { job: null, title: S.lastOutput.title, text: S.lastOutput.text, state: S.lastOutput.state, open: true }); drawPanel(); window.scrollTo(0, 0); } }, "Show output")) : null;
-  fill($("#h-runs .body"), last, list.length ? el("div", { class: "grid-rows runrows" }, fiveThenAll(list.map(runRow), "runs")) : el("p", { class: "muted small", text: "No run yet." }));
-  renderRegroup();
-  const [m, mErr] = part("merges"); panelErr("h-merges", mErr); panelErr("h-consolidate", mErr);
-  if (!m) { for (const id of ["h-merges", "h-consolidate"]) fill($(`#${id} .body`), el("p", { class: "muted small", text: mErr ? "Merges could not be read." : "No merges read yet." })); return; }
+  if (!hist) { fill($("#h-runs .body"), last, el("p", { class: "muted small", text: hErr ? "The runs could not be read." : "No runs read yet." })); renderMerges(); return; }
+  // The scheduled runs: the weekly and discovery runs read from their own records, for the richer outcome line.
+  const c429 = runs?.sunday?.counts?.crossref_429s || {};
+  const c429Text = Object.values(c429).some((n) => n > 0) ? `; crossref 429s: ${Object.entries(c429).map(([k, n]) => `${k} ${n}`).join(", ")}` : "";
+  const top = (hist.top || []).map((t) => {
+    const l = t.last || {};
+    const own = t.kind === "scheduled_ingest" ? runs?.weekly : t.kind === "scheduled_discovery" ? runs?.sunday : null;
+    const outcome = !t.last ? "No run yet." : own ? runOutcome(own) + (t.kind === "scheduled_discovery" ? c429Text : "") : l.outcome;
+    // A partial run (some feeds failed, the rest finished) is a good run; its why names the failed feeds, in amber.
+    const warn = t.kind === "scheduled_discovery" && own?.feeds_partial?.length ? own.result_why : t.kind === "nightly_collect" && t.last && l.result === "finished" && l.result_why ? l.result_why : "";
+    return runRow({ top: true, title: t.name, next: t.installed ? nextText(t.next) || "next unknown" : "", start: l.started, end: l.ended, outcome, note: own ? own.note : l.note, log: own?.log || l.log, result: own ? own.result : l.result, why: own ? own.result_why : l.result_why, warn });
+  });
+  // Every other run, by kind; a job the status has not matched to a run yet joins its kind's group.
+  const known = new Set((hist.groups || []).flatMap((g) => (g.rows || []).map((r) => r.job).filter(Boolean)));
+  const extra = {};
+  for (const j of S.jobs || []) {
+    const kind = jobKind(j.action);
+    if (!kind || known.has(j.id)) continue;
+    (extra[kind] = extra[kind] || []).push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: jobOutcome(j), job: j.id, result: j.result, why: j.result_why });
+  }
+  const groups = (hist.groups || []).map((g) => {
+    const rows = [...(g.rows || []).map((r) => ({ title: r.name, action: r.command, by: STARTED_BY[r.started_by] || r.started_by, start: r.started, end: r.ended, outcome: r.outcome, log: r.log, job: r.job, result: r.result, why: r.result_why, within: r.started_in, revert: r.revert, runId: r.run_id })), ...(extra[g.kind] || [])];
+    rows.sort((a, b) => (toDate(b.start) || 0) - (toDate(a.start) || 0));
+    return rows.length ? el("div", { class: "run-group", "data-kind": g.kind }, el("h3", { class: "small muted run-group-title", text: g.title }), el("div", { class: "grid-rows runrows" }, latestThenAll(rows.map(runRow), `h-runs-${g.kind}`))) : null;
+  }).filter(Boolean);
+  fill($("#h-runs .body"), last, el("div", { class: "grid-rows runrows run-top" }, top), ...groups);
+  renderMerges();
+}
+function renderMerges() {
+  const [m, mErr] = part("merges"); panelErr("h-merges", mErr);
+  if (!m) { fill($("#h-merges .body"), el("p", { class: "muted small", text: mErr ? "Merges could not be read." : "No merges read yet." })); return; }
   const CONF = ["medium", "low"];
   const rank = (e) => { const i = CONF.indexOf(e.confidence); return i < 0 ? CONF.length : i; };
   const all = [...(m.pending || [])].sort((a, b) => rank(a) - rank(b) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
@@ -1174,24 +1225,6 @@ async function renderHistory(fetchJobs) {
   const filter = CONF.every((c) => count(c)) || S.mergeFilter ? el("div", { class: "picks", style: "margin-bottom:8px" }, [["", "All"], ...CONF.map((c) => [c, c[0].toUpperCase() + c.slice(1)])].filter(([c]) => !c || count(c)).map(([c, label]) =>
     el("button", { class: `chip ${(S.mergeFilter || "") === c ? "acc" : ""}`, "aria-pressed": String((S.mergeFilter || "") === c), onclick: () => { S.mergeFilter = c; renderHistory(false); } }, `${label} ${count(c)}`))) : null;
   fill($("#h-merges .body"), filter, pend.length ? el("div", { class: "grid-rows mergerows" }, fiveThenAll(pend, "merges")) : el("p", { class: "muted small", text: "No merge waits for review." }));
-  const stamp = (id) => when(String(id).replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z.*/, "$1-$2-$3T$4:$5:$6Z"));
-  const runs2 = [...(m.runs || [])].sort((a, b) => String(b.run_id).localeCompare(String(a.run_id))).map((r) => el("div", {}, el("span", { "data-tip": `Run ${r.run_id}` }, el("b", { text: stamp(r.run_id) }), el("span", { class: "small muted" }, ` ${r.applied} merges applied`)),
-    dangerButton("Revert this run", "merges.revert", { run_id: r.run_id })));
-  fill($("#h-consolidate .body"), runs2.length ? el("div", { class: "grid-rows conrows" }, fiveThenAll(runs2, "consolidate")) : el("p", { class: "muted small", text: "No consolidate run has applied merges." }));
-}
-// The regroup proposal: its counts, the full text folded, Accept (a confirm that shows what changes) and Reject.
-function renderRegroup() {
-  const [cmap, err] = part("map"); panelErr("h-regroup", err);
-  const body = $("#h-regroup .body");
-  if (!cmap?.exists) { fill(body, el("p", { class: "muted small", text: err ? "The concept map could not be read." : "No concept map yet: Build the concept map under Concepts and hubs makes one." })); return; }
-  if (!cmap.proposal) { fill(body, el("p", { class: "muted small", text: "No regroup proposal waits. Propose regroup under Concepts and hubs writes one; nothing changes until you accept it." })); return; }
-  const text = String(cmap.proposal_text || "");
-  const heads = [...text.matchAll(/^## (.+)$/gm)].map((x) => x[1]);
-  const full = el("details", {}, el("summary", { class: "small muted" }, "The whole proposal"), el("pre", { class: "log", text }));
-  fill(body, el("p", { class: "small", text: heads.join(" · ") || "A proposal waits." }), full,
-    el("div", { style: "display:flex;gap:8px;margin-top:8px" },
-      el("button", { class: "btn sm danger", onclick: () => reviewDirect("map.regroup.accept", {}) }, "Accept"),
-      el("button", { class: "btn sm", onclick: () => reviewDirect("map.regroup.reject", {}) }, "Reject")));
 }
 function dangerButton(label, action, params) { return el("button", { class: "btn sm danger", onclick: () => reviewDirect(action, params) }, label); }
 function confirmStop(j) {
@@ -1275,7 +1308,7 @@ const GROUPS = [
 // The tasks each group shows first; the others are one click away under "All tasks". A group not listed shows all.
 const EVERYDAY = {
   papers: ["ingest", "ingest.refused"],
-  concepts: ["all", "consolidate", "summaries", "equations.fill", "map.place", "map.regroup"],
+  concepts: ["all", "consolidate", "summaries", "equations.fill", "map.place"],
   checks: ["db.build", "db.status", "refs.resolve", "refs.status", "check", "check.suspects", "zotero.inventory", "doctor"],
   discovery: ["discovery.add_ticked", "discovery.run", "discovery.run.plan", "discovery.run.dry_run", "discovery.run.collect_only", "discovery.status", "discovery.cuts", "discovery.triage", "discovery.note", "discovery.labels.sync",
     "explore.start", "explore.list", "explore.triage", "explore.note", "discovery.preprints.published.status", "alerts.status", "backlog.triage", "backfill.triage"],
@@ -1715,7 +1748,7 @@ const GUIDE = {
     { t: "Clear a failed paper", steps: ["A paper whose extraction failed more than once is held and skipped.", "Fix the cause if you know it (often the PDF), then Control, Papers, Clear a failure hold.", "It is tried again in the next extraction."], act: "ingest.clear_hold" },
     { t: "Fix a wrong PDF", steps: ["A paper is held when its PDF looks like a different paper.", "Open the PDF in Zotero and check it.", "If it is the right paper: Control, Papers, Release a wrong-PDF hold, and it is extracted.", "If it is not: attach the right PDF in Zotero, then extract that paper again."], act: "ingest.release" },
     { t: "Review merges", steps: ["History, Merges to review, lists concept merges that are not certain.", "Accept or reject each; both can be redone.", "Accepted merges show in the hubs at the next render."], act: "merges.review" },
-    { t: "Take a consolidate run back", steps: ["History, Consolidate runs.", "Revert the run; its merges come back out of the hubs at the next render."], act: "merges.revert" },
+    { t: "Take a consolidate run back", steps: ["History, Runs, the Consolidate group (Show all for older runs).", "Revert the run; its merges come back out of the hubs at the next render."], act: "merges.revert" },
     { t: "Update notes and hubs", steps: ["Control, Concepts and hubs, Index, database, notes and hubs.", "Run. No model work: it renders from what is already extracted."], act: "all" },
     { t: "Write concept summaries", steps: ["Control, Concepts and hubs, Concept summaries.", "Dry run shows how many hubs are due.", "Run... on your subscription."], act: "summaries" },
     { t: "Fill missing equations", steps: ["Control, Concepts and hubs, Fill equations.", "Dry run, then Run...."], act: "equations.fill" },

@@ -23,6 +23,7 @@ from ..waiting import (WEEKLY_FIX, WEEKLY_START, discovery_run_live, log_wait, s
                        weekly_block, weekly_log_tail)
 from . import records, results, versions      # at import: the commit this process loaded is read when it starts
 from .describe import for_sections
+from .history import runs_history
 
 __all__ = ["SECTIONS", "STATUS_SCHEMA", "holds", "snapshot"]
 
@@ -758,7 +759,8 @@ def zotwise(cfg: Config) -> Dict[str, Any]:
 
 SECTIONS: Dict[str, Callable[[Config], Any]] = {
     "zotwise": zotwise, "locks": locks, "jobs": jobs, "last_runs": last_runs, "usage": usage, "corpus": corpus, "concepts": concepts,
-    "map": concept_map, "discovery": discovery, "holds": holds, "merges": merges, "schedules": schedules, "notes": notes}
+    "map": concept_map, "discovery": discovery, "holds": holds, "merges": merges, "schedules": schedules, "notes": notes,
+    "runs_history": runs_history}
 
 
 def snapshot(cfg: Config, only: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -772,6 +774,12 @@ def snapshot(cfg: Config, only: Optional[List[str]] = None) -> Dict[str, Any]:
             runs = out.get("last_runs") or {}
             if name == "notes" and fn is notes and runs.get("ok"):
                 out[name] = {"ok": True, "value": notes(cfg, runs["value"])}
+                continue
+            if name == "runs_history" and runs.get("ok"):
+                # The sections already read give the scheduled runs and the merges, so the stores are read once.
+                value = {k: (out.get(k) or {}).get("value") if (out.get(k) or {}).get("ok") else None
+                         for k in ("schedules", "merges")}
+                out[name] = {"ok": True, "value": runs_history(cfg, runs["value"], value["schedules"], value["merges"])}
                 continue
             out[name] = {"ok": True, "value": fn(cfg)}
         except Exception as exc:   # noqa: BLE001  (one failing section never empties the others)

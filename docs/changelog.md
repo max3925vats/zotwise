@@ -4,6 +4,14 @@
 
 ### Added
 
+- The app's History lists every run, not only the latest weekly, discovery and auto runs: a command typed in the
+  terminal shows as well as a control job (a job once). On top, `Scheduled ingest`, `Scheduled discovery` and
+  `Nightly discovery collect` with their next start (`not installed` in amber). Below, one group per kind (Batched
+  runs, Consolidate, Summaries and equations, Triage, Checks and map, Other), each showing its latest run with the
+  rest behind `Show all N`. Every `scripts/auto_run.sh` run is a `Batched run · <command>`, and runs a runner started
+  say `in Scheduled ingest` or `in Batched run · summaries`. Dry runs, read-only commands and experiments are left
+  out. The control status gives the list as `runs_history` (an added section; the schema stays 2).
+
 - A discovery run or nightly collect where some feeds fail and the others finish is partial, a good run: outcome
   `partial: <feeds>`, `feeds partial (europepmc failed)` in its outcome line, exit 0. The weekly window moves, and
   every reader of the last run (the window, the nights taken up, the learned fit's week, the backfill boundary, the
@@ -43,6 +51,10 @@
 
 ### Changed
 
+- A consolidate run's Revert is on its row in History's Consolidate group, and a run taken back out reads
+  `reverted`; the separate Consolidate runs card is gone. The Regroup proposal card is gone too: a waiting proposal
+  shows under the corpus card's More and is accepted or rejected in the terminal, and Propose regroup moved from the
+  everyday Concepts tasks to All tasks.
 - The app's usage card shows bars like Claude's own usage page instead of rings: `Resets <time>`, the percentage
   with the reading's age, a tick at the weekly run's cap and a "now" marker for how far into the window you are.
   The reading is still the newest session log's last usage line; nothing new is fetched.

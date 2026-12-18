@@ -383,3 +383,11 @@ def test_the_review_waits_longer_for_a_foreground_twin_than_zotwise_gives_it() -
     from zotwise.control.jobs import DRAIN_TIMEOUT, LONG_FOREGROUND_TIMEOUT
     found = re.search(r"const runForeground = .*?, (\d+)\);", APP.read_text(encoding="utf-8"))
     assert found is not None and int(found.group(1)) / 1000 > LONG_FOREGROUND_TIMEOUT + DRAIN_TIMEOUT + 5
+
+
+def test_regroup_is_not_an_everyday_concepts_task(script: str) -> None:
+    # Regroup stays under All tasks; a waiting proposal is accepted or rejected in the terminal.
+    everyday = script[script.index("const EVERYDAY = {"):]
+    everyday = everyday[:everyday.index("\n};")]
+    assert '"map.regroup"' not in everyday and '"map.place"' in everyday
+    assert "function renderRegroup" not in script and 'id="h-regroup"' not in script

@@ -34,6 +34,17 @@ page is not the one it was published from.
 It never says to restart the Claude app: the app reads a fresh status each time, from a process that loaded the
 folder as it is, so it cannot see a chat server's older code; ask the chat for its `status` to see that.
 
+The status's `runs_history` section is the list the app's History page shows. `top` holds the scheduled runs
+(`scheduled_ingest`, `scheduled_discovery`, `nightly_collect`), each with `installed`, `next` and its `last` run.
+`groups` holds every other run in groups by kind (`batched`, `consolidate`, `summaries`, `triage`, `checks_map`,
+`other`), newest first, read from each command's run log in `data/logs/runs/`, the run records in
+`data/run_log.jsonl`, `data/auto_run.log` and the control jobs. Each row gives `name`, `started`, `ended`, a short
+`outcome`, `result` and `result_why`, `log`, `started_by` (`typed`, `app`, `batched`, `scheduled_ingest` or
+`scheduled_discovery`) with `started_in` naming the runner, and `job` for a run the app started; a consolidate row
+adds `run_id` and `revert` (`applies`, `still_applied`, `applied`, `reverted`). Dry runs, read-only commands and lab
+experiments are left out. `bounds` gives the caps: at most `max_runs` (50) runs per group within `max_days` (90)
+days, and `left_out_by_cap`, how many runs within the days the cap left out.
+
 A weekly run killed from outside (a restart or logout during the run) leaves no end line in `weekly_run.log`. The
 status reads the process id the run's start line names: while it lives the run is running, unless the Mac booted after the run began (the
 restart killed it, and another process has the id) or the process with that id started after the run did (the run was
@@ -52,7 +63,7 @@ A chat then has these tools:
 
 | Tool | What it returns |
 |---|---|
-| `status` | One snapshot: what is running, locks, the last weekly and discovery runs, usage against the caps, papers waiting and on hold, concepts, discovery, schedules and the latest notes |
+| `status` | One snapshot: what is running, locks, the last weekly and discovery runs, usage against the caps, papers waiting and on hold, concepts, discovery, schedules, the latest notes and the run history (`runs_history`) |
 | `actions` | The actions a chat may dry-run, each with its help and parameters |
 | `dry_run` | Runs one of those actions to its end and returns its output. It records no job and changes no store, note or setting; a dry run that does work keeps only its own run log in `data/logs/runs/`, and a read-only command keeps none |
 | `jobs`, `job_log` | The control jobs, newest first, and the end of one job's log |

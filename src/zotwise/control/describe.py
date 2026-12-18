@@ -272,6 +272,23 @@ DESCRIBE: Dict[str, str] = {
                     "run wrote none (stopped at a cap or in triage, or still running). Never just the newest file "
                     "in the folder, which can be a trial note or an older run's.",
     "notes.sunday_state": "written, the last run wrote no note, or no discovery run yet.",
+    "runs_history.top": "The scheduled runs, each with its last run and its next start: Scheduled ingest (the "
+                        "weekly run), Scheduled discovery (the discovery run) and Nightly discovery collect. "
+                        "installed false means the schedule is not installed and next is null; last is null before "
+                        "the first run.",
+    "runs_history.groups": "Every other run, newest first, in groups by kind: batched (each scripts/auto_run.sh "
+                           "run, naming the command it batched), consolidate, summaries (summaries and equations), "
+                           "triage, checks_map (checks and the concept map) and other. Read from each command's run "
+                           "log in data/logs/runs/, the run records, data/auto_run.log and the control jobs. Left "
+                           "out: dry runs, read-only commands and lab experiments (experiment, ask eval).",
+    "runs_history.rows": "Each run: name, started, ended, a short outcome, result and result_why (as on last_runs; "
+                         "a typed command keeps no exit code, so its result comes from its run log's last lines and "
+                         "its run record), log, started_by (typed, app, batched, scheduled_ingest or "
+                         "scheduled_discovery) with started_in naming the runner, and job when the app started it. "
+                         "A consolidate run carries run_id and revert: applies while its merges are still in the "
+                         "merges file, reverted once every merge it applied has been taken back out.",
+    "runs_history.bounds": "The read caps: the newest max_runs runs of each group within max_days days; "
+                           "left_out_by_cap counts the runs within the days past that number, over every group.",
 }
 
 

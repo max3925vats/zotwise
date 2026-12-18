@@ -61,13 +61,27 @@ is still in the logs and the terminal output.
   current skill version that still ask for a decision: papers not extracted yet, and papers extracted on a model other
   than the configured one. Extract again opens a dry run in Control. Keep accepts the extraction you have and hides
   the row in this app only; zotwise's record of the refusal stays, and "Show the kept ones again" brings them back.
-- **History.** The latest weekly, discovery and auto runs and the control jobs, newest first, by plain name
-  ("Papers extracted", "Database rebuilt"), each with a dot for how it ended (green finished, amber stopped, red
+- **History.** Every run, wherever it was started: typed in a terminal, from the app or by a schedule. On top, the
+  scheduled runs, each with its last run and its next start as small text: `Scheduled ingest` (the weekly run),
+  `Scheduled discovery` (the discovery run) and `Nightly discovery collect`, for example `next Tue 6:30 pm`, or
+  `not installed` in amber when the schedule is off (no weekday in the names, since the day is set per install).
+  Below, one group per kind, in this order: Batched runs (each `scripts/auto_run.sh` run, named for the command it
+  batched, such as `Batched run · summaries`), Consolidate (consolidate runs and merge decisions), Summaries and
+  equations, Triage, Checks and map, and Other. Each group has a small heading and shows its latest run; the older
+  ones, newest first, sit behind the group's own `Show all N`, which stays open once opened. A group with no run is
+  left out. A run a runner started says so (`in Scheduled ingest`, `in Batched run · summaries`). Dry runs, read-only
+  commands (status, doctor, Zotero inventory, reports, merges review) and lab experiments (`experiment`, `ask eval`)
+  are left out, and the list reads at most 50 runs per group from the last 90 days. A consolidate run whose merges
+  are still in the merges file has Revert (the red confirm), which takes all of its applied merges back out at the
+  next render; one taken back out reads `reverted`. A control job started from the app shows once, as the run it
+  started. Each row has a dot for how it ended (green finished, amber stopped, red
   error, the accent colour while it runs; hover for the reason, such as "weekly usage cap" or "exit 2"), its outcome (a control job that hit a usage cap
   reads "stopped at a usage cap", one that met a held lock "stopped: another run holds the lock"; a short run cut off by its time limit shows as "timed out, ran partly") and Open note and Open log in the same place on
   every row (greyed out when the run has none; the task, length and who started it are on hover). A discovery run's
   outcome is given in parts, for example "feeds ok · triage stopped at 72 of 310 · no note", and Open note opens
-  that run's own note, never an older one. A weekly run with no end line is running while the process its start
+  that run's own note, never an older one. A typed command keeps no exit code, so its dot is read from its run log
+  (an `interrupted` line is a stop, `run ended by an exception` an error) and its run record (a summaries run's stop, a
+  consolidate run refused partway). A weekly run with no end line is running while the process its start
   line names lives, and as "Waiting for usage (weekly run)" while it waits for the 5-hour window; once that process
   is gone, or the Mac has restarted since the run began (a restart or logout killed it), or the process with that id
   started after the run did (killed hard, its id handed on), it shows "stopped (no end line)" with the time of its last line and the
@@ -77,10 +91,12 @@ is still in the logs and the terminal output.
   script named its process shows the same "stopped (no end line)" at once when it began before the Mac last
   booted; one that began after shows "running or stopped" and counts as running only while one of its steps holds the
   library lock (add ticked, ingest, consolidate, summaries, equations, the checks or the render; any other holder
-  shows as the held lock) and it started less than two days ago, and "stopped (no end line)" after two days; the merges
-  waiting for review, medium confidence first, then low, with a filter by confidence when both are there (accept or
-  reject each); and, on their own card, the consolidate runs by date and merges applied (the run id on hover), each
-  of which can be reverted.
+  shows as the held lock) and it started less than two days ago, and "stopped (no end line)" after two days. Below
+  the runs, the merges waiting for review, medium confidence first, then low, with a filter by confidence when both
+  are there (accept or reject each). The separate consolidate runs card and the regroup proposal card are gone: a
+  waiting regroup proposal shows as `regroup proposal waiting` under the corpus card's More and is accepted or
+  rejected in the terminal (`zotwise map regroup --accept` or `--reject`); Propose regroup is under the Concepts
+  group's All tasks.
 - **Control.** Six group tiles (papers, concepts and hubs, discovery, checks and database, schedules, and logs) and a
   search box (Cmd+K) over every task. A group page shows its everyday tasks first and the rest under "All tasks". Every
   task is a card of the same size: its name, one line (the rest on hover), a badge only when it always costs money, and

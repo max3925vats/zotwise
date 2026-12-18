@@ -792,20 +792,20 @@ def test_history_dots_follow_each_runs_result_with_its_why_on_hover(snap: Dict[s
             _job("20261207T100000Z-summaries", "summaries", "stopped", "usage cap (exit 3)", "2026-12-07T10:00:00+00:00"),
             _job("20261205T100000Z-check", "check", None, "", "2026-12-05T10:00:00+00:00")]
     dots = _dots(render(status=s, jobs=jobs))
-    assert dots["Weekly run"] == {"cls": "fail", "tip": "consolidate: zotwise consolidate exited 1"}
-    assert dots["Discovery run"] == {"cls": "warn", "tip": "triage: 5-hour usage cap"}
+    assert dots["Scheduled ingest"] == {"cls": "fail", "tip": "consolidate: zotwise consolidate exited 1"}
+    assert dots["Scheduled discovery"] == {"cls": "warn", "tip": "triage: 5-hour usage cap"}
     assert dots["Rebuilding the database"] == {"cls": "run", "tip": "running"}
     assert dots["Concept summaries written"] == {"cls": "warn", "tip": "usage cap (exit 3)"}
     # A job from an older zotwise, with no result: a plain dot, no guess from its words.
     assert dots["Extractions checked"] == {"cls": "", "tip": ""}
 
 
-def test_an_auto_run_that_found_nothing_is_green_though_its_words_say_failing(dom: str) -> None:
+def test_a_batched_run_that_found_nothing_is_green_though_its_words_say_failing(dom: str) -> None:
     dots = _dots(dom)
-    assert dots["Auto run"] == {"cls": "ok", "tip": "nothing extracted"}
+    assert dots["Batched run · ingest"] == {"cls": "ok", "tip": "nothing extracted"}
     # The outcome line is the log's own words, as before.
     assert "only held or failing papers left" in text_of(dom, "h-runs")
-    assert dots["Weekly run"] == {"cls": "ok", "tip": "completed"}
+    assert dots["Scheduled ingest"] == {"cls": "ok", "tip": "completed"}
 
 
 # ---------- the usage card: bars like Claude's own usage page ----------
@@ -1086,6 +1086,8 @@ NARROW = r"""
     document.querySelector(`[data-tab="${tab}"]`)?.click();
     await wait(120);
     out[tab] = [document.documentElement.scrollWidth, document.documentElement.clientWidth];
+    // A run's words keep the row's width; its buttons go below them.
+    if (tab === "history") out.runText = document.querySelector("#h-runs .runrows>div>:nth-child(2)").getBoundingClientRect().width;
   }
   document.querySelector('[data-tab="dashboard"]').click();
   await wait(120);
@@ -1112,6 +1114,7 @@ def test_at_420_px_no_page_scrolls_sideways_and_the_footer_wraps_between_parts(s
         # 420 less a vertical scrollbar where the platform draws one (15 px on Linux, none on macOS); a client
         # this narrow also shows the frame did not fall back to Chrome's 500 px window minimum.
         assert 400 <= client <= 420 and scroll <= client, (tab, scroll, client)
+    assert narrow["runText"] >= 200, narrow["runText"]
     assert narrow["footParts"] == [1, 1, 1]
     assert narrow["spills"] <= 0
 
@@ -1123,7 +1126,7 @@ def test_a_partial_discovery_run_is_green_with_its_failed_feeds_in_amber(snap: D
     s["last_runs"]["value"]["sunday"].update(result="finished", result_why="Europe PMC failed; asked again next run",
                                              feeds_partial=["europepmc"])
     dom = render(s)
-    assert _dots(dom)["Discovery run"] == {"cls": "ok", "tip": "Europe PMC failed; asked again next run"}
+    assert _dots(dom)["Scheduled discovery"] == {"cls": "ok", "tip": "Europe PMC failed; asked again next run"}
     assert re.search(r'<div class="small warn run-warn">Europe PMC failed; asked again next run</div>', dom)
     # A run with no failed feed has no amber line.
     assert 'class="small warn run-warn"' not in render(snap)
@@ -1147,3 +1150,85 @@ def test_the_last_night_line_says_partial_in_amber_not_failed(snap: Dict[str, An
     assert text_of(dom, "night-through") == "Collected through: Journals 2026-12-17 · Europe PMC 2026-12-08"
     assert '<span class="warn">Europe PMC 2026-12-08</span>' in dom
     assert '<span class="">Journals 2026-12-17</span>' in dom
+
+
+# ---------- History: the scheduled runs on top, then one group per kind ----------
+
+def _next_words(iso: str) -> str:
+    """The next-run words the page writes, in this machine's time zone (the browser's)."""
+    at = datetime.fromisoformat(iso).astimezone()
+    return f"next {at:%a} {at.strftime('%I:%M %p').lstrip('0').lower()}"
+
+
+def test_history_names_the_scheduled_runs_with_their_next_start(dom: str, snap: Dict[str, Any]) -> None:
+    runs = text_of(dom, "h-runs")
+    top = runs[:runs.index("Batched runs")]
+    for name in ("Scheduled ingest", "Scheduled discovery", "Nightly discovery collect"):
+        assert name in top, top
+    for old in ("Weekly run", "Discovery run", "Auto run"):
+        assert old not in runs, old
+    sched = snap["schedules"]["value"]
+    assert _next_words(sched["weekly"]["next"]) in top and _next_words(sched["collect"]["next"]) in top
+    # The discovery schedule is not installed in the fixture: amber words, no next run.
+    assert re.search(r'<b>Scheduled discovery</b><span class="small warn run-next"> not installed</span>', dom)
+
+
+def test_history_groups_come_in_order_with_the_latest_shown_and_the_rest_folded(dom: str) -> None:
+    runs = dom[dom.index('id="h-runs"'):dom.index('id="h-merges"')]
+    titles = re.findall(r'<h3 class="small muted run-group-title">([^<]+)</h3>', runs)
+    assert titles == ["Batched runs", "Consolidate", "Summaries and equations", "Triage", "Checks and map", "Other"]
+    groups = re.findall(r'<div class="run-group" data-kind="(\w+)">(.*?)(?=<div class="run-group"|$)', runs, re.S)
+    for kind, body in groups:
+        rows = re.findall(r'<div( hidden="")?><span class="dot', body)
+        # The latest run shows; every older one waits behind the group's own Show all.
+        assert rows[0] == "" and all(r for r in rows[1:]), (kind, rows)
+        if len(rows) > 1:
+            assert f"Show all {len(rows)}" in body, kind
+    # A run a runner started says which.
+    assert "in Batched run · summaries" in text_of(dom, "h-runs") and "in Scheduled ingest" in text_of(dom, "h-runs")
+
+
+def test_an_opened_group_stays_open(snap: Dict[str, Any]) -> None:
+    steps = """
+  const more = [...document.querySelectorAll('#h-runs .run-group[data-kind="summaries"] .more .btn')][0];
+  more.click();
+  await wait(100);
+  // Away and back: History is drawn again from scratch.
+  document.querySelector('[data-tab="dashboard"]').click();
+  await wait(150);
+  document.querySelector('[data-tab="history"]').click();
+  await wait(300);
+  window.__calls.more = document.querySelector('#h-runs .run-group[data-kind="summaries"] .more .btn').textContent;
+"""
+    got = calls(render(steps=steps))
+    assert "stepError" not in got, got.get("stepError")
+    assert got["more"] == "Show fewer"
+    # Read back from the settings, the group opens again on the next start.
+    dom = render(settings={"folds": {"h-runs-summaries": False}})
+    body = dom[dom.index('data-kind="summaries"'):]
+    body = body[:body.index('<div class="run-group"')]
+    assert "Show fewer" in body and 'hidden=""' not in body
+
+
+def test_a_consolidate_run_with_merges_left_has_revert_and_a_reverted_one_says_so(dom: str) -> None:
+    body = dom[dom.index('data-kind="consolidate"'):]
+    body = body[:body.index('<div class="run-group"')]
+    assert body.count(">Revert</button>") == 1 and "btn sm danger" in body
+    assert ">reverted</span>" in body
+    steps = """
+  [...document.querySelectorAll('#h-runs button')].find((b) => b.textContent === "Revert").click();
+  await wait(300);
+  window.__calls.dialog = document.querySelector("#dlg-in")?.textContent || "";
+"""
+    got = calls(render(steps=steps))
+    assert "Revert this consolidate run" in got["dialog"], got["dialog"]
+
+
+def test_the_consolidate_and_regroup_panels_are_gone(dom: str) -> None:
+    assert 'id="h-consolidate"' not in dom and 'id="h-regroup"' not in dom
+    history = text_of(dom, "view-history")
+    assert "Consolidate runs" not in history and "Regroup proposal" not in history
+    # A waiting proposal still counts on the corpus card.
+    s = json.loads((FIXTURES / "status.json").read_text(encoding="utf-8"))
+    s["map"]["value"]["proposal"] = True
+    assert "regroup proposal waiting" in text_of(render(s), "p-corpus")

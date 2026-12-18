@@ -15,7 +15,8 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 from ..discovery.outcome import failed_feeds, feed_names
 from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK
 
-__all__ = ["RESULTS", "auto_result", "discovery_result", "job_result", "partial_why", "weekly_result", "with_result"]
+__all__ = ["RESULTS", "auto_result", "discovery_result", "job_result", "log_result", "partial_why", "weekly_result",
+           "with_result"]
 
 RESULTS = ("running", "finished", "stopped", "error")
 
@@ -229,6 +230,59 @@ def _discovery_result(feeds: str, parts: Mapping[str, Any], live: bool) -> Resul
     if triage == "done":
         return "finished", "triage done"
     return "error", _short(f"triage {triage}" if triage else "no outcome recorded")
+
+
+_INTERRUPTED = re.compile(r"\binterrupted \(([^)]*)\)")
+
+
+def log_result(tail: Sequence[str], record: Optional[Mapping[str, Any]], live: bool) -> Result:
+    """A command's own run log (data/logs/runs/) and its run record, for a run with no exit code on file (a
+    command typed in a terminal). The run console writes `interrupted (SIGTERM)` on a stop and `run ended by an
+    exception` when something broke; a record's own outcome or stop field says the rest. A record wins over the
+    log's last words, the log over nothing: a log with neither ending reads finished once its process is gone."""
+    if live:
+        return "running", "running"
+    text = [_text(line) for line in tail]
+    for line in reversed(text):
+        stopped = _INTERRUPTED.search(line)
+        if stopped and " ERROR " in f" {line} ":
+            how = stopped.group(1).split(";", 1)[0]
+            return "stopped", f"stopped by {how}" if how.startswith("SIG") or how == "Ctrl-C" else "stopped"
+        if "run ended by an exception" in line:
+            return "error", "ended by an exception"
+    if record:
+        got = _record_result(record)
+        if got is not None:
+            return got
+    for line in reversed(text[-5:]):
+        cap = _cap_why(line)
+        if cap:
+            return "stopped", cap
+    return "finished", "finished"
+
+
+def _record_result(record: Mapping[str, Any]) -> Optional[Result]:
+    """From the fields a run record keeps: an ingest run's `outcome` and `error`, a summaries or equations run's
+    `stopped`, a consolidate or naming run's `outcome` and `reason`."""
+    if record.get("error"):
+        return "error", _short(str(record["error"]))
+    stopped = record.get("stopped")
+    if stopped:
+        text = str(stopped)
+        return "stopped", "usage limit" if text.startswith("usage or rate limit") else _short(_cap_why(text) or text)
+    outcome = str(record.get("outcome") or "")
+    if not outcome or outcome in ("ok", "completed", "nothing to do"):
+        return None
+    if outcome == "refused":
+        return "stopped", REFUSED_PARTWAY if record.get("type") == "consolidate" else "refused"
+    if outcome == "interrupted":
+        how = str(record.get("interrupted") or "")
+        return "stopped", f"stopped by {how}" if how else "stopped"
+    if outcome in ("stopped", "limit"):
+        reason = str(record.get("reason") or outcome)
+        return "stopped", _short(_cap_why(reason) or reason)
+    why = record.get("reason")
+    return "error", _short(f"{outcome}: {why}" if why else outcome)
 
 
 def with_result(entry: Dict[str, Any], result: Result) -> Dict[str, Any]:

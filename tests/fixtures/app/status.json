@@ -476,6 +476,334 @@
       "sunday_state": "the last run wrote no note"
     }
   },
+  "runs_history": {
+    "ok": true,
+    "value": {
+      "top": [
+        {
+          "kind": "scheduled_ingest",
+          "name": "Scheduled ingest",
+          "installed": true,
+          "next": "2026-12-08T18:30-05:00",
+          "fix": null,
+          "last": {
+            "started": "2026-12-01T18:30-05:00",
+            "ended": "2026-12-01T19:12-05:00",
+            "outcome": "completed",
+            "result": "finished",
+            "result_why": "completed",
+            "log": "/home/example/zotwise/data/weekly_run.log",
+            "note": "/home/example/Vault/Literature/Runs/Weekly run 2026-12-01.md"
+          }
+        },
+        {
+          "kind": "scheduled_discovery",
+          "name": "Scheduled discovery",
+          "installed": false,
+          "next": null,
+          "fix": "scripts/discovery_run.sh --install",
+          "last": {
+            "started": "2026-12-06T06:00-05:00",
+            "ended": null,
+            "outcome": "feeds ok · triage stopped at 72 of 310 (usage cap: 5-hour 91% >= 90%) · no note",
+            "result": "stopped",
+            "result_why": "triage: 5-hour usage cap",
+            "log": "/home/example/zotwise/data/logs/runs/20261206T110000Z-discovery-run.log",
+            "note": null
+          }
+        },
+        {
+          "kind": "nightly_collect",
+          "name": "Nightly discovery collect",
+          "installed": true,
+          "next": "2026-12-09T02:30-05:00",
+          "fix": null,
+          "last": {
+            "started": "2026-12-08T02:31-05:00",
+            "ended": null,
+            "outcome": "Collect only: 214 new candidates stored and scored",
+            "result": "finished",
+            "result_why": "",
+            "log": "/home/example/zotwise/data/logs/runs/20261208T073000Z-discovery-collect.log",
+            "note": null
+          }
+        }
+      ],
+      "groups": [
+        {
+          "kind": "batched",
+          "title": "Batched runs",
+          "count": 3,
+          "rows": [
+            {
+              "id": "batched-20261205T090000",
+              "kind": "batched",
+              "command": "summaries --no-render",
+              "name": "Batched run · summaries",
+              "started": "2026-12-05T09:00-05:00",
+              "ended": null,
+              "outcome": "exit 0 and no batch run (nothing due); 80 in all",
+              "result": "finished",
+              "result_why": "nothing due",
+              "log": "/home/example/zotwise/data/auto_run.log",
+              "started_by": "typed",
+              "started_in": null,
+              "job": null
+            },
+            {
+              "id": "batched-20261201T183010",
+              "kind": "batched",
+              "command": "ingest",
+              "name": "Batched run · ingest",
+              "started": "2026-12-01T18:30-05:00",
+              "ended": null,
+              "outcome": "exit 0 and nothing extracted (queue empty, or only held or failing papers left); 12 in all",
+              "result": "finished",
+              "result_why": "nothing extracted",
+              "log": "/home/example/zotwise/data/auto_run.log",
+              "started_by": "scheduled_ingest",
+              "started_in": "Scheduled ingest",
+              "job": null
+            },
+            {
+              "id": "batched-20261130T090000",
+              "kind": "batched",
+              "command": "ingest",
+              "name": "Batched run · ingest",
+              "started": "2026-11-30T09:00-05:00",
+              "ended": null,
+              "outcome": "exit 0 and nothing extracted (queue empty, or only held or failing papers left)",
+              "result": "finished",
+              "result_why": "nothing extracted",
+              "log": "/home/example/zotwise/data/auto_run.log",
+              "started_by": "typed",
+              "started_in": null,
+              "job": null
+            }
+          ]
+        },
+        {
+          "kind": "consolidate",
+          "title": "Consolidate",
+          "count": 3,
+          "rows": [
+            {
+              "id": "20261204T151500Z-consolidate",
+              "kind": "consolidate",
+              "command": "consolidate",
+              "name": "Consolidate",
+              "started": "2026-12-04T10:15-05:00",
+              "ended": null,
+              "outcome": "38 applied, 120 to review",
+              "result": "finished",
+              "result_why": "finished",
+              "log": "/home/example/zotwise/data/logs/runs/20261204T151500Z-consolidate.log",
+              "started_by": "typed",
+              "started_in": null,
+              "job": null,
+              "run_id": "20261204T101500Z",
+              "revert": {
+                "applies": true,
+                "still_applied": 38,
+                "applied": 38,
+                "reverted": false
+              }
+            },
+            {
+              "id": "20261202T160000Z-merges-accept",
+              "kind": "consolidate",
+              "command": "merges-accept",
+              "name": "Merges accepted",
+              "started": "2026-12-02T11:00-05:00",
+              "ended": null,
+              "outcome": "Accepted 20261125T020000Z-12: protein A broader than MabSelect",
+              "result": "finished",
+              "result_why": "finished",
+              "log": "/home/example/zotwise/data/logs/runs/20261202T160000Z-merges-accept.log",
+              "started_by": "typed",
+              "started_in": null,
+              "job": null
+            },
+            {
+              "id": "20261125T020000Z-consolidate",
+              "kind": "consolidate",
+              "command": "consolidate",
+              "name": "Consolidate",
+              "started": "2026-11-24T21:00-05:00",
+              "ended": null,
+              "outcome": "21 applied, 64 to review",
+              "result": "finished",
+              "result_why": "finished",
+              "log": "/home/example/zotwise/data/logs/runs/20261125T020000Z-consolidate.log",
+              "started_by": "scheduled_ingest",
+              "started_in": "Scheduled ingest",
+              "job": null,
+              "run_id": "20261125T020000Z",
+              "revert": {
+                "applies": false,
+                "still_applied": 0,
+                "applied": 21,
+                "reverted": true
+              }
+            }
+          ]
+        },
+        {
+          "kind": "summaries",
+          "title": "Summaries and equations",
+          "count": 3,
+          "rows": [
+            {
+              "id": "20261205T141000Z-summaries",
+              "kind": "summaries",
+              "command": "summaries",
+              "name": "Summaries",
+              "started": "2026-12-05T09:10-05:00",
+              "ended": null,
+              "outcome": "40 concepts, 2 refused",
+              "result": "finished",
+              "result_why": "finished",
+              "log": "/home/example/zotwise/data/logs/runs/20261205T141000Z-summaries.log",
+              "started_by": "batched",
+              "started_in": "Batched run · summaries",
+              "job": null
+            },
+            {
+              "id": "20261205T140001Z-summaries",
+              "kind": "summaries",
+              "command": "summaries",
+              "name": "Summaries",
+              "started": "2026-12-05T09:00-05:00",
+              "ended": null,
+              "outcome": "40 concepts",
+              "result": "finished",
+              "result_why": "finished",
+              "log": "/home/example/zotwise/data/logs/runs/20261205T140001Z-summaries.log",
+              "started_by": "batched",
+              "started_in": "Batched run · summaries",
+              "job": null
+            },
+            {
+              "id": "20261203T200000Z-equations",
+              "kind": "summaries",
+              "command": "equations",
+              "name": "Equations fill",
+              "started": "2026-12-03T15:00-05:00",
+              "ended": null,
+              "outcome": "14 equations",
+              "result": "stopped",
+              "result_why": "5-hour usage cap",
+              "log": "/home/example/zotwise/data/logs/runs/20261203T200000Z-equations.log",
+              "started_by": "typed",
+              "started_in": null,
+              "job": null
+            }
+          ]
+        },
+        {
+          "kind": "triage",
+          "title": "Triage",
+          "count": 1,
+          "rows": [
+            {
+              "id": "20261203T010000Z-discovery-backlog-triage",
+              "kind": "triage",
+              "command": "discovery-backlog-triage",
+              "name": "Backlog triage",
+              "started": "2026-12-02T20:00-05:00",
+              "ended": null,
+              "outcome": "triaged 200, $0; limit",
+              "result": "finished",
+              "result_why": "finished",
+              "log": "/home/example/zotwise/data/logs/runs/20261203T010000Z-discovery-backlog-triage.log",
+              "started_by": "typed",
+              "started_in": null,
+              "job": null
+            }
+          ]
+        },
+        {
+          "kind": "checks_map",
+          "title": "Checks and map",
+          "count": 2,
+          "rows": [
+            {
+              "id": "20261202T001500Z-check",
+              "kind": "checks_map",
+              "command": "check",
+              "name": "Check",
+              "started": "2026-12-01T19:15-05:00",
+              "ended": null,
+              "outcome": "12 papers checked, 3 rows flagged",
+              "result": "finished",
+              "result_why": "finished",
+              "log": "/home/example/zotwise/data/logs/runs/20261202T001500Z-check.log",
+              "started_by": "scheduled_ingest",
+              "started_in": "Scheduled ingest",
+              "job": null
+            },
+            {
+              "id": "20261128T160000Z-map-place",
+              "kind": "checks_map",
+              "command": "map-place",
+              "name": "Concept map place",
+              "started": "2026-11-28T11:00-05:00",
+              "ended": null,
+              "outcome": "4 placed, 0 unplaced",
+              "result": "finished",
+              "result_why": "finished",
+              "log": "/home/example/zotwise/data/logs/runs/20261128T160000Z-map-place.log",
+              "started_by": "typed",
+              "started_in": null,
+              "job": null
+            }
+          ]
+        },
+        {
+          "kind": "other",
+          "title": "Other",
+          "count": 2,
+          "rows": [
+            {
+              "id": "20261208T185501Z",
+              "kind": "other",
+              "command": "ingest",
+              "name": "Ingest",
+              "started": "2026-12-08T13:55-05:00",
+              "ended": null,
+              "outcome": "",
+              "result": "running",
+              "result_why": "running",
+              "log": "/home/example/zotwise/data/logs/runs/20261208T185501Z.log",
+              "started_by": "app",
+              "started_in": null,
+              "job": "20261208T185500Z-ingest"
+            },
+            {
+              "id": "20261207T150000Z-all",
+              "kind": "other",
+              "command": "all",
+              "name": "Render notes and hubs",
+              "started": "2026-12-07T10:00-05:00",
+              "ended": null,
+              "outcome": "Hubs: 8196, 226 written, 0 renamed, 0 moved, 0 orphans deleted",
+              "result": "error",
+              "result_why": "ended by an exception",
+              "log": "/home/example/zotwise/data/logs/runs/20261207T150000Z-all.log",
+              "started_by": "typed",
+              "started_in": null,
+              "job": null
+            }
+          ]
+        }
+      ],
+      "bounds": {
+        "max_runs": 50,
+        "max_days": 90,
+        "left_out_by_cap": 0
+      }
+    }
+  },
   "describe": {
     "locks.library": "Who holds the library lock now (the stores, out/ and the vault's paper and hub folders), or null when it is free.",
     "zotwise.version": "The zotwise package version.",
@@ -570,6 +898,10 @@
     "notes.weekly": "The note the last weekly run wrote, as its own block of data/weekly_run.log names it; null when that run wrote none (still running, or killed before its report). A run stopped at a step still writes one. Never just the newest file in the folder.",
     "notes.weekly_state": "written, the last run's note is no longer in the vault (the log names a file that is gone), the last run wrote no note, or no weekly run yet.",
     "notes.sunday": "The note the last discovery run wrote, from its own record (counts.note.file); null when that run wrote none (stopped at a cap or in triage, or still running). Never just the newest file in the folder, which can be a trial note or an older run's.",
-    "notes.sunday_state": "written, the last run wrote no note, or no discovery run yet."
+    "notes.sunday_state": "written, the last run wrote no note, or no discovery run yet.",
+    "runs_history.top": "The scheduled runs, each with its last run and its next start: Scheduled ingest (the weekly run), Scheduled discovery (the discovery run) and Nightly discovery collect. installed false means the schedule is not installed and next is null; last is null before the first run.",
+    "runs_history.groups": "Every other run, newest first, in groups by kind: batched (each scripts/auto_run.sh run, naming the command it batched), consolidate, summaries (summaries and equations), triage, checks_map (checks and the concept map) and other. Read from each command's run log in data/logs/runs/, the run records, data/auto_run.log and the control jobs. Left out: dry runs, read-only commands and lab experiments (experiment, ask eval).",
+    "runs_history.rows": "Each run: name, started, ended, a short outcome, result and result_why (as on last_runs; a typed command keeps no exit code, so its result comes from its run log's last lines and its run record), log, started_by (typed, app, batched, scheduled_ingest or scheduled_discovery) with started_in naming the runner, and job when the app started it. A consolidate run carries run_id and revert: applies while its merges are still in the merges file, reverted once every merge it applied has been taken back out.",
+    "runs_history.bounds": "The read caps: the newest max_runs runs of each group within max_days days; left_out_by_cap counts the runs within the days past that number, over every group."
   }
 }
