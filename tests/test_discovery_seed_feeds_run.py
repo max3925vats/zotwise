@@ -133,10 +133,10 @@ def test_findpapers_missing_skips_both_with_one_line(tmp_path, monkeypatch):
 def test_a_findpapers_failure_fails_that_feed_only(tmp_path, monkeypatch):
     eng = FakeEngine(fail_on=2, papers=[paper(doi="10.7/first")])
     cfg, code, text, _ = _run(tmp_path, monkeypatch, eng, feeds="citation,s2_similar")
-    assert code == 1
+    assert code == 0        # citation finished: a partial run
     assert "s2_similar failed: RuntimeError: Semantic Scholar answered 500" in text.splitlines()
     conn = open_store(store_path(cfg.data_dir))
-    assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "failed: s2_similar"
+    assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "partial: s2_similar"
     feeds = {r[0] for r in conn.execute("SELECT feed FROM sightings")}
     assert feeds == {"citation", "s2_similar"}       # the first seed's paper is kept
     conn.close()
@@ -197,10 +197,10 @@ def test_an_engine_that_cannot_be_built_fails_both_feeds_not_the_run(tmp_path, m
         raise ValueError("bad configuration")
     monkeypatch.setattr(fpf, "engine", broken)
     code, text = _main(["run", "--collect-only", "--feeds", "citation,s2_similar,keyword"])
-    assert code == 1
+    assert code == 0        # citation finished: a partial run
     lines = text.splitlines()
     assert "s2_similar failed: ValueError: bad configuration" in lines
     assert "keyword failed: ValueError: bad configuration" in lines
     conn = open_store(store_path(cfg.data_dir))
-    assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "failed: s2_similar, keyword"
+    assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "partial: s2_similar, keyword"
     conn.close()

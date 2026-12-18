@@ -8,7 +8,7 @@ fill. Nothing here writes, locks or reaches past localhost.
 
 import json
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -108,6 +108,10 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
     if sunday is not None:
         results.with_result(sunday, results.discovery_result(
             sunday["parts"], discovery_run_live(cfg.data_dir, sunday["run_id"], time.time())))
+        # The feeds that failed in a partial run: the screens show its why in amber, as a run that needs a look.
+        from ..discovery.outcome import failed_feeds
+        sunday["feeds_partial"] = failed_feeds(sunday["outcome"]) if sunday["outcome"].startswith("partial: ") \
+            else []
     return {
         # A block with no end line is running only while the process its start line names lives; once that is
         # gone (a restart or logout killed it) it reads stopped, with its last line's time and the way to run again.
@@ -441,7 +445,7 @@ def discovery(cfg: Config) -> Dict[str, Any]:
                 "ticked_added": 0, "ticked_already": 0, "explore_runs": [], "lookback_to_triage": 0,
                 "backlog_to_triage": None,
                 "store": {"total": 0, "weekly": 0, "backlog_only": 0, "lookback": 0, "slimmed": 0},
-                "store_file_mb": None, "free_inside_mb": None, **extra}
+                "store_file_mb": None, "free_inside_mb": None, "collected_through": {}, **extra}
     try:
         total = int(conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0])
         # The cut set reads the whole store and the app polls this: worked out once for the three counts that
@@ -465,6 +469,7 @@ def discovery(cfg: Config) -> Dict[str, Any]:
         store = {"total": total, "weekly": _weekly_papers(conn, gone, seen), "backlog_only": backlog_only,
                  "lookback": held["held"], "slimmed": len(seen)}
         file_mb, free_mb = _file_sizes(conn)
+        through = _collected_through(cfg, conn)
     finally:
         conn.close()
     # The look-back is the held papers' explore run: its own count of what its triage would take now.
@@ -474,7 +479,33 @@ def discovery(cfg: Config) -> Dict[str, Any]:
             "explore_only": explore_only, "backlog_only": backlog_only, "no_identifier": bare,
             "ticked_added": int(adds.get("added", 0)), "ticked_already": int(adds.get("already", 0)),
             "explore_runs": runs, "lookback_to_triage": lookback, "backlog_to_triage": backlog,
-            "store": store, "store_file_mb": file_mb, "free_inside_mb": free_mb, **extra}
+            "store": store, "store_file_mb": file_mb, "free_inside_mb": free_mb, "collected_through": through,
+            **extra}
+
+
+# A dated feed further behind the newest run than this has failed for a week of runs: the screens show it amber.
+FEED_BEHIND_DAYS = 7
+
+
+def _collected_through(cfg: Config, conn: Any) -> Dict[str, Dict[str, Any]]:
+    """Each configured dated feed's collected-through day and how many days it is behind the day of the newest
+    run that asked the feeds (a real run or a nightly collect; today before any). A feed that failed keeps its old
+    day, so a feed far behind is one that keeps failing."""
+    from ..discovery.collect import DATED_FEEDS, collected_through
+    from ..discovery.outcome import feed_names
+    row = conn.execute("SELECT MAX(start) FROM runs WHERE kind = 'run' OR (kind = 'dry_run' AND counts LIKE "
+                       "'%\"collect\": true%')").fetchone()
+    try:
+        run_day = datetime.fromisoformat(row[0]).astimezone().date() if row and row[0] else date.today()
+    except ValueError:
+        run_day = date.today()
+    out: Dict[str, Dict[str, Any]] = {}
+    for feed in (f for f in DATED_FEEDS if f in cfg.discovery_feeds):
+        day = collected_through(conn, feed)
+        behind = (run_day - day).days if day else None
+        out[feed] = {"name": feed_names([feed]), "day": day.isoformat() if day else None, "behind_days": behind,
+                     "late": behind is not None and behind > FEED_BEHIND_DAYS}
+    return out
 
 
 def _backlog_to_triage(cfg: Config, conn: Any, removal: Any) -> Optional[int]:
@@ -694,8 +725,15 @@ def nightly_schedule(cfg: Config, now: datetime) -> Dict[str, Any]:
     fix = None if installed and at == when else NIGHTLY[3]
     if not cfg.discovery_collect_nightly:
         fix = "scripts/discovery_run.sh --uninstall-nightly" if installed else None
+    last = nightly_state(cfg.data_dir)
+    if last is not None:
+        # A night is finished or an error by its exit code; a partial one (some feeds failed) is finished, with
+        # the failed feeds as its why, shown in amber.
+        last["state"] = "finished" if last["code"] == 0 else "error"
+        last["result_why"] = results.partial_why(last["partial"]) if last["partial"] and last["code"] == 0 \
+            else "" if last["code"] == 0 else f"exit {last['code']}"
     return {"installed": installed, "when": when, "source": "config", "installed_when": at, "next": start,
-            "fix": fix, "on": cfg.discovery_collect_nightly, "last": nightly_state(cfg.data_dir)}
+            "fix": fix, "on": cfg.discovery_collect_nightly, "last": last}
 
 
 def notes(cfg: Config, runs: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:

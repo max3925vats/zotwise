@@ -200,6 +200,17 @@ def test_discovery_feeds_failed_is_an_error() -> None:
     assert discovery_result(_parts("failed: crossref 503"), live=False) == ("error", "feeds failed")
 
 
+def test_a_partial_discovery_run_follows_its_triage_and_names_the_failed_feeds() -> None:
+    done = _parts("partial: europepmc", {"triaged": 310, "due_after": 0})
+    assert discovery_result(done, live=False) == ("finished", "Europe PMC failed; asked again next run")
+    capped = _parts("partial: europepmc, journal", {"triaged": 72, "due_after": 238,
+                                                    "stopped": "usage cap: weekly cap reached (weekly 61% >= 60%)"})
+    assert discovery_result(capped, live=False) == \
+        ("stopped", "Europe PMC and Journals failed; asked again next run; triage: weekly usage cap")
+    # Every feed failing stays an error.
+    assert discovery_result(_parts("failed: europepmc"), live=False) == ("error", "feeds failed")
+
+
 def test_discovery_stopped_before_the_triage_record_is_stopped() -> None:
     assert discovery_result(_parts("ok"), live=False) == ("stopped", "stopped before the triage record")
     assert discovery_result(_parts("ok", live=True), live=True)[0] == "running"

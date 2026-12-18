@@ -1114,3 +1114,36 @@ def test_at_420_px_no_page_scrolls_sideways_and_the_footer_wraps_between_parts(s
         assert 400 <= client <= 420 and scroll <= client, (tab, scroll, client)
     assert narrow["footParts"] == [1, 1, 1]
     assert narrow["spills"] <= 0
+
+
+# ---------- partial runs: some feeds failed, the rest finished ----------
+
+def test_a_partial_discovery_run_is_green_with_its_failed_feeds_in_amber(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    s["last_runs"]["value"]["sunday"].update(result="finished", result_why="Europe PMC failed; asked again next run",
+                                             feeds_partial=["europepmc"])
+    dom = render(s)
+    assert _dots(dom)["Discovery run"] == {"cls": "ok", "tip": "Europe PMC failed; asked again next run"}
+    assert re.search(r'<div class="small warn run-warn">Europe PMC failed; asked again next run</div>', dom)
+    # A run with no failed feed has no amber line.
+    assert 'class="small warn run-warn"' not in render(snap)
+
+
+def test_the_last_night_line_says_partial_in_amber_not_failed(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    line = "Stored 13774 candidates from this run; nothing triaged, no note written (collect only). " \
+           "Feeds: partial (europepmc failed)"
+    s["schedules"]["value"]["collect"]["last"] = {
+        "last": "2026-12-17T07:50:55+00:00", "code": 0, "failures": 0, "partial": ["europepmc"], "result": line,
+        "state": "finished", "result_why": "Europe PMC failed; asked again next run"}
+    s["discovery"]["value"]["collected_through"] = {
+        "journal": {"name": "Journals", "day": "2026-12-17", "behind_days": 0, "late": False},
+        "europepmc": {"name": "Europe PMC", "day": "2026-12-08", "behind_days": 9, "late": True}}
+    dom = render(s, steps=_OPEN_SETUP)
+    assert "stepError" not in calls(dom)
+    night = text_of(dom, "night-last")
+    assert "partial (Europe PMC failed; asked again next run)" in night and "failed (exit" not in night
+    assert re.search(r'<p id="night-last" class="small warn"', dom)
+    assert text_of(dom, "night-through") == "Collected through: Journals 2026-12-17 · Europe PMC 2026-12-08"
+    assert '<span class="warn">Europe PMC 2026-12-08</span>' in dom
+    assert '<span class="">Journals 2026-12-17</span>' in dom

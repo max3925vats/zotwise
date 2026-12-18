@@ -267,7 +267,7 @@ class Config:
     # The size caps of one control start ([control]).
     control: ControlCaps = ControlCaps()
     # The feeds a discovery run uses, and how many days each window reaches back before
-    # the last ok run's start.
+    # the last good run's start (ok, or partial: some feeds failed).
     discovery_feeds: Tuple[str, ...] = DISCOVERY_FEEDS
     discovery_overlap_days: int = 7
     # The staged cuts that are on (each is built off).

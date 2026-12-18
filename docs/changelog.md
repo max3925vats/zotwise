@@ -4,6 +4,21 @@
 
 ### Added
 
+- A discovery run or nightly collect where some feeds fail and the others finish is partial, a good run: outcome
+  `partial: <feeds>`, `feeds partial (europepmc failed)` in its outcome line, exit 0. The weekly window moves, and
+  every reader of the last run (the window, the nights taken up, the learned fit's week, the backfill boundary, the
+  hand-stop line) takes it. Only a run where every feed failed stays `failed` and exits 1. Old rows are not
+  rewritten.
+- The Scholar alert feed keeps its own collected-through day like the other dated feeds, and a failed feed with no
+  day yet gets the start of the window it was asked for, so a partial run never loses a failed feed's days.
+- Each feed counts its failed runs in a row (`feed_failures:<feed>`, nightly and weekly together, reset when it
+  finishes); at two, one notification names the feed and its collected-through day.
+- The nightly collect's line reads `collect: partial (<feed> failed): ...` for a partial night, which resets the
+  failed-night count. The control status gives a partial run's failed feeds (`feeds_partial`, and a `result_why`
+  such as `Europe PMC failed; asked again next run`), each dated feed's collected-through day
+  (`discovery.collected_through`), and the night's `partial`, `state` and `result_why`. The app shows these in
+  amber: a partial run's why in History, a partial last night and a feed over a week behind on the Schedules page.
+
 - `zotwise discovery tidy [-n]`: the discovery store trims itself at the end of every real discovery run. It drops
   retired score versions, the rematch cache's duplicate match records and parsed alert emails after
   `alerts_raw_keep_days` (30). Below-bar papers never judged become seen records after `discovery_slim_after_days`

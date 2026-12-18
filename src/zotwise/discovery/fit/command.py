@@ -83,7 +83,7 @@ def report_lines(o: FitOutcome, cfg: Config, in_use: str) -> List[str]:
     params = p.params or s.params
     lines += [f"Chosen C: {_num(params['c'] if params else None, 4)}; bar {p.bar:.4f}",
               f"Out-of-fold recall at the bar: {p.recall:.3f} overall, {_num(p.recall_title_only, 3)} title only",
-              f"Last week's candidates ({o.week.n} from {o.week.run_id or 'no ok run yet'}): above the bar learned "
+              f"Last week's candidates ({o.week.n} from {o.week.run_id or 'no good run yet'}): above the bar learned "
               f"{_pct(o.share_learned)}, cold {_pct(o.share_cold)}"]
     if params:
         lines.append("Coefficients (standardised): " + ", ".join(f"{k} {v:+.3f}" for k, v in coefficients(params)))

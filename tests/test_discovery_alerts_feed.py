@@ -81,7 +81,7 @@ def test_an_access_failure_fails_the_feed_alone(tmp_path, monkeypatch):
         raise AlertAccessError(MISSING)
     monkeypatch.setattr(imap_mod, "keychain_password", missing)
     code, text = _main(["run", "--collect-only", "--feeds", "journal,scholar_alert"])
-    assert code == 1 and f"scholar_alert failed: {MISSING}" in text
+    assert code == 0 and f"scholar_alert failed: {MISSING}" in text      # journal finished: a partial run
     dois = {r[0] for r in open_store(store_path(tmp_path / "data")).execute("SELECT doi FROM candidates")}
     assert "10.6/new" in dois       # the journal feed ran and stored its works
     assert ALERTS not in text and "secret app password" not in text

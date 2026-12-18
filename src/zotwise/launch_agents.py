@@ -86,5 +86,7 @@ def nightly_state(data_dir: Path) -> Optional[Dict[str, Any]]:
     def number(key: str) -> int:
         value = raw.get(key, "")
         return int(value) if value.isdigit() else 0
+    # partial: the feeds that failed on a night whose other feeds finished (a good night; empty otherwise).
+    partial = [f.strip() for f in raw.get("partial", "").split(",") if f.strip()]
     return {"last": raw.get("last") or None, "code": number("code"), "failures": number("failures"),
-            "result": raw.get("result", "")}
+            "partial": partial, "result": raw.get("result", "")}

@@ -1,5 +1,5 @@
 """Last week's candidates for the learned fit's report and switch rule: the candidates
-first sighted by the last ok run of kind `run`, not in the library and not removed by a cut that is on, with
+first sighted by the last good run of kind `run` (ok or partial), not in the library and not removed by a cut that is on, with
 fresh features under the current labels (as unlabelled scoring computes them, with the base bar's means).
 """
 
@@ -16,6 +16,7 @@ from ..collect import week_start
 from ..bars import Bar
 from ..cuts import alerts_feed_on, excluded
 from ..features import candidate_text, features, label_matrix, profile_matrix, sighting_feeds
+from ..outcome import GOOD_RUN
 from ..store import NOT_SLIMMED
 from ..vectors import cached_vectors, embed_texts, library_matrices, separator_for
 from .data import feature_matrix
@@ -37,7 +38,8 @@ class Week:
 
 
 def last_run(conn: sqlite3.Connection) -> Optional[sqlite3.Row]:
-    return conn.execute("SELECT run_id, start FROM runs WHERE kind = 'run' AND outcome = 'ok' "
+    # A partial run (some feeds failed) is this week's run as an ok one is.
+    return conn.execute(f"SELECT run_id, start FROM runs WHERE kind = 'run' AND {GOOD_RUN} "
                         "ORDER BY start DESC LIMIT 1").fetchone()
 
 

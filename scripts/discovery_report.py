@@ -3,13 +3,15 @@
     uv run python scripts/discovery_report.py settings
     uv run python scripts/discovery_report.py plist --repo DIR --path DIRS [--nightly]
     uv run python scripts/discovery_report.py notify --since ISO --code N
+    uv run python scripts/discovery_report.py feed-alert --since ISO
 
 `settings` and `notify` print shell-readable `key=value` lines; `plist` prints the launchd plist. Nothing here
 writes. The config is config.toml at the repo root, or the file AUTO_RUN_CONFIG names (the tests' temp one).
 `notify` reads the candidates store read-only: the run of kind `run` started at or after `--since`, and the
 counts the run recorded there (sunday.py). It gives the run's outcome in parts (feeds, triage, note) and names the
 note the run itself recorded, or says "no note". A stop at a usage cap during triage is its own outcome,
-`stopped`, not a failure.
+`stopped`, not a failure. `feed-alert` names the feeds the newest run (real or collect-only) started since then
+recorded as failing for the second run in a row, so the script notifies once for each such feed.
 """
 
 import argparse
@@ -24,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import weekly_report  # noqa: E402  (a sibling script, not a package)
 
 from zotwise.config import Config, ConfigError  # noqa: E402
+from zotwise.discovery.collect import COLLECT, failing_line  # noqa: E402
 from zotwise.discovery.outcome import run_outcome  # noqa: E402
 from zotwise.discovery.store import open_store_readonly, store_path  # noqa: E402
 from zotwise.launch_agents import STOP_GRACE_SECONDS  # noqa: E402
@@ -105,6 +108,29 @@ def latest_run(data_dir: Path, since: str) -> Optional[Dict[str, Any]]:
         if start is None or (began is not None and began >= start):
             return {"run_id": r["run_id"], "outcome": r["outcome"] or "", "counts": json.loads(r["counts"] or "{}")}
     return None
+
+
+def feed_alert(data_dir: Path, since: str) -> str:
+    """The feeds that failed two runs in a row, as the newest real or collect-only run started at or after `since`
+    recorded them; empty when none did (or there is no such run)."""
+    conn = open_store_readonly(store_path(data_dir))
+    if conn is None:
+        return ""
+    start = _when(since)
+    try:
+        rows = conn.execute("SELECT kind, start, counts FROM runs WHERE kind IN ('run', 'dry_run') "
+                            "ORDER BY start DESC").fetchall()
+    finally:
+        conn.close()
+    for r in rows:
+        began = _when(r["start"] or "")
+        if start is not None and (began is None or began < start):
+            break
+        counts = json.loads(r["counts"] or "{}")
+        if r["kind"] == "dry_run" and not counts.get(COLLECT):
+            continue        # a true dry run asks nothing and counts nothing
+        return "; ".join(failing_line(e) for e in counts.get("failing_twice") or [])
+    return ""
 
 
 def _counts(counts: Dict[str, Any]) -> str:
@@ -193,6 +219,8 @@ def main(argv: List[str]) -> int:
     n = sub.add_parser("notify")
     n.add_argument("--since", required=True, help="the script's start, ISO")
     n.add_argument("--code", type=int, required=True, help="zotwise discovery run's exit code")
+    f = sub.add_parser("feed-alert")
+    f.add_argument("--since", required=True, help="the script's start, ISO")
     args = parser.parse_args(argv)
     try:
         cfg = weekly_report.config()
@@ -204,6 +232,8 @@ def main(argv: List[str]) -> int:
     elif args.cmd == "plist":
         make = nightly_plist if args.nightly else plist
         sys.stdout.write(make(cfg, args.repo, args.path).decode("utf-8"))
+    elif args.cmd == "feed-alert":
+        _print({"alert": feed_alert(cfg.data_dir, args.since)})
     else:
         _print(notification(latest_run(cfg.data_dir, args.since), args.code))
     return 0

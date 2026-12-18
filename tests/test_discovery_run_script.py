@@ -73,7 +73,7 @@ EOF
   while :; do /bin/sleep 0.1; done
 fi
 if [[ "${3:-}" == "--collect-only" ]]; then
-  echo "collect only: 12 new, 40 seen again"
+  cat "$FAKE_DIR/collect_line" 2>/dev/null || echo "collect only: 12 new, 40 seen again"
   exit "$(cat "$FAKE_DIR/collect_code" 2>/dev/null || echo 0)"
 fi
 code=$(cat "$FAKE_DIR/run_code" 2>/dev/null || echo 0)
@@ -392,6 +392,66 @@ def test_nightly_notifies_only_on_the_second_failure_in_a_row(fake):
     assert len(third["osascript"]) == 1 and _state(fake)["failures"] == "3"
     (fake["dir"] / "collect_code").write_text("0")
     assert _run(fake, "--nightly")["code"] == 0 and _state(fake)["failures"] == "0"
+
+
+PARTIAL_LINE = ("Stored 13774 candidates from this run; nothing triaged, no note written (collect only). "
+                "Feeds: partial (europepmc failed)")
+
+
+def test_a_partial_night_exits_0_resets_the_count_and_names_the_failed_feed(fake):
+    (fake["dir"] / "collect_code").write_text("1")
+    _run(fake, "--nightly")
+    assert _state(fake)["failures"] == "1"
+    (fake["dir"] / "collect_code").write_text("0")
+    (fake["dir"] / "collect_line").write_text(PARTIAL_LINE + "\n")
+    r = _run(fake, "--nightly")
+    assert r["code"] == 0 and r["osascript"] == [], r["out"]
+    assert r["out"].strip().endswith(f"collect: partial (europepmc failed): {PARTIAL_LINE}")
+    state = _state(fake)
+    assert state["failures"] == "0" and state["partial"] == "europepmc" and state["result"] == PARTIAL_LINE
+
+
+def _failing_row(fake, kind="dry_run", start="2099-01-01T02:30:00+00:00"):
+    from zotwise.discovery.store import open_store, store_path
+    conn = open_store(store_path(fake["data"]))
+    counts = {"collect": True, "failing_twice": [{"feed": "europepmc", "through": "2026-12-10"}]}
+    conn.execute("INSERT INTO runs (run_id, kind, start, outcome, counts) VALUES (?,?,?,?,?)",
+                 ("night", kind, start, "partial: europepmc", json.dumps(counts)))
+    conn.commit()
+    conn.close()
+
+
+def test_a_feed_failing_twice_is_one_notification_naming_it_and_its_day(fake):
+    (fake["dir"] / "collect_line").write_text(PARTIAL_LINE + "\n")
+    _failing_row(fake)
+    r = _run(fake, "--nightly")
+    assert r["code"] == 0
+    assert len(r["osascript"]) == 1
+    assert "Discovery feed: europepmc failed 2 runs in a row; collected through 2026-12-10" in r["osascript"][0]
+
+
+def test_feed_alert_reads_only_the_newest_run_since_the_start(tmp_path):
+    from zotwise.discovery.store import open_store, store_path
+    conn = open_store(store_path(tmp_path))
+    failing = json.dumps({"collect": True, "failing_twice": [{"feed": "europepmc", "through": "2026-12-10"}]})
+    conn.execute("INSERT INTO runs (run_id, kind, start, outcome, counts) VALUES ('a', 'dry_run', "
+                 "'2026-12-17T02:30:00+00:00', 'partial: europepmc', ?)", (failing,))
+    conn.commit()
+    assert dr.feed_alert(tmp_path, "2026-12-17T02:00:00+00:00") == \
+        "europepmc failed 2 runs in a row; collected through 2026-12-10"
+    assert dr.feed_alert(tmp_path, "2026-12-18T02:00:00+00:00") == ""      # nothing started since
+    conn.execute("INSERT INTO runs (run_id, kind, start, outcome, counts) VALUES ('b', 'dry_run', "
+                 "'2026-12-18T02:30:00+00:00', 'partial: europepmc', '{\"collect\": true}')")
+    conn.commit()
+    conn.close()
+    assert dr.feed_alert(tmp_path, "2026-12-17T02:00:00+00:00") == ""      # the newest run, at 3, names none
+
+
+def test_a_partial_real_run_is_ok_and_its_notification_says_partial():
+    run = {"run_id": "r", "outcome": "partial: europepmc", "counts": COUNTS}
+    got = dr.notification(run, 0)
+    assert got["outcome"] == "ok"
+    assert got["notification"].startswith("Discovery: feeds partial (europepmc failed) · triage done")
 
 
 def test_nightly_does_nothing_when_switched_off(fake):

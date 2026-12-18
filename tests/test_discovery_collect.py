@@ -124,7 +124,14 @@ def test_doctor_and_status_report_the_nightly_agent(tmp_path, monkeypatch):
     now = dt(2026, 12, 13, 3, 0).astimezone()
     got = nightly_schedule(cfg, now)
     assert got["installed"] and got["on"] and got["next"].startswith("2026-12-14T02:30")
-    assert got["last"] == {"last": "2026-12-13T02:31:00+00:00", "code": 1, "failures": 2, "result": "crossref 503"}
+    assert got["last"] == {"last": "2026-12-13T02:31:00+00:00", "code": 1, "failures": 2, "partial": [],
+                           "result": "crossref 503", "state": "error", "result_why": "exit 1"}
+    # A partial night is finished, with the failed feed as its why.
+    state.write_text("last=2026-12-14T02:31:00+00:00\ncode=0\nfailures=0\npartial=europepmc\nresult=Stored 9 "
+                     "candidates. Feeds: partial (europepmc failed)\n")
+    last = nightly_schedule(cfg, now)["last"]
+    assert (last["state"], last["partial"], last["result_why"]) == \
+        ("finished", ["europepmc"], "Europe PMC failed; asked again next run")
 
 
 def test_a_collect_only_sighting_makes_a_paper_due_for_the_hand_triage(tmp_path, monkeypatch):

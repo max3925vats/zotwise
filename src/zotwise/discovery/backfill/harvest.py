@@ -24,6 +24,7 @@ from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Set, Tuple
 import sqlite3
 
 from ..backlog.harvest import month_bounds, month_key
+from ..outcome import GOOD_RUN
 from ..feeds import BUILT, Clients, Window
 from ..lists import Lists
 from ..run import BACKFILL, FIRST_WINDOW_DAYS, RUN, _harvest
@@ -62,15 +63,15 @@ def previous_month(month: str) -> str:
 
 
 def first_weekly_start(conn: sqlite3.Connection) -> Optional[datetime]:
-    """The start of the oldest ok run of kind `run`."""
-    row = conn.execute("SELECT start FROM runs WHERE kind = ? AND outcome = 'ok' ORDER BY start LIMIT 1",
+    """The start of the oldest good run of kind `run`, ok or partial: its window is the weekly feeds' first."""
+    row = conn.execute(f"SELECT start FROM runs WHERE kind = ? AND {GOOD_RUN} ORDER BY start LIMIT 1",
                        (RUN,)).fetchone()
     return datetime.fromisoformat(row[0]) if row else None
 
 
 def last_allowed_month(conn: sqlite3.Connection, today: date) -> str:
     """The newest month the backfill may fetch: the one before the month holding the first weekly window's start
-    (first ok weekly run less FIRST_WINDOW_DAYS), or before today's month when no weekly run is ok yet."""
+    (first good weekly run less FIRST_WINDOW_DAYS), or before today's month when no weekly run is good yet."""
     start = first_weekly_start(conn)
     cut = (start.date() - timedelta(days=FIRST_WINDOW_DAYS)) if start is not None else today
     return previous_month(month_key(cut))

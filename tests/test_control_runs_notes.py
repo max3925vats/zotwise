@@ -145,3 +145,28 @@ def test_the_weekly_note_is_the_runs_own_and_an_old_block_with_no_end_line_reads
     # More than two days old with no end line and no process named: a run killed from outside.
     assert ("last weekly run: 2026-12-08 18:30:05, stopped (no end line), last line 2026-12-08 18:30:05; run "
             "scripts/weekly_run.sh --now") in text
+
+
+def test_a_partial_run_reads_finished_with_its_failed_feeds_named(cfg: Config) -> None:
+    counts = {"triage": {"triaged": 4, "due_after": 0}, "note": {"file": "x.md", "name": "x"}}
+    _run(cfg, "20261220T060000Z-discovery-run", "2026-12-20T06:00:00+00:00", counts, outcome="partial: europepmc")
+    sunday = status.last_runs(cfg)["sunday"]
+    assert sunday["parts"]["text"].startswith("feeds partial (europepmc failed) · triage done")
+    assert (sunday["result"], sunday["result_why"]) == ("finished", "Europe PMC failed; asked again next run")
+    assert sunday["feeds_partial"] == ["europepmc"]
+
+
+def test_each_dated_feed_gives_its_collected_through_day_and_amber_past_a_week(cfg: Config) -> None:
+    from zotwise.discovery.store import set_state
+    _run(cfg, "20261220T060000Z-discovery-run", "2026-12-20T12:00:00+00:00", {}, outcome="partial: europepmc")
+    conn = open_store(store_path(cfg.data_dir))
+    set_state(conn, "collected_through:journal", "2026-12-20")
+    set_state(conn, "collected_through:europepmc", "2026-12-10")
+    conn.commit()
+    conn.close()
+    through = status.discovery(cfg)["collected_through"]
+    assert through["journal"] == {"name": "Journals", "day": "2026-12-20", "behind_days": 0, "late": False}
+    assert through["europepmc"] == {"name": "Europe PMC", "day": "2026-12-10", "behind_days": 10, "late": True}
+    assert through["topic"]["day"] is None and not through["topic"]["late"]
+    # Only configured dated feeds: the seed and recommendation feeds keep no day.
+    assert "citation" not in through and "s2_recs" not in through

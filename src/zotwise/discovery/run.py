@@ -12,7 +12,7 @@ Staged cuts: with `types` on, the feeds ask for the kept work types where the so
 drop any other type on arrival, and the dry run prints how many each feed dropped; with `primary_topic` on,
 the topic feed asks by primary topic. Above the bar counts leave out candidates a cut that is on removes.
 
-Window: from the start of the last ok run of kind `run`, less `discovery_overlap_days`, to
+Window: from the start of the last good run of kind `run` (ok or partial), less `discovery_overlap_days`, to
 today; with no such run, the last FIRST_WINDOW_DAYS days. `--since` overrides the start. Dry runs do not
 move the window: they triage nothing, so the next real run must still cover what they saw.
 
@@ -37,8 +37,9 @@ from .feeds import BUILT, AlertSource, AlertStats, CitationStats, Clients, FeedR
     scholar_alert_feed, topic_feed
 from .feeds.s2_recs import NO_KEY_LINE
 from .feeds.scholar_alert import OFF_LINE
-from .collect import COLLECT, adopt_nights, feed_window, mark_collected
+from .collect import COLLECT, adopt_nights, failing_line, feed_failed, feed_finished, feed_window
 from .lookback import release_held
+from .outcome import GOOD_RUN, feeds_outcome, feeds_words
 from .findpapers_feed import KEYWORD, MISSING_LINE, SIMILAR, FindpapersStats, LazyEngine, error_line, \
     keyword_feed, similar_feed
 from .lists import Lists
@@ -58,10 +59,10 @@ BACKLOG, BACKFILL = "backlog", "backfill"
 
 
 def last_ok_start(conn: Optional[sqlite3.Connection]) -> Optional[datetime]:
-    """The start of the newest run of kind `run` whose outcome was ok."""
+    """The start of the newest good run of kind `run`: its feeds all finished (ok) or some did (partial)."""
     if conn is None:
         return None
-    row = conn.execute("SELECT start FROM runs WHERE kind = ? AND outcome = 'ok' ORDER BY start DESC LIMIT 1",
+    row = conn.execute(f"SELECT start FROM runs WHERE kind = ? AND {GOOD_RUN} ORDER BY start DESC LIMIT 1",
                        (RUN,)).fetchone()
     return datetime.fromisoformat(row[0]) if row else None
 
@@ -70,7 +71,7 @@ def start_row(conn: sqlite3.Connection, run_id: str, now: datetime) -> None:
     """A real run's `runs` row as it starts: kind `run`, outcome empty until the feeds end and fill it in.
 
     Written at once, so a run that dies before its feeds end (a crash, a stop, a restart) leaves a row the screens
-    read as stopped before the feeds finished, not the run before as the last run. The empty outcome is never "ok",
+    read as stopped before the feeds finished, not the run before as the last run. The empty outcome is never good,
     so the window, the learned fit's week and every other reader of the last finished run pass it by."""
     conn.execute('INSERT OR IGNORE INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
                  (run_id, RUN, now.isoformat(), None, "", "{}"))
@@ -241,6 +242,7 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
     counts: Dict[str, FeedCounts] = {}
     ids: Dict[str, List[int]] = {}
     errors: Dict[str, str] = {}
+    failing: List[Dict[str, str]] = []      # feeds that failed for the second run in a row
     dropped: Dict[str, int] = {}
     alert_stats = AlertStats()
     s2_stats = S2Stats()
@@ -270,8 +272,11 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
         ids[name] = list(dict.fromkeys(got))
         if result.error:
             errors[name] = result.error
+            twice = feed_failed(conn, name, asked.start)
+            if twice is not None:
+                failing.append(twice)
         else:
-            mark_collected(conn, name, window.end)
+            feed_finished(conn, name, window.end)
         # As each feed finishes, so a long run shows where it is.
         say(feed_line(name, len(result.records), after - before, result.requests, time.monotonic() - started)
             + (" (failed)" if result.error else ""), out)
@@ -322,12 +327,16 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
         say(alert_stats.line(), out)
     for name, error in errors.items():
         alert(f"{name} failed: {error}", out)
+    for entry in failing:
+        alert(failing_line(entry), out)
     for line in bulk:
         alert(line, out)
     say(budget(), out)
     # Crossref refuses well below its stated limits; the count per lane is the evidence for the rates.
     say(format_crossref_429s(), out)
-    outcome = "ok" if not errors else f"failed: {', '.join(errors)}"
+    # Some feeds failing is a partial run, a good one: the window moves and each failed feed keeps its own day.
+    # Only every feed failing leaves the window where it was.
+    outcome = feeds_outcome(list(errors), feeds)
     conn.execute('INSERT OR REPLACE INTO runs (run_id, kind, start, "end", outcome, counts) VALUES (?,?,?,?,?,?)',
                  (run_id, kind, now.isoformat(), datetime.now(timezone.utc).isoformat(), outcome,
                   json.dumps({"window": [window.start.isoformat(), window.end.isoformat()],
@@ -340,13 +349,14 @@ def dry_run(conn: sqlite3.Connection, clients: Clients, lists: Lists, feeds: Seq
                               **({SIMILAR: vars(seed.similar)} if SIMILAR in feeds else {}),
                               **({KEYWORD: vars(seed.keyword)} if KEYWORD in feeds else {}),
                               **({"bulk_imports": list(bulk)} if bulk else {}),
+                              **({"failing_twice": failing} if failing else {}),
                               **({COLLECT: True} if kind == DRY_RUN else {}),
                               **({"collected": collected} if kind == RUN else {})})))
     conn.commit()
     tail = "nothing triaged, no note written (collect only)" if kind == DRY_RUN else "triage and the note follow"
     # Only the feeds are done here: a real run's outcome in parts (triage, the note) is its own last line.
-    say(f"Stored {len(every)} candidates from this run; {tail}. Feeds: {outcome}", out)
-    return 0 if not errors else 1
+    say(f"Stored {len(every)} candidates from this run; {tail}. Feeds: {feeds_words(outcome)}", out)
+    return 1 if outcome.startswith("failed: ") else 0
 
 
 def choose_feeds(configured: Sequence[str], asked: Optional[str]) -> List[str]:

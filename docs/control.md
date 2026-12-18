@@ -71,7 +71,12 @@ What the status lines mean, where people misread them most:
   triage skipped). `stopped` is a run that ended partway without anything breaking: a usage cap (exit 3), a lock
   held by another run (exit 5), a signal or a stop by hand (any exit above 128), no end line with the process gone,
   a discovery run whose triage stopped, a job with no exit code. `error` is a run that broke: exit 1, 2 or 4 (or
-  another code), a weekly `end: failed (<step> exited N)`, a discovery run whose feeds failed. `running` is a run still going. The
+  another code), a weekly `end: failed (<step> exited N)`, a discovery run whose feeds all failed. `running` is a run
+  still going. A discovery run (or night) where only some feeds failed is partial: its result follows its triage
+  and note (a night reads `finished`), and its `result_why` names the failed feeds, for example `Europe PMC failed;
+  asked again next run`; the app shows that why in amber beside a green dot. The status's
+  `discovery.collected_through` gives each dated feed's collected-through day, amber in the app when it is more
+  than 7 days behind the newest run. The
   result is read from end lines, exit codes and the parts of the outcome, never from words in the outcome text, and
   the app's History dots follow it. Examples of `result_why`: `weekly usage cap`, `stopped by SIGTERM`,
   `nothing extracted`, `exit 2`, `consolidate exited 1`. A weekly step whose command exits 1, 2 or 4 fails the

@@ -12,9 +12,10 @@ import re
 from signal import Signals
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
+from ..discovery.outcome import failed_feeds, feed_names
 from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK
 
-__all__ = ["RESULTS", "auto_result", "discovery_result", "job_result", "weekly_result", "with_result"]
+__all__ = ["RESULTS", "auto_result", "discovery_result", "job_result", "partial_why", "weekly_result", "with_result"]
 
 RESULTS = ("running", "finished", "stopped", "error")
 
@@ -191,10 +192,25 @@ def _stop(rest: str) -> Result:
     return "error", _short(rest)
 
 
+def partial_why(feeds: Sequence[str]) -> str:
+    """The why of a run or night where some feeds failed: the failed feeds are asked again from their own days."""
+    return f"{feed_names(feeds)} failed; asked again next run"
+
+
 def discovery_result(parts: Mapping[str, Any], live: bool) -> Result:
     """The discovery run from its outcome parts (discovery.outcome.run_outcome): the feeds part first, then the
-    triage."""
+    triage. A partial run (some feeds failed, the rest finished) is a good run: its result is its triage's and
+    note's, and its why names the failed feeds first."""
     feeds = str(parts.get("feeds") or "")
+    partial = failed_feeds(feeds) if feeds.startswith("partial: ") else []
+    result, why = _discovery_result(feeds, parts, live)
+    if not partial:
+        return result, why
+    head = partial_why(partial)
+    return result, head if result == "finished" else f"{head}; {why}"
+
+
+def _discovery_result(feeds: str, parts: Mapping[str, Any], live: bool) -> Result:
     triage = str(parts.get("triage") or "")
     why = str(parts.get("why") or "")
     if feeds.startswith("failed"):

@@ -52,7 +52,11 @@ DESCRIBE: Dict[str, str] = {
                         "triaged then counts the verdicts stored so far. note "
                         "is this run's own note, null when it wrote none; log is its run log. A run writes "
                         "its row as it starts, with outcome empty: parts.text reads feeds running while it holds the "
-                        "discovery lock, and stopped before the feeds finished once its process is gone.",
+                        "discovery lock, and stopped before the feeds finished once its process is gone. "
+                        "outcome partial: <feeds> is a run where those feeds failed and the others finished: a "
+                        "good run, which moves the window; its result follows its triage and note, result_why "
+                        "names the failed feeds first, and feeds_partial lists them (empty otherwise). Only "
+                        "failed: <feeds>, every feed failing, is an error.",
     "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
     "last_runs.result": "On weekly, sunday and auto_run: how the run ended, the one word screens colour by. "
                         "running; finished (it ended normally, including a run that had nothing to do: 'nothing "
@@ -229,6 +233,11 @@ DESCRIBE: Dict[str, str] = {
     "discovery.ticked_already": "Papers ticked in Discovery notes that were in Zotero already, so not added.",
     "discovery.reference_papers": "Library papers in the discovery_reference_collections, which discovery ignores; "
                                   "null when none are named or the Zotero snapshot cannot say.",
+    "discovery.collected_through": "Each dated feed that is configured: name, as a person reads it; day, the day it is fetched through "
+                                   "(null before its first run), behind_days, how far that is behind the day of "
+                                   "the newest real run or nightly collect, and late, true past 7 days. A feed "
+                                   "that fails keeps its day and is asked from it next run, so a late feed is one "
+                                   "that keeps failing.",
     "discovery.add_collection": "The Zotero collection ticked papers go to (discovery_add_collection); empty is off.",
     "holds.holds": "Papers not extracted that are held now, each with its kind, reason, the action that "
                    "clears it and its title from the Zotero inventory (null when the inventory lacks it).",
@@ -249,8 +258,11 @@ DESCRIBE: Dict[str, str] = {
                         "run (two days before it, at 06:00).",
     "schedules.collect": "The nightly collect-only run's launchd agent: the same fields, when a daily HH:MM "
                          "(discovery_collect_time); on is discovery_collect_nightly; last is the last night's "
-                         "result (last, an ISO time; code; failures, the failed nights in a row; result, the run's "
-                         "last line), null before the first night. It fetches, stores and scores, with no model.",
+                         "result (last, an ISO time; code; failures, the failed nights in a row; partial, the feeds "
+                         "that failed on a night whose other feeds finished, a good night that does not count as a "
+                         "failure; state, finished or error by the exit code; result_why, the failed feeds of a "
+                         "partial night or the exit code of a failed one; result, the run's last line), null "
+                         "before the first night. It fetches, stores and scores, with no model.",
     "notes.weekly": "The note the last weekly run wrote, as its own block of data/weekly_run.log names it; null "
                     "when that run wrote none (still running, or killed before its report). A run stopped at a "
                     "step still writes one. Never just the newest file in the folder.",

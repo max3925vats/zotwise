@@ -4,14 +4,16 @@ A real run writes its `runs` row as it starts, with an empty `outcome`; the outc
 finish (it moves the weekly window), hours before triage and the note, which go into `counts.triage` and
 `counts.note` only when they end. So "ok" there says nothing about the rest of the run, and every screen reads the
 three apart from here, for example `feeds ok · triage stopped at 72 of 310 (usage cap: ...) · no note`. An empty
-outcome is a run still in its feeds while it lives, and one that died before they finished after. Nothing here reads
-a store.
+outcome is a run still in its feeds while it lives, and one that died before they finished after. Only
+`feed_failures` reads a store, one value.
 """
 
+import sqlite3
 from pathlib import PurePath
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-__all__ = ["FEEDS_STOPPED", "SEP", "run_outcome"]
+__all__ = ["FEEDS_STOPPED", "GOOD_RUN", "SEP", "failed_feeds", "feed_failures", "feed_names", "feeds_outcome",
+           "feeds_words", "good_run", "run_outcome"]
 
 SEP = " · "
 
@@ -20,12 +22,69 @@ SEP = " · "
 FEEDS_STOPPED = "stopped before the feeds finished"
 
 
+_PARTIAL, _FAILED = "partial: ", "failed: "
+
+# The SQL test for a good run: its feeds finished, all of them (ok) or some (partial). A partial run moves the
+# window like an ok one, since each failed feed keeps its own collected-through day and is asked from there next
+# time. Every reader of "the last run" goes through this, so none of them holds the window back on one flaky feed.
+GOOD_RUN = f"(outcome = 'ok' OR outcome LIKE '{_PARTIAL}%')"
+
+# How a person reads a feed's name; a feed missing here is shown as it is.
+_FEED_NAMES = {"journal": "Journals", "author": "Authors", "scholar_alert": "Scholar alerts", "topic": "Topics",
+               "europepmc": "Europe PMC", "preprint": "Preprints", "s2_recs": "Semantic Scholar recommendations",
+               "citation": "Citations", "s2_similar": "Semantic Scholar similar", "keyword": "Keywords"}
+
+
+def feeds_outcome(failed: Sequence[str], asked: Sequence[str]) -> str:
+    """A run's `runs` outcome from the feeds that failed: ok, partial (some failed, at least one finished) or
+    failed (every feed it asked failed, the only case that leaves the window where it was)."""
+    if not failed:
+        return "ok"
+    names = ", ".join(failed)
+    return f"{_FAILED}{names}" if len(set(failed)) >= len(set(asked)) else f"{_PARTIAL}{names}"
+
+
+def good_run(outcome: Optional[str]) -> bool:
+    """Whether a run's outcome counts as a good run (the Python side of GOOD_RUN)."""
+    return outcome == "ok" or bool(outcome and outcome.startswith(_PARTIAL))
+
+
+def failed_feeds(outcome: Optional[str]) -> List[str]:
+    """The feeds a partial or failed outcome names, in order; none for ok or an empty outcome."""
+    for head in (_PARTIAL, _FAILED):
+        if outcome and outcome.startswith(head):
+            return [f.strip() for f in outcome[len(head):].split(",") if f.strip()]
+    return []
+
+
+def feed_names(feeds: Sequence[str]) -> str:
+    """The feeds as a person reads them: "Europe PMC", "Journals and Europe PMC"."""
+    names = [_FEED_NAMES.get(f, f) for f in feeds]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
+
+
+def feeds_words(outcome: str) -> str:
+    """The feeds' outcome as a line says it: `ok`, `partial (europepmc failed)`, `failed: europepmc`."""
+    if outcome.startswith(_PARTIAL):
+        return f"partial ({outcome[len(_PARTIAL):]} failed)"
+    return outcome
+
+
+def feed_failures(conn: sqlite3.Connection, feed: str) -> int:
+    """How many runs in a row (nightly or real) this feed has failed; 0 once it finishes."""
+    try:
+        row = conn.execute("SELECT value FROM store_state WHERE key = ?", (f"feed_failures:{feed}",)).fetchone()
+    except sqlite3.OperationalError:
+        return 0        # a store from before the table, opened read-only
+    return int(row[0]) if row and str(row[0]).isdigit() else 0
+
+
 def _feeds(outcome: str, live: bool = True) -> str:
     if not outcome:
         return "feeds running" if live else FEEDS_STOPPED
-    if outcome.startswith("failed: "):
-        return f"feeds failed ({outcome[len('failed: '):]})"
-    return f"feeds {outcome}"
+    if outcome.startswith(_FAILED):
+        return f"feeds failed ({outcome[len(_FAILED):]})"
+    return f"feeds {feeds_words(outcome)}"
 
 
 def _skip_reason(skipped: str) -> str:

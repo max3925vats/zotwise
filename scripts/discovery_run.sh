@@ -20,8 +20,9 @@ fetched are stored, and `zotwise discovery triage` then `zotwise discovery note`
   --collect-only   the preconditions, then zotwise discovery run --collect-only: fetch, store and score, no
                    triage and no note; the weekly window stays where it is
   --nightly        what the nightly agent runs: Zotero opened if closed, then a quiet collect-only run; one
-                   line a night, a notification only after two failures in a row; nothing when
-                   discovery_collect_nightly is false
+                   line a night, a notification only after two failures in a row (a night where only some
+                   feeds failed is partial, not a failure) or a feed failing two runs in a row; nothing
+                   when discovery_collect_nightly is false
   --install        write and load the launchd agent at the day and time of [discovery_run] in config.toml
                    (empty keys follow the weekly run: two days before it, at 06:00); install again after
                    changing them, or the weekly run's day while discovery follows it
@@ -238,7 +239,10 @@ trap_signals() {
 
 # The nightly collect: quiet, one line a night (launchd sends it to collect_launchd.log), the run's own log in
 # data/logs/runs as always. The failures in a row are kept in data/discovery/collect_nightly.txt with the last
-# result, which status and the app read; the second failure in a row is the only notification.
+# result, which status and the app read; the second failure in a row is the only notification about the night.
+# A night where some feeds failed and the others finished is partial: it stored what it fetched and the failed
+# feeds are asked again from their own days, so it exits 0 and resets the count. zotwise counts each feed's
+# failures in a row itself (nightly and real runs alike); a feed reaching two is one notification of its own.
 if [[ $MODE == nightly ]]; then
   STATE="$DATA_DIR/discovery/collect_nightly.txt"
   stamp() { date '+%Y-%m-%d %H:%M:%S'; }
@@ -249,7 +253,8 @@ if [[ $MODE == nightly ]]; then
   FAILURES=0
   [[ -f "$STATE" ]] && FAILURES="$(sed -n 's/^failures=//p' "$STATE")"
   [[ "$FAILURES" =~ ^[0-9]+$ ]] || FAILURES=0
-  CODE=0 RESULT=""
+  CODE=0 RESULT="" PARTIAL=""
+  NIGHT_STARTED="$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')"
   STOP_LINE="collect: stopped"
   NIGHT_OUT="$(mktemp "${TMPDIR:-/tmp}/discovery_nightly.XXXXXX")"
   trap 'rm -f "$NIGHT_OUT"' EXIT
@@ -265,12 +270,27 @@ if [[ $MODE == nightly ]]; then
     RESULT="$(awk 'NF { last = $0 } END { print last }' "$NIGHT_OUT")"
   fi
   if [[ $CODE -eq 0 ]]; then FAILURES=0; else FAILURES=$((FAILURES + 1)); fi
+  # The run's last line ends `Feeds: partial (<feeds> failed)` when only some feeds failed (it exits 0 then).
+  PARTIAL_RE='Feeds: partial \((.*) failed\)$'
+  if [[ $CODE -eq 0 && $RESULT =~ $PARTIAL_RE ]]; then PARTIAL="${BASH_REMATCH[1]}"; fi
   mkdir -p "$(dirname "$STATE")"
-  printf 'last=%s\ncode=%s\nfailures=%s\nresult=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')" "$CODE" \
-    "$FAILURES" "${RESULT//$'\n'/ }" > "$STATE"
-  echo "$(stamp) collect: $([[ $CODE -eq 0 ]] && echo ok || echo "failed (exit $CODE)"): $RESULT"
+  printf 'last=%s\ncode=%s\nfailures=%s\npartial=%s\nresult=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')" \
+    "$CODE" "$FAILURES" "$PARTIAL" "${RESULT//$'\n'/ }" > "$STATE"
+  if [[ $CODE -ne 0 ]]; then WORD="failed (exit $CODE)"
+  elif [[ -n $PARTIAL ]]; then WORD="partial ($PARTIAL failed)"
+  else WORD=ok; fi
+  echo "$(stamp) collect: $WORD: $RESULT"
   if [[ $FAILURES -eq 2 ]]; then
     text="Nightly collect failed twice in a row: $RESULT"
+    text="${text//\\/}"
+    text="${text//\"/\'}"
+    osascript -e "display notification \"$text\" with title \"Literature vault\"" >/dev/null 2>&1 || true
+  fi
+  # A feed that failed for the second run in a row, whatever the night as a whole did.
+  F_alert=""
+  read_into F_ "${HELPER[@]}" feed-alert --since "$NIGHT_STARTED"
+  if [[ -n "$F_alert" ]]; then
+    text="Discovery feed: $F_alert"
     text="${text//\\/}"
     text="${text//\"/\'}"
     osascript -e "display notification \"$text\" with title \"Literature vault\"" >/dev/null 2>&1 || true
@@ -354,8 +374,16 @@ if [[ $MODE == dry ]]; then
   exit 1
 fi
 
+# A feed that failed for the second run in a row (zotwise counts them per feed): one notification of its own.
+feed_alert() {
+  F_alert=""
+  read_into F_ "${HELPER[@]}" feed-alert --since "$STARTED"
+  [[ -z "$F_alert" ]] || notify "Discovery feed: $F_alert"
+}
+
 if [[ $MODE == collect ]]; then
   run_child "${ZOTWISE[@]}" discovery run --collect-only ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  feed_alert
   say "end: zotwise discovery run --collect-only exited $CODE"
   [[ $CODE -eq 0 ]] && exit 0
   exit 1
@@ -369,6 +397,7 @@ run_child "${ZOTWISE[@]}" discovery run ${SCHEDULED:+--scheduled} ${OUT_FLAG[@]+
 N_outcome=failed N_notification="Discovery run: the report could not be read; see its run log"
 read_into N_ "${HELPER[@]}" notify --since "$STARTED" --code "$CODE"
 notify "$N_notification"
+feed_alert
 # ok, stopped (at a usage cap during triage, the expected stop by hand), no_run_row or failed.
 say "end: $N_outcome"
 [[ $N_outcome == ok ]] && exit 0

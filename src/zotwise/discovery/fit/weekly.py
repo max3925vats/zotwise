@@ -23,6 +23,7 @@ from ...config import Config
 from ...net.http import JsonClient
 from ...related.embeddings import EmbedderFactory
 from ..bars import Bar, learned_in_use
+from ..outcome import GOOD_RUN
 from ..prefilter import unscored
 from .data import feature_matrix
 from .decide import RUN, FitOutcome, fit_and_decide
@@ -87,8 +88,9 @@ def _probabilities(conn: sqlite3.Connection, bar: Bar, o: Optional[FitOutcome], 
 
 
 def _since_last_run(conn: sqlite3.Connection) -> Optional[str]:
-    """The start of the last ok run of kind `run` (this run's row is written after scoring); None before any."""
-    row = conn.execute("SELECT start FROM runs WHERE kind = 'run' AND outcome = 'ok' ORDER BY start DESC LIMIT 1"
+    """The start of the last good run of kind `run`, ok or partial (this run's row is written after scoring); None
+    before any."""
+    row = conn.execute(f"SELECT start FROM runs WHERE kind = 'run' AND {GOOD_RUN} ORDER BY start DESC LIMIT 1"
                        ).fetchone()
     return None if row is None else str(row[0])
 
@@ -128,7 +130,7 @@ def score_learned(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[st
     """Scores the unscored weekly candidates under the learned version; None when the model cannot score.
 
     A new learned version scores every past weekly candidate too (for the order), but only candidates first
-    seen since the last ok run may be lifted above the bar by it: an older one is above the learned bar only if
+    seen since the last good run may be lifted above the bar by it: an older one is above the learned bar only if
     it was above the cold bar (`cold_version`) as well. So a switch can drop past candidates from triage but
     never sends the whole history to triage at once."""
     rows = [r for r in unscored(conn, bar.model_version) if int(r["cand_id"]) not in skip]

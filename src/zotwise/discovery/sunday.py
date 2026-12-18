@@ -27,7 +27,7 @@ from ..zotero.command import _write_json
 from ..zotero.inventory import build_inventory, previous_attachments
 from .labels import LabelStats, added_by_key, sync_labels
 from .note import write_note
-from .outcome import run_outcome
+from .outcome import good_run, run_outcome
 from .pastnotes import MoveStats, update_past_notes
 from .queue import due_now
 from .store import open_store, store_path
@@ -132,9 +132,9 @@ def _outcome_line(conn: sqlite3.Connection, run_id: str, counts: Dict[str, Any],
 
 
 def hand_stop_next(feeds_outcome: Optional[str]) -> str:
-    """What to run after a run that stopped before its note. The weekly window moves only when every feed
-    finished (run.py `last_ok_start`), so the line says so only then."""
-    if feeds_outcome == "ok":
+    """What to run after a run that stopped before its note. The weekly window moves when the feeds finished, all
+    or some (ok or partial, run.py `last_ok_start`), so the line says so only then."""
+    if good_run(feeds_outcome):
         stored = "the fetched papers are stored and the window moved"
     else:
         stored = (f"the window did not move ({feeds_outcome or 'the feeds did not finish'}), so the next run fetches "

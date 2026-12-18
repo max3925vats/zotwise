@@ -197,11 +197,11 @@ def test_a_semantic_scholar_failure_fails_this_feed_only(tmp_path, monkeypatch):
     fake = FakeS2(KNOWN, fail={"/recommendations/": NetworkError("HTTP 503 from https://api.semanticscholar.org/"
                                                                  "recommendations/v1/papers/ after 5 tries")})
     cfg, code, text, _ = _s2_run(tmp_path, monkeypatch, fake)
-    assert code == 1
+    assert code == 0        # the other feeds finished: a partial run
     assert any(ln.startswith("s2_recs failed: HTTP 503") for ln in text.splitlines())
     assert NO_KEY_LINE in text.splitlines()
     conn = open_store(store_path(cfg.data_dir))
-    assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "failed: s2_recs"
+    assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "partial: s2_recs"
     assert conn.execute("SELECT COUNT(*) FROM sightings WHERE feed = 'journal'").fetchone()[0] == 3
     # The ID lookups made before the failure are kept, so the next run does not ask again.
     assert conn.execute("SELECT COUNT(*) FROM s2_ids").fetchone()[0] == 6

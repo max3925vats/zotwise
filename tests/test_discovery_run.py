@@ -83,7 +83,7 @@ def test_dry_run_with_one_feed_failing(tmp_path, monkeypatch, caplog):
                    "www.ebi.ac.uk": lambda path, params: 400}, headers={"api.openalex.org": BUDGET})
     cfg = _setup(tmp_path, monkeypatch, web)
     code, text = _main(["run", "--collect-only", "--feeds", "journal,topic,europepmc", "--since", "2026-11-14"])
-    assert code == 1
+    assert code == 0        # some feeds finished: a partial run, not a failed one
     lines = text.splitlines()
     assert lines[0].startswith("discovery run (collect only): window 2026-11-14 to ")
     assert lines[0].endswith("feeds journal, topic, europepmc")
@@ -102,7 +102,7 @@ def test_dry_run_with_one_feed_failing(tmp_path, monkeypatch, caplog):
     assert lines[-2].startswith("Log: ") and lines[-1].startswith("europepmc failed: ")
     conn = open_store(store_path(cfg.data_dir))
     run = conn.execute("SELECT kind, outcome, counts FROM runs").fetchone()
-    assert (run["kind"], run["outcome"]) == ("dry_run", "failed: europepmc")
+    assert (run["kind"], run["outcome"]) == ("dry_run", "partial: europepmc")
     assert json.loads(run["counts"])["feeds"]["journal"]["in_library"] == 1
     assert conn.execute("SELECT in_library FROM candidates WHERE doi = '10.5/lib1'").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM library_abstracts").fetchone()[0] == 6
@@ -121,11 +121,11 @@ def test_a_crossref_block_fails_journal_and_preprint_only(tmp_path, monkeypatch)
                    "www.ebi.ac.uk": lambda path, params: {"resultList": {"result": []}, "nextCursorMark": "*"}})
     cfg = _setup(tmp_path, monkeypatch, web)
     code, text = _main(["run", "--collect-only", "--feeds", "journal,author,preprint"])
-    assert code == 1
+    assert code == 0        # author finished, so the run is partial
     failed = [ln.split()[0] for ln in text.splitlines() if ln.split()[1:2] == ["failed:"]]
     assert failed == ["journal", "preprint"]
     conn = sqlite3.connect(store_path(cfg.data_dir))
-    assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "failed: journal, preprint"
+    assert conn.execute("SELECT outcome FROM runs").fetchone()[0] == "partial: journal, preprint"
     conn.close()
 
 

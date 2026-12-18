@@ -1140,7 +1140,8 @@ async function renderHistory(fetchJobs) {
   // Crossref's 429 answers in the run, by lane, shown only when it had any.
   const c429 = runs?.sunday?.counts?.crossref_429s || {};
   const c429Text = Object.values(c429).some((n) => n > 0) ? `; crossref 429s: ${Object.entries(c429).map(([k, n]) => `${k} ${n}`).join(", ")}` : "";
-  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: runOutcome(runs.sunday) + c429Text, note: runs.sunday.note, log: runs.sunday.log, result: runs.sunday.result, why: runs.sunday.result_why });
+  // A partial run (some feeds failed, the rest finished) is a good run; its why names the failed feeds, in amber.
+  if (runs?.sunday) list.push({ title: "Discovery run", start: runs.sunday.started, outcome: runOutcome(runs.sunday) + c429Text, note: runs.sunday.note, log: runs.sunday.log, result: runs.sunday.result, why: runs.sunday.result_why, warn: runs.sunday.feeds_partial?.length ? runs.sunday.result_why : "" });
   if (runs?.auto_run) list.push({ title: "Auto run", start: runs.auto_run.started, outcome: String(runs.auto_run.last || "").replace(/^[\d-]+ [\d:]+ (end: )?/, ""), log: runs.auto_run.log, result: runs.auto_run.result, why: runs.auto_run.result_why });
   for (const j of S.jobs || []) list.push({ title: plainName(j.action, j.state !== "running"), action: j.action, by: j.caller, start: j.started, end: j.ended, outcome: jobOutcome(j), job: j.id, result: j.result, why: j.result_why });
   list.sort((a, b) => (toDate(b.start) || 0) - (toDate(a.start) || 0));
@@ -1149,7 +1150,7 @@ async function renderHistory(fetchJobs) {
   const DOT = { finished: "ok", stopped: "warn", error: "fail", running: "run" };
   const runRow = (r) => el("div", {},
     el("span", { class: `dot ${DOT[r.result] || ""}`.trim(), "data-tip": DOT[r.result] && r.why ? r.why : null }),
-    el("span", { "data-tip": [r.action, r.end ? `took ${span(r.start, r.end)}` : "", r.by ? `started by ${r.by}` : ""].filter(Boolean).join(", ") || null }, el("b", { text: r.title }), el("span", { class: "small muted" }, ` ${when(r.start)}`), el("div", { class: "small", text: r.outcome || "" })),
+    el("span", { "data-tip": [r.action, r.end ? `took ${span(r.start, r.end)}` : "", r.by ? `started by ${r.by}` : ""].filter(Boolean).join(", ") || null }, el("b", { text: r.title }), el("span", { class: "small muted" }, ` ${when(r.start)}`), el("div", { class: "small", text: r.outcome || "" }), r.warn ? el("div", { class: "small warn run-warn", text: r.warn }) : null),
     el("button", { class: "btn sm", disabled: !r.note, title: r.note ? "" : r.title === "Weekly run" || r.title === "Discovery run" ? "This run wrote no note" : "This run writes no note", onclick: () => obsidian(r.note) }, "Open note"),
     el("button", { class: "btn sm", disabled: !(r.job || r.log), title: r.job || r.log ? "" : "No log is known for this run", onclick: () => (r.job ? followJob(r.job) : openFile(r.log)) }, "Open log"));
   const last = S.lastOutput ? el("p", { class: "small", style: "display:flex;gap:10px;align-items:center;margin:0 0 8px" }, el("span", { class: "muted" }, "Last output in this app: "), el("b", { text: S.lastOutput.title }), el("span", { class: "muted", text: when(S.lastOutput.at) }),
@@ -2159,16 +2160,22 @@ async function renderSchedules() {
     S.status.schedules.ok = false; S.config = null; setTimeout(renderSchedules, 1500);
   } }, "Save");
   const last = nc?.last;
-  const nLast = el("p", { class: `small${last && last.failures >= 2 ? " warn" : " muted"}`, style: "margin:0 0 8px" },
+  // A partial night (some feeds failed, the rest finished) is a good night, not a failure: amber, never "failed".
+  const partial = last && last.code === 0 && last.partial?.length;
+  const nLast = el("p", { id: "night-last", class: `small${last && (last.failures >= 2 || partial) ? " warn" : " muted"}`, style: "margin:0 0 8px" },
     !nc ? "This zotwise does not report the nightly collect." : !last ? "No night collected yet."
-      : `Last night: ${when(last.last)}, ${last.code === 0 ? "ok" : `failed (exit ${last.code})`}${last.result ? `: ${last.result}` : ""}${last.failures >= 2 ? `; ${last.failures} failed nights in a row` : ""}`);
+      : `Last night: ${when(last.last)}, ${last.code !== 0 ? `failed (exit ${last.code})` : partial ? `partial (${last.result_why || `${last.partial.join(", ")} failed`})` : "ok"}${last.result ? `: ${last.result}` : ""}${last.failures >= 2 ? `; ${last.failures} failed nights in a row` : ""}`);
+  // Each dated feed's collected-through day; one more than a week behind the newest run keeps failing: amber.
+  const through = Object.values(part("discovery")[0]?.collected_through || {}).filter((f) => f.day);
+  const nThrough = through.length ? el("p", { id: "night-through", class: "small muted", style: "margin:0 0 8px", "data-tip": meaning("discovery.collected_through") || null }, "Collected through: ",
+    through.map((f, i) => [el("span", { class: f.late ? "warn" : "", text: `${f.name} ${f.day}` }), i < through.length - 1 ? " · " : ""]).flat()) : null;
   fill(body, el("div", { class: "groups" },
     agent("Weekly run", sc.weekly, "weekly_run.install", "weekly_run.uninstall",
       el("div", {}, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" }, field("Day", dayIn), field("Time", timeIn), save), weeklyNote, out)),
     agent("Discovery run", sc.sunday, "discovery_run.install", "discovery_run.uninstall",
       el("div", {}, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" }, field("Day", dDayIn), field("Time", dTimeIn), dSave), dOut)),
     agent("Nightly collect", nc, "discovery_run.install_nightly", "discovery_run.uninstall_nightly",
-      el("div", {}, nLast, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" },
+      el("div", {}, nLast, nThrough, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" },
         el("label", { class: "f", style: "margin:0;flex-direction:row;gap:6px;align-items:center" }, nOn, el("span", {}, "On")), field("Time", nTime), nSave), nOut))));
 }
 

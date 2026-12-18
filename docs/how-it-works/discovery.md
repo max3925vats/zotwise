@@ -43,8 +43,12 @@ flowchart TD
 | s2_similar | Semantic Scholar and PubMed, through [findpapers](https://github.com/jonatasgrosman/findpapers) | The same recent additions |
 | keyword | arXiv and Semantic Scholar, through findpapers | Your query strings |
 
-A feed that fails keeps what it fetched and the others carry on. Each run covers the days since the last good run,
-with a seven-day overlap, and asks only for papers new in that window: the citation and similar-paper feeds start
+A feed that fails keeps what it fetched and the others carry on. Each run covers the days since the last good run
+(one where every feed finished, or a partial one where only some failed), with a seven-day overlap, and asks only
+for papers new in that window. Each dated feed (journals, authors, Scholar alerts, Europe PMC, preprints, topics,
+keywords) also keeps the day it was collected through and is asked from that day less the overlap, so a feed that
+failed keeps its older day and the next run asks it again for what it missed, while the window moves on for the
+rest: the citation and similar-paper feeds start
 at the window's first day rather than reaching back years. To go back in time around part of your library, start
 an [explore run](explore.md) instead. While the run works, each feed prints one line as it finishes (items, new, requests, time), and the
 preprint lookup and the enrichment print a line every 100 papers or 5 minutes with their requests per service and
@@ -180,10 +184,15 @@ wait for the next run. Empty `discovery_add_collection` turns this off.
 A run's outcome comes in three parts, because they finish hours apart: the feeds, the triage and the note. The run
 prints it as its last line, and `discovery status`, the control status, the app and the notification show the same
 words, for example `feeds ok · triage stopped at 72 of 310 (5-hour cap) · no note`. "feeds ok" alone never means the
-whole run finished. The next run's window moves once the feeds finish without error, whatever happens to triage and
-the note: the fetched papers are stored, and what triage did not reach stays due. A run that stops before its note says
-what to run next (`zotwise discovery triage`, then `zotwise discovery note`) and whether the window moved: after a
-feed failed it did not, and the next run fetches that time again. A scheduled run that waited for the 5-hour window
+whole run finished. The next run's window moves once the feeds finish, whatever happens to triage and the note: the
+fetched papers are stored, and what triage did not reach stays due. A run where some feeds fail and the others
+finish is partial, a good run: its feeds part reads `feeds partial (europepmc failed)`, the window moves, triage and
+the note go on, and it exits 0. The failed feed keeps its own collected-through day, so the next run asks it from
+there and nothing it missed is lost. Only a run where every feed it asked failed reads `feeds failed (...)`, leaves
+the window where it was and exits 1. A feed that fails two runs in a row (nightly or weekly) sends one
+notification naming it and the day it is collected through. A run that stops before its note says what to run next
+(`zotwise discovery triage`, then `zotwise discovery note`) and whether the window moved: after every feed failed it
+did not, and the next run fetches that time again. A scheduled run that waited for the 5-hour window
 and then cannot take its locks back (another run kept one past the lock wait, up to 2 hours per lock, so up to 4
 hours for the two) stops the same way, with exit 5, its triage so far recorded and no note; when its feeds finished,
 the notification says "Discovery run stopped: could not take the locks back" and what to run next (after a failed feed
