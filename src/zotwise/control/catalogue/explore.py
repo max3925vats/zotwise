@@ -11,7 +11,7 @@ GROUPS = [
           "Going back in time around part of your library: the papers that cite a collection's papers (or the "
           "recent additions') over the last years, and papers like them. Start with the estimate; each run is "
           "pulled and scored once, then triaged in batches you start, and gets its own note in the Discovery "
-          "folder's Explore folder. It never runs in the window kept for the weekly run."),
+          "folder's Explore folder. It never runs in the window kept for the scheduled ingest."),
 ]
 
 WORDS = ("discovery", "explore")
@@ -29,7 +29,7 @@ OPTIONS = (p("run_name", "text", "The run's name (default: the collection or day
 # The start and its Pull anyway differ only in the middle sentence, so each help is put together from the shared
 # parts rather than one edited out of the other.
 _PULL_WHAT = ("Prints the estimate, then pulls every seed's citers from OpenAlex and its similar papers from Semantic "
-              "Scholar and PubMed, scores them as the weekly run scores its papers and writes the run's note. No "
+              "Scholar and PubMed, scores them as the scheduled discovery scores its papers and writes the run's note. No "
               "model work. ")
 _PULL_TIME = "Uses the network, from minutes to an hour or two; a stopped pull continues where it stopped."
 
@@ -84,7 +84,7 @@ EXPLORE: List[Action] = [
                            cap="max_candidates"), ROUTE, USD, WORKERS, FIVE_HOUR, WEEKLY),
            line="Triage an explore run",
            help="Judges the run's papers above the bar, highest score first, in model sessions of 100, and "
-                "rewrites the run's note after each. Stops at a usage cap, in the weekly run's window, or when a "
+                "rewrites the run's note after each. Stops at a usage cap, in the scheduled ingest's window, or when a "
                 "scheduled run waits for the lock; start it again to go on. Papers already triaged are never "
                 "triaged again."),
     _NOTE,

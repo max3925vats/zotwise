@@ -15,7 +15,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 from ..discovery.outcome import failed_feeds, feed_names
 from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK
 
-__all__ = ["RESULTS", "auto_result", "discovery_result", "job_result", "log_result", "partial_why", "weekly_result",
+__all__ = ["RESULTS", "auto_result", "discovery_result", "job_result", "exit_line", "log_result", "partial_why", "weekly_result",
            "with_result"]
 
 RESULTS = ("running", "finished", "stopped", "error")
@@ -233,23 +233,36 @@ def _discovery_result(feeds: str, parts: Mapping[str, Any], live: bool) -> Resul
 
 
 _INTERRUPTED = re.compile(r"\binterrupted \(([^)]*)\)")
+# The last line every zotwise command writes to its run log: `exit: N`.
+_EXIT_LINE = re.compile(r"^exit: (\d+)$")
+
+
+def exit_line(tail: Sequence[str]) -> Optional[int]:
+    """The exit code a run log ends with, or None for a log from before commands wrote it (or still running)."""
+    for line in reversed(tail):
+        if line.strip():
+            found = _EXIT_LINE.match(line.strip())
+            return int(found.group(1)) if found else None
+    return None
 
 
 def log_result(tail: Sequence[str], record: Optional[Mapping[str, Any]], live: bool) -> Result:
-    """A command's own run log (data/logs/runs/) and its run record, for a run with no exit code on file (a
-    command typed in a terminal). The run console writes `interrupted (SIGTERM)` on a stop and `run ended by an
-    exception` when something broke; a record's own outcome or stop field says the rest. A record wins over the
-    log's last words, the log over nothing: a log with neither ending reads finished once its process is gone."""
+    """A command's own run log (data/logs/runs/) and its run record, for a run with no job of its own (a command
+    typed in a terminal). The log's `exit: N` line decides: it is the command's exit code, mapped as a job's is,
+    with the log and record giving the words when they agree (a signal's name, an exception, a cap) and telling
+    a refused consolidate, which also exits 1, apart as a stop. A log from before that line falls back to its own
+    end: the run console writes `interrupted (SIGTERM)` on a stop and `run ended by an exception` when something
+    broke, a record's own outcome or stop field says the rest, and a log with neither reads finished once its
+    process is gone."""
+    text = [_text(line) for line in tail]
+    code = exit_line(text)
+    if code is not None:
+        return _with_exit(code, text, record)
     if live:
         return "running", "running"
-    text = [_text(line) for line in tail]
-    for line in reversed(text):
-        stopped = _INTERRUPTED.search(line)
-        if stopped and " ERROR " in f" {line} ":
-            how = stopped.group(1).split(";", 1)[0]
-            return "stopped", f"stopped by {how}" if how.startswith("SIG") or how == "Ctrl-C" else "stopped"
-        if "run ended by an exception" in line:
-            return "error", "ended by an exception"
+    ended = _log_end(text)
+    if ended is not None:
+        return ended
     if record:
         got = _record_result(record)
         if got is not None:
@@ -259,6 +272,31 @@ def log_result(tail: Sequence[str], record: Optional[Mapping[str, Any]], live: b
         if cap:
             return "stopped", cap
     return "finished", "finished"
+
+
+def _log_end(text: Sequence[str]) -> Optional[Result]:
+    """What the run console wrote when the run did not end on its own: a stop, or an exception."""
+    for line in reversed(text):
+        stopped = _INTERRUPTED.search(line)
+        if stopped and " ERROR " in f" {line} ":
+            how = stopped.group(1).split(";", 1)[0]
+            return "stopped", f"stopped by {how}" if how.startswith("SIG") or how == "Ctrl-C" else "stopped"
+        if "run ended by an exception" in line:
+            return "error", "ended by an exception"
+    return None
+
+
+def _with_exit(code: int, text: Sequence[str], record: Optional[Mapping[str, Any]]) -> Result:
+    got = _code(code)
+    from_record = _record_result(record) if record else None
+    if from_record == ("stopped", REFUSED_PARTWAY) and code == 1:
+        return from_record
+    ended = _log_end(text)
+    if ended is not None and ended[0] == got[0]:
+        return ended
+    if from_record is not None and from_record[0] == got[0]:
+        return from_record
+    return got
 
 
 def _record_result(record: Mapping[str, Any]) -> Optional[Result]:

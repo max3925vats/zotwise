@@ -252,7 +252,7 @@ def test_an_agent_installed_at_another_time_than_the_config_warns(tmp_path):
              "ExitTimeOut": STOP_GRACE_SECONDS}))
     found = c.launchd(cfg, tmp_path / "home")
     assert [x.status for x in found] == [c.OK, c.WARN]
-    assert found[1].detail == ("the discovery run installed for Sunday 06:00, config says Saturday 06:00: "
+    assert found[1].detail == ("the scheduled discovery installed for Sunday 06:00, config says Saturday 06:00: "
                                "`scripts/discovery_run.sh --install`")
     assert found[1].fix == "scripts/discovery_run.sh --install"
 

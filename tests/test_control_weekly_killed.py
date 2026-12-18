@@ -75,7 +75,7 @@ def test_a_block_whose_process_is_gone_reads_stopped_with_its_last_line_and_the_
     assert weekly["state"] == "stopped" and weekly["outcome"] == "stopped (no end line)"
     assert weekly["ended"] is None and weekly["last_line_at"] == last and weekly["fix"] == FIX
     assert weekly["pid"] == dead_pid
-    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if x.startswith("last weekly run"))
+    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if x.startswith("last scheduled ingest"))
     assert "stopped (no end line)" in line and last in line and FIX in line
 
 
@@ -83,7 +83,7 @@ def test_a_block_whose_process_lives_is_running(cfg: Config, live_pid: int) -> N
     _write(cfg, _start(60, live_pid) + f"{_at(50)} ingest: started\n")
     weekly = status.last_runs(cfg)["weekly"]
     assert weekly["state"] == "running" and weekly["outcome"] is None and weekly["fix"] is None
-    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if x.startswith("last weekly run"))
+    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if x.startswith("last scheduled ingest"))
     assert line.endswith("running") and "stopped" not in line
 
 
@@ -107,7 +107,7 @@ def test_a_block_with_no_pid_keeps_the_age_rule(cfg: Config) -> None:
     _write(cfg, _start(60) + f"{_at(50)} ingest: started\n")
     weekly = status.last_runs(cfg)["weekly"]
     assert weekly["state"] == "unknown" and weekly["outcome"] is None and weekly["fix"] is None
-    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if x.startswith("last weekly run"))
+    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if x.startswith("last scheduled ingest"))
     assert "running or stopped (no end line)" in line
     old_last = _at(3 * 24 * 60 - 10)
     _write(cfg, _start(3 * 24 * 60) + f"{old_last} ingest: started\n")
@@ -122,7 +122,7 @@ def test_a_signalled_run_has_an_ordinary_end_line_and_the_fix(cfg: Config, dead_
     _write(cfg, _start(60, dead_pid) + f"{_at(50)} end: stopped (SIGTERM)\n")
     weekly = status.last_runs(cfg)["weekly"]
     assert weekly["state"] == "ended" and weekly["outcome"] == "stopped (SIGTERM)" and weekly["fix"] == FIX
-    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if "last weekly run" in x)
+    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if "last scheduled ingest" in x)
     assert "stopped (SIGTERM)" in line and f"run {FIX}" in line, line
     found = c.weekly_run(cfg, _probes(tmp_path, alive=False))
     assert found.status == c.WARN and "stopped (SIGTERM)" in found.detail and found.fix == FIX, found
@@ -143,7 +143,7 @@ def test_a_run_that_failed_at_a_step_reads_as_an_error_everywhere(cfg: Config, d
     weekly = status.last_runs(cfg)["weekly"]
     assert weekly["state"] == "ended" and weekly["outcome"] == "failed (consolidate exited 1)"
     assert (weekly["result"], weekly["result_why"], weekly["fix"]) == ("error", "consolidate exited 1", None)
-    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if "last weekly run" in x)
+    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if "last scheduled ingest" in x)
     assert line.endswith("failed (consolidate exited 1)"), line
     assert c.weekly_run(cfg, _probes(tmp_path, alive=False)).status == c.OK
 
@@ -218,7 +218,7 @@ def test_a_block_with_no_pid_started_before_the_last_boot_reads_stopped_at_once(
     weekly = status.last_runs(cfg)["weekly"]
     assert weekly["state"] == "stopped" and weekly["outcome"] == "stopped (no end line)"
     assert weekly["last_line_at"] == last and weekly["fix"] == FIX
-    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if x.startswith("last weekly run"))
+    line = next(x for x in status_lines(status.snapshot(cfg, ["last_runs"])) if x.startswith("last scheduled ingest"))
     assert "stopped (no end line)" in line and FIX in line and "running or stopped" not in line
     found = c.weekly_run(cfg, _probes(tmp_path, alive=True))
     assert found.status == c.WARN and found.fix == FIX and "stopped (no end line)" in found.detail

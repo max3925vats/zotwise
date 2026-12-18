@@ -67,7 +67,7 @@ DISCOVERY: List[Action] = [
            line="Collect only: fetch and score, no triage",
            help="Fetches the feeds, stores and scores the candidates and looks up published versions, as the "
                 "discovery run does, then stops: no triage, no note, and the weekly window stays where it is. "
-                "This is what the nightly collect runs. Uses the network, often for half an hour or more."),
+                "This is what the nightly discovery collect runs. Uses the network, often for half an hour or more."),
     Action(name="discovery.status", group="discovery", kind="read", words=("discovery", "status"),
            line="Library abstracts, vectors and candidates",
            help="Counts the library abstracts and vectors, the stored candidates by stage and verdict, and when "

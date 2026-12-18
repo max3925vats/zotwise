@@ -235,7 +235,7 @@ def _log_outcome(tail: Sequence[str]) -> str:
 def _is_dry(head: Sequence[str], tail: Sequence[str]) -> bool:
     """A run that says it is a dry run, in its first line or its result line (`logs slim (dry run)`, `discovery
     tidy (dry run, nothing written ...)`, `... waiting (dry run: would add them)`), whatever its log is named."""
-    return any("(dry run" in line for line in [*head[:2], *tail[-3:]])
+    return any("(dry run" in line for line in [*head[:2], *tail[-4:]])
 
 
 def _holders(cfg: Config) -> List[str]:
@@ -458,7 +458,8 @@ def _log_row(cfg: Config, path: Path, at: float, command: str, recs: Mapping[Tup
     stamp = path.name[:16]
     rec = _record_for(recs, _RECORD_OF[command], stamp) if command in _RECORD_OF else None
     # Running: the newest run of its command, not ended in its log, while a lock is held for that same command.
-    live = newest and not any(("interrupted (" in t or "run ended by" in t) for t in tail[-3:]) and any(
+    live = newest and results.exit_line(tail) is None and not any(
+        ("interrupted (" in t or "run ended by" in t) for t in tail[-3:]) and any(
         _same_command(_holder_command(h), command) for h in holders)
     result, why = results.log_result(tail, rec, live)
     outcome = (_record_outcome(command, rec) if rec else None) or _log_outcome(tail)

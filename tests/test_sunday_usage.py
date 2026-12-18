@@ -230,7 +230,7 @@ def test_the_note_footer_and_the_notification_say_triage_was_skipped():
     said = report.notification({"counts": counts, "outcome": "ok"}, 0)
     # The triage part of the outcome says it was skipped and why; the run's own note is named.
     assert said["outcome"] == "ok" and said["notification"].startswith(
-        "Discovery: feeds ok · triage skipped (weekly usage 62% (cap 60%)) · note Discovery 2026-12-06: read 4")
+        "Scheduled discovery: feeds ok · triage skipped (weekly usage 62% (cap 60%)) · note Discovery 2026-12-06: read 4")
 
 
 # A discovery run typed by hand, or started from the app, does not wait: it stops at a cap with exit 3.

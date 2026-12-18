@@ -82,7 +82,7 @@ def test_a_run_killed_in_triage_reads_in_parts_and_links_no_older_note(cfg: Conf
     text = "\n".join(status_lines(status.snapshot(cfg, ["last_runs", "notes"])))
     # Local time, like every other line, and the parts, never "ok" alone.
     local = datetime(2026, 12, 11, 1, 10, tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
-    assert f"last discovery run: {local}" in text
+    assert f"last scheduled discovery: {local}" in text
     assert "feeds ok · triage stopped · no note" in text and ", ok" not in text
     assert "latest discovery note: none (the last run wrote no note)" in text
 
@@ -143,7 +143,7 @@ def test_the_weekly_note_is_the_runs_own_and_an_old_block_with_no_end_line_reads
     assert status.notes(cfg)["weekly"] is None
     text = "\n".join(status_lines(status.snapshot(cfg, ["last_runs"])))
     # More than two days old with no end line and no process named: a run killed from outside.
-    assert ("last weekly run: 2026-12-08 18:30:05, stopped (no end line), last line 2026-12-08 18:30:05; run "
+    assert ("last scheduled ingest: 2026-12-08 18:30:05, stopped (no end line), last line 2026-12-08 18:30:05; run "
             "scripts/weekly_run.sh --now") in text
 
 

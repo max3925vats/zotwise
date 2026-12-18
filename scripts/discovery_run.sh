@@ -281,7 +281,7 @@ if [[ $MODE == nightly ]]; then
   else WORD=ok; fi
   echo "$(stamp) collect: $WORD: $RESULT"
   if [[ $FAILURES -eq 2 ]]; then
-    text="Nightly collect failed twice in a row: $RESULT"
+    text="Nightly discovery collect failed twice in a row: $RESULT"
     text="${text//\\/}"
     text="${text//\"/\'}"
     osascript -e "display notification \"$text\" with title \"Literature vault\"" >/dev/null 2>&1 || true
@@ -326,7 +326,7 @@ elif [[ -z "$PRE_WHY" ]] && ! zotero_ensure; then
 fi
 if [[ -n "$PRE_WHY" ]]; then
   say "preconditions: stopped ($PRE_WHY)"
-  [[ $MODE == now ]] && notify "Discovery run stopped: $PRE_WHY"
+  [[ $MODE == now ]] && notify "Scheduled discovery stopped: $PRE_WHY"
   exit 1
 fi
 [[ $MODE == dry ]] || say "preconditions: ok"
@@ -394,7 +394,7 @@ fi
 run_child "${ZOTWISE[@]}" discovery run ${SCHEDULED:+--scheduled} ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
 # Preset, so a helper that prints nothing still notifies and ends the run as failed instead of stopping it under
 # set -u.
-N_outcome=failed N_notification="Discovery run: the report could not be read; see its run log"
+N_outcome=failed N_notification="Scheduled discovery: the report could not be read; see its run log"
 read_into N_ "${HELPER[@]}" notify --since "$STARTED" --code "$CODE"
 notify "$N_notification"
 feed_alert

@@ -9,8 +9,8 @@ from .common import EFFORT, FIVE_HOUR, MODEL, ROUTE, WEEKLY
 
 GROUPS = [
     Group("scheduled", "Scheduled and unattended runs",
-          "The runs that look after themselves: the weekly run and the discovery run, "
-          "each started by a macOS schedule, and the auto run, which repeats one kind of model work in batches "
+          "The runs that look after themselves: the scheduled ingest and the scheduled discovery, "
+          "each started by a macOS schedule, and the batched run, which repeats one kind of model work in batches "
           "within your usage caps until nothing is left. Each has a check that only says what it would do."),
 ]
 
@@ -18,7 +18,7 @@ AUTO = "scripts/auto_run.sh"
 TOTAL_HELP = "Stop after this many {what} in all (required; at most the [control] {cap})."
 # The script's own -U/--usd-total: the spend across every batch of the auto run, any amount; the script gives each
 # batch what is left, at most api_usd_cap_per_run.
-USD_WHOLE = p("usd_total", "float", "Batch API only: spend at most this many US dollars across the whole auto run "
+USD_WHOLE = p("usd_total", "float", "Batch API only: spend at most this many US dollars across the whole batched run "
               "(any amount; each batch gets what is left, at most api_usd_cap_per_run).", "--usd-total",
               minimum=0.01)
 
@@ -75,8 +75,8 @@ for _src in ("backlog", "backfill"):
                      f"Triage the {_src}, batch after batch",
                      f"Triages the {_src} one ranked batch after another until it is done or a stop rule fires "
                      f"(the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes "
-                     f"before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the "
-                     f"weekly run has the usage window. Can run for days.",
+                     f"before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the "
+                     f"scheduled ingest has the usage window. Can run for days.",
                      tail_extra=(p("fallback", "enum", "At a usage limit, go on through the Batch API (costs "
                                    "money; app only).", "--fallback", choices=("batch_api",)),
                                  p("usd_cap", "float", "Batch API: spend at most this per batch (its own cap; "
@@ -93,28 +93,28 @@ SCRIPTS += [
     # Its start checks the usage caps of its first step, ingest, as the scheduled run does before it begins;
     # each later step checks its own task's caps inside the script.
     Action(name="weekly_run.now", group="scheduled", kind="write", program=_WEEKLY, fixed=("--now",),
-           locks="both", long=True, network=True, model_task="ingest", paid="config", line="The weekly run, now",
-           help="Runs the weekly run once now: preconditions, the papers ticked in the Discovery notes added to "
+           locks="both", long=True, network=True, model_task="ingest", paid="config", line="Scheduled ingest, now",
+           help="Runs the scheduled ingest once now: preconditions, the papers ticked in the Discovery notes added to "
                 "Zotero (the one write to Zotero), ingest, consolidate, summaries and equations when "
                 "due (model sessions within your usage caps; refused at a cap), the checks, one render, then a "
                 "note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes "
                 "several hours."),
     Action(name="weekly_run.dry_run", group="scheduled", kind="read", program=_WEEKLY, fixed=("--dry-run",),
-           long=True, line="What the weekly run would do",
-           help="Prints what each step of the weekly run would do, running nothing and writing nothing. It only "
+           long=True, line="What the scheduled ingest would do",
+           help="Prints what each step of the scheduled ingest would do, running nothing and writing nothing. It only "
                 "checks whether Zotero answers and never opens it; the real run opens it. Takes a minute or two."),
     Action(name="weekly_run.install", group="scheduled", kind="write", program=_WEEKLY, fixed=("--install",),
            line="Install the weekly schedule",
-           help="Writes and loads the macOS launchd agent that starts the weekly run, at the day and time in the "
+           help="Writes and loads the macOS launchd agent that starts the scheduled ingest, at the day and time in the "
                 "[weekly_run] table of config.toml. Installing again replaces it.",
-           warning=_SCHEDULE_WARNING.format(what="the weekly run")),
+           warning=_SCHEDULE_WARNING.format(what="the scheduled ingest")),
     Action(name="weekly_run.uninstall", group="scheduled", kind="write", program=_WEEKLY, fixed=("--uninstall",),
            line="Remove the weekly schedule",
-           help="Unloads the launchd agent of the weekly run and removes its file, so no weekly run starts by "
-                "itself. Install it again to bring the schedule back.", warning=_SCHEDULE_WARNING.format(what="the weekly run")),
+           help="Unloads the launchd agent of the scheduled ingest and removes its file, so no scheduled ingest starts by "
+                "itself. Install it again to bring the schedule back.", warning=_SCHEDULE_WARNING.format(what="the scheduled ingest")),
     Action(name="discovery_run.now", group="scheduled", kind="write", program=_SUNDAY, locks="both", long=True,
-           network=True, model_task="triage", cap_at_start=False, paid="config", line="The discovery run, now",
-           help="Runs the discovery run once now: preconditions, the discovery run (the papers ticked in the "
+           network=True, model_task="triage", cap_at_start=False, paid="config", line="Scheduled discovery, now",
+           help="Runs the scheduled discovery once now: preconditions, zotwise discovery run (the papers ticked in the "
                 "Discovery notes added to Zotero, the one write to Zotero; feeds, scoring, triage in model "
                 "sessions, the note), then a notification. A start at a usage cap is not refused: "
                 "fetching and scoring still run, and triage stops at the cap and names it (only the scheduled run "
@@ -123,36 +123,36 @@ SCRIPTS += [
                 "default), a real usage-limit rejection (not a usage cap) sends the rest to the Batch API, within "
                 "api_usd_cap_per_run, when you let it use the Batch API. Takes about an hour."),
     Action(name="discovery_run.dry_run", group="scheduled", kind="read", program=_SUNDAY, fixed=("--dry-run",),
-           network=True, line="Check: the discovery run's preconditions and its check",
+           network=True, line="Check: the scheduled discovery's preconditions and its check",
            help="Checks the preconditions, saying whether Zotero answers; it opens nothing. Then runs the "
                 "discovery check, which sends one small request to each service and writes nothing."),
     Action(name="discovery_run.collect_only", group="scheduled", kind="write", program=_SUNDAY,
            fixed=("--collect-only",), locks="both", long=True, network=True,
            line="Collect only, now: the preconditions, then fetch and score",
-           help="Checks the preconditions, then fetches, stores and scores as the discovery run does, without "
+           help="Checks the preconditions, then fetches, stores and scores as the scheduled discovery does, without "
                 "triage or a note. The weekly window stays where it is."),
     Action(name="discovery_run.install", group="scheduled", kind="write", program=_SUNDAY, fixed=("--install",),
            line="Install the discovery schedule",
-           help="Writes and loads the launchd agent that starts the discovery run at the day and time in the "
-                "[discovery_run] table of config.toml; empty keys follow the weekly run (two days before it, at "
+           help="Writes and loads the launchd agent that starts the scheduled discovery at the day and time in the "
+                "[discovery_run] table of config.toml; empty keys follow the scheduled ingest (two days before it, at "
                 "06:00). Installing again replaces it, and is needed after either changes.",
-           warning=_SCHEDULE_WARNING.format(what="the discovery run")),
+           warning=_SCHEDULE_WARNING.format(what="the scheduled discovery")),
     Action(name="discovery_run.uninstall", group="scheduled", kind="write", program=_SUNDAY,
            fixed=("--uninstall",), line="Remove the discovery schedule",
-           help="Unloads the launchd agent of the discovery run and removes its file. Install it again to bring the schedule back.",
-           warning=_SCHEDULE_WARNING.format(what="the discovery run")),
+           help="Unloads the launchd agent of the scheduled discovery and removes its file. Install it again to bring the schedule back.",
+           warning=_SCHEDULE_WARNING.format(what="the scheduled discovery")),
     Action(name="discovery_run.install_nightly", group="scheduled", kind="write", program=_SUNDAY,
-           fixed=("--install-nightly",), line="Install the nightly collect",
+           fixed=("--install-nightly",), line="Install the nightly discovery collect",
            help="Writes and loads the launchd agent that fetches, stores and scores every night at "
-                "discovery_collect_time, with no model and no note; the weekly run triages what the nights "
+                "discovery_collect_time, with no model and no note; the scheduled discovery triages what the nights "
                 "collected. Refused while discovery_collect_nightly is false, and needed again after changing the "
                 "time.",
-           warning=_SCHEDULE_WARNING.format(what="the nightly collect")),
+           warning=_SCHEDULE_WARNING.format(what="the nightly discovery collect")),
     Action(name="discovery_run.uninstall_nightly", group="scheduled", kind="write", program=_SUNDAY,
-           fixed=("--uninstall-nightly",), line="Remove the nightly collect",
-           help="Unloads the launchd agent of the nightly collect and removes its file. The weekly discovery run "
+           fixed=("--uninstall-nightly",), line="Remove the nightly discovery collect",
+           help="Unloads the launchd agent of the nightly discovery collect and removes its file. The scheduled discovery "
                 "then fetches the whole week itself.",
-           warning=_SCHEDULE_WARNING.format(what="the nightly collect")),
+           warning=_SCHEDULE_WARNING.format(what="the nightly discovery collect")),
     Action(name="rematch_run.now", group="scheduled", kind="write", program="scripts/rematch_run.sh",
            locks="discovery", long=True, network=True,
            params=(p("days", "int", "Give up after this many days.", "--days", minimum=1, maximum=30),

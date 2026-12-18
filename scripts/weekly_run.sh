@@ -415,7 +415,7 @@ during_note() {   # $1 the signal's name without SIG
 report() {
   REPORTING=1
   REPORT_STAGE=1
-  N_note="none written" N_notification="Weekly run: the report could not be read; see weekly_run.log" N_outcome=failed
+  N_note="none written" N_notification="Scheduled ingest: the report could not be read; see weekly_run.log" N_outcome=failed
   N_end=failed
   run_child write_report
   read_report

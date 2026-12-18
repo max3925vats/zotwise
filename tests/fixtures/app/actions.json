@@ -24,7 +24,7 @@
   {
    "name": "explore",
    "title": "Explore",
-   "help": "Going back in time around part of your library: the papers that cite a collection's papers (or the recent additions') over the last years, and papers like them. Start with the estimate; each run is pulled and scored once, then triaged in batches you start, and gets its own note in the Discovery folder's Explore folder. It never runs in the window kept for the weekly run."
+   "help": "Going back in time around part of your library: the papers that cite a collection's papers (or the recent additions') over the last years, and papers like them. Start with the estimate; each run is pulled and scored once, then triaged in batches you start, and gets its own note in the Discovery folder's Explore folder. It never runs in the window kept for the scheduled ingest."
   },
   {
    "name": "alerts",
@@ -39,7 +39,7 @@
   {
    "name": "scheduled",
    "title": "Scheduled and unattended runs",
-   "help": "The runs that look after themselves: the weekly run and the discovery run, each started by a macOS schedule, and the auto run, which repeats one kind of model work in batches within your usage caps until nothing is left. Each has a check that only says what it would do."
+   "help": "The runs that look after themselves: the scheduled ingest and the scheduled discovery, each started by a macOS schedule, and the batched run, which repeats one kind of model work in batches within your usage caps until nothing is left. Each has a check that only says what it would do."
   },
   {
    "name": "experiments",
@@ -1060,7 +1060,7 @@
    "name": "ingest.clear_hold",
    "group": "papers",
    "line": "Clear a failure hold so the paper is queued again",
-   "help": "A paper that failed three times is held so the weekly run stops trying it. Clearing the hold puts it back in the queue for the next ingest. Use it once you have fixed the cause (a missing or broken PDF, for example); it can be undone only by the paper failing again.",
+   "help": "A paper that failed three times is held so the scheduled ingest stops trying it. Clearing the hold puts it back in the queue for the next ingest. Use it once you have fixed the cause (a missing or broken PDF, for example); it can be undone only by the paper failing again.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -2992,7 +2992,7 @@
    "name": "discovery.run.collect_only",
    "group": "discovery",
    "line": "Collect only: fetch and score, no triage",
-   "help": "Fetches the feeds, stores and scores the candidates and looks up published versions, as the discovery run does, then stops: no triage, no note, and the weekly window stays where it is. This is what the nightly collect runs. Uses the network, often for half an hour or more.",
+   "help": "Fetches the feeds, stores and scores the candidates and looks up published versions, as the discovery run does, then stops: no triage, no note, and the weekly window stays where it is. This is what the nightly discovery collect runs. Uses the network, often for half an hour or more.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -3986,7 +3986,7 @@
    "name": "explore.start",
    "group": "explore",
    "line": "Pull and score an explore run",
-   "help": "Prints the estimate, then pulls every seed's citers from OpenAlex and its similar papers from Semantic Scholar and PubMed, scores them as the weekly run scores its papers and writes the run's note. No model work. Stops without pulling when the estimate is over explore_max_papers; Pull anyway starts it all the same. Uses the network, from minutes to an hour or two; a stopped pull continues where it stopped.",
+   "help": "Prints the estimate, then pulls every seed's citers from OpenAlex and its similar papers from Semantic Scholar and PubMed, scores them as the scheduled discovery scores its papers and writes the run's note. No model work. Stops without pulling when the estimate is over explore_max_papers; Pull anyway starts it all the same. Uses the network, from minutes to an hour or two; a stopped pull continues where it stopped.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -4070,7 +4070,7 @@
    "name": "explore.start.yes",
    "group": "explore",
    "line": "Pull anyway (over explore_max_papers)",
-   "help": "Prints the estimate, then pulls every seed's citers from OpenAlex and its similar papers from Semantic Scholar and PubMed, scores them as the weekly run scores its papers and writes the run's note. No model work. Pulls even when the estimate is over explore_max_papers. Uses the network, from minutes to an hour or two; a stopped pull continues where it stopped.",
+   "help": "Prints the estimate, then pulls every seed's citers from OpenAlex and its similar papers from Semantic Scholar and PubMed, scores them as the scheduled discovery scores its papers and writes the run's note. No model work. Pulls even when the estimate is over explore_max_papers. Uses the network, from minutes to an hour or two; a stopped pull continues where it stopped.",
    "kind": "write",
    "warning": "Over explore_max_papers: read the estimate's trims first.",
    "params": [
@@ -4208,7 +4208,7 @@
    "name": "explore.triage",
    "group": "explore",
    "line": "Triage an explore run",
-   "help": "Judges the run's papers above the bar, highest score first, in model sessions of 100, and rewrites the run's note after each. Stops at a usage cap, in the weekly run's window, or when a scheduled run waits for the lock; start it again to go on. Papers already triaged are never triaged again.",
+   "help": "Judges the run's papers above the bar, highest score first, in model sessions of 100, and rewrites the run's note after each. Stops at a usage cap, in the scheduled ingest's window, or when a scheduled run waits for the lock; start it again to go on. Papers already triaged are never triaged again.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -4950,7 +4950,7 @@
    "name": "backlog.triage",
    "group": "backlog",
    "line": "Triage one batch of the old alert e-mails",
-   "help": "Judges the best-ranked candidates from the old alert e-mails in model sessions, one batch per start. Verdicts are added to the store. Unattended runs of many batches go through the auto run script instead.",
+   "help": "Judges the best-ranked candidates from the old alert e-mails in model sessions, one batch per start. Verdicts are added to the store. Unattended runs of many batches go through the batched run script instead.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -5170,7 +5170,7 @@
    "name": "backfill.triage",
    "group": "backlog",
    "line": "Triage one batch of the past months from the feeds",
-   "help": "Judges the best-ranked candidates from the past months from the feeds in model sessions, one batch per start. Verdicts are added to the store. Unattended runs of many batches go through the auto run script instead.",
+   "help": "Judges the best-ranked candidates from the past months from the feeds in model sessions, one batch per start. Verdicts are added to the store. Unattended runs of many batches go through the batched run script instead.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -5632,7 +5632,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -5733,7 +5733,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -5843,7 +5843,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -5935,7 +5935,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -6036,7 +6036,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -6137,7 +6137,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -6247,7 +6247,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -6359,7 +6359,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -6480,7 +6480,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -6572,7 +6572,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -6611,7 +6611,7 @@
    "name": "auto_run.backlog_triage",
    "group": "scheduled",
    "line": "Triage the backlog, batch after batch",
-   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the weekly run has the usage window. Can run for days.",
+   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the scheduled ingest has the usage window. Can run for days.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -6673,7 +6673,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -6778,7 +6778,7 @@
    "name": "auto_run.backlog_triage.dry_run",
    "group": "scheduled",
    "line": "Triage the backlog, batch after batch (dry run)",
-   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the weekly run has the usage window. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
+   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the scheduled ingest has the usage window. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
    "kind": "read",
    "warning": "",
    "params": [
@@ -6806,7 +6806,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -6886,7 +6886,7 @@
    "name": "auto_run.backfill_triage",
    "group": "scheduled",
    "line": "Triage the backfill, batch after batch",
-   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the weekly run has the usage window. Can run for days.",
+   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the scheduled ingest has the usage window. Can run for days.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -6948,7 +6948,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -7053,7 +7053,7 @@
    "name": "auto_run.backfill_triage.dry_run",
    "group": "scheduled",
    "line": "Triage the backfill, batch after batch (dry run)",
-   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the weekly run's start ([weekly_run] in config.toml) until 12 hours after it, so the weekly run has the usage window. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
+   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the scheduled ingest has the usage window. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
    "kind": "read",
    "warning": "",
    "params": [
@@ -7081,7 +7081,7 @@
     {
      "name": "usd_total",
      "kind": "float",
-     "help": "Batch API only: spend at most this many US dollars across the whole auto run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
+     "help": "Batch API only: spend at most this many US dollars across the whole batched run (any amount; each batch gets what is left, at most api_usd_cap_per_run).",
      "required": false,
      "many": false,
      "default": null,
@@ -7160,8 +7160,8 @@
   {
    "name": "weekly_run.now",
    "group": "scheduled",
-   "line": "The weekly run, now",
-   "help": "Runs the weekly run once now: preconditions, the papers ticked in the Discovery notes added to Zotero (the one write to Zotero), ingest, consolidate, summaries and equations when due (model sessions within your usage caps; refused at a cap), the checks, one render, then a note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes several hours.",
+   "line": "Scheduled ingest, now",
+   "help": "Runs the scheduled ingest once now: preconditions, the papers ticked in the Discovery notes added to Zotero (the one write to Zotero), ingest, consolidate, summaries and equations when due (model sessions within your usage caps; refused at a cap), the checks, one render, then a note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes several hours.",
    "kind": "write",
    "warning": "",
    "params": [],
@@ -7182,8 +7182,8 @@
   {
    "name": "weekly_run.dry_run",
    "group": "scheduled",
-   "line": "What the weekly run would do",
-   "help": "Prints what each step of the weekly run would do, running nothing and writing nothing. It only checks whether Zotero answers and never opens it; the real run opens it. Takes a minute or two.",
+   "line": "What the scheduled ingest would do",
+   "help": "Prints what each step of the scheduled ingest would do, running nothing and writing nothing. It only checks whether Zotero answers and never opens it; the real run opens it. Takes a minute or two.",
    "kind": "read",
    "warning": "",
    "params": [],
@@ -7205,9 +7205,9 @@
    "name": "weekly_run.install",
    "group": "scheduled",
    "line": "Install the weekly schedule",
-   "help": "Writes and loads the macOS launchd agent that starts the weekly run, at the day and time in the [weekly_run] table of config.toml. Installing again replaces it.",
+   "help": "Writes and loads the macOS launchd agent that starts the scheduled ingest, at the day and time in the [weekly_run] table of config.toml. Installing again replaces it.",
    "kind": "write",
-   "warning": "This changes your Mac's launchd schedule for the weekly run. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
+   "warning": "This changes your Mac's launchd schedule for the scheduled ingest. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
    "params": [],
    "locks": "none",
    "model_work": false,
@@ -7227,9 +7227,9 @@
    "name": "weekly_run.uninstall",
    "group": "scheduled",
    "line": "Remove the weekly schedule",
-   "help": "Unloads the launchd agent of the weekly run and removes its file, so no weekly run starts by itself. Install it again to bring the schedule back.",
+   "help": "Unloads the launchd agent of the scheduled ingest and removes its file, so no scheduled ingest starts by itself. Install it again to bring the schedule back.",
    "kind": "write",
-   "warning": "This changes your Mac's launchd schedule for the weekly run. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
+   "warning": "This changes your Mac's launchd schedule for the scheduled ingest. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
    "params": [],
    "locks": "none",
    "model_work": false,
@@ -7248,8 +7248,8 @@
   {
    "name": "discovery_run.now",
    "group": "scheduled",
-   "line": "The discovery run, now",
-   "help": "Runs the discovery run once now: preconditions, the discovery run (the papers ticked in the Discovery notes added to Zotero, the one write to Zotero; feeds, scoring, triage in model sessions, the note), then a notification. A start at a usage cap is not refused: fetching and scoring still run, and triage stops at the cap and names it (only the scheduled run waits); the fetched papers are stored, and Judge the due candidates then Write note finish it later. When triage_fallback is on (off by default), a real usage-limit rejection (not a usage cap) sends the rest to the Batch API, within api_usd_cap_per_run, when you let it use the Batch API. Takes about an hour.",
+   "line": "Scheduled discovery, now",
+   "help": "Runs the scheduled discovery once now: preconditions, zotwise discovery run (the papers ticked in the Discovery notes added to Zotero, the one write to Zotero; feeds, scoring, triage in model sessions, the note), then a notification. A start at a usage cap is not refused: fetching and scoring still run, and triage stops at the cap and names it (only the scheduled run waits); the fetched papers are stored, and Judge the due candidates then Write note finish it later. When triage_fallback is on (off by default), a real usage-limit rejection (not a usage cap) sends the rest to the Batch API, within api_usd_cap_per_run, when you let it use the Batch API. Takes about an hour.",
    "kind": "write",
    "warning": "",
    "params": [],
@@ -7270,7 +7270,7 @@
   {
    "name": "discovery_run.dry_run",
    "group": "scheduled",
-   "line": "Check: the discovery run's preconditions and its check",
+   "line": "Check: the scheduled discovery's preconditions and its check",
    "help": "Checks the preconditions, saying whether Zotero answers; it opens nothing. Then runs the discovery check, which sends one small request to each service and writes nothing.",
    "kind": "read",
    "warning": "",
@@ -7293,7 +7293,7 @@
    "name": "discovery_run.collect_only",
    "group": "scheduled",
    "line": "Collect only, now: the preconditions, then fetch and score",
-   "help": "Checks the preconditions, then fetches, stores and scores as the discovery run does, without triage or a note. The weekly window stays where it is.",
+   "help": "Checks the preconditions, then fetches, stores and scores as the scheduled discovery does, without triage or a note. The weekly window stays where it is.",
    "kind": "write",
    "warning": "",
    "params": [],
@@ -7315,9 +7315,9 @@
    "name": "discovery_run.install",
    "group": "scheduled",
    "line": "Install the discovery schedule",
-   "help": "Writes and loads the launchd agent that starts the discovery run at the day and time in the [discovery_run] table of config.toml; empty keys follow the weekly run (two days before it, at 06:00). Installing again replaces it, and is needed after either changes.",
+   "help": "Writes and loads the launchd agent that starts the scheduled discovery at the day and time in the [discovery_run] table of config.toml; empty keys follow the scheduled ingest (two days before it, at 06:00). Installing again replaces it, and is needed after either changes.",
    "kind": "write",
-   "warning": "This changes your Mac's launchd schedule for the discovery run. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
+   "warning": "This changes your Mac's launchd schedule for the scheduled discovery. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
    "params": [],
    "locks": "none",
    "model_work": false,
@@ -7337,9 +7337,9 @@
    "name": "discovery_run.uninstall",
    "group": "scheduled",
    "line": "Remove the discovery schedule",
-   "help": "Unloads the launchd agent of the discovery run and removes its file. Install it again to bring the schedule back.",
+   "help": "Unloads the launchd agent of the scheduled discovery and removes its file. Install it again to bring the schedule back.",
    "kind": "write",
-   "warning": "This changes your Mac's launchd schedule for the discovery run. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
+   "warning": "This changes your Mac's launchd schedule for the scheduled discovery. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
    "params": [],
    "locks": "none",
    "model_work": false,
@@ -7358,10 +7358,10 @@
   {
    "name": "discovery_run.install_nightly",
    "group": "scheduled",
-   "line": "Install the nightly collect",
-   "help": "Writes and loads the launchd agent that fetches, stores and scores every night at discovery_collect_time, with no model and no note; the weekly run triages what the nights collected. Refused while discovery_collect_nightly is false, and needed again after changing the time.",
+   "line": "Install the nightly discovery collect",
+   "help": "Writes and loads the launchd agent that fetches, stores and scores every night at discovery_collect_time, with no model and no note; the scheduled discovery triages what the nights collected. Refused while discovery_collect_nightly is false, and needed again after changing the time.",
    "kind": "write",
-   "warning": "This changes your Mac's launchd schedule for the nightly collect. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
+   "warning": "This changes your Mac's launchd schedule for the nightly discovery collect. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
    "params": [],
    "locks": "none",
    "model_work": false,
@@ -7380,10 +7380,10 @@
   {
    "name": "discovery_run.uninstall_nightly",
    "group": "scheduled",
-   "line": "Remove the nightly collect",
-   "help": "Unloads the launchd agent of the nightly collect and removes its file. The weekly discovery run then fetches the whole week itself.",
+   "line": "Remove the nightly discovery collect",
+   "help": "Unloads the launchd agent of the nightly discovery collect and removes its file. The scheduled discovery then fetches the whole week itself.",
    "kind": "write",
-   "warning": "This changes your Mac's launchd schedule for the nightly collect. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
+   "warning": "This changes your Mac's launchd schedule for the nightly discovery collect. Uninstalling stops the scheduled runs until it is installed again; installing again undoes it.",
    "params": [],
    "locks": "none",
    "model_work": false,

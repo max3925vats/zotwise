@@ -30,7 +30,7 @@ DESCRIBE: Dict[str, str] = {
             "is never a job) still "
             "running. Scheduled runs started by launchd are never listed here; one holding a lock shows under "
             "locks.",
-    "last_runs.weekly": "The newest block of data/weekly_run.log: when the weekly run started and ended, its "
+    "last_runs.weekly": "Scheduled ingest (scripts/weekly_run.sh): the newest block of data/weekly_run.log: when it started and ended, its "
                         "outcome and its note. Null when the log has no run yet. state is ended (it has its end "
                         "line; a run stopped by a signal writes 'stopped (SIGTERM)' or the like, and one a step "
                         "broke 'failed (consolidate exited 1)' or the like), running (no end "
@@ -44,7 +44,7 @@ DESCRIBE: Dict[str, str] = {
                         "older, or started before the boot, it reads stopped). A run that "
                         "stopped at a step still writes its note, so a stopped run may still have a note. note is "
                         "null when the file the log names is no longer there; note_gone is then true.",
-    "last_runs.sunday": "The newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone "
+    "last_runs.sunday": "Scheduled discovery: the newest real discovery run recorded in discovery.sqlite. outcome is the feeds' alone "
                         "(written when they finish, which moves the weekly window); parts gives the feeds, the "
                         "triage and the note apart, with parts.text the line to show (for example: feeds ok, "
                         "triage stopped at 72 of 310, no note). With no triage record yet, triage reads 'not "
@@ -76,8 +76,8 @@ DESCRIBE: Dict[str, str] = {
                    "error (exit 1, 2, 4 or any other code). result_why gives its outcome words: 'stopped at a "
                    "usage cap' (exit 3), 'stopped: another run holds the lock' (exit 5), 'stopped by SIGTERM' (a "
                    "signal), 'ended without an exit code', or 'exit N'.",
-    "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run, discovery run, "
-                         "or auto run when one was started on its own), read from the run's own log: its waiting "
+    "last_runs.waiting": "Scheduled runs waiting for the 5-hour usage window now (run: weekly run for Scheduled ingest, discovery run "
+                         "for Scheduled discovery, or auto run for a Batched run started on its own), read from the run's own log: its waiting "
                          "line, since, until and its message. kind is usage, or lock when the weekly run waits at "
                          "its start for another run's library lock, or an auto run waits for a lock another run took "
                          "during its usage wait (until is then the end of its 2-hour lock wait). A wait followed by "
@@ -248,27 +248,27 @@ DESCRIBE: Dict[str, str] = {
                       "each by its id.",
     "merges.runs": "Consolidate runs with merges applied (high confidence goes in without review), newest first, "
                    "with how many each applied; a revert takes a run's merges back out.",
-    "schedules.weekly": "The weekly run's launchd agent: installed or not, the day and time config.toml gives "
+    "schedules.weekly": "Scheduled ingest's launchd agent: installed or not, the day and time config.toml gives "
                         "(when, source config), the time it was installed with (installed_when, read from its "
                         "plist), and the next run from that time (null when not installed, or when the installed time "
                         "cannot be read). fix names the install command when it is not installed or its time "
                         "differs from the config or cannot be read.",
-    "schedules.sunday": "The discovery run's launchd agent, the same fields: when is [discovery_run]'s day and "
+    "schedules.sunday": "Scheduled discovery's launchd agent, the same fields: when is [discovery_run]'s day and "
                         "time, with source config, or weekly run when both keys are empty and follow the weekly "
                         "run (two days before it, at 06:00).",
-    "schedules.collect": "The nightly collect-only run's launchd agent: the same fields, when a daily HH:MM "
+    "schedules.collect": "Nightly discovery collect's launchd agent (a collect-only run): the same fields, when a daily HH:MM "
                          "(discovery_collect_time); on is discovery_collect_nightly; last is the last night's "
                          "result (last, an ISO time; code; failures, the failed nights in a row; partial, the feeds "
                          "that failed on a night whose other feeds finished, a good night that does not count as a "
                          "failure; state, finished or error by the exit code; result_why, the failed feeds of a "
                          "partial night or the exit code of a failed one; result, the run's last line), null "
                          "before the first night. It fetches, stores and scores, with no model.",
-    "notes.weekly": "The note the last weekly run wrote, as its own block of data/weekly_run.log names it; null "
+    "notes.weekly": "The note the last Scheduled ingest wrote, as its own block of data/weekly_run.log names it; null "
                     "when that run wrote none (still running, or killed before its report). A run stopped at a "
                     "step still writes one. Never just the newest file in the folder.",
     "notes.weekly_state": "written, the last run's note is no longer in the vault (the log names a file that "
                           "is gone), the last run wrote no note, or no weekly run yet.",
-    "notes.sunday": "The note the last discovery run wrote, from its own record (counts.note.file); null when that "
+    "notes.sunday": "The note the last Scheduled discovery wrote, from its own record (counts.note.file); null when that "
                     "run wrote none (stopped at a cap or in triage, or still running). Never just the newest file "
                     "in the folder, which can be a trial note or an older run's.",
     "notes.sunday_state": "written, the last run wrote no note, or no discovery run yet.",

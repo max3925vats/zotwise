@@ -34,6 +34,9 @@ RUNS_DIR = Path("logs") / "runs"
 # Lines --quiet still prints: the start line of model work (run_lines.start_line) and the result line.
 START = "Start: model "
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+# The run logs this process opened, so cli.main can end each with the exit code it returns: only main knows it,
+# after every console has closed.
+_opened_logs: List[Path] = []
 _COLORS = {"ok": "32", "failed": "31", "error": "31", "warning": "33"}   # outcome only; meaning never by color
 _TICK = 0.5          # seconds between redraws of the live line
 _SPIN = "|/-\\"
@@ -344,6 +347,8 @@ class Console:
         handlers: List[logging.Handler] = [_Handler(self)]
         if self.log_path is not None:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            if self.log_path not in _opened_logs:
+                _opened_logs.append(self.log_path)
             fh = logging.FileHandler(self.log_path, encoding="utf-8")
             fh.setLevel(logging.DEBUG)
             fh.setFormatter(_PlainFormatter(_LOG_FORMAT))
@@ -417,6 +422,23 @@ def run_console(data_dir: Optional[Path], run_id: str, out: Optional[TextIO] = N
                   quiet=is_quiet() if verbose is None else False)
     with con.running():
         yield con
+
+
+def forget_run_logs() -> None:
+    """At the start of a command: no run log is opened yet."""
+    _opened_logs.clear()
+
+
+def end_run_logs(code: int) -> None:
+    """The last line of every run log this command opened: `exit: N`, so a command typed in a terminal, which
+    leaves no job record, still says how it ended. Bare, with no time or logger, so it reads the same anywhere."""
+    for path in _opened_logs:
+        try:
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(f"exit: {code}\n")
+        except OSError:   # a log that cannot be written to cannot be ended; the command's own code stands
+            pass
+    _opened_logs.clear()
 
 
 def current() -> Optional[Console]:

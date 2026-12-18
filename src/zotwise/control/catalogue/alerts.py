@@ -133,7 +133,7 @@ for _src, _what in (("backlog", "the old alert e-mails"), ("backfill", "the past
                        WORKERS, FIVE_HOUR, WEEKLY),
                line=f"Triage one batch of {_what}",
                help=f"Judges the best-ranked candidates from {_what} in model sessions, one batch per start. "
-                    f"Verdicts are added to the store. Unattended runs of many batches go through the auto run "
+                    f"Verdicts are added to the store. Unattended runs of many batches go through the batched run "
                     f"script instead."),
         Action(name=f"{_src}.notes", group="backlog", kind="write", words=(*_words, "notes"), locks="discovery",
                line=f"Write the notes for {_what}",

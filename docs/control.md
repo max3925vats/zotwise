@@ -41,7 +41,8 @@ The status's `runs_history` section is the list the app's History page shows. `t
 `data/run_log.jsonl`, `data/auto_run.log` and the control jobs. Each row gives `name`, `started`, `ended`, a short
 `outcome`, `result` and `result_why`, `log`, `started_by` (`typed`, `app`, `batched`, `scheduled_ingest` or
 `scheduled_discovery`) with `started_in` naming the runner, and `job` for a run the app started; a consolidate row
-adds `run_id` and `revert` (`applies`, `still_applied`, `applied`, `reverted`). Dry runs, read-only commands and lab
+adds `run_id` and `revert` (`applies`, `still_applied`, `applied`, `reverted`). A typed command's `result` comes from the
+`exit: N` line its run log ends with; a log from before that line is read from its own end and the run record. Dry runs, read-only commands and lab
 experiments are left out. `bounds` gives the caps: at most `max_runs` (50) runs per group within `max_days` (90)
 days, and `left_out_by_cap`, how many runs within the days the cap left out.
 

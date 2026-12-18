@@ -167,24 +167,24 @@ def notification(run: Optional[Dict[str, Any]], code: int) -> Dict[str, str]:
     counts = (run or {}).get("counts") or {}
     if run is not None and code == 0 and counts.get("note"):
         # A triage skipped at a usage cap is no failure; the triage part says it was skipped and why.
-        return {"outcome": "ok", "notification": f"Discovery: {_parts(run)}"}
+        return {"outcome": "ok", "notification": f"Scheduled discovery: {_parts(run)}"}
     if run is None and code == 0:
         # The process ended cleanly but left no `runs` row since the start: not a failure the exit code shows, so
         # it is reported as what it is rather than as "failed ... exited 0".
         return {"outcome": "no_run_row",
-                "notification": "Discovery run: no run row found for this run; see its run log"}
+                "notification": "Scheduled discovery: no run row found for this run; see its run log"}
     stopped = (counts.get("triage") or {}).get("stopped")
     outcome = (run or {}).get("outcome") or ""
     if code == USAGE_STOP and not outcome.startswith("failed"):
         # The feeds did their part and triage stopped on usage: the run waits to be finished, nothing broke.
-        text = f"Discovery run stopped at a usage cap: {stopped or WHY_BY_CODE[USAGE_STOP]}"
+        text = f"Scheduled discovery stopped at a usage cap: {stopped or WHY_BY_CODE[USAGE_STOP]}"
         if run is not None:
             text += f" ({_parts(run)})"
         if not counts.get("note"):
             text += f"; {FINISH_LATER}"
         return {"outcome": "stopped", "notification": text}
     if code == LOCK_STOP and stopped and not outcome.startswith("failed"):
-        text = f"Discovery run stopped: {stopped}"
+        text = f"Scheduled discovery stopped: {stopped}"
         if run is not None:
             text += f" ({_parts(run)})"
         if not counts.get("note"):
@@ -197,7 +197,7 @@ def notification(run: Optional[Dict[str, Any]], code: int) -> Dict[str, str]:
         reasons.append(f"feeds {outcome}")
     if not reasons:
         reasons.append(WHY_BY_CODE.get(code, f"zotwise discovery run exited {code}; see its run log"))
-    text = f"Discovery run failed: {'; '.join(reasons)}"
+    text = f"Scheduled discovery failed: {'; '.join(reasons)}"
     if run is not None:
         text += f" ({_parts(run)})"
     return {"outcome": "failed", "notification": text}

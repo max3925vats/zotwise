@@ -63,7 +63,7 @@ def test_the_corpus_card_has_its_three_labelled_rows(dom: str) -> None:
     assert library.startswith("Library") and "412 extracted" in library and "3 on hold" in library
     # Waiting carries the Zotero snapshot's age; the weekly run's cap is on hover.
     assert "28 waiting · 20 h ago" in library
-    assert "The next weekly run takes up to 40 of them." in tips(dom)
+    assert "The next Scheduled ingest takes up to 40 of them." in tips(dom)
     nxt = text_of(dom, "corpus-next")
     assert nxt.startswith("Next model work") and "uses your usage" not in nxt
     # concepts failed in this snapshot: n/a, with the reason on hover, never 0.
@@ -204,7 +204,7 @@ def test_a_weekly_block_without_an_end_is_not_running_once_its_lock_and_job_are_
     # While one of its own steps holds the library lock, the same block is the running weekly run.
     since = "2026-12-08T18:30-05:00"
     s["locks"]["value"]["library"] = {"holder": "pid 4242 ingest run 20261208T183005Z", "since": since}
-    assert "Weekly run" in text_of(render(s), "now")
+    assert "Scheduled ingest" in text_of(render(s), "now")
     # Any other holder of the library lock is that holder, not the weekly run.
     s["locks"]["value"]["library"] = {"holder": "pid 4242 ask eval v1", "since": since}
     now = text_of(render(s), "now")
@@ -235,7 +235,7 @@ def test_a_weekly_block_whose_process_is_gone_reads_stopped_with_its_last_line_a
     s["last_runs"]["value"]["waiting"] = []
     s["last_runs"]["value"]["weekly"].update({"started": _local(1), "ended": None, "outcome": None, "note": None,
                                               "state": "running", "pid": 4242, "fix": None})
-    assert "Weekly run" in text_of(render(s), "now")
+    assert "Scheduled ingest" in text_of(render(s), "now")
 
 
 def test_a_weekly_run_stopped_by_a_signal_gives_the_fix(snap: Dict[str, Any]) -> None:
@@ -278,7 +278,7 @@ def test_a_scheduled_run_waiting_for_usage_is_waiting_not_idle(snap: Dict[str, A
                                            "log": "/home/example/zotwise/data/weekly_run.log"}]
     got = render(s)
     now = text_of(got, "now")
-    assert "Waiting for usage (weekly run)" in now and "Idle." not in now
+    assert "Waiting for usage (Scheduled ingest)" in now and "Idle." not in now
     tray = calls(got)["tray"]
     assert tray and tray[-1].startswith("Waiting for usage")
     # The weekly script waiting at its start for another run's library lock: waiting for a lock, not for usage.
@@ -287,7 +287,7 @@ def test_a_scheduled_run_waiting_for_usage_is_waiting_not_idle(snap: Dict[str, A
                                            "message": "the library lock is held (pid 4242 ingest)",
                                            "log": "/home/example/zotwise/data/weekly_run.log"}]
     now = text_of(render(s), "now")
-    assert "Waiting for a lock (weekly run)" in now and "Idle." not in now and "usage" not in now
+    assert "Waiting for a lock (Scheduled ingest)" in now and "Idle." not in now and "usage" not in now
 
 
 def test_a_status_of_an_older_schema_asks_for_a_newer_zotwise(snap: Dict[str, Any]) -> None:
@@ -503,7 +503,7 @@ def test_settings_show_each_batch_api_fallback_as_a_switch_saved_with_apply():
     # weekly and discovery runs started here ignore it unless they are let use the Batch API.
     assert "starts from this app alike" not in got["text"]
     assert "one-off ingest, summaries, equations and triage starts from this app" in got["text"]
-    assert ("Auto runs, and the weekly and discovery runs, started from this app ignore it: they stop at a usage "
+    assert ("Batched runs, Scheduled ingest and Scheduled discovery, started from this app, ignore it: they stop at a usage "
             "limit unless you let them use the Batch API when you start them") in got["text"]
 
 
@@ -519,7 +519,7 @@ def test_an_auto_run_start_ignores_the_config_fallback():
 
 def test_a_weekly_run_let_use_the_batch_api_names_the_per_run_cap_it_stops_at():
     tick = 'form.querySelector("[data-allow-batch]").checked = true;'
-    got = _review("weekly_run.now", "weekly run", {}, extra=tick)
+    got = _review("weekly_run.now", "scheduled ingest", {}, extra=tick)
     assert "stops at the per-run cap, api_usd_cap_per_run ($20)" in got["dialog"], got["dialog"]
 
 
@@ -591,7 +591,7 @@ def test_the_review_of_the_weekly_run_shows_its_dry_run_in_the_foreground_not_as
     # The dry run shown in the review is the long weekly_run.dry_run: started as a job, its text would never reach
     # the review, and a detached run would be left going.
     # With the Batch API box ticked the start is paid, so the review is the red one that shows the dry run.
-    got = _review("weekly_run.now", "weekly run", {}, extra='form.querySelector("[data-allow-batch]").checked = true;')
+    got = _review("weekly_run.now", "scheduled ingest", {}, extra='form.querySelector("[data-allow-batch]").checked = true;')
     dry = [" ".join(c) for c in got["starts"] if "weekly_run.dry_run" in c]
     assert dry and all("--yes" in w and "--foreground" in w for w in dry), got["starts"]
 
@@ -708,12 +708,12 @@ def test_an_installed_schedule_with_no_readable_time_asks_to_be_installed_again(
     assert "stepError" not in got, got.get("stepError")
     sched = text_of(dom, "s-sched")
     assert "next unknown (install it again)" in sched
-    weekly = re.search(r'<div class="group"><h3><span class="dot (\w+)"></span>Weekly run</h3>(.*?)</div></div>',
+    weekly = re.search(r'<div class="group"><h3><span class="dot (\w+)"></span>Scheduled ingest</h3>(.*?)</div></div>',
                        dom, re.S)
     assert weekly is not None and weekly.group(1) == "warn"
     assert 'class="btn sm primary"' in weekly.group(2) and "Install again" in weekly.group(2)
     # The fixture's own weekly agent, installed at the time config gives, stays green with a plain Install.
-    plain = re.search(r'<div class="group"><h3><span class="dot (\w+)"></span>Weekly run</h3>(.*?)</div></div>',
+    plain = re.search(r'<div class="group"><h3><span class="dot (\w+)"></span>Scheduled ingest</h3>(.*?)</div></div>',
                       render(snap, steps=_OPEN_SETUP), re.S)
     assert plain is not None and plain.group(1) == "ok" and "Install again" not in plain.group(2)
 
@@ -740,7 +740,7 @@ def test_the_review_shows_the_dry_run_twins_own_output() -> None:
     from zotwise.control.jobs import Outcome
     ran = Outcome("ran", "weekly_run.dry_run exited 0", "weekly_run.dry_run", ["scripts/weekly_run.sh", "--dry-run"],
                   code=0, stdout="Dry run: the weekly run would ingest 3 papers").as_dict()
-    got = _review("weekly_run.now", "weekly run", {}, extra='form.querySelector("[data-allow-batch]").checked = true;',
+    got = _review("weekly_run.now", "scheduled ingest", {}, extra='form.querySelector("[data-allow-batch]").checked = true;',
                   foreground=ran)
     assert "Dry run: the weekly run would ingest 3 papers" in got["dialog"], got["dialog"]
 
@@ -762,7 +762,7 @@ def test_a_young_block_with_no_pid_is_running_while_any_weekly_step_holds_the_lo
                                               "state": None})
     s["last_runs"]["value"]["waiting"] = []
     s["locks"]["value"]["library"] = {"holder": holder, "since": "2026-12-08T18:30-05:00"}
-    assert "Weekly run" in text_of(render(s), "now")
+    assert "Scheduled ingest" in text_of(render(s), "now")
 
 
 # ---------- History dots follow each run's result ----------
@@ -1232,3 +1232,36 @@ def test_the_consolidate_and_regroup_panels_are_gone(dom: str) -> None:
     s = json.loads((FIXTURES / "status.json").read_text(encoding="utf-8"))
     s["map"]["value"]["proposal"] = True
     assert "regroup proposal waiting" in text_of(render(s), "p-corpus")
+
+
+_OLD_NAMES = ("Weekly run", "weekly run", "Discovery run", "discovery run", "Auto run", "auto run", "Nightly collect",
+              "nightly collect")
+
+
+def _old_names(page: str) -> List[str]:
+    """The old run names in a rendered page's text and hover tips. The weekly note's file name
+    (`Weekly run YYYY-MM-DD.md`) keeps its name, so a path to it is not counted."""
+    words = re.sub(r"<[^>]+>", " ", re.sub(r"<(script|style)\b.*?</\1>", "", page, flags=re.S)) + " " + " ".join(tips(page))
+    words = re.sub(r"Weekly run \d{4}-\d\d-\d\d\.md", "", html.unescape(words))
+    return [old for old in _OLD_NAMES if old in words]
+
+
+def test_the_history_names_hold_across_the_app(snap: Dict[str, Any]) -> None:
+    # The dashboard's Now strip and every view, then Setup's schedules, with a scheduled ingest running and the
+    # discovery agent installed so its group shows its own words.
+    s = copy.deepcopy(snap)
+    s["schedules"]["value"]["sunday"]["installed"] = True
+    assert _old_names(render(s)) == []
+    setup = render(s, steps=_OPEN_SETUP)
+    sched = text_of(setup, "s-sched")
+    for name in ("Scheduled ingest", "Scheduled discovery", "Nightly discovery collect", "Follow Scheduled ingest"):
+        assert name in sched, name
+    assert _old_names(setup) == []
+
+
+def test_a_batched_job_is_named_for_its_command(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    s["jobs"] = {"ok": True, "value": [{"id": "20261218T120000Z-ab12", "action": "auto_run.ingest", "state": "running",
+                                        "started": "2026-12-18T12:00:00+00:00", "params": {}}]}
+    now = text_of(render(s), "now")
+    assert "Batched run \u00b7 ingest" in now, now

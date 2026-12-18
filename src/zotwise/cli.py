@@ -64,7 +64,7 @@ from typing import List, Optional
 
 from .cli_args import Parser, closest
 from .config import Config, ConfigError, load_config
-from .console import is_quiet, progress, run_console, run_id_for, step, take_flags
+from .console import end_run_logs, forget_run_logs, is_quiet, progress, run_console, run_id_for, step, take_flags
 from .checks.store import current_outcomes
 from .db.build import build_database
 from .db.stand_in import stand_in_records
@@ -110,6 +110,20 @@ def main(argv: List[str] | None = None) -> int:
         # The tool servers are long-lived and started by the Claude app, which ends them with a signal: they keep
         # Python's default ending, and their stdout is the protocol channel, never cut down.
         return _dispatch(taken)
+    # Every run log this command opens ends with its exit code, worked out here because only main knows it.
+    forget_run_logs()
+    code = 1   # Python's own exit code for an exception that leaves main
+    try:
+        code = _main_run(taken)
+        return code
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        raise
+    finally:
+        end_run_logs(code)
+
+
+def _main_run(taken: List[str]) -> int:
     # A stop (SIGTERM from a script, the app or launchd; SIGHUP from a closed terminal) unwinds like Ctrl-C:
     # every `finally` runs, so the command's claude sessions are killed (they run in a session of their own, which
     # no signal to this process or its group reaches), its locks released and its temp folders removed, and the

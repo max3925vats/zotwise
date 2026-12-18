@@ -20,11 +20,11 @@ __all__ = ["AGENTS", "STOP_GRACE_SECONDS", "NIGHTLY", "agent_path", "configured_
 STOP_GRACE_SECONDS = 60
 
 # Status key, launchd label, what people call it, the command that installs it.
-AGENTS = (("weekly", "com.zotwise.weekly", "the weekly run", "scripts/weekly_run.sh --install"),
-          ("sunday", "com.zotwise.discovery", "the discovery run", "scripts/discovery_run.sh --install"))
+AGENTS = (("weekly", "com.zotwise.weekly", "the scheduled ingest", "scripts/weekly_run.sh --install"),
+          ("sunday", "com.zotwise.discovery", "the scheduled discovery", "scripts/discovery_run.sh --install"))
 
 # The nightly collect-only run: daily, so kept apart from the two weekly agents above.
-NIGHTLY = ("collect", "com.zotwise.collect", "the nightly collect", "scripts/discovery_run.sh --install-nightly")
+NIGHTLY = ("collect", "com.zotwise.collect", "the nightly discovery collect", "scripts/discovery_run.sh --install-nightly")
 # Written by the script's --nightly mode after each night: last, code, failures (in a row), result.
 NIGHTLY_STATE = "collect_nightly.txt"
 

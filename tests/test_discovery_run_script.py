@@ -105,7 +105,7 @@ COUNTS = {"note": {"name": "2026-11-22 Discovery", "file": "Literature/Discovery
           "past_notes": {"moved": 2, "notes_changed": ["x"], "missing": []},
           "triage": {"code": 0, "stopped": ""}}
 # The run's outcome in parts, the note named by the run's own record, then the note's own counts.
-SUCCESS = ("Discovery: feeds ok · triage done · note 2026-11-22 Discovery: read 5, preprints 3, could not triage 1, "
+SUCCESS = ("Scheduled discovery: feeds ok · triage done · note 2026-11-22 Discovery: read 5, preprints 3, could not triage 1, "
            "added to library 2")
 
 
@@ -171,7 +171,7 @@ def test_a_run_that_dies_after_its_start_row_is_named_stopped_before_the_feeds_f
     r = _run(fake)
     assert r["code"] == 1, r["out"]
     assert len(r["osascript"]) == 1, r["out"]
-    assert ("Discovery run failed: zotwise discovery run exited 1; see its run log (stopped before the feeds "
+    assert ("Scheduled discovery failed: zotwise discovery run exited 1; see its run log (stopped before the feeds "
             "finished · triage not started · no note)") in r["osascript"][0], r["osascript"]
     assert "end: failed" in r["out"]
 
@@ -180,7 +180,7 @@ def test_a_run_stopped_on_usage_says_why_and_still_names_the_note(fake):
     _counts(fake, {**COUNTS, "triage": {"code": 3, "stopped": "usage or rate limit at batch 4: resets 9pm"}}, code=3)
     r = _run(fake)
     assert r["code"] == 1
-    assert ("Discovery run stopped at a usage cap: usage or rate limit at batch 4: resets 9pm (feeds ok · triage "
+    assert ("Scheduled discovery stopped at a usage cap: usage or rate limit at batch 4: resets 9pm (feeds ok · triage "
             "stopped (usage or rate limit at batch 4: resets 9pm) · note 2026-11-22 Discovery: read 5") \
         in r["osascript"][0]
     assert "failed" not in r["osascript"][0] and "end: stopped" in r["out"]
@@ -190,14 +190,14 @@ def test_a_failed_feed_with_a_usage_stop_is_still_a_failure():
     counts = {**COUNTS, "triage": {"code": 3, "stopped": "usage cap: 5-hour"}}
     got = dr.notification({"outcome": "failed: crossref", "counts": counts}, 3)
     assert got["outcome"] == "failed"
-    assert got["notification"].startswith("Discovery run failed: triage stopped: usage cap: 5-hour; feeds failed")
+    assert got["notification"].startswith("Scheduled discovery failed: triage stopped: usage cap: 5-hour; feeds failed")
 
 
 def test_a_run_that_stopped_before_recording_says_why_from_its_exit_code(fake):
     # A lock still held after the wait (up to 2 hours per lock) is exit 5, as in every command.
     (fake["dir"] / "run_code").write_text("5")
     r = _run(fake)
-    assert r["code"] == 1 and ("Discovery run failed: the library or discovery lock was still held after waiting up "
+    assert r["code"] == 1 and ("Scheduled discovery failed: the library or discovery lock was still held after waiting up "
                                "to 2 hours per lock") in r["osascript"][0]
 
 
@@ -210,7 +210,7 @@ def test_locks_not_taken_back_after_the_usage_wait_is_a_stop_with_the_next_step(
     got = dr.notification({"outcome": "ok", "counts": counts}, 5)
     assert got["outcome"] == "stopped", got
     text = got["notification"]
-    assert text.startswith(f"Discovery run stopped: could not take the locks back after the usage wait ({held})"), text
+    assert text.startswith(f"Scheduled discovery stopped: could not take the locks back after the usage wait ({held})"), text
     assert text.endswith("; run `zotwise discovery triage` later, then `zotwise discovery note`"), text
     assert "failed" not in text
 
@@ -223,7 +223,7 @@ def test_a_scheduled_run_that_could_not_take_its_locks_back_ends_stopped_through
     _counts(fake, counts, code=5)
     r = _run(fake, "--scheduled")
     assert r["code"] == 1, r["out"]
-    assert len(r["osascript"]) == 1 and "Discovery run stopped: could not take the locks back" in r["osascript"][0]
+    assert len(r["osascript"]) == 1 and "Scheduled discovery stopped: could not take the locks back" in r["osascript"][0]
     assert "failed" not in r["osascript"][0] and "end: stopped" in r["out"]
 
 
@@ -247,7 +247,7 @@ def test_zotero_never_up_stops_with_a_notification(fake):
     r = _run(fake)
     assert r["code"] == 1 and r["calls"] == [] and r["open"] == ["-a Zotero"]
     assert sum(int(s) for s in r["sleeps"]) == 120
-    assert "Discovery run stopped: Zotero not running" in r["osascript"][0]
+    assert "Scheduled discovery stopped: Zotero not running" in r["osascript"][0]
 
 
 def test_claude_logged_out_stops_before_anything(fake):
@@ -387,7 +387,7 @@ def test_nightly_notifies_only_on_the_second_failure_in_a_row(fake):
     first = _run(fake, "--nightly")
     assert first["code"] == 1 and first["osascript"] == [] and _state(fake)["failures"] == "1"
     second = _run(fake, "--nightly")
-    assert len(second["osascript"]) == 1 and "Nightly collect failed twice in a row" in second["osascript"][0]
+    assert len(second["osascript"]) == 1 and "Nightly discovery collect failed twice in a row" in second["osascript"][0]
     third = _run(fake, "--nightly")
     assert len(third["osascript"]) == 1 and _state(fake)["failures"] == "3"
     (fake["dir"] / "collect_code").write_text("0")
@@ -451,7 +451,7 @@ def test_a_partial_real_run_is_ok_and_its_notification_says_partial():
     run = {"run_id": "r", "outcome": "partial: europepmc", "counts": COUNTS}
     got = dr.notification(run, 0)
     assert got["outcome"] == "ok"
-    assert got["notification"].startswith("Discovery: feeds partial (europepmc failed) · triage done")
+    assert got["notification"].startswith("Scheduled discovery: feeds partial (europepmc failed) · triage done")
 
 
 def test_nightly_does_nothing_when_switched_off(fake):
@@ -493,8 +493,8 @@ def test_bad_arguments(fake, args):
 def test_notification_texts():
     assert dr.notification({"outcome": "ok", "counts": COUNTS}, 0) == {"outcome": "ok", "notification": SUCCESS}
     feeds = dr.notification({"outcome": "failed: journal", "counts": COUNTS}, 1)
-    assert feeds["outcome"] == "failed" and feeds["notification"].startswith("Discovery run failed: feeds failed: journal")
-    assert dr.notification(None, 2)["notification"] == ("Discovery run failed: claude is not logged in, Zotero did not "
+    assert feeds["outcome"] == "failed" and feeds["notification"].startswith("Scheduled discovery failed: feeds failed: journal")
+    assert dr.notification(None, 2)["notification"] == ("Scheduled discovery failed: claude is not logged in, Zotero did not "
                                                         "answer, or the API key failed")
     assert "exited 9; see its run log" in dr.notification(None, 9)["notification"]
 
@@ -513,7 +513,7 @@ def test_the_notification_counts_the_notes_real_sections_and_names_the_runs_own_
                                  "scholar_alert": 4, "could_not_triage": 0}}
     text = dr.notification({"outcome": "ok", "counts": counts}, 0)["notification"]
     # Named from the run's record (no name stored: the file's), never the newest file in the folder.
-    assert text == ("Discovery: feeds ok · triage done · note 2026-11-29 Discovery: read 7, preprints 2, Scholar "
+    assert text == ("Scheduled discovery: feeds ok · triage done · note 2026-11-29 Discovery: read 7, preprints 2, Scholar "
                     "Alerts 4, could not triage 0, added to library 2")
     assert "close" not in text and "adjacent" not in text
 
@@ -523,7 +523,7 @@ def test_a_run_with_no_note_says_so_with_how_far_triage_got():
     got = dr.notification({"outcome": "ok", "counts": counts}, 3)
     # A stop at a usage cap is expected by hand: stopped, not failed, with what finishes it.
     assert got["outcome"] == "stopped"
-    assert got["notification"] == ("Discovery run stopped at a usage cap: usage cap: 5-hour (feeds ok · triage "
+    assert got["notification"] == ("Scheduled discovery stopped at a usage cap: usage cap: 5-hour (feeds ok · triage "
                                    "stopped at 72 of 310 (usage cap: 5-hour) · no note); run `zotwise discovery "
                                    "triage` later, then `zotwise discovery note`")
 
@@ -533,7 +533,7 @@ def test_a_skipped_triage_is_ok_and_its_reason_is_in_the_parts():
                                    "skipped": "Triage skipped: weekly usage 80% (cap 60%); the candidates wait"}}
     got = dr.notification({"outcome": "ok", "counts": counts}, 0)
     assert got["outcome"] == "ok"
-    assert got["notification"].startswith("Discovery: feeds ok · triage skipped (weekly usage 80% (cap 60%)) · note "
+    assert got["notification"].startswith("Scheduled discovery: feeds ok · triage skipped (weekly usage 80% (cap 60%)) · note "
                                           "2026-11-22 Discovery: read 5")
 
 
@@ -590,7 +590,7 @@ def test_a_hand_run_stopped_at_a_cap_names_the_cap(fake):
     r = _run(fake)
     assert r["code"] == 1 and r["calls"] == ["discovery run"]
     assert "5-hour cap reached" in r["osascript"][0]
-    assert r["osascript"][0].count("Discovery run stopped at a usage cap: ") == 1
+    assert r["osascript"][0].count("Scheduled discovery stopped at a usage cap: ") == 1
     assert "failed" not in r["osascript"][0]
     assert "end: stopped" in r["out"] and "end: failed" not in r["out"]
 

@@ -244,7 +244,7 @@ def test_the_backlog_window_follows_the_weekly_run_start_and_the_rematch_names_i
     for name in ("auto_run.backlog_triage", "auto_run.backfill_triage"):
         text = find(name).help
         assert "Tuesday 18:00" not in text
-        assert "30 minutes before the weekly run's start" in text and "12 hours after it" in text
+        assert "30 minutes before the scheduled ingest's start" in text and "12 hours after it" in text
     text = find("rematch_run.now").help
     assert "rematch_report.md" in text and "alert_resolve_review.xlsx" in text and "--apply" in text
 

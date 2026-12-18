@@ -183,7 +183,7 @@ def test_a_failed_step_fails_the_run_and_names_its_exit_code_in_the_end_line():
     out = wn.outcome({**STEPS_OK, "consolidate": failed})
     assert out == {"outcome": "failed", "step": "consolidate", "why": failed["why"], "code": "1"}
     assert wn.end_line(out) == "failed (consolidate exited 1)"
-    assert wn.notification(wn.Week(), 0, out) == "Weekly run failed: zotwise consolidate exited 1; see its run log"
+    assert wn.notification(wn.Week(), 0, out) == "Scheduled ingest failed: zotwise consolidate exited 1; see its run log"
     text = wn.note_text(SINCE, SINCE, {**STEPS_OK, "consolidate": failed}, wn.Week(), {}, [], {}, {}, [])
     assert "outcome: failed" in text
     assert "Outcome: failed at consolidate: zotwise consolidate exited 1; see its run log." in text
@@ -267,7 +267,7 @@ def test_runs_outside_every_auto_run_batch_are_named_as_hand_runs_and_still_coun
     wn.mark_hand_runs(w, lines, SINCE, spans)
     assert w.hand_runs == ["ingest, 6 papers, $0.00"]
     text = wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
-    assert "1 hand run overlapped the weekly run (ingest, 6 papers, $0.00); counted above" in text
+    assert "1 hand run overlapped the scheduled ingest (ingest, 6 papers, $0.00); counted above" in text
     # Counted as before: the week's totals still include the hand run's papers.
     assert wn.week_of(lines, SINCE).ok == w.ok
 
@@ -316,7 +316,7 @@ def test_the_spend_line_says_hand_runs_are_counted_in_it():
     w.usd_spent = 1.5
     w.hand_runs = ["ingest, 6 papers, $1.00"]
     text = wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
-    assert "Spent on the Batch API: $1.50 (hand runs overlapping the weekly run are counted in it)" in text
+    assert "Spent on the Batch API: $1.50 (hand runs overlapping the scheduled ingest are counted in it)" in text
     w.hand_runs = []
     assert "Spent on the Batch API: $1.50\n" in wn.note_text(SINCE, SINCE, STEPS_OK, w, {}, [], {}, {}, [])
 
@@ -408,18 +408,18 @@ def test_note_and_notification_for_a_completed_run():
     assert retry[-1] in text
     assert "Weekly window: 12% before, 20.5% after" in text
     assert "\u2014" not in text
-    assert wn.notification(w, 1, wn.outcome(STEPS_OK)) == "Weekly run: 2 papers, 2 summaries, 3 merges, 2 refused"
+    assert wn.notification(w, 1, wn.outcome(STEPS_OK)) == "Scheduled ingest: 2 papers, 2 summaries, 3 merges, 2 refused"
 
 
 def test_notification_for_a_stop():
     steps = {"preconditions": {"status": "stopped", "why": "Zotero not running"}}
-    assert wn.notification(wn.Week(), 0, wn.outcome(steps)) == "Weekly run stopped: Zotero not running"
+    assert wn.notification(wn.Week(), 0, wn.outcome(steps)) == "Scheduled ingest stopped: Zotero not running"
     steps = {**STEPS_OK, "ingest": {"status": "stopped", "why": "weekly cap reached"},
              "consolidate": {"status": "skipped", "why": "an earlier step stopped"}}
     w = wn.week_of(LINES, SINCE)
     out = wn.outcome(steps)
     assert out == {"outcome": "stopped", "step": "ingest", "why": "weekly cap reached"}
-    assert wn.notification(w, 0, out).startswith("Weekly run stopped: weekly cap reached (2 papers")
+    assert wn.notification(w, 0, out).startswith("Scheduled ingest stopped: weekly cap reached (2 papers")
 
 
 def test_report_writes_the_note_and_one_weekly_line(tmp_path, monkeypatch):
@@ -434,7 +434,7 @@ def test_report_writes_the_note_and_one_weekly_line(tmp_path, monkeypatch):
     out = wr.report(cfg, state, 1795000000.0)
     note = Path(out["note"])
     assert note.parent == cfg.vault_root / "Literature" / "Runs" and note.name.startswith("Weekly run 2026-11-2")
-    assert out["notification"].startswith("Weekly run: 2 papers")
+    assert out["notification"].startswith("Scheduled ingest: 2 papers")
     wr.report(cfg, state, 1795000000.0)            # the same day again: the note is replaced, not added
     assert len(list(note.parent.iterdir())) == 1
     weekly = [json.loads(x) for x in (cfg.data_dir / "run_log.jsonl").read_text().splitlines()
@@ -819,7 +819,7 @@ def test_a_signal_stop_is_the_outcome_and_the_notification_says_how_to_resume():
     out = wn.outcome(steps)
     assert (out["step"], out["why"]) == ("render", SIGNAL_WHY)      # the run ended there, whatever stopped before
     w = wn.Week(ok=["AAAA1111"])
-    assert wn.notification(w, 0, out) == (f"Weekly run {SIGNAL_WHY} at render (1 papers, 0 summaries); "
+    assert wn.notification(w, 0, out) == (f"Scheduled ingest {SIGNAL_WHY} at render (1 papers, 0 summaries); "
                                           "run `scripts/weekly_run.sh --now`")
     text = wn.note_text(SINCE, SINCE, steps, w, {}, [], {}, {}, [])
     assert f"Outcome: stopped at render: {SIGNAL_WHY}." in text
@@ -833,7 +833,7 @@ def test_a_ctrl_c_stop_is_a_signal_stop_too():
     out = wn.outcome(steps)
     assert (out["step"], out["why"]) == ("render", CTRL_C_WHY)
     assert wn.notification(wn.Week(ok=["AAAA1111"]), 0, out) == (
-        "Weekly run stopped by Ctrl-C at render (1 papers, 0 summaries); run `scripts/weekly_run.sh --now`")
+        "Scheduled ingest stopped by Ctrl-C at render (1 papers, 0 summaries); run `scripts/weekly_run.sh --now`")
     text = wn.note_text(SINCE, SINCE, steps, wn.Week(), {}, [], {}, {}, [])
     assert "Nothing resumes it on its own: run `scripts/weekly_run.sh --now`." in text
 
@@ -850,8 +850,8 @@ def test_a_signal_during_the_note_is_said_under_the_outcome_once_and_in_the_noti
     text = wn.note_text(SINCE, SINCE, STEPS_OK, wn.Week(ok=["AAAA1111"]), {}, [], {}, {}, [])
     note = tmp_path / "Weekly run.md"
     note.write_text(text)
-    got = wr.during_note(note, "SIGTERM", "Weekly run: 1 papers, 0 summaries")
-    assert got == {"notification": "Weekly run: 1 papers, 0 summaries; stopped during the note (SIGTERM)"}
+    got = wr.during_note(note, "SIGTERM", "Scheduled ingest: 1 papers, 0 summaries")
+    assert got == {"notification": "Scheduled ingest: 1 papers, 0 summaries; stopped during the note (SIGTERM)"}
     lines = note.read_text().splitlines()
     at = lines.index("Outcome: completed.")
     assert lines[at + 1] == wn.during_note_line("SIGTERM") and "--now" not in lines[at + 1]

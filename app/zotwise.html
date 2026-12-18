@@ -464,13 +464,13 @@ const fmt = (v) => (typeof v === "number" ? v.toLocaleString() : String(v));
 const HELP = {
   corpus: "Library: papers extracted, waiting (beside it, how old the Zotero snapshot it is read from is; the app retakes the snapshot when your library changes, while Zotero is open) and on hold. Next model work: what the next runs spend your usage on. Discovery, to triage: the weekly queue, explore (the papers the old two-year look-back pulled in) and the backlog, three piles that never share a paper and are never added up. The grey line says when the database was built, the notes were last rendered and Zotero was last read; an age over a day shows in amber. Hover a number to see exactly what it counts; a count zotwise did not return shows n/a, with the reason on hover.",
   holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
-  usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The tick on each bar is the cap at which zotwise starts no new session for the weekly run's extraction, and the dashed line is where now is in the window, worked out from its reset time. With no recent reading the bar stays grey: nothing is shown as 0. The reading is only as fresh as the log it came from; Claude's own usage page (Settings, Usage) has the current figure.",
+  usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The tick on each bar is the cap at which zotwise starts no new session for Scheduled ingest's extraction, and the dashed line is where now is in the window, worked out from its reset time. With no recent reading the bar stays grey: nothing is shown as 0. The reading is only as fresh as the log it came from; Claude's own usage page (Settings, Usage) has the current figure.",
   runs: "Every run, wherever it was started: in a terminal, from this app or by a schedule. On top, the scheduled runs, each with its last run and when it runs next (not installed, in amber, when its schedule is off; Setup installs it). Below, one group per kind, newest first: each shows its latest run, and Show all lists the older ones. A batched run (Batched run · summaries) runs a command in batches; the runs it started say so. A consolidate run whose merges are still in the concept hubs has Revert, which takes all of that run's applied merges back out at the next render; one taken back out reads reverted. Dry runs, read-only commands and experiments are left out. Open log shows a run's own log.",
   merges: "Concept merges the consolidate step was not sure of wait here for you, medium confidence first, then low; the buttons above the list show one kind at a time. Hover a row for its id and full reason. Accept or reject each after the review that opens; it changes the concept hubs at the next render.",
   "s-find": "The app runs zotwise from its repository folder with uv, the Python tool zotwise is installed with. Give the folder that holds zotwise's pyproject.toml; uv is looked for on its own.",
   "s-config": "config.toml holds the paths and settings zotwise runs with. Fields with a placeholder come first. Each change shows the exact edit before anything is written; Save writes them, keeping a copy of the old file. Secrets and alert addresses are edited by hand, never here.",
   "s-checks": "Click a check to go to the setting it is about. zotwise doctor checks the install: Python and packages, the config, the claude command and its sign-in, the vault and data folders, Zotero's local API, the Keychain entries and the scheduled agents. Each warning or failure has its fix below it.",
-  "s-sched": "Two launchd agents run zotwise on their own: the weekly run (extract, render, summaries, a report note) and the discovery run (new papers, triage, the Discovery note), each on the day and time you choose. Left on Follow the weekly run, discovery runs two days before the weekly run at 06:00, so what you save from its note is ingested that week. Save writes only what you changed. launchd keeps the time an agent was installed with, so install it again after a change; remove takes it off the schedule and changes nothing else.",
+  "s-sched": "launchd agents run zotwise on their own: Scheduled ingest (extract, render, summaries, a report note), Scheduled discovery (new papers, triage, the Discovery note), each on the day and time you choose, and Nightly discovery collect (the feeds only, each night). Left on Follow Scheduled ingest, Scheduled discovery runs two days before Scheduled ingest at 06:00, so what you save from its note is ingested that week. Save writes only what you changed. launchd keeps the time an agent was installed with, so install it again after a change; remove takes it off the schedule and changes nothing else.",
 };
 
 // ---------- state ----------
@@ -823,11 +823,11 @@ function running() {
   const young = !!toDate(w?.started) && Date.now() - toDate(w.started).getTime() <= WEEKLY_OPEN_MAX_MS;
   const live = !w || !w.started || w.ended ? false : w.state === "running" ? true
     : (!w.state || w.state === "unknown") && stepHolds && young;
-  if (live && !weeklyJob && !weeklyWaits) out.push({ label: "weekly run", started: w.started, by: "the schedule" });
+  if (live && !weeklyJob && !weeklyWaits) out.push({ label: "Scheduled ingest", started: w.started, by: "the schedule" });
   // A scheduled run waiting for the 5-hour usage window lets go of its locks, so no lock shows it; the status
   // reads the wait from the run's own log. Waiting is not idle.
   // kind "lock": the weekly run waiting at its start for another run's library lock.
-  for (const v of runs?.waiting || []) out.push({ label: `Waiting for ${v.kind === "lock" ? "a lock" : "usage"} (${v.run})`, started: v.since, by: "the schedule", wait: v });
+  for (const v of runs?.waiting || []) out.push({ label: `Waiting for ${v.kind === "lock" ? "a lock" : "usage"} (${RUN_NAME[v.run] || v.run})`, started: v.since, by: "the schedule", wait: v });
   if (!out.length) for (const [d, v] of Object.entries(locks || {})) if (v && v.holder) out.push({ label: `${d} lock held`, started: v.since, by: v.holder });
   return out;
 }
@@ -872,8 +872,8 @@ function renderNow() {
   const box = $("#now"); const run = running(); const [sched] = part("schedules"); const [runs] = part("last_runs");
   box.classList.toggle("run", run.length > 0);
   if (run.length) { fill(box, el("span", { class: "pulse" }), el("div", { class: "jobs" }, run.map(nowJob))); return; }
-  const next = [["weekly run", sched?.weekly], ["discovery run", sched?.sunday]].filter(([, s]) => s?.installed && toDate(s.next)).sort((a, b) => toDate(a[1].next) - toDate(b[1].next))[0];
-  const last = [["weekly run", runs?.weekly], ["discovery run", runs?.sunday]].filter(([, r]) => toDate(r?.started)).sort((a, b) => toDate(b[1].started) - toDate(a[1].started))[0];
+  const next = [["Scheduled ingest", sched?.weekly], ["Scheduled discovery", sched?.sunday]].filter(([, s]) => s?.installed && toDate(s.next)).sort((a, b) => toDate(a[1].next) - toDate(b[1].next))[0];
+  const last = [["Scheduled ingest", runs?.weekly], ["Scheduled discovery", runs?.sunday]].filter(([, r]) => toDate(r?.started)).sort((a, b) => toDate(b[1].started) - toDate(a[1].started))[0];
   fill(box, el("span", { class: "pulse" }), el("span", {}, el("b", {}, "Idle."), next ? ` Next: ${next[0]} ${when(next[1].next)}.` : " No schedule installed."),
     last ? el("span", { class: "small", style: "margin-left:auto" }, `Last: ${last[0]} ${rel(last[1].started)}, ${runOutcome(last[1])}`) : null);
 }
@@ -892,7 +892,7 @@ function jobOutcome(j) {
 // that command too.
 function runOutcome(r) {
   if (r?.parts?.text) return r.parts.text;
-  if (r?.state === "stopped") return `${r.outcome || "stopped (no end line)"}${r.last_line_at ? `, last line ${when(r.last_line_at)}` : ""}; ${r.fix ? `run ${r.fix}` : "start the weekly run again"}`;
+  if (r?.state === "stopped") return `${r.outcome || "stopped (no end line)"}${r.last_line_at ? `, last line ${when(r.last_line_at)}` : ""}; ${r.fix ? `run ${r.fix}` : "start Scheduled ingest again"}`;
   if (r?.state === "running") return "running";
   // A run stopped by a signal has its end line, and nothing resumes it either.
   return `${r?.outcome || "running or stopped (no end line)"}${r?.fix ? `; run ${r.fix}` : ""}`;
@@ -928,7 +928,7 @@ function renderCorpus() {
   const known = (v) => typeof v === "number";
   const row = (id, label, ...vals) => el("div", { class: "cardrow", id }, el("div", { class: "lab" }, label), el("div", { class: "vals" }, vals));
   // Library: waiting carries the Zotero snapshot's age, since it is only as fresh as that snapshot.
-  const weeklyCap = known(p.weekly_max_papers) ? ` The next weekly run takes up to ${fmt(p.weekly_max_papers)} of them.` : "";
+  const weeklyCap = known(p.weekly_max_papers) ? ` The next Scheduled ingest takes up to ${fmt(p.weekly_max_papers)} of them.` : "";
   const library = row("corpus-library", "Library",
     val(p.extracted, "extracted", meaning("corpus.papers.extracted"), cErr, "done"),
     el("span", { class: "val", "data-tip": `${meaning("corpus.papers.waiting")}${weeklyCap}` || null }, figure(p.waiting, why(cErr), "queued"), "waiting",
@@ -1019,11 +1019,16 @@ const PLAIN = {
   alerts: ["Reading Scholar Alerts", "Scholar Alerts read"], zotero: ["Reading Zotero", "Zotero read"],
   logs: ["Tidying logs", "Logs tidied"], doctor: ["Checking the install", "Install checked"],
   experiment: ["Running an experiment", "Experiment"], ask: ["Running the ask eval", "Ask eval"],
-  weekly_run: ["Weekly run", "Weekly run"], discovery_run: ["Discovery run", "Discovery run"],
-  auto_run: ["Auto run", "Auto run"], rematch_run: ["Rematching alerts", "Alerts rematched"],
+  weekly_run: ["Scheduled ingest", "Scheduled ingest"], discovery_run: ["Scheduled discovery", "Scheduled discovery"],
+  auto_run: ["Batched run", "Batched run"], rematch_run: ["Rematching alerts", "Alerts rematched"],
 };
+// The names the status gives waiting runs, as the app names those runs everywhere.
+const RUN_NAME = { "weekly run": "Scheduled ingest", "discovery run": "Scheduled discovery", "auto run": "Batched run" };
 function plainName(action, done) {
-  const hit = PLAIN[String(action || "").split(".")[0]];
+  const [head, rest] = String(action || "").split(/\.(.*)/);
+  // A batched run names the command it repeats, as History does: Batched run · ingest.
+  if (head === "auto_run" && rest) return `Batched run \u00b7 ${rest.replace(/_/g, " ")}`;
+  const hit = PLAIN[head];
   return hit ? hit[done ? 1 : 0] : String(action || "task").replace(/[._]/g, " ");
 }
 // A paper by its title (key and detail on hover); the key opens it in Zotero.
@@ -1080,7 +1085,7 @@ function usageBar(name, u, cap, capSource) {
   const hasCap = typeof cap === "number" && cap > 0;
   const tone = pct === null ? "idle" : hasCap && pct >= cap ? "bad" : hasCap && pct >= cap * 0.8 ? "warn" : "acc";
   const track = el("div", { class: "utrack" }, el("i", { class: `ufill fill-${tone}`, style: `width:${pct === null ? 0 : Math.min(100, Math.max(0, pct))}%` }));
-  if (hasCap) track.append(el("span", { class: "utick", style: `left:${Math.min(100, cap)}%`, "data-tip": `The weekly run's cap for this window: it starts no new extraction session at ${cap}% (${capSource || "config.toml"}).` }));
+  if (hasCap) track.append(el("span", { class: "utick", style: `left:${Math.min(100, cap)}%`, "data-tip": `Scheduled ingest's cap for this window: it starts no new extraction session at ${cap}% (${capSource || "config.toml"}).` }));
   // Where now is in the window, from the reset time alone: the window started one window length before it.
   let nowText = null;
   if (reset && !passed) {
@@ -1114,7 +1119,7 @@ function renderUsage() {
   const rejected = u.rejected ? [`rejected until ${u.rejected_until || "its reset"}`] : [];
   fill($("#p-usage .body"), bars,
     el("p", { class: "small muted usage-note" },
-        current ? [`Weekly ${pct(u.weekly)}, ${readAt(src)}`, ...over, ...rejected].join("; ") + ". The tick on each bar is the weekly run's cap for extraction."
+        current ? [`Weekly ${pct(u.weekly)}, ${readAt(src)}`, ...over, ...rejected].join("; ") + ". The tick on each bar is Scheduled ingest's cap for extraction."
           : u.state === "none" ? "No session log holds a usage reading yet." : `No recent reading: the newest was ${readAt(src)}, past its reset.`));
 }
 
@@ -1230,8 +1235,8 @@ function dangerButton(label, action, params) { return el("button", { class: "btn
 function confirmStop(j) {
   openDialog(true, el("h2", {}, `Stop ${plainName(j.action).toLowerCase()}?`),
     el("p", {}, "zotwise sends the job a stop signal; it finishes or abandons the paper or step it is on, and everything it completed is kept. A stopped run can be started again later."),
-    /^weekly_run/.test(String(j.action || "")) ? el("p", { class: "warnline" }, "A stopped weekly run writes its note and a notification saying it was stopped; its results stay in the stores and its log, and the next run picks up what it left.")
-      : /^discovery_run/.test(String(j.action || "")) ? el("p", { class: "warnline" }, "A stopped discovery run writes no note and no notification: its results stay in the stores and its log, and the next run picks up what it left.") : null,
+    /^weekly_run/.test(String(j.action || "")) ? el("p", { class: "warnline" }, "A stopped Scheduled ingest writes its note and a notification saying it was stopped; its results stay in the stores and its log, and the next run picks up what it left.")
+      : /^discovery_run/.test(String(j.action || "")) ? el("p", { class: "warnline" }, "A stopped Scheduled discovery writes no note and no notification: its results stay in the stores and its log, and the next run picks up what it left.") : null,
     el("pre", { class: "cmd", text: `zotwise control stop ${j.id}` }),
     el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Cancel"),
       el("button", { class: "btn danger primary", onclick: async (e) => { e.target.disabled = true; const r = await call.stop(j.id).catch((x) => ({ message: x.message })); fill($("#dlg-in"), el("h2", {}, "Stop"), el("p", { text: r.message || r.outcome || "" }), el("div", { class: "actions" }, el("button", { class: "btn", onclick: closeDialog }, "Close"))); refresh(); } }, "Stop")));
@@ -1280,8 +1285,8 @@ async function setTray() {
   const tip = typeof u?.weekly?.pct === "number" ? `zotwise: weekly usage ${u.weekly.pct}%, ${readAt(u.from_log)}${overWeek ? ", over the ingest weekly cap" : ""}` : "zotwise: the research library pipeline";
   const menu = [
     { label: "Open zotwise", click: () => S.desktop.window.show() },
-    { label: notes?.weekly ? "Last weekly run's note" : "Last weekly run wrote no note", enabled: !!notes?.weekly, click: () => notes?.weekly && obsidian(notes.weekly) },
-    { label: notes?.sunday ? "Last discovery run's note" : "Last discovery run wrote no note", enabled: !!notes?.sunday, click: () => notes?.sunday && obsidian(notes.sunday) },
+    { label: notes?.weekly ? "Last Scheduled ingest's note" : "Last Scheduled ingest wrote no note", enabled: !!notes?.weekly, click: () => notes?.weekly && obsidian(notes.weekly) },
+    { label: notes?.sunday ? "Last Scheduled discovery's note" : "Last Scheduled discovery wrote no note", enabled: !!notes?.sunday, click: () => notes?.sunday && obsidian(notes.sunday) },
     { type: "separator" },
     ...(run.length ? run.map((r) => ({ label: `${r.label}, ${span(r.started)}`, enabled: false })) : [{ label: "Nothing running", enabled: false }]),
   ];
@@ -1299,9 +1304,9 @@ window.addEventListener("pagehide", () => {
 const GROUPS = [
   { id: "papers", title: "Papers", line: "Extract papers, extract again, clear holds.", icon: "paper" },
   { id: "concepts", title: "Concepts and hubs", line: "Render notes and hubs, merges, the concept map, summaries, equations.", icon: "hub" },
-  { id: "discovery", title: "Discovery", line: "The discovery run, feeds, Scholar Alerts, the backlog.", icon: "compass" },
+  { id: "discovery", title: "Discovery", line: "Scheduled discovery, feeds, Scholar Alerts, the backlog.", icon: "compass" },
   { id: "checks", title: "Checks and database", line: "Integrity checks, the corpus database, references, doctor.", icon: "shield" },
-  { id: "schedules", title: "Schedules", line: "The weekly and discovery runs, auto runs in batches.", icon: "calendar" },
+  { id: "schedules", title: "Schedules", line: "Scheduled ingest and discovery, batched runs.", icon: "calendar" },
   { id: "housekeeping", title: "Logs and housekeeping", line: "Log sizes, slimming the transcripts, tidying and compacting the discovery store.", icon: "broom" },
 ];
 // The catalogue has finer groups than the tiles; this folds them in, by the catalogue's group and the action name.
@@ -1737,9 +1742,9 @@ async function go(a, params, batch) {
 const GUIDE = {
   start: [
     { t: "What zotwise does", p: ["zotwise turns the papers in your Zotero library into structured notes in your Obsidian vault. For each paper a model session reads the PDF and writes a record of its methods, results and concepts; zotwise renders that record as a paper note.", "Concepts are gathered across papers into concept hubs, with cited summaries and equations. A database of the corpus and its citations sits behind them, and once a week zotwise looks for new papers worth reading and writes a note listing them."] },
-    { t: "First setup", steps: ["Open Setup and let it find your zotwise folder and uv.", "Fill in the config keys that still hold the template's example, above all vault_root, and Save.", "Fix what the checks list: usually signing in to claude and turning on Zotero's local API.", "Set the day and time of the weekly and discovery runs, and install them."], act: null },
+    { t: "First setup", steps: ["Open Setup and let it find your zotwise folder and uv.", "Fill in the config keys that still hold the template's example, above all vault_root, and Save.", "Fix what the checks list: usually signing in to claude and turning on Zotero's local API.", "Set the day and time of Scheduled ingest and Scheduled discovery, and install them."], act: null },
     { t: "Your first extraction", steps: ["Make sure Zotero is open.", "In Control, open Papers and press Dry run on Extract papers due: it lists what would be extracted, and nothing starts.", "Press Run..., keep the number small (5 or 10) for the first time, and confirm.", "The output shows at the top of the page while it runs. When it ends, the notes are in your vault and the Dashboard counts change."], act: "ingest" },
-    { t: "What runs on its own", p: ["The weekly run extracts what is due, renders notes and hubs, and writes the weekly note. The discovery run looks for new papers and writes the discovery note. Both run at the times set in Setup, and keep running if this app quits."] },
+    { t: "What runs on its own", p: ["Scheduled ingest extracts what is due, renders notes and hubs, and writes the weekly note. Scheduled discovery looks for new papers and writes the discovery note, and Nightly discovery collect gathers from the feeds each night. Both run at the times set in Setup, and keep running if this app quits."] },
   ],
   howto: [
     { t: "Extract new papers", steps: ["Control, Papers, Extract papers due.", "Dry run to see the list.", "Run..., choose how many, confirm."], act: "ingest" },
@@ -1752,9 +1757,9 @@ const GUIDE = {
     { t: "Update notes and hubs", steps: ["Control, Concepts and hubs, Index, database, notes and hubs.", "Run. No model work: it renders from what is already extracted."], act: "all" },
     { t: "Write concept summaries", steps: ["Control, Concepts and hubs, Concept summaries.", "Dry run shows how many hubs are due.", "Run... on your subscription."], act: "summaries" },
     { t: "Fill missing equations", steps: ["Control, Concepts and hubs, Fill equations.", "Dry run, then Run...."], act: "equations.fill" },
-    { t: "Run a big batch in steps", steps: ["Control, Schedules, Auto run: extract.", "Give the total and the batch size. It waits for the usage window between batches.", "It keeps going if the app quits; Stop ends it."], act: "auto_run.ingest" },
-    { t: "Change the weekly or discovery time", steps: ["Setup, step 4, Schedules.", "Pick the day and time; the discovery run can follow the weekly run.", "Save, then install again so the schedule takes the new time."], act: null },
-    { t: "Run the weekly run now", steps: ["Control, Schedules, Weekly run now.", "It does what the scheduled run does, now."], act: "weekly_run.now" },
+    { t: "Run a big batch in steps", steps: ["Control, Schedules, Extract the papers due, in batches (a Batched run \u00b7 ingest).", "Give the total and the batch size. It waits for the usage window between batches.", "It keeps going if the app quits; Stop ends it."], act: "auto_run.ingest" },
+    { t: "Change when Scheduled ingest or discovery runs", steps: ["Setup, step 4, Schedules.", "Pick the day and time; Scheduled discovery can follow Scheduled ingest.", "Save, then install again so the schedule takes the new time."], act: null },
+    { t: "Run Scheduled ingest now", steps: ["Control, Schedules, Scheduled ingest, now.", "It does what the scheduled run does, now."], act: "weekly_run.now" },
     { t: "Read the discovery note", steps: ["The Dashboard links the latest discovery note.", "It lists the new papers worth reading, with the hubs each bears on, and a collapsed list of the best ones triage passed over.", "Tick the box of each paper you want. The next run adds it to Zotero, or press Add ticked papers now.", "In Zotero, select the new collection, right-click and choose Find Available PDFs."], act: "discovery.add_ticked" },
     { t: "Fetch Scholar Alerts", steps: ["Control, Discovery, Fetch alert e-mails.", "It reads the alerts mailbox, read-only, and matches each listing to a paper."], act: "alerts.fetch" },
     { t: "Check the install", steps: ["Setup, step 3, or Control, Checks and database, Doctor.", "Each problem comes with its fix."], act: "doctor" },
@@ -1766,7 +1771,7 @@ const GUIDE = {
     { t: "Zotero is not reachable", k: "zotero", sym: "Commands stop at the start with a line about Zotero.", cause: "Zotero is closed, or its local API is off.", fix: "Open Zotero; in its settings, Advanced, turn on \"Allow other applications on this computer to communicate with Zotero\"." },
     { t: "The vault folder is missing or protected", k: "vault_root", sym: "Notes are not written.", cause: "vault_root in config.toml points to a folder that does not exist, or one macOS protects.", fix: "Set vault_root in Setup, step 2. For a protected folder (iCloud, Documents), give the app Full Disk Access in System Settings." },
     { t: "The Anthropic key is missing", k: "anthropic key", sym: "Batch API work refuses to start.", cause: "The Keychain has no item zotwise-anthropic-api.", fix: "Only needed for Batch API work. Setup, Checks, How to fix types the Keychain command for you." },
-    { t: "A schedule is not installed or has drifted", k: "launchd", sym: "The weekly or discovery run did not happen.", cause: "Its schedule is not installed, or was installed for another time than config.toml says.", fix: "Setup, step 4: install it again." },
+    { t: "A schedule is not installed or has drifted", k: "launchd", sym: "Scheduled ingest or Scheduled discovery did not happen.", cause: "Its schedule is not installed, or was installed for another time than config.toml says.", fix: "Setup, step 4: install it again." },
     { t: "A config key still holds the template's example", k: "config", sym: "Checks warn about config.", cause: "config.toml still has the template's value.", fix: "Setup, step 2: set your own value and Save." },
     { t: "Python or uv not found", k: "python", sym: "Nothing runs from the app.", cause: "uv or the Python it installs is missing.", fix: "Install uv, then Setup, step 1, Check again." },
     { t: "Held: failed", k: "failed", sym: "A paper is skipped and listed under holds as failed.", cause: "Its extraction failed more than once (often a broken or scanned PDF).", fix: "Fix the PDF if you can, then Clear a failure hold." },
@@ -1911,7 +1916,7 @@ async function renderRunSettings(holder) {
   const said = (node, r) => { node.className = r.code === 0 ? "small ok" : "small fail"; node.textContent = (r.stdout + r.stderr).trim().split("\n").pop() || (r.code === 0 ? "Saved." : "Not saved."); };
   const switches = FALLBACK_KEYS.map(([key, label]) => {
     const line = el("div", { class: "small" });
-    const tell = (on) => { line.className = on ? "small warn" : "small muted"; line.textContent = on ? `On: after a real usage limit, what is left may go to the Batch API and spend money, within ${capText}. This covers scheduled runs, terminal runs and one-off ingest, summaries, equations and triage starts from this app, which then ask for a dollar limit. Auto runs, and the weekly and discovery runs, started from this app ignore it: they stop at a usage limit unless you let them use the Batch API when you start them. A stop at a usage cap never goes.` : "Off: a stop leaves what is left for the next run."; };
+    const tell = (on) => { line.className = on ? "small warn" : "small muted"; line.textContent = on ? `On: after a real usage limit, what is left may go to the Batch API and spend money, within ${capText}. This covers scheduled runs, terminal runs and one-off ingest, summaries, equations and triage starts from this app, which then ask for a dollar limit. Batched runs, Scheduled ingest and Scheduled discovery, started from this app, ignore it: they stop at a usage limit unless you let them use the Batch API when you start them. A stop at a usage cap never goes.` : "Off: a stop leaves what is left for the next run."; };
     const box = el("input", { type: "checkbox", checked: configValue(key) === "batch_api" });
     box.addEventListener("change", async () => {
       const on = box.checked; tell(on);
@@ -2136,11 +2141,11 @@ async function renderSchedules() {
   const timeIn = el("input", { type: "time", value: time, style: "width:auto" });
   const dDayIn = el("select", { style: "width:auto" });
   const dTimeIn = el("select", { style: "width:auto" });
-  // The first choice of each discovery input follows the weekly run, and names what that resolves to now.
+  // The first choice of each discovery input follows Scheduled ingest, and names what that resolves to now.
   const fillDiscovery = (keepDay, keepTime) => {
-    fill(dDayIn, el("option", { value: "" }, `Follow the weekly run (${followDay(dayIn.value)})`), WEEKDAY_NAMES.map((d) => el("option", { value: d }, d)));
+    fill(dDayIn, el("option", { value: "" }, `Follow Scheduled ingest (${followDay(dayIn.value)})`), WEEKDAY_NAMES.map((d) => el("option", { value: d }, d)));
     const times = [...new Set([...Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`), dSet.time].filter(Boolean))].sort();
-    fill(dTimeIn, el("option", { value: "" }, `Follow the weekly run (${FOLLOW_TIME})`), times.map((t) => el("option", { value: t }, t)));
+    fill(dTimeIn, el("option", { value: "" }, `Follow Scheduled ingest (${FOLLOW_TIME})`), times.map((t) => el("option", { value: t }, t)));
     dDayIn.value = keepDay; dTimeIn.value = keepTime;
   };
   fillDiscovery(dSet.day, dSet.time);
@@ -2150,7 +2155,7 @@ async function renderSchedules() {
     fillDiscovery(dDayIn.value, dTimeIn.value);
     const moves = !dDayIn.value && dayIn.value !== day;
     weeklyNote.hidden = !moves;
-    weeklyNote.textContent = moves ? `This also moves the discovery run, which follows the weekly run, to ${followDay(dayIn.value)}.` : "";
+    weeklyNote.textContent = moves ? `This also moves Scheduled discovery, which follows Scheduled ingest, to ${followDay(dayIn.value)}.` : "";
   });
   // Writes only the keys that changed; with none changed, config.toml is not touched.
   const saveKeys = async (out, changed) => {
@@ -2159,7 +2164,7 @@ async function renderSchedules() {
     const before = { weekly: `${day} ${time}`, sunday: sc.sunday?.when };
     const after = { weekly: `${dayIn.value} ${timeIn.value}`, sunday: resolved(dayIn.value) };
     for (const [k, v] of changed) { const r = await call.configSet(k, v, true); out.textContent += `${(r.stdout + r.stderr).trim().split("\n").filter((l) => !l.startsWith("+") && !l.startsWith("-") && !l.startsWith("@")).join("\n")}\n`; }
-    const again = [["weekly", "the weekly run"], ["sunday", "the discovery run"]].filter(([k]) => sc[k]?.installed && before[k] !== after[k]).map(([, w]) => w);
+    const again = [["weekly", "Scheduled ingest"], ["sunday", "Scheduled discovery"]].filter(([k]) => sc[k]?.installed && before[k] !== after[k]).map(([, w]) => w);
     if (again.length) out.textContent += `Install ${again.join(" and ")} again (Install below) so launchd uses the new time.`;
     S.status.schedules.ok = false; S.config = null; setTimeout(renderSchedules, 1500);
   };
@@ -2172,7 +2177,7 @@ async function renderSchedules() {
     // time cannot be read has no next run the status can name: installing it again is the fix, as the line says.
     const drift = s?.installed && ((s.installed_when && s.installed_when !== s.when) || !s.next);
     return el("div", { class: "group" }, el("h3", {}, el("span", { class: `dot ${!s?.installed || drift ? "warn" : "ok"}` }), label),
-      el("p", { class: "small", style: "margin:2px 0 8px" }, `${s?.when || ""}${s?.source === "weekly run" ? " (follows the weekly run)" : ""}: `, s?.installed ? `installed, next ${s.next ? when(s.next) : "unknown (install it again)"}` : "not installed"),
+      el("p", { class: "small", style: "margin:2px 0 8px" }, `${s?.when || ""}${s?.source === "weekly run" ? " (follows Scheduled ingest)" : ""}: `, s?.installed ? `installed, next ${s.next ? when(s.next) : "unknown (install it again)"}` : "not installed"),
       drift && s.installed_when ? el("p", { class: "small warn", style: "margin:0 0 8px" }, `Installed for ${s.installed_when}, config says ${s.when}: install it again to move it.`) : null, extra,
       el("div", { class: "push" }, el("button", { class: `btn sm${drift ? " primary" : ""}`, onclick: () => reviewDirect(inst, {}) }, drift ? "Install again" : "Install"), el("button", { class: "btn sm", onclick: () => reviewDirect(uninst, {}) }, "Remove")));
   };
@@ -2187,27 +2192,27 @@ async function renderSchedules() {
     nOut.hidden = false; nOut.textContent = "";
     if (!changed.length) { nOut.textContent = "Nothing changed, so config.toml was left as it is."; return; }
     for (const [k, v] of changed) { const r = await call.configSet(k, v, true); nOut.textContent += `${(r.stdout + r.stderr).trim().split("\n").filter((l) => !l.startsWith("+") && !l.startsWith("-") && !l.startsWith("@")).join("\n")}\n`; }
-    if (nc?.installed && !nOn.checked) nOut.textContent += "Remove the nightly collect below too; while it is off the agent does nothing.";
-    else if (nc?.installed && nTime.value !== nc.when) nOut.textContent += "Install the nightly collect again (Install below) so launchd uses the new time.";
-    else if (!nc?.installed && nOn.checked) nOut.textContent += "Install the nightly collect below to start it.";
+    if (nc?.installed && !nOn.checked) nOut.textContent += "Remove Nightly discovery collect below too; while it is off the agent does nothing.";
+    else if (nc?.installed && nTime.value !== nc.when) nOut.textContent += "Install Nightly discovery collect again (Install below) so launchd uses the new time.";
+    else if (!nc?.installed && nOn.checked) nOut.textContent += "Install Nightly discovery collect below to start it.";
     S.status.schedules.ok = false; S.config = null; setTimeout(renderSchedules, 1500);
   } }, "Save");
   const last = nc?.last;
   // A partial night (some feeds failed, the rest finished) is a good night, not a failure: amber, never "failed".
   const partial = last && last.code === 0 && last.partial?.length;
   const nLast = el("p", { id: "night-last", class: `small${last && (last.failures >= 2 || partial) ? " warn" : " muted"}`, style: "margin:0 0 8px" },
-    !nc ? "This zotwise does not report the nightly collect." : !last ? "No night collected yet."
+    !nc ? "This zotwise does not report Nightly discovery collect." : !last ? "No night collected yet."
       : `Last night: ${when(last.last)}, ${last.code !== 0 ? `failed (exit ${last.code})` : partial ? `partial (${last.result_why || `${last.partial.join(", ")} failed`})` : "ok"}${last.result ? `: ${last.result}` : ""}${last.failures >= 2 ? `; ${last.failures} failed nights in a row` : ""}`);
   // Each dated feed's collected-through day; one more than a week behind the newest run keeps failing: amber.
   const through = Object.values(part("discovery")[0]?.collected_through || {}).filter((f) => f.day);
   const nThrough = through.length ? el("p", { id: "night-through", class: "small muted", style: "margin:0 0 8px", "data-tip": meaning("discovery.collected_through") || null }, "Collected through: ",
     through.map((f, i) => [el("span", { class: f.late ? "warn" : "", text: `${f.name} ${f.day}` }), i < through.length - 1 ? " · " : ""]).flat()) : null;
   fill(body, el("div", { class: "groups" },
-    agent("Weekly run", sc.weekly, "weekly_run.install", "weekly_run.uninstall",
+    agent("Scheduled ingest", sc.weekly, "weekly_run.install", "weekly_run.uninstall",
       el("div", {}, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" }, field("Day", dayIn), field("Time", timeIn), save), weeklyNote, out)),
-    agent("Discovery run", sc.sunday, "discovery_run.install", "discovery_run.uninstall",
+    agent("Scheduled discovery", sc.sunday, "discovery_run.install", "discovery_run.uninstall",
       el("div", {}, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" }, field("Day", dDayIn), field("Time", dTimeIn), dSave), dOut)),
-    agent("Nightly collect", nc, "discovery_run.install_nightly", "discovery_run.uninstall_nightly",
+    agent("Nightly discovery collect", nc, "discovery_run.install_nightly", "discovery_run.uninstall_nightly",
       el("div", {}, nLast, nThrough, el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;align-items:end" },
         el("label", { class: "f", style: "margin:0;flex-direction:row;gap:6px;align-items:center" }, nOn, el("span", {}, "On")), field("Time", nTime), nSave), nOut))));
 }

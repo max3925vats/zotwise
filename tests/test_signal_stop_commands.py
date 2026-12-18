@@ -94,12 +94,12 @@ def _gone(pids: List[int]) -> bool:
     return True
 
 
-def _last_log_line(data_dir: Path, name: str) -> str:
+def _last_log_lines(data_dir: Path, name: str) -> List[str]:
     runs = sorted((data_dir / "logs" / "runs").glob("*.log"), key=lambda p: p.stat().st_mtime)
     mine = [p for p in runs if name.split()[0] in p.name] or runs
     assert mine, "no run log"
     lines = [x for x in mine[-1].read_text().splitlines() if x.strip()]
-    return lines[-1] if lines else ""
+    return lines[-2:]
 
 
 def _stop(name: str, tmp: Path, bin_dir: Path, signum: int) -> None:
@@ -113,7 +113,9 @@ def _stop(name: str, tmp: Path, bin_dir: Path, signum: int) -> None:
     assert _gone(pids), "a claude session outlived the stopped command"
     data_dir = Path((tmp / "lib" / "data_dir").read_text())
     assert held_by(lock_path(data_dir, LIBRARY)) is None and held_by(lock_path(data_dir, DISCOVERY)) is None
-    assert "interrupted" in _last_log_line(data_dir, name).lower()
+    # The interrupted line, then the exit code every command ends its run log with.
+    assert _last_log_lines(data_dir, name)[-1] == f"exit: {128 + signum}"
+    assert "interrupted" in _last_log_lines(data_dir, name)[0].lower()
     sessions_dir = Path((tmp / "lib" / "session_tmp").read_text())
     leftovers = [p.name for p in sessions_dir.glob("*")] if sessions_dir.exists() else []
     assert leftovers == []

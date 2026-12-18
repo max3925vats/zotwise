@@ -73,7 +73,7 @@ PAPERS: List[Action] = [
     Action(name="ingest.clear_hold", group="papers", kind="write", words=("ingest", "clear-hold"),
            locks="library", params=(KEYS_POS,),
            line="Clear a failure hold so the paper is queued again",
-           help="A paper that failed three times is held so the weekly run stops trying it. Clearing the hold "
+           help="A paper that failed three times is held so the scheduled ingest stops trying it. Clearing the hold "
                 "puts it back in the queue for the next ingest. Use it once you have fixed the cause (a missing "
                 "or broken PDF, for example); it can be undone only by the paper failing again."),
     Action(name="ingest.release", group="papers", kind="destructive", words=("ingest", "release"),

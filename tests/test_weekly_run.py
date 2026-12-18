@@ -326,7 +326,7 @@ def test_full_run(fake):
     assert "Outcome: completed." in r["note"]
     assert "[[Note AAAA1111]], [[Note BBBB2222]]" in r["note"] and "Failed: 1 (CCCC3333)" in r["note"]
     assert "Merges applied: 2" in r["note"] and "Summaries written: 5" in r["note"]
-    assert 'Weekly run: 2 papers, 5 summaries, 2 merges' in r["osascript"][0]
+    assert 'Scheduled ingest: 2 papers, 5 summaries, 2 merges' in r["osascript"][0]
     w = r["weekly"][0]
     assert w["outcome"] == "completed" and w["steps"]["consolidate"]["status"] == "ok"
     assert "ingest: ok" in r["log"]
@@ -352,7 +352,7 @@ def test_zotero_never_up_stops_and_still_reports(fake):
     assert r["code"] == 1 and r["open"] == ["-a Zotero"]
     assert r["calls"] == []                                             # nothing ran, not even the render
     assert sum(int(s) for s in r["sleeps"]) == 120                      # waited 2 minutes after opening it
-    assert "Weekly run stopped: Zotero not running" in r["osascript"][0]
+    assert "Scheduled ingest stopped: Zotero not running" in r["osascript"][0]
     assert "stopped at preconditions: Zotero not running" in r["note"]
     assert r["weekly"][0]["stopped_at"] == "preconditions"
 
@@ -413,7 +413,7 @@ def test_ingest_stops_on_the_weekly_cap(fake):
     assert "Consolidate: skipped (an earlier step stopped)" in r["note"]
     assert "Summaries: skipped (an earlier step stopped)" in r["note"]
     assert "stopped at ingest: weekly cap reached" in r["note"]
-    assert r["osascript"][0].count("Weekly run stopped: weekly cap reached") == 1 and "1 papers" in r["osascript"][0]
+    assert r["osascript"][0].count("Scheduled ingest stopped: weekly cap reached") == 1 and "1 papers" in r["osascript"][0]
 
 
 def test_nothing_new_runs_no_model_step(fake):
@@ -424,7 +424,7 @@ def test_nothing_new_runs_no_model_step(fake):
     assert "Consolidate: skipped (no new concept names)" in r["note"]
     assert "Summaries: skipped (nothing due)" in r["note"]
     assert "Equations fill: skipped (nothing due)" in r["note"] and "Equations filled: 0" in r["note"]
-    assert "Weekly run: 0 papers, 0 summaries" in r["osascript"][0]
+    assert "Scheduled ingest: 0 papers, 0 summaries" in r["osascript"][0]
 
 
 def test_equations_fill_runs_when_due_after_summaries(fake):
@@ -929,9 +929,9 @@ def test_a_consolidate_refused_partway_stops_the_run_and_one_that_broke_partway_
     assert _end_lines(r)[-1] == end, r["log"]
     word = "stopped" if outcome == "refused" else "failed"
     assert f"outcome: {word}" in r["note"] and f"Outcome: {word} at consolidate: " in r["note"], r["note"]
-    assert r["osascript"][-1].count(f"Weekly run {word}: ") == 1, r["osascript"]
+    assert r["osascript"][-1].count(f"Scheduled ingest {word}: ") == 1, r["osascript"]
     if outcome == "refused":
-        assert "Weekly run stopped: consolidate refused partway: parts 4 of 10" in r["osascript"][-1]
+        assert "Scheduled ingest stopped: consolidate refused partway: parts 4 of 10" in r["osascript"][-1]
         assert "code" not in r["weekly"][-1]["steps"]["consolidate"]
     weekly = last_runs(load_config(Path(fake["env"]["AUTO_RUN_CONFIG"])))["weekly"]
     assert (weekly["result"], weekly["result_why"]) == (result, why), weekly
@@ -958,7 +958,7 @@ def test_a_consolidate_that_exits_1_2_or_4_fails_the_run(fake, code):
     assert " consolidate: failed (zotwise consolidate " in r["log"], r["log"]
     assert "outcome: failed" in r["note"] and "Outcome: failed at consolidate: zotwise consolidate " in r["note"]
     assert "- Consolidate: failed (" in r["note"] and "- Summaries: skipped (an earlier step failed)" in r["note"]
-    assert r["osascript"][0].count("Weekly run failed: zotwise consolidate ") == 1, r["osascript"]
+    assert r["osascript"][0].count("Scheduled ingest failed: zotwise consolidate ") == 1, r["osascript"]
     w = r["weekly"][0]
     assert (w["outcome"], w["stopped_at"]) == ("failed", "consolidate"), w
     assert w["steps"]["consolidate"]["status"] == "failed" and w["steps"]["consolidate"]["code"] == str(code)
@@ -976,7 +976,7 @@ def test_a_consolidate_at_a_cap_or_a_held_lock_still_stops_the_run(fake, code, w
     assert _end_lines(r) == ["end: stopped"], r["log"]
     assert f" consolidate: stopped (zotwise consolidate {why})" in r["log"], r["log"]
     assert "- Summaries: skipped (an earlier step stopped)" in r["note"]
-    assert 'display notification "Weekly run stopped: zotwise consolidate ' in r["osascript"][0], r["osascript"]
+    assert 'display notification "Scheduled ingest stopped: zotwise consolidate ' in r["osascript"][0], r["osascript"]
     w = r["weekly"][0]
     assert (w["outcome"], w["stopped_at"]) == ("stopped", "consolidate") and "code" not in w["steps"]["consolidate"]
 
@@ -990,7 +990,7 @@ def test_an_ingest_whose_zotwise_exits_1_fails_the_run_with_zotwises_code(fake):
     assert r["code"] == 1, r["out"]
     assert _end_lines(r) == ["end: failed (ingest exited 1)"], r["log"]
     assert " ingest: failed (zotwise exited 1; its full output: " in r["log"], r["log"]
-    assert "summaries" not in _commands(r) and "Weekly run failed: zotwise exited 1" in r["osascript"][0]
+    assert "summaries" not in _commands(r) and "Scheduled ingest failed: zotwise exited 1" in r["osascript"][0]
 
 
 def test_a_failed_step_after_a_cap_stop_still_fails_the_run(fake):
@@ -1261,7 +1261,7 @@ def _assert_stopped(r, sig: str, step: str) -> None:
     assert (w["outcome"], w["stopped_at"]) == ("stopped", step) and w["reason"] == STOPPED_WHY[sig]
     assert f"- {wn_title(step)}: stopped ({STOPPED_WHY[sig]})" in r["note"], r["note"]
     assert "run `scripts/weekly_run.sh --now`" in r["note"]
-    assert len(r["osascript"]) == 1 and f"Weekly run {STOPPED_WHY[sig]} at {step}" in r["osascript"][0]
+    assert len(r["osascript"]) == 1 and f"Scheduled ingest {STOPPED_WHY[sig]} at {step}" in r["osascript"][0]
     assert "scripts/weekly_run.sh --now" in r["osascript"][0]
     assert "\u2014" not in r["note"] + r["log"] + r["osascript"][0]
 

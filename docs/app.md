@@ -21,12 +21,15 @@ is still in the logs and the terminal output.
 - **Dashboard.** A slim Now strip at the top: grey with the next scheduled run when nothing runs, green with what
   runs in plain words ("Extracting papers"), a progress count where its log has one, and Stop (the task name and how
   long it has run are on hover). A scheduled run waiting for the 5-hour usage window shows as
-  `Waiting for usage (weekly run)` with when it goes on, never as idle, though it holds no lock while it waits;
-  one waiting at its start for another run's library lock shows as `Waiting for a lock (weekly run)`, and an auto
-  run waiting for a lock another run took during its usage wait as `Waiting for a lock (auto run)`. A run stopped
+  `Waiting for usage (Scheduled ingest)` with when it goes on, never as idle, though it holds no lock while it
+  waits; one waiting at its start for another run's library lock shows as `Waiting for a lock (Scheduled ingest)`,
+  and a batched run waiting for a lock another run took during its usage wait as `Waiting for a lock (Batched run)`.
+  The runs have the History names everywhere in the app (the Now strip, Setup's schedules, the Control tiles and
+  task titles, the menu bar item and the help), and in notifications and the weekly note's heading; the scripts,
+  plists and commands keep theirs, and so does the weekly note's file name. A run stopped
   during its wait, killed by a restart since the wait began, or whose process is gone (its waiting line names it),
   no longer shows as waiting. Below it the Corpus card, in three rows; hover any number for exactly what it counts.
-  **Library**: papers extracted, waiting with the Zotero snapshot's age beside it (hover: the next weekly run takes
+  **Library**: papers extracted, waiting with the Zotero snapshot's age beside it (hover: the next Scheduled ingest takes
   up to `[weekly_run] max_papers` of them), and on hold. **Next model work**: summaries
   and equations due, plus `N merges to review` when there are some, which opens History. **Discovery, to triage**:
   the weekly queue, explore (the papers the old two-year look-back pulled in) and the backlog, side by side and never added up (the three piles never share a
@@ -79,10 +82,11 @@ is still in the logs and the terminal output.
   reads "stopped at a usage cap", one that met a held lock "stopped: another run holds the lock"; a short run cut off by its time limit shows as "timed out, ran partly") and Open note and Open log in the same place on
   every row (greyed out when the run has none; the task, length and who started it are on hover). A discovery run's
   outcome is given in parts, for example "feeds ok · triage stopped at 72 of 310 · no note", and Open note opens
-  that run's own note, never an older one. A typed command keeps no exit code, so its dot is read from its run log
-  (an `interrupted` line is a stop, `run ended by an exception` an error) and its run record (a summaries run's stop, a
-  consolidate run refused partway). A weekly run with no end line is running while the process its start
-  line names lives, and as "Waiting for usage (weekly run)" while it waits for the 5-hour window; once that process
+  that run's own note, never an older one. A typed command's dot comes from the `exit: N` line every command ends
+  its run log with, mapped as a job's exit code is, with its run record giving the words (a summaries run's cap, a
+  consolidate run refused partway, which exits 1 but reads stopped); a log from before that line is read from its
+  own end (an `interrupted` line is a stop, `run ended by an exception` an error) and the record. A weekly run with no end line is running while the process its start
+  line names lives, and as "Waiting for usage (Scheduled ingest)" while it waits for the 5-hour window; once that process
   is gone, or the Mac has restarted since the run began (a restart or logout killed it), or the process with that id
   started after the run did (killed hard, its id handed on), it shows "stopped (no end line)" with the time of its last line and the
   command that runs it again, `scripts/weekly_run.sh --now`, since nothing resumes it. A run stopped by a signal (an
@@ -150,8 +154,9 @@ is still in the logs and the terminal output.
   a setting leads to
   its field. Each warning or failure gets its fix: open Zotero and turn on its local API, Full Disk Access for a
   protected vault folder, or a terminal inside the app with the sign-in or Keychain command typed for you to run.
-  Last, it sets the day and time of the weekly run and of the discovery run, whose inputs first offer "Follow the
-  weekly run" (two days before it, at 06:00), and installs or removes the two scheduled runs. Save writes only what
+  Last, it sets the day and time of Scheduled ingest and of Scheduled discovery, whose inputs first offer "Follow
+  Scheduled ingest" (two days before it, at 06:00), and installs or removes the two scheduled runs and Nightly
+  discovery collect. Save writes only what
   changed; after a change to an installed run's time it names the runs to install again, and a run installed at
   another time than the config shows both times with an Install again button. "Done, go to the
   dashboard" works as soon as zotwise and its config are found; checks that fail stay listed, they never lock the app.
@@ -167,7 +172,7 @@ is still in the logs and the terminal output.
   refusal-fallback model lists (ingest, summaries, equations, consolidate, concept map naming, triage) are ordered `model:effort` lists,
   picked from the models zotwise knows or typed for a newer one; empty means none. A fallback switch also governs
   the one-off starts from the app: turned on, an ingest, summaries, equations or triage start on your subscription
-  counts as paid and asks for a dollar limit. Auto runs, and the weekly and discovery runs, started from the app
+  counts as paid and asks for a dollar limit. Batched runs, Scheduled ingest and Scheduled discovery, started from the app
   ignore the switches: they stop at a usage limit unless you let them use the Batch API when you start them (the
   Batch API route, or their Batch API box), and with that box ticked the review names the per-run cap,
   `api_usd_cap_per_run`, each of their Batch API steps stops at. The switch line says the same. Each change is saved with `zotwise config set KEY VALUE --apply`, so a value

@@ -1,10 +1,13 @@
 # Automation
 
-Two scheduled runs keep the library current without you: the weekly run extracts and refreshes, the discovery run
-discovers. Both are launchd agents on macOS, both open Zotero if it is closed, and both stay inside the usage caps
+Two scheduled runs keep the library current without you: Scheduled ingest (the weekly run) extracts and refreshes,
+Scheduled discovery discovers, and Nightly discovery collect gathers from the feeds between them. The app, the
+notifications and the notes call them by these names; the scripts, plists and commands keep theirs
+(`weekly_run.sh`, `com.zotwise.weekly`, `discovery_run.sh`), and a run of `scripts/auto_run.sh` is a
+`Batched run · <command>`. Both are launchd agents on macOS, both open Zotero if it is closed, and both stay inside the usage caps
 you set.
 
-## The weekly run
+## Scheduled ingest (the weekly run)
 
 `scripts/weekly_run.sh`, installed with `--install` for the day and time in `[weekly_run]` (the template says
 Tuesday 18:30, just after a weekly usage window resets).
@@ -38,7 +41,7 @@ it runs within `api_usd_cap_per_run` even when the subscription caps are reached
 that stopped on subscription usage (the weekly cap, a 5-hour limit past `max_wait_hours`, a usage limit, or
 consolidate's exit 3, also when it had applied some of its parts first); its line in the note says why the earlier step stopped. Any other stop still skips it. Adding the ticked papers never stops the run: when Zotero cannot
 take them, the step is marked failed and the ticks wait for the next run. The note,
-`Literature/Runs/Weekly run YYYY-MM-DD.md`, lists each step's status (the add-ticked step with how many papers it
+`Literature/Runs/Weekly run YYYY-MM-DD.md` (headed `# Scheduled ingest YYYY-MM-DD`; the file name stays), lists each step's status (the add-ticked step with how many papers it
 added, how many were already in Zotero and how many it skipped for want of an identifier, read from that command's
 own run log, so a quiet run gives them too; it asks Crossref once per added paper), the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
 and after (each with the time it was read), what the Batch API runs spent, open Batch API batches and the logs' size.
@@ -88,7 +91,7 @@ stops the run, so the agent is gone, and does not load again at the next login, 
 The weekly run's dry run says when the check step would be refused because the thresholds or match rules changed
 since the stored results.
 
-## The discovery run
+## Scheduled discovery (the discovery run)
 
 `scripts/discovery_run.sh`, installed for the day and time of `[discovery_run]` in `config.toml`. Left empty, each
 key follows the weekly run: two days before its day, at 06:00, which is Sunday 06:00 with the weekly run's
@@ -99,9 +102,9 @@ the two runs start under 12 hours apart. A run: preconditions, then `zotwise dis
 Zotero inventory, add the papers ticked in Discovery notes, sync labels, fetch the feeds, score, triage, write the
 note), then a notification. See
 [Discovery](discovery.md). Only the run launchd starts (the agent passes `--scheduled`) waits at the 5-hour cap
-and skips triage at the weekly one. `scripts/discovery_run.sh` typed in a terminal, and the app's The discovery run,
+and skips triage at the weekly one. `scripts/discovery_run.sh` typed in a terminal, and the app's Scheduled discovery,
 now, stop at once at either cap and name it; the papers fetched are stored, and `zotwise discovery triage` then
-`zotwise discovery note` finish it later. Such a stop is notified as "Discovery run stopped at a usage cap" and
+`zotwise discovery note` finish it later. Such a stop is notified as "Scheduled discovery stopped at a usage cap" and
 ends with `end: stopped`, not as a failure. An agent installed before this still counts as the scheduled run; install
 it again to write the flag into its plist.
 
@@ -112,7 +115,7 @@ no notification: what it stored stays, `zotwise discovery triage` then `zotwise 
 and every screen reads it as stopped. A stopped nightly collect logs `collect: stopped (SIGTERM)` and keeps the last
 night's result.
 
-## The nightly collect
+## Nightly discovery collect
 
 `scripts/discovery_run.sh --install-nightly` installs a second agent, `com.zotwise.collect`, that runs every night
 at `discovery_collect_time` (default 02:30). It does what `zotwise discovery run --collect-only` does: fetch the
@@ -224,6 +227,9 @@ naming the listed model, so the record says which model wrote it. `--no-fallback
 ## Logs
 
 Every command writes its full log to `data/logs/runs/<run id>.log`, and its default output ends with that path.
+The log's last line is the command's exit code, `exit: N`, written on a signal (128 plus the signal) and on an
+exception (1) too, so History reads a command typed in a terminal as exactly as a job the app started. Logs from
+before that line are read from their own end and the run record.
 `--quiet` (`-q`) prints only the start line, a live progress line and one result line; `--verbose` (`-v`) prints
 warnings and full lists. Session transcripts are kept per paper or batch and slimmed after their run has read them
 (tool results are replaced by their length); `zotwise logs status` shows sizes and what slimming would save.

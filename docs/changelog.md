@@ -4,6 +4,10 @@
 
 ### Added
 
+- Every zotwise command ends its run log in `data/logs/runs/` with `exit: N`, its exit code, also on a signal
+  (128 plus the signal) and an exception (1). History reads a command typed in the terminal from that line, so one
+  that exits 1 without an exception is an error, no longer finished; older logs are read as before.
+
 - The app's History lists every run, not only the latest weekly, discovery and auto runs: a command typed in the
   terminal shows as well as a control job (a job once). On top, `Scheduled ingest`, `Scheduled discovery` and
   `Nightly discovery collect` with their next start (`not installed` in amber). Below, one group per kind (Batched
@@ -51,6 +55,11 @@
 
 ### Changed
 
+- The scheduled runs have the History names everywhere: `Scheduled ingest` (was Weekly run), `Scheduled
+  discovery` (was Discovery run), `Nightly discovery collect` and `Batched run · <command>` (was Auto run), on the
+  Now strip, Setup's schedules, the Control tiles and task titles, the menu bar item, the help texts, the
+  notifications (`Scheduled ingest: 6 papers, 2 summaries, 1 refused`) and the weekly note's heading. Scripts,
+  plists, commands and the weekly note's file name (`Weekly run YYYY-MM-DD.md`) keep their names.
 - A consolidate run's Revert is on its row in History's Consolidate group, and a run taken back out reads
   `reverted`; the separate Consolidate runs card is gone. The Regroup proposal card is gone too: a waiting proposal
   shows under the corpus card's More and is accepted or rejected in the terminal, and Propose regroup moved from the

@@ -159,8 +159,8 @@ def test_schedule_times_are_written_only_when_they_changed(script: str) -> None:
 
 
 def test_the_discovery_inputs_offer_to_follow_the_weekly_run(script: str) -> None:
-    assert "Follow the weekly run (${followDay(dayIn.value)})" in script
-    assert "Follow the weekly run (${FOLLOW_TIME})" in script and 'const FOLLOW_TIME = "06:00";' in script
+    assert "Follow Scheduled ingest (${followDay(dayIn.value)})" in script
+    assert "Follow Scheduled ingest (${FOLLOW_TIME})" in script and 'const FOLLOW_TIME = "06:00";' in script
     # Two days before the weekly run: Tuesday gives Sunday.
     assert "(WEEKDAY_NAMES.indexOf(weekly) + 5) % 7" in script
     assert "installed_when" in script and "Install again" in script
@@ -373,8 +373,8 @@ def test_the_log_fixture_is_what_control_log_json_writes() -> None:
 
 def test_the_stop_dialog_says_what_a_stopped_weekly_or_discovery_run_writes(script: str) -> None:
     # Read without a browser too: the rendered test needs Chrome, which some machines lack.
-    assert "A stopped weekly run writes its note and a notification saying it was stopped" in script
-    assert "A stopped discovery run writes no note and no notification" in script
+    assert "A stopped Scheduled ingest writes its note and a notification saying it was stopped" in script
+    assert "A stopped Scheduled discovery writes no note and no notification" in script
 
 
 def test_the_review_waits_longer_for_a_foreground_twin_than_zotwise_gives_it() -> None:

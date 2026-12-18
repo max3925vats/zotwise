@@ -152,13 +152,13 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
     runs = _section(snap, "last_runs")
     if runs is not None:
         w, s = runs.get("weekly"), runs.get("sunday")
-        out.append("last weekly run: " + (f"{w['started']}, {_weekly_state(w)}" if w else "none"))
+        out.append("last scheduled ingest: " + (f"{w['started']}, {_weekly_state(w)}" if w else "none"))
         if s:
             when = str(s.get("started_local") or s["started"]).replace("T", " ")[:16]
             parts = (s.get("parts") or {}).get("text") or s["outcome"]
-            out.append(f"last discovery run: {when}: {parts}")
+            out.append(f"last scheduled discovery: {when}: {parts}")
         else:
-            out.append("last discovery run: none")
+            out.append("last scheduled discovery: none")
     sched = _section(snap, "schedules")
     if sched is not None:
         for name, v in sched.items():

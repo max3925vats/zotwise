@@ -21,7 +21,7 @@ nothing.
 | `-h`, `--help` | The command's help, with examples |
 
 Every run that does work writes its full log to `data/logs/runs/<run id>.log` whatever the verbosity, and the default
-output ends with that path. The commands that only read or report keep none: `check calibrate` (it writes only its two
+output ends with that path. The log's last line is `exit: N`, the command's exit code (on a signal or an exception too). The commands that only read or report keep none: `check calibrate` (it writes only its two
 report files), `doctor`, `control`, `config`, `mcp`, the status commands (`ingest status`, `summaries status`,
 `equations status`, `discovery backlog status`, `discovery backfill status`, `discovery alerts status`,
 `discovery status`, `discovery alerts rematch --status`), `discovery alerts fixture`, `sample-score` and

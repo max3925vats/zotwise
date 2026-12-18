@@ -46,7 +46,7 @@
   {
    "status": "warn",
    "name": "launchd",
-   "detail": "the discovery run not installed: `scripts/discovery_run.sh --install` schedules it",
+   "detail": "the scheduled discovery not installed: `scripts/discovery_run.sh --install` schedules it",
    "fix": "scripts/discovery_run.sh --install"
   }
  ],

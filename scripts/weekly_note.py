@@ -381,7 +381,7 @@ def end_line(out: Dict[str, Optional[str]]) -> str:
 
 
 def notification(w: Week, concepts_refused: int, out: Dict[str, Optional[str]]) -> str:
-    """One line, such as "Weekly run: 6 papers, 2 summaries, 1 refused"."""
+    """One line, such as "Scheduled ingest: 6 papers, 2 summaries, 1 refused"."""
     parts = [f"{len(w.ok)} papers", f"{w.summaries} summaries"]
     if w.merges_applied:
         parts.append(f"{w.merges_applied} merges")
@@ -389,14 +389,14 @@ def notification(w: Week, concepts_refused: int, out: Dict[str, Optional[str]]) 
     if refused:
         parts.append(f"{refused} refused")
     if out["outcome"] == "completed":
-        return "Weekly run: " + ", ".join(parts)
+        return "Scheduled ingest: " + ", ".join(parts)
     done = len(w.ok) or w.summaries or w.merges_applied or refused
     counts = f" ({', '.join(parts)})" if done else ""
     why = str(out["why"] or "")
     if why.startswith(SIGNAL_WHY):
         # Nothing resumes it: the line says what does.
-        return f"Weekly run {why} at {out['step']}{counts}; {RESUME}"
-    return f"Weekly run {out['outcome']}: {why}{counts}"
+        return f"Scheduled ingest {why} at {out['step']}{counts}; {RESUME}"
+    return f"Scheduled ingest {out['outcome']}: {why}{counts}"
 
 
 def _local(iso: str) -> str:
@@ -429,7 +429,7 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
     date = _local(started)[:10]
     said = "completed" if out["outcome"] == "completed" else f"{out['outcome']} at {out['step']}: {out['why']}"
     lines = ["---", "type: weekly-run", f"date: {date}", f"outcome: {out['outcome']}", "---",
-             f"# Weekly run {date}", "",
+             f"# Scheduled ingest {date}", "",
              f"Started {_local(started)}, ended {_local(ended)}.", f"Outcome: {said}."]
     if str(out["why"] or "").startswith(SIGNAL_WHY):
         lines.append(f"Nothing resumes it on its own: {RESUME}.")
@@ -447,7 +447,7 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
         lines.append(f"- {TITLES[name]}: {step.get('status')}{why}")
     if w.hand_runs:
         n = len(w.hand_runs)
-        lines.append(f"- {n} hand run{'s' if n > 1 else ''} overlapped the weekly run ({'; '.join(w.hand_runs)}); "
+        lines.append(f"- {n} hand run{'s' if n > 1 else ''} overlapped the scheduled ingest ({'; '.join(w.hand_runs)}); "
                      "counted above")
     if w.db_skipped:
         lines.append(f"- corpus database incomplete: {len(w.db_skipped)} skipped ({_listed(w.db_skipped)})")
@@ -483,7 +483,7 @@ def note_text(started: str, ended: str, steps: Dict[str, Dict[str, str]], w: Wee
               f"Weekly window: {_pct(usage_before.get('weekly'))} before{_when(usage_before)}, "
               f"{_pct(usage_after.get('weekly'))} after{_when(usage_after)}",
               f"Spent on the Batch API: ${w.usd_spent:.2f}"
-              + (" (hand runs overlapping the weekly run are counted in it)" if w.hand_runs else ""),
+              + (" (hand runs overlapping the scheduled ingest are counted in it)" if w.hand_runs else ""),
               "", "## Logs", "", *([logs_line, ""] if logs_line else []), *[f"- `{p}`" for p in logs], ""]
     return "\n".join(lines)
 

@@ -57,7 +57,9 @@ def test_a_signal_during_a_summaries_submit_names_the_recorded_batch(tmp_path, m
     assert any(r.get("batch_id") == "msgbatch_1" for r in rows_)
     assert held_by(lock_path(cfg.data_dir, LIBRARY)) is None
     log = max((cfg.data_dir / "logs" / "runs").glob("*summaries.log"), key=lambda p: p.stat().st_mtime)
-    assert log.read_text().strip().splitlines()[-1].split(": ", 1)[-1].startswith("interrupted (SIGTERM)")
+    # The interrupted line, then the exit code every command ends its run log with.
+    *_, stop, code = log.read_text().strip().splitlines()
+    assert stop.split(": ", 1)[-1].startswith("interrupted (SIGTERM)") and code == "exit: 143"
 
 
 def test_a_deferred_stop_names_the_batch_only_once_recorded():

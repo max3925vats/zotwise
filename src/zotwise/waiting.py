@@ -46,8 +46,10 @@ _WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:,\d+)? (?:\w+ [\w.]+: )
 _LOCK_WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) wait: ((?:the .+?|a) lock is held .*?); waited (\d+) of "
                         r"(\d+) minutes(?:, checking every \d+ minutes)?$")
 # The line a run writes as it ends: the scripts' `end: ...` (a signal's too), `stop: ...` and `done: ...` lines,
-# and a zotwise run log's `interrupted (...)` line on a signal. After one the run is not waiting, however soon.
-_ENDED = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:,\d+)? (?:\w+ [\w.]+: )?(?:end: |stop: |done: |interrupted \()")
+# a zotwise run log's `interrupted (...)` line on a signal and its bare `exit: N` last line. After one the run is
+# not waiting, however soon.
+_ENDED = re.compile(r"^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:,\d+)? (?:\w+ [\w.]+: )?(?:end: |stop: |done: |interrupted \()"
+                    r"|exit: \d+$)")
 # scripts/auto_backlog.sh also waits in auto_run.log, to keep the weekly run's usage window free: not a wait for
 # usage, and that script holds no reading to wait on.
 NOT_USAGE = "the weekly run's usage window"
