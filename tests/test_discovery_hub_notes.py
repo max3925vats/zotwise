@@ -24,9 +24,11 @@ from test_discovery_adds import TODAY, FakeCrossref, FakeZotero, _keychain, _mai
 HIC, IEX = "Hydrophobic interaction chromatography", "Ion exchange"
 
 
-def _paper(cid, title="Paper", mark="[ ] ", extra=""):
-    return (f"- {mark}**{title}** (J, 2026). Lee et al. [doi.org/10.9/p{cid}](https://doi.org/10.9/p{cid}) "
-            f"<!-- cand_id: {cid} -->{extra}\n  Why: x.")
+def _paper(cid, title="Paper", mark="[ ] ", extra="", doi=None):
+    """A paper's line as a hub note has it; its DOI is 10.9/p<cid> unless given ("" for a paper with none)."""
+    doi = f"10.9/p{cid}" if doi is None else doi
+    link = f"[doi.org/{doi}](https://doi.org/{doi})" if doi else "No DOI."
+    return f"- {mark}**{title}** (J, 2026). Lee et al. {link} <!-- cand_id: {cid} -->{extra}\n  Why: x."
 
 
 def _hub(cfg, hub, lines, folder="Backlog", how=HOW, added=(), name=None):
@@ -72,7 +74,7 @@ def test_a_paper_ticked_in_a_hub_note_is_added_and_its_line_marked_once(tmp_path
     cfg = config(tmp_path)
     conn = store(cfg)
     cid = add(conn, "Paper", doi="10.9/p")
-    note = _hub(cfg, HIC, [_paper(cid, mark="[x] ")])
+    note = _hub(cfg, HIC, [_paper(cid, mark="[x] ", doi="10.9/p")])
     zot = FakeZotero()
     assert _run(cfg, conn, zot).added == ["Paper"]
     assert f"<!-- cand_id: {cid} --> added to Zotero, 2026-12-13" in note.read_text()
@@ -87,8 +89,8 @@ def test_a_paper_ticked_in_a_hub_note_and_a_weekly_note_is_added_once(tmp_path):
     cfg = config(tmp_path)
     conn = store(cfg)
     cid = add(conn, "Paper", doi="10.9/p")
-    hub = _hub(cfg, HIC, [_paper(cid, mark="[X] ")], folder="Backfill")
-    weekly = _note(cfg, "2026-11-22 Discovery.md", [_paper(cid, mark="[x] ")])
+    hub = _hub(cfg, HIC, [_paper(cid, mark="[X] ", doi="10.9/p")], folder="Backfill")
+    weekly = _note(cfg, "2026-11-22 Discovery.md", [_paper(cid, mark="[x] ", doi="10.9/p")])
     zot = FakeZotero()
     result = _run(cfg, conn, zot)
     assert (result.added, result.already) == (["Paper"], 1)
@@ -99,7 +101,7 @@ def test_a_paper_ticked_in_a_hub_note_and_a_weekly_note_is_added_once(tmp_path):
 def test_a_tick_with_no_identifier_is_marked_so_in_a_hub_note(tmp_path):
     cfg = config(tmp_path)
     conn = store(cfg)
-    note = _hub(cfg, HIC, [_paper(add(conn, "Bare"), mark="[x] ")])
+    note = _hub(cfg, HIC, [_paper(add(conn, "Bare"), mark="[x] ", doi="")])
     assert _run(cfg, conn, FakeZotero()).no_identifier == ["Bare"]
     assert "no identifier, not added" in note.read_text()
 
@@ -374,7 +376,7 @@ def test_add_ticked_refreshes_the_index_and_its_dry_run_does_not(tmp_path, monke
     conn = store(cfg)
     cid = add(conn, "Paper", doi="10.9/p")
     conn.close()
-    _hub(cfg, HIC, [_paper(cid, mark="[x] "), _paper(77)])
+    _hub(cfg, HIC, [_paper(cid, mark="[x] ", doi="10.9/p"), _paper(77)])
     deps = Deps(send=FakeZotero(), runner=_keychain, crossref=FakeCrossref(), today=lambda: TODAY)
     cfg.zotero_out_dir.mkdir(parents=True, exist_ok=True)
     (cfg.zotero_out_dir / "inventory.json").write_text('{"items": [], "collections": []}')
@@ -430,8 +432,8 @@ def test_a_preprint_and_its_published_version_ticked_in_one_run_are_added_once(t
     pre = add(conn, "One and the same paper", doi="10.1101/pre", preprint=True)
     pub = add(conn, "One and the same paper", doi="10.9/pub")
     assert pre != pub
-    first = _hub(cfg, HIC, [_paper(pre, mark="[x] ")])
-    second = _hub(cfg, HIC, [_paper(pub, mark="[x] ")], folder="Backfill")
+    first = _hub(cfg, HIC, [_paper(pre, mark="[x] ", doi="10.1101/pre")])
+    second = _hub(cfg, HIC, [_paper(pub, mark="[x] ", doi="10.9/pub")], folder="Backfill")
     zot = FakeZotero()
     result = _run(cfg, conn, zot)
     assert (len(result.added), result.already) == (1, 1)
@@ -461,7 +463,7 @@ def test_the_dry_run_counts_such_a_pair_once_too(tmp_path):
     from zotwise.discovery.adds import add_ticked
     cfg = config(tmp_path)
     conn = store(cfg)
-    ids = [add(conn, "One and the same paper", doi=d) for d in ("10.1101/pre", "10.9/pub")]
-    _hub(cfg, HIC, [_paper(cid, mark="[x] ") for cid in ids])
+    dois = ("10.1101/pre", "10.9/pub")
+    _hub(cfg, HIC, [_paper(add(conn, "One and the same paper", doi=d), mark="[x] ", doi=d) for d in dois])
     got = add_ticked(cfg, conn, [], [], lambda: None, FakeCrossref(), TODAY, dry_run=True)
     assert (got.waiting, got.already) == (1, 1)

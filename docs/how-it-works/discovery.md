@@ -165,11 +165,19 @@ discovery add-ticked`, or the app's "Add ticked papers" button) adds each to the
 collection in Zotero ("zotwise discovery", created when missing), with its title, authors, journal, date, abstract
 and DOI, plus volume, issue, pages and ISSN from Crossref when it answers. A paper already in Zotero (by DOI, by
 title and first author, or as its preprint or published twin) is not added twice. The line then reads "added to
-Zotero, YYYY-MM-DD" or "already in Zotero", and the box stays ticked. The new items have no PDF yet: the next note
+Zotero, YYYY-MM-DD" or "already in Zotero", and the box stays ticked. A tick on a preprint adds its published version
+once zotwise knows of one, also when the note was written before. The new items have no PDF yet: the next note
 lists them with a reminder to select the collection in Zotero, right-click and choose "Find Available PDFs".
 [Explore notes](explore.md#the-note) and the [backlog and backfill notes](#backlog-and-backfill-notes) work the same
 way, and `zotwise discovery add-ticked --list NAME` adds the
 ticked papers of an imported reading list (it says how many and asks first).
+
+You can type your own words on a paper's line: only zotwise's exact text, right after the line's hidden tag or at its
+end, counts as handled. The run and its dry run (`-n`) name the ticked lines they leave alone, by note and title: a
+paper that cannot be found (its tag and DOI link match no one stored paper), a line whose hidden tag is gone, and a
+mark typed by hand on a paper that is not in Zotero. To have such a paper added, save it from its DOI link, or take the
+typed mark off. The terminal shows the first few and the run log all of them; the weekly run's note and the app give the
+count.
 
 This is the one place zotwise writes to Zotero, and only through Zotero's local API: it creates items and that one
 collection, never changes or deletes anything, and never uses the web API. It needs a Zotero that takes local writes

@@ -74,8 +74,8 @@ def test_a_paper_with_no_identifier_is_skipped_and_its_line_marked(tmp_path):
     conn = store(cfg)
     bare, arx = _bare(conn), upsert(conn, Candidate("An arXiv paper", arxiv_id="2401.00001", is_preprint=True,
                                                     authors=({"family": "Lee"},)), "keyword", "q", "r", NOW)
-    note = _note(cfg, "2026-11-22 Discovery.md", [_line(bare, "No identifier", doi="none"),
-                                                  _line(arx, "An arXiv paper", doi="none")])
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(bare, "No identifier", doi=None),
+                                                  _line(arx, "An arXiv paper", doi=None)])
     zot = FakeZotero()
     result = _run(cfg, conn, zot)
     assert result.added == ["An arXiv paper"] and result.no_identifier == ["No identifier"]
@@ -91,7 +91,7 @@ def test_a_paper_with_no_identifier_is_skipped_and_its_line_marked(tmp_path):
 def test_the_dry_run_lists_papers_with_no_identifier_beside_those_it_would_add(tmp_path, monkeypatch):
     cfg = config(tmp_path)
     conn = store(cfg)
-    note = _note(cfg, "2026-11-22 Discovery.md", [_line(_bare(conn), "No identifier", doi="none"),
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(_bare(conn), "No identifier", doi=None),
                                                   _line(add(conn, "Paper", doi="10.9/p"))])
     conn.close()
     before = note.read_text()
@@ -118,6 +118,6 @@ def test_zotero_not_answering_never_marks_a_line_unless_it_has_no_identifier(tmp
     # A paper with no identifier needs nothing from Zotero, so its line is marked whatever Zotero does.
     cfg = config(tmp_path)
     conn = store(cfg)
-    note = _note(cfg, "2026-11-22 Discovery.md", [_line(_bare(conn), "No identifier", doi="none")])
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(_bare(conn), "No identifier", doi=None)])
     result = _run(cfg, conn, FakeZotero(answering=False))
     assert result.no_identifier == ["No identifier"] and "no identifier, not added" in note.read_text()

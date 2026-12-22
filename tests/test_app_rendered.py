@@ -896,6 +896,16 @@ def _num(dom: str, element_id: str, value: str) -> str:
     return m.group(1) or ""
 
 
+def test_ticked_lines_a_run_left_show_only_when_there_are_some(snap: Dict[str, Any]) -> None:
+    s = copy.deepcopy(snap)
+    for left, words in ((2, "2 ticked lines left"), (1, "1 ticked line left"), (0, None), (None, None)):
+        s["discovery"]["value"]["ticked_left"] = left
+        text = " ".join(text_of(render(status=s), "p-corpus").split())
+        assert (words in text) if words else ("ticked line" not in text), left
+    del s["discovery"]["value"]["ticked_left"]          # an older zotwise
+    assert "ticked line" not in text_of(render(status=s), "p-corpus")
+
+
 def test_corpus_numbers_are_coloured_by_kind_and_zero_is_plain(snap: Dict[str, Any]) -> None:
     s = copy.deepcopy(snap)
     s["concepts"] = {"ok": True, "value": {"summaries_due": 12, "summaries_refused": 0, "equations_due": 0,

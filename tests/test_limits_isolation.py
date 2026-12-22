@@ -22,7 +22,7 @@ from zotwise.ingest.transcript import read_transcript, setup_warning
 from zotwise.lock import LIBRARY_LOCK as LOCK_NAME
 from zotwise.refs.run import Clients
 
-from ingest_fakes import REAL_LIMIT, FakeExtractor, FakeZotero, config
+from ingest_fakes import REAL_LIMIT, FakeExtractor, FakeZotero, assistant, config, result
 from refs_fakes import FakeCrossref, FakeOpenAlex
 
 RESETS_AT = 1792564800      # resetsAt of the real rejected event
@@ -75,6 +75,34 @@ def test_text_fallback_now_matches_the_session_limit_wording():
     assert read_transcript("Error: limit resets 14:05").limit is not None
 
 
+WINDOWS = ("weekly", "Opus", "Sonnet", "5-hour", "session", "org's monthly spend", "org\u2019s monthly spend",
+           "individual usage", "monthly spend")
+
+
+@pytest.mark.parametrize("window", WINDOWS)
+def test_every_window_in_the_limit_message_is_a_limit_without_a_rejected_event(window):
+    said = f"You've hit your {window} limit"
+    for text in ("\n".join([assistant("<synthetic>", said), result("x", is_error=True)]), result(said, is_error=True),
+                 f"Error: {said}"):
+        t = read_transcript(text)
+        assert t.rejected is None and t.limit and said in t.limit
+
+
+@pytest.mark.parametrize("window", WINDOWS)
+def test_the_limit_message_quoted_outside_an_error_is_not_a_limit(window):
+    said = f"You've hit your {window} limit · resets Mon 12:00am"
+    quoted = json.dumps({"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": said, "is_error": True}, {"type": "text", "text": said}]}})
+    t = read_transcript("\n".join([quoted, assistant("claude-opus-5-6", said), result(said)]))
+    assert t.limit is None
+
+
+@pytest.mark.parametrize("text", ["API Error: 529 Overloaded. This is a temporary server issue, try again shortly",
+                                  "You've hit your stride with all of these many columns at the limit"])
+def test_a_slowdown_or_another_sentence_is_not_a_limit(text):
+    assert read_transcript(result(text, is_error=True)).limit is None
+
+
 def test_allowed_and_warning_statuses_are_not_limits():
     base = json.loads(REAL_LIMIT.read_text().splitlines()[5])
     for status in ("allowed", "allowed_warning"):
@@ -82,14 +110,17 @@ def test_allowed_and_warning_statuses_are_not_limits():
         assert read_transcript(json.dumps(base)).limit is None
 
 
-def test_real_limit_stops_the_run_uncounted_with_exit_3(env):
+@pytest.mark.parametrize("mode, said", [
+    ("limit_real", "five_hour window rejected, resets "),
+    ("limit_weekly", "You've hit your weekly limit · resets Mon 12:00am")])      # the message alone, no rejected event
+def test_real_limit_stops_the_run_uncounted_with_exit_3(env, mode, said):
     tmp, z, cfg = env
     for key, added in (("K1", "2025-03-01"), ("K2", "2025-02-01"), ("K3", "2025-01-01")):
         z.item(key, added=added)
-    fake = FakeExtractor({"K2": "limit_real"})
+    fake = FakeExtractor({"K2": mode})
     code, text = _run(env, fake, limit=5)
     assert code == 3
-    assert "usage or rate limit at K2: five_hour window rejected, resets " in text
+    assert f"usage or rate limit at K2: {said}" in text
     assert len(fake.calls) == 2                                    # K3 never ran
     conn = sqlite3.connect(cfg.data_dir / "state.sqlite")
     assert conn.execute("SELECT COUNT(*) FROM failures").fetchone()[0] == 0

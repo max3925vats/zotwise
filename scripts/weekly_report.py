@@ -342,6 +342,7 @@ def adds_since(cfg: Config, since: str) -> Dict[str, int]:
 
 # The result line, anywhere in a line: in the command's run log it follows the time and level.
 _ADD_LINE = re.compile(r"Ticked papers: (\d+) added to Zotero, (\d+) already in Zotero(?:, (\d+) with no identifier, not added)?")
+_LEFT = re.compile(r"Ticked papers: .*?, (\d+ ticked lines? left)\b")
 # The add-ticked command's run log: <UTC stamp>-discovery-add-ticked.log in logs/runs.
 ADD_LOG_SUFFIX = "-discovery-add-ticked.log"
 
@@ -377,6 +378,9 @@ def add_step(cfg: Config, code: int, since: str, said: Optional[str] = None) -> 
         counts = f"{said_line.group(1)} added to Zotero, {said_line.group(2)} already in Zotero"
         if said_line.group(3):
             counts += f", {said_line.group(3)} with no identifier, not added"
+        left = _LEFT.search(said)
+        if left:
+            counts += f", {left.group(1)} (its run log names them)"
     if code == 0:
         return {"status": "ok", "why": counts}
     if code == 1:

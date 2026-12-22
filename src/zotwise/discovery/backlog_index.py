@@ -20,9 +20,10 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import List, Optional, Sequence, Set, Tuple
+from typing import Callable, List, Optional, Sequence, Set, Tuple
 
 from ..config import Config
+from .adds.papers import Papers
 from .adds.ticks import OPEN_BOX, TICKED_BOX, is_marked, tagged_paper
 from .hub_notes import FOLDERS, hub_notes
 from .note import write_atomic
@@ -61,15 +62,22 @@ def _hub_name(text: str, path: Path) -> str:
     return path.stem
 
 
-def count_note(text: str, in_library: Set[int]) -> Tuple[int, int, int]:
-    """(unticked, ticked and waiting, listed without a box), each paper once."""
-    unticked, waiting, boxless = set(), set(), set()
+def count_note(text: str, find: Callable[[int, str], Optional[int]], in_library: Set[int]) -> Tuple[int, int, int]:
+    """(unticked, ticked and waiting, listed without a box), each paper once. `find`: the stored paper a line means,
+    from its tag's number and its text; a line that finds none counts as a paper of its own."""
+    unticked: Set[Tuple[str, int]] = set()
+    waiting: Set[Tuple[str, int]] = set()
+    boxless: Set[Tuple[str, int]] = set()
     for line in text.split("\n"):
         if line.rstrip() == ADDED_HEADING:
             break
-        paper = tagged_paper(line)
-        if paper is None or paper in in_library or is_marked(line):
+        number = tagged_paper(line)
+        if number is None or is_marked(line):
             continue
+        found = find(number, line)
+        if found is not None and found in in_library:
+            continue
+        paper = ("paper", found) if found is not None else ("tag", number)
         if TICKED_BOX.match(line):
             waiting.add(paper)
         elif OPEN_BOX.match(line):
@@ -81,11 +89,14 @@ def count_note(text: str, in_library: Set[int]) -> Tuple[int, int, int]:
 
 def read_notes(cfg: Config, conn: sqlite3.Connection, folder: str) -> List[HubNote]:
     in_library = {int(r[0]) for r in conn.execute("SELECT cand_id FROM candidates WHERE in_library = 1")}
+    papers = Papers(conn)
     out = []
     for path in hub_notes(cfg.vault_root / cfg.discovery_dir, (folder,)):
         text = path.read_text(encoding="utf-8")
+        rel = str(PurePosixPath(cfg.discovery_dir) / folder / path.name)
         out.append(HubNote(_hub_name(text, path), str(PurePosixPath(cfg.discovery_dir) / folder / path.stem),
-                           *count_note(text, in_library)))
+                           *count_note(text, lambda number, line: papers.find(number, line, rel),
+                                       in_library)))
     return out
 
 

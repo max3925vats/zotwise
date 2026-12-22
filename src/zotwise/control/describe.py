@@ -238,6 +238,9 @@ DESCRIBE: Dict[str, str] = {
     "discovery.ticked_added": "Papers ticked in Discovery notes (weekly, explore, backlog and backfill) and added to Zotero "
                                "so far.",
     "discovery.ticked_already": "Papers ticked in Discovery notes that were in Zotero already, so not added.",
+    "discovery.ticked_left": "Ticked lines the last run that added ticked papers left alone: their paper could not be "
+                              "found, their hidden tag is gone, or a mark was typed by hand. Its log names them; null "
+                              "before a run has counted.",
     "discovery.reference_papers": "Library papers in the discovery_reference_collections, which discovery ignores; "
                                   "null when none are named or the Zotero snapshot cannot say.",
     "discovery.collected_through": "Each dated feed that is configured: name, as a person reads it; day, the day it is fetched through "

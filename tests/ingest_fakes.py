@@ -283,6 +283,9 @@ class FakeExtractor:
         elif mode == "limit_synthetic":
             lines += [assistant("<synthetic>", "You've hit your limit · resets 3pm (Europe/London)"),
                       result("You've hit your limit · resets 3pm", is_error=True)]
+        elif mode == "limit_weekly":
+            lines += [assistant("<synthetic>", "You've hit your weekly limit · resets Mon 12:00am"),
+                      result("You've hit your weekly limit · resets Mon 12:00am", is_error=True)]
         elif mode == "limit_stderr":
             lines += ["API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"]
         log_path.write_text("\n".join(lines) + "\n")

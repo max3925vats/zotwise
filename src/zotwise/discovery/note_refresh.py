@@ -13,11 +13,10 @@ it. Lines without a tag (headings, hints, the footer) come from the new text.
 import re
 from typing import Dict, List, Optional, Tuple
 
-from .adds.ticks import ADDED_MARK, ALREADY_MARK, NO_IDENTIFIER_MARK
+from .adds.ticks import TICKED_BOX, is_marked
 from .note import FOOTERS
 
 _CAND = re.compile(r"<!-- cand_id: (\d+) -->")
-_TICKED = re.compile(r"^(?:> )?- \[[xX]\] ")
 
 
 def _cand(line: str) -> Optional[int]:
@@ -27,7 +26,7 @@ def _cand(line: str) -> Optional[int]:
 
 def _kept(line: str) -> bool:
     """A line the reader ticked, or one a run marked once handled."""
-    return bool(_TICKED.match(line)) or any(m in line for m in (ADDED_MARK, ALREADY_MARK, NO_IDENTIFIER_MARK))
+    return bool(TICKED_BOX.match(line)) or is_marked(line)
 
 
 def _blocks(lines: List[str]) -> List[Tuple[str, int, List[str]]]:

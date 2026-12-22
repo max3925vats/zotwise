@@ -120,13 +120,14 @@ DISCOVERY: List[Action] = [
            locks="both", network=True, cli=("discovery", "add-ticked"),
            line="Add the papers ticked in Discovery notes to Zotero",
            help="Reads the ticked boxes in the weekly, explore, backlog and backfill notes and adds each paper to Zotero, in the "
-                "discovery_add_collection collection, skipping papers already in Zotero. Zotero must be open (it "
+                "discovery_add_collection collection, skipping papers already in Zotero. A tick on a preprint adds "
+                "the published version once zotwise knows it. Names the ticked lines it leaves, and why. Zotero must be open (it "
                 "is opened if not) and allowed to take writes. Takes under a minute; the weekly and discovery "
                 "runs do the same at their start."),
     Action(name="discovery.add_ticked.dry_run", group="discovery", kind="read", words=("discovery", "add-ticked"),
            fixed=("--dry-run",), line="Which ticked papers would be added to Zotero",
            help="Lists the ticked papers the next add would create in Zotero and those already there, from the "
-                "last Zotero snapshot. Writes nothing."),
+                "last Zotero snapshot, and names the ticked lines it would leave, and why. Writes nothing."),
     Action(name="discovery.note", group="discovery", kind="write", words=("discovery", "note"), locks="discovery",
            line="Write note from the verdicts already stored",
            help="Writes the weekly Discovery note from the triage verdicts already stored: the read papers no "

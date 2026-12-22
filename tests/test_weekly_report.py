@@ -705,6 +705,11 @@ def test_add_ticked_counts_follow_the_commands_own_line_so_skips_and_repeats_sho
     said = "Ticked papers: 1 added to Zotero, 3 already in Zotero, 2 with no identifier, not added\n"
     assert wr.add_step(cfg, 0, SINCE, said) == {
         "status": "ok", "why": "1 added to Zotero, 3 already in Zotero, 2 with no identifier, not added"}
+    # Ticked lines the run left are counted too, behind papers still waiting for Zotero as well.
+    for more in ("", ", 1 waiting (Zotero does not answer (refused, timeout))"):
+        said = f"Ticked papers: 1 added to Zotero, 3 already in Zotero{more}, 2 ticked lines left\n"
+        assert wr.add_step(cfg, 0, SINCE, said)["why"] == (
+            "1 added to Zotero, 3 already in Zotero, 2 ticked lines left (its run log names them)")
     # Without the line (nothing kept) the store's counts stand, as before.
     assert wr.add_step(cfg, 0, SINCE, "")["why"] == "1 added to Zotero, 0 already in Zotero"
 

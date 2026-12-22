@@ -2,7 +2,7 @@
 
 Run at the start of every real discovery run and every weekly run, and by hand with `zotwise discovery
 add-ticked [--dry-run]`. Off while `discovery_add_collection` is empty. Each ticked paper (adds/ticks.py) is:
-- left waiting when its tag names no stored candidate (reported, the line untouched);
+- left waiting when its tag and its DOI link find no one stored paper (adds/papers.py), the line untouched;
 - marked `already in Zotero` when the inventory just read from Zotero has it or its twin (adds/dedupe.py), or
   when it was added or found before (`zotero_adds`, so a paper ticked in two notes is added once); a second tick
   of the same paper in the same run is marked only once the first tick's add succeeded, and waits with it when
@@ -14,27 +14,46 @@ add-ticked [--dry-run]`. Off while `discovery_add_collection` is empty. Each tic
 When Zotero does not answer or cannot take writes, no paper is added and no line is marked added: every tick
 that needs a write waits for the next run. Lines that need no write are still marked, `already in Zotero` (from
 the last library snapshot) and `no identifier, not added`.
-A dry run reports what it would do and changes nothing. The added paper is a library paper from the next
+From there on a tick goes by the paper found; the mark goes on the ticked line, found by the tag it carries.
+
+Each run and each dry run also names the ticked lines it leaves, by note and title: those whose paper it cannot find,
+those whose tag is gone, and those marked as added or already there though no run handled that paper and the library
+does not have it (the words were typed by hand). A dry run reports what it would do and changes nothing. The added paper is a library paper from the next
 inventory on, so the labels sync counts it as a save, by its DOI.
 """
 
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
-from pathlib import PurePosixPath
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, TextIO, Tuple
+from pathlib import Path, PurePosixPath
+from typing import AbstractSet, Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, TextIO, Tuple
 
 from ...config import Config
-from ...console import alert, say
+from ...console import cut, detail, say
 from ...net.http import JsonClient
 from ...zotero.localwrite import LocalWriteError, LocalWriter, ZoteroNotAnswering
+from ..store import set_state
 from .dedupe import Library, existing_key
 from .item import candidate_row, crossref_extra, has_identifier, zotero_item
-from .ticks import ALREADY_MARK, NO_IDENTIFIER_MARK, Tick, added_mark, group_marks, mark_lines, read_ticks
+from .papers import Papers
+from .ticks import (ALREADY_MARK, NO_IDENTIFIER_MARK, Tick, Ticked, added_mark, line_dois, mark_lines, ticked, title_of)
 
 ADDED, ALREADY = "added", "already"
+TICKED_LEFT = "ticked_left"         # store_state: how many ticked lines the last real run left
+NOT_FOUND = "no one stored paper matches its tag and DOI link"
+NO_TAG = "its hidden tag is gone"
+TYPED = "marked by hand: not in Zotero, and no run added it"
 PDF_HINT = ('In Zotero, select the "{name}" collection, select these items, right-click and choose '
             '"Find Available PDFs".')
+
+
+@dataclass(frozen=True)
+class Left:
+    """A ticked line the run did not act on."""
+
+    note: str           # the note's path inside the Discovery folder, no `.md`
+    title: str
+    why: str
 
 
 @dataclass
@@ -42,7 +61,7 @@ class AddResult:
     added: List[str] = field(default_factory=list)          # titles
     already: int = 0
     waiting: int = 0
-    unknown: List[int] = field(default_factory=list)        # tags naming no stored candidate
+    left: List[Left] = field(default_factory=list)          # ticked lines not acted on
     no_identifier: List[str] = field(default_factory=list)  # titles skipped: nothing to find them by
     why_waiting: str = ""
     notes_changed: int = 0
@@ -58,8 +77,8 @@ class AddResult:
             bits.append(f"{len(self.no_identifier)} with no identifier, not added")
         if self.waiting and not self.dry_run:
             bits.append(f"{self.waiting} waiting ({self.why_waiting})")
-        if self.unknown:
-            bits.append(f"{len(self.unknown)} with an unknown paper tag")
+        if self.left:
+            bits.append(f"{len(self.left)} ticked line{'s' if len(self.left) != 1 else ''} left")
         return "Ticked papers: " + ", ".join(bits)
 
 
@@ -97,34 +116,43 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
         say("Ticked papers: off (discovery_add_collection is empty)", out)
         return result
     folder = cfg.vault_root / cfg.discovery_dir
-    ticks = read_ticks(folder) if ticks is None else ticks
+    lines = ticked(folder) if ticks is None else Ticked(list(ticks), [], [])
+    papers = Papers(conn)
     library = Library.of(items)
     stamp = datetime.now(timezone.utc).isoformat()
     marks: List[Tuple[Tick, str]] = []
     to_add: List[Tuple[Tick, sqlite3.Row]] = []
-    repeats: List[Tick] = []            # a paper's later ticks in this run, settled by its first tick's add
-    for tick in ticks:
-        row = candidate_row(conn, tick.cand_id)
-        if row is None:
-            result.unknown.append(tick.cand_id)
-            continue
+    repeats: List[Tuple[Tick, int]] = []        # a paper's later ticks in this run, settled by its first tick's add
+    found = [(tick, papers.find(tick.cand_id, tick.text, source or _rel(cfg, tick))) for tick in lines.waiting]
+    # Every DOI a paper is ticked under, before any tick is settled: the library may hold it under the one that only a
+    # later line names, and all ticks of a paper must agree.
+    under: Dict[int, Set[str]] = {}
+    for tick, paper in found:
+        if paper is not None:
+            under.setdefault(paper, set()).update(line_dois(tick.text))
+    for tick, paper in found:
         rel = source or _rel(cfg, tick)
-        done = _recorded(conn, tick.cand_id)
-        there = done[0] if done else existing_key(conn, row, library)
+        row = candidate_row(conn, paper) if paper is not None else None
+        if paper is None or row is None:
+            result.left.append(Left(_name(cfg, tick.note), title_of(tick.text) or f"number {tick.cand_id}", NOT_FOUND))
+            continue
+        done = _recorded(conn, paper)
+        there = done[0] if done else _in_library(conn, row, under[paper], library)
         if there:
             result.already += 1
             marks.append((tick, ALREADY_MARK))
             if not done and not dry_run:
-                _record(conn, tick.cand_id, str(there), ALREADY, rel, stamp)
+                _record(conn, paper, str(there), ALREADY, rel, stamp)
             continue
         if not has_identifier(row):
             result.no_identifier.append(str(row["title"]))
             marks.append((tick, NO_IDENTIFIER_MARK))
             continue
-        if any(t.cand_id == tick.cand_id for t, _ in to_add):
-            repeats.append(tick)
+        if any(r["cand_id"] == paper for _, r in to_add):
+            repeats.append((tick, paper))
             continue
         to_add.append((tick, row))
+    result.left += _left_untouched(cfg, conn, lines, papers, library)
     if dry_run:
         would = []
         for tick, row in to_add:
@@ -146,16 +174,17 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
         return result
     added = _add(cfg, conn, to_add, collections, make_writer, crossref, today, stamp, library, marks, result,
                  out, source) if to_add else set()
-    for tick in repeats:
+    for tick, paper in repeats:
         # Only an add that happened makes the later tick "already in Zotero"; when it failed, both wait and the
         # next run tries the paper again.
-        if tick.cand_id in added:
+        if paper in added:
             result.already += 1
             marks.append((tick, ALREADY_MARK))
         else:
             result.waiting += 1
     if source is None:
-        result.notes_changed = len(mark_lines(group_marks(marks)))
+        result.notes_changed = len(mark_lines(marks))
+        set_state(conn, TICKED_LEFT, str(len(result.left)))
     conn.commit()
     _report(result, out)
     return result
@@ -178,13 +207,14 @@ def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3
         result.waiting, result.why_waiting = len(to_add), str(exc)
         return added
     for tick, row in to_add:
+        paper = int(row["cand_id"])
         # Its preprint or published twin may have been added a moment ago: they are two candidates, one paper.
         twin = existing_key(conn, row, library)
         if twin:
-            _record(conn, tick.cand_id, twin, ALREADY, source or _rel(cfg, tick), stamp)
+            _record(conn, paper, twin, ALREADY, source or _rel(cfg, tick), stamp)
             result.already += 1
             marks.append((tick, ALREADY_MARK))
-            added.add(tick.cand_id)
+            added.add(paper)
             continue
         item = zotero_item(row, crossref_extra(crossref, row["doi"]), target)
         try:
@@ -193,13 +223,43 @@ def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3
             result.waiting += 1
             result.why_waiting = str(exc)
             continue
-        _record(conn, tick.cand_id, key, ADDED, source or _rel(cfg, tick), stamp)
+        _record(conn, paper, key, ADDED, source or _rel(cfg, tick), stamp)
         conn.commit()       # at once: an item made in Zotero is never made again, whatever stops the run later
         library.add(row["doi"], row["title_key"], key)
         marks.append((tick, added_mark(today.isoformat())))
         result.added.append(str(row["title"]))
-        added.add(tick.cand_id)
+        added.add(paper)
     return added
+
+
+def _in_library(conn: sqlite3.Connection, row: sqlite3.Row, dois: AbstractSet[str], library: Library) -> Optional[str]:
+    """The paper's Zotero item, or its twin's. The DOIs its lines name count too: one can be a preprint's that the
+    published version it was merged into does not name."""
+    return existing_key(conn, row, library) or next(
+        (library.by_doi[d] for d in sorted(dois) if d in library.by_doi), None)
+
+
+def _left_untouched(cfg: Config, conn: sqlite3.Connection, lines: Ticked, papers: Papers, library: Library
+                    ) -> List[Left]:
+    """Ticked lines that ask for nothing as they stand: the tag gone, or marked by hand."""
+    out = [Left(_name(cfg, note), title_of(line), NO_TAG) for note, line in lines.untagged]
+    for tick in lines.marked:
+        paper = papers.find(tick.cand_id, tick.text, _rel(cfg, tick))
+        if paper is not None and _recorded(conn, paper):
+            continue
+        row = candidate_row(conn, paper) if paper is not None else None
+        held = _in_library(conn, row, line_dois(tick.text), library) if row is not None else \
+            any(d in library.by_doi for d in line_dois(tick.text))
+        if not held:
+            out.append(Left(_name(cfg, tick.note), title_of(tick.text), TYPED if row is not None else NOT_FOUND))
+    return out
+
+
+def _name(cfg: Config, note: Path) -> str:
+    try:
+        return note.relative_to(cfg.vault_root / cfg.discovery_dir).with_suffix("").as_posix()
+    except ValueError:
+        return note.name
 
 
 def _rel(cfg: Config, tick: Tick) -> str:
@@ -215,9 +275,15 @@ def _report(result: AddResult, out: Optional[TextIO]) -> None:
     say(result.line(), out)
     for title in result.added:
         say(f"  added: {title}", out)
-    if result.unknown:
-        alert("Ticked lines whose paper tag names no stored paper (left as they are): "
-              + ", ".join(f"cand_id {c}" for c in result.unknown), out)
+    if result.left:
+        say("Ticked lines left as they are:", out)
+        rows = [f"  {x.note}: {x.title} ({x.why})" for x in result.left]
+        shown = cut(rows)
+        for row in shown:
+            say(row, out)
+        if len(shown) < len(rows):
+            for row in rows[len(shown) - 1:]:
+                detail(row, out)            # the rest, for the run log
 
 
 def waiting_for_pdf(conn: sqlite3.Connection, items: Sequence[Mapping[str, Any]]) -> List[str]:
@@ -249,5 +315,5 @@ def add_counts(conn: sqlite3.Connection) -> Dict[str, int]:
     return {str(r[0]): int(r[1]) for r in rows}
 
 
-__all__ = ["ADDED", "ALREADY", "AddResult", "PDF_HINT", "add_counts", "add_ticked", "collection_key", "pdf_lines",
+__all__ = ["ADDED", "ALREADY", "AddResult", "Left", "PDF_HINT", "TICKED_LEFT", "add_counts", "add_ticked", "collection_key", "pdf_lines",
            "waiting_for_pdf"]

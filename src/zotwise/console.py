@@ -467,6 +467,13 @@ def say(text: str, out: Optional[TextIO] = None) -> None:
         (out or sys.stdout).write(text + "\n")
 
 
+def detail(text: str, out: Optional[TextIO] = None) -> None:
+    """A line for the run's log, printed only with --verbose; dropped where there is no console, and so no log."""
+    con = current()
+    if con is not None and _to_console(out, con):
+        con.detail(text)
+
+
 def result(text: str, out: Optional[TextIO] = None) -> None:
     """The run's one result line (for --quiet); with no console, an ordinary line."""
     con = current()

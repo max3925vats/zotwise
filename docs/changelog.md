@@ -4,6 +4,9 @@
 
 ### Added
 
+- `zotwise discovery add-ticked` names the ticked lines it leaves alone, by note and title, with the reason: no one
+  stored paper matches, the hidden tag is gone, or the mark was typed by hand. The weekly run's note and the app show
+  how many (`discovery.ticked_left` in the control status, an added field).
 - Backlog and backfill notes have tick boxes: `zotwise discovery add-ticked` and the weekly and discovery runs add the
   papers ticked there to Zotero, as from a weekly note. `zotwise discovery backlog notes --add-boxes` (and `backfill
   notes --add-boxes`) gives the papers already listed a box, once, after copying the notes; `-n` counts them. Both are
@@ -71,6 +74,13 @@
 
 ### Changed
 
+- A tick on a preprint that was later merged into its published version adds the published version. A line's tag is now
+  checked against its DOI link, so a number the store gave to another paper since can never add that other paper. The
+  index of the backlog and backfill notes counts such a line as its published version too.
+- Only zotwise's exact marks count as handled: words like "already in Zotero" in a title, or in your own note on the
+  line, no longer switch a tick off.
+- Claude Code's limit message is recognized whatever window it names ("You've hit your weekly limit"), also when no
+  `rejected` event comes with it: the run stops and the paper stays queued, no longer counted as failed.
 - A preprint and its published version, both ticked before the same run, are added to Zotero once: the second line reads
   `already in Zotero`. Before, both were added.
 - An unticked paper in a backlog or backfill note is never taken as one you did not want: only a weekly note's listing

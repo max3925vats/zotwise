@@ -456,13 +456,14 @@ def discovery(cfg: Config) -> Dict[str, Any]:
     triage queue itself (queue.due_now), the papers held out of weekly triage and the explore run they belong to,
     explore-only and backlog-only papers on their own lines, every "above the bar" under the bar in use."""
     from ..discovery import queue
-    from ..discovery.store import open_store_readonly, store_path
+    from ..discovery.adds.command import TICKED_LEFT
+    from ..discovery.store import open_store_readonly, state_value, store_path
     conn = open_store_readonly(store_path(cfg.data_dir))
     extra = {"reference_papers": _reference_papers(cfg), "add_collection": cfg.discovery_add_collection}
     if conn is None:
         return {"candidates": 0, "waiting_for_triage": None, "held_out_of_weekly": 0, "held_above_bar": 0,
                 "held_explore_run": None, "explore_only": 0, "backlog_only": 0, "no_identifier": 0,
-                "ticked_added": 0, "ticked_already": 0, "explore_runs": [], "lookback_to_triage": 0,
+                "ticked_added": 0, "ticked_already": 0, "ticked_left": None, "explore_runs": [], "lookback_to_triage": 0,
                 "backlog_to_triage": None,
                 "store": {"total": 0, "weekly": 0, "backlog_only": 0, "lookback": 0, "slimmed": 0},
                 "store_file_mb": None, "free_inside_mb": None, "collected_through": {}, **extra}
@@ -481,6 +482,8 @@ def discovery(cfg: Config) -> Dict[str, Any]:
             bare = 0
         adds = dict(conn.execute("SELECT outcome, COUNT(*) FROM zotero_adds GROUP BY outcome").fetchall()) \
             if _count(conn, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'zotero_adds'") else {}
+        left = state_value(conn, TICKED_LEFT)
+        ticked_left = int(left) if left is not None else None
         runs = _explore_runs(cfg, conn, removal)
         explore_only, backlog_only = queue.explore_only(conn, cfg, gone), queue.backlog_only(conn, cfg, gone)
         backlog = _backlog_to_triage(cfg, conn, removal)
@@ -498,6 +501,7 @@ def discovery(cfg: Config) -> Dict[str, Any]:
             "held_above_bar": held["above_bar"], "held_explore_run": held["explore_run"],
             "explore_only": explore_only, "backlog_only": backlog_only, "no_identifier": bare,
             "ticked_added": int(adds.get("added", 0)), "ticked_already": int(adds.get("already", 0)),
+            "ticked_left": ticked_left,
             "explore_runs": runs, "lookback_to_triage": lookback, "backlog_to_triage": backlog,
             "store": store, "store_file_mb": file_mb, "free_inside_mb": free_mb, "collected_through": through,
             **extra}

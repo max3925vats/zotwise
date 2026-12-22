@@ -69,8 +69,8 @@ def _note(cfg, name, lines):
 
 
 def _line(cid, title="Paper", box="x", doi="10.9/p"):
-    return (f"- [{box}] **{title}** (J, 2026). Lee et al. [doi.org/{doi}](https://doi.org/{doi}) "
-            f"<!-- cand_id: {cid} -->\n  Why: x.")
+    link = f"[doi.org/{doi}](https://doi.org/{doi})" if doi else "No DOI."
+    return f"- [{box}] **{title}** (J, 2026). Lee et al. {link} <!-- cand_id: {cid} -->\n  Why: x."
 
 
 def _run(cfg, conn, zot, items=(), crossref=None, collections=()):
@@ -141,7 +141,7 @@ def test_already_in_zotero_by_doi_title_or_twin(tmp_path):
     conn.execute("INSERT INTO candidates (doi, title, preprint_doi, in_library) VALUES ('10.9/pub2', 'Its published "
                  "version', '10.1101/pre2', 0)")
     note = _note(cfg, "2026-11-22 Discovery.md",
-                 [_line(by_doi, doi="10.9/d"), _line(by_title, "Same title here", doi="none"),
+                 [_line(by_doi, doi="10.9/d"), _line(by_title, "Same title here", doi=None),
                   _line(published, doi="10.9/pub"), _line(preprint, doi="10.1101/pre2")])
     library = [item("X", doi="10.9/D"), item("Same Title Here", surname="Lee"), item("Pre", doi="10.1101/pre"),
                item("Pub2", doi="10.9/pub2")]
@@ -205,7 +205,7 @@ def test_zotero_not_answering_still_marks_the_lines_that_need_no_write(tmp_path)
     bare = add(conn, "No identifier at all", doi=None)
     note = _note(cfg, "2026-11-22 Discovery.md", [_line(fresh, "Fresh", doi="10.9/f"),
                                                   _line(known, "Known", doi="10.9/k"),
-                                                  _line(bare, "No identifier at all", doi="none")])
+                                                  _line(bare, "No identifier at all", doi=None)])
     result = _run(cfg, conn, FakeZotero(answering=False), items=[item("K", doi="10.9/k")])
     text = note.read_text()
     assert result.waiting == 1 and result.already == 1 and result.added == []
@@ -217,11 +217,11 @@ def test_zotero_not_answering_still_marks_the_lines_that_need_no_write(tmp_path)
 def test_unknown_tags_and_other_notes_are_left_alone(tmp_path):
     cfg = config(tmp_path)
     conn = store(cfg)
-    note = _note(cfg, "2026-11-22 Discovery.md", [_line(9999)])
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(9999, doi="10.9/gone")])
     trial = _note(cfg, "Triage trial 2026-11-22.md", [_line(add(conn, "Paper", doi="10.9/p"))])
     zot = FakeZotero()
     result = _run(cfg, conn, zot)
-    assert result.unknown == [9999] and zot.created == []
+    assert [x.title for x in result.left] == ["Paper"] and zot.created == []
     assert "added" not in note.read_text() and "added" not in trial.read_text()
 
 
@@ -477,13 +477,13 @@ def test_dry_run_command_leaves_an_old_store_untouched(tmp_path, monkeypatch):
 
 
 def test_a_mark_follows_its_paper_when_the_note_changed(tmp_path):
-    from zotwise.discovery.adds.ticks import added_mark, group_marks, mark_lines, read_ticks
+    from zotwise.discovery.adds.ticks import added_mark, mark_lines, read_ticks
     cfg = config(tmp_path)
     note = _note(cfg, "2026-11-22 Discovery.md", ["- [x] **A** <!-- cand_id: 1 -->", "- [x] **B** <!-- cand_id: 2 -->"])
     (tick_a, _tick_b) = read_ticks(note.parent)
     # Edited while Zotero was asked: a line above, so A's line index now holds nothing of A's.
     note.write_text(note.read_text().replace("## Read\n", "## Read\n\nA new line.\n"))
-    mark_lines(group_marks([(tick_a, added_mark("2026-12-13"))]))
+    mark_lines([(tick_a, added_mark("2026-12-13"))])
     text = note.read_text()
     assert "**A** <!-- cand_id: 1 --> added to Zotero" in text and "cand_id: 2 --> added" not in text
 

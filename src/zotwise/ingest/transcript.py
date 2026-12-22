@@ -41,9 +41,11 @@ SYNTHETIC = "<synthetic>"
 REFUSAL_TEXT = "stopped by a safety classifier"
 FALLBACK_EVENT = "model_refusal_fallback"
 REFUSAL_EVENTS = (FALLBACK_EVENT, "model_refusal_no_fallback")
-# Matched case-insensitively against error text only (see module docstring).
+# Matched case-insensitively against error text only (see module docstring). Claude Code names the window in "You've
+# hit your ... limit" (weekly, Opus, 5-hour, org's monthly spend), so up to four words may stand between.
 LIMIT_PATTERN = re.compile(
-    r"usage limit|rate limit|rate_limit|hit your limit|session limit|limit reached|limit will reset|"
+    r"usage limit|rate limit|rate_limit|\bhit your(?:\s+[\w'\u2019-]+){0,4}\s+limit\b|session limit|limit reached|"
+    r"limit will reset|"
     r"resets at|\bresets \d{1,2}(?::\d{2})?\s*(?:am|pm)?\b|\b429\b|too many requests",
     re.IGNORECASE,
 )

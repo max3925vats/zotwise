@@ -41,7 +41,7 @@ it runs within `api_usd_cap_per_run` even when the subscription caps are reached
 that stopped on subscription usage (the weekly cap, a 5-hour limit past `max_wait_hours`, a usage limit, or
 consolidate's exit 3, also when it had applied some of its parts first); its line in the note says why the earlier step stopped. Any other stop still skips it. Adding the ticked papers never stops the run: when Zotero cannot
 take them, the step is marked failed and the ticks wait for the next run. The note,
-`Literature/Runs/Weekly run YYYY-MM-DD.md` (headed `# Scheduled ingest YYYY-MM-DD`; the file name stays), lists each step's status (the add-ticked step with how many papers it
+`Literature/Runs/Weekly run YYYY-MM-DD.md` (headed `# Scheduled ingest YYYY-MM-DD`; the file name stays), lists each step's status (the add-ticked step with how many ticked lines it left, when any, and how many papers it
 added, how many were already in Zotero and how many it skipped for want of an identifier, read from that command's
 own run log, so a quiet run gives them too; it asks Crossref once per added paper), the papers that ended ok, failed, refused or held, merges, summary and equation counts, usage before
 and after (each with the time it was read), what the Batch API runs spent, open Batch API batches and the logs' size.
@@ -187,7 +187,8 @@ Every model step except consolidate and the ask evaluation has two routes:
 
 A Batch API run is priced before it is sent (its dry run reads each queued PDF in place to count pages and run the attachment gate, so it writes nothing but is slower than a subscription dry run) and refused above `api_usd_cap_per_run` or a lower `--usd-total`.
 Each step can also send what a usage limit leaves over to the Batch API (`extract_fallback`, `summary_fallback`,
-`equations_fallback`, `triage_fallback`), only after a real usage-limit rejection, never at a usage cap; all four
+`equations_fallback`, `triage_fallback`), only after a real usage-limit rejection (Claude Code's own signal, or its "You've hit your ... limit" message,
+whatever window it names), never at a usage cap; all four
 are off by default. A summaries or equations fallback batch that is still open when its run's wait ends is
 collected by the next run of that step on either route: a subscription run looks at its open batches once at the
 start, stores what has ended with no new request and no new cost, and says how many items they brought in; a batch

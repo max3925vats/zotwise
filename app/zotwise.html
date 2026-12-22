@@ -971,7 +971,8 @@ function renderCorpus() {
     // Named explore on screen, as the explore runs are; the hover keeps where these papers came from.
     val(disc?.lookback_to_triage, "explore", `${meaning("discovery.lookback_to_triage")} Pulled by the old two-year look-back${disc?.held_explore_run ? `: the explore run "${disc.held_explore_run}"` : ""}.`, dErr, "queued"),
     val(disc?.backlog_to_triage, "backlog", meaning("discovery.backlog_to_triage"), dErr, "queued"),
-    el("span", { class: "then" }, val(disc?.ticked_added, "added to Zotero from ticks", meaning("discovery.ticked_added"), dErr, "done")));
+    el("span", { class: "then" }, val(disc?.ticked_added, "added to Zotero from ticks", meaning("discovery.ticked_added"), dErr, "done")),
+    known(disc?.ticked_left) && disc.ticked_left > 0 ? el("button", { class: "linkish", "data-tip": meaning("discovery.ticked_left") || null, onclick: () => openTask("discovery.add_ticked") }, figure(disc.ticked_left, "", "needs"), ` ticked line${disc.ticked_left === 1 ? "" : "s"} left`) : null);
   // The footer: how old each thing the counts are read from is, one quiet line. Always shown; labels italic, the
   // ages upright in the mono font so they read as values, and an age over a day in amber, since counts read from
   // it may be stale by then.
@@ -1805,7 +1806,7 @@ const GUIDE = {
     { t: "Run a big batch in steps", steps: ["Control, Schedules, Extract the papers due, in batches (a Batched run \u00b7 ingest).", "Give the total and the batch size. It waits for the usage window between batches.", "It keeps going if the app quits; Stop ends it."], act: "auto_run.ingest" },
     { t: "Change when Scheduled ingest or discovery runs", steps: ["Setup, step 4, Schedules.", "Pick the day and time; Scheduled discovery can follow Scheduled ingest.", "Save, then install again so the schedule takes the new time."], act: null },
     { t: "Run Scheduled ingest now", steps: ["Control, Schedules, Scheduled ingest, now.", "It does what the scheduled run does, now."], act: "weekly_run.now" },
-    { t: "Read the discovery note", steps: ["The Dashboard links the latest discovery note.", "It lists the new papers worth reading, with the hubs each bears on, and a collapsed list of the best ones triage passed over.", "Tick the box of each paper you want. The next run adds it to Zotero, or press Add ticked papers now. Backlog and backfill notes have the same boxes; Backlog.md in the Discovery folder lists how many papers each still holds.", "In Zotero, select the new collection, right-click and choose Find Available PDFs."], act: "discovery.add_ticked" },
+    { t: "Read the discovery note", steps: ["The Dashboard links the latest discovery note.", "It lists the new papers worth reading, with the hubs each bears on, and a collapsed list of the best ones triage passed over.", "Tick the box of each paper you want. The next run adds it to Zotero, or press Add ticked papers now. A ticked line it cannot use is named in the result. Backlog and backfill notes have the same boxes; Backlog.md in the Discovery folder lists how many papers each still holds.", "In Zotero, select the new collection, right-click and choose Find Available PDFs."], act: "discovery.add_ticked" },
     { t: "Fetch Scholar Alerts", steps: ["Control, Discovery, Fetch alert e-mails.", "It reads the alerts mailbox, read-only, and matches each listing to a paper."], act: "alerts.fetch" },
     { t: "Check the install", steps: ["Setup, step 3, or Control, Checks and database, Doctor.", "Each problem comes with its fix."], act: "doctor" },
     { t: "Make the logs smaller", steps: ["Control, Logs and housekeeping, Slimming preview.", "Slim transcripts rewrites old transcripts in place; the run logs stay."], act: "logs.slim" },
