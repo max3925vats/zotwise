@@ -65,9 +65,9 @@ GATE_HOLDS = "title_not_found"
 
 
 # No automatic switch to another model after a refusal: another model runs only when zotwise starts one.
-# `claude --help` has no
-# option for it (2.1.304: `--fallback-model` is about overload, not refusals); the CLI reads this environment
-# variable and, when it is set, does not fall back. It is not documented, so the stream is also watched.
+# Claude Code documents this environment variable as turning off its automatic model switch when a safety classifier
+# flags a request; `--fallback-model` is separate (overload, not refusals). The stream is watched too, so a switch that
+# happens all the same stops the session.
 NO_REFUSAL_FALLBACK = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1"}
 # The stop rule (the driver's and the experiments'): this many consecutive failures stop a run. Here, not in
 # the driver, so experiments read it without importing the whole ingest.

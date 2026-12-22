@@ -119,9 +119,9 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
         out.append(f"papers: {p['extracted']} extracted, {queued}, {on_hold}" + (f"; {kinds}" if kinds else ""))
         out.append(f"  refusals at this skill version: {p['refused_waiting']} not extracted, "
                    f"{p['refused_then_extracted']} extracted (at any version) ({p['ever_refused']} in all)")
-        out.append(f"  {p['extracted_with_other_model']} extracted with a model other than the configured "
-                   f"{p['configured_model']} ({p['extracted_with_other_model_and_refused_before']} of them refused "
-                   "before); refusal fallback " + (", ".join(p["refusal_fallback"]) or "off"))
+        per_model = ", ".join(f"{m} {n:,}" for m, n in p["extracted_by_model"].items()) or "none recorded"
+        out.append(f"  extracted per model: {per_model} (configured {p['configured_model']}); refusal fallback "
+                   + (", ".join(p["refusal_fallback"]) or "off"))
         # A time zotwise has no record of reads as such, never "None".
         built = corpus["database"]["built"]
         last = corpus["render"]["last"]

@@ -7,6 +7,9 @@ real `discovery run`, after the Zotero inventory is refreshed.
   gets saved).
 - Negative, weight 0.5, source `unsaved`: shown as read (close or adjacent in notes before paper-triage 0.3.0; a
   preprint is any of them), not saved, 28 days or more after it was first shown.
+- A listing in a backlog or backfill note never makes that negative, nor sets its first day: thousands are listed in
+  one evening, far more than anyone reads in 28 days. A paper also listed in a weekly note is judged by that listing
+  and its date alone. An unsaved negative such a paper already has is deleted. Its save is a positive like any other.
 - A Reference paper (reference.py) is never a positive: a candidate saved straight into a Reference collection,
   or in the library only through one, is neutral. It gets no label, and an earlier unsaved negative is deleted
   (it was saved after all); a calibration tick stays, being his own answer. Once it moves out of every Reference
@@ -25,7 +28,7 @@ import json
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..console import cut
 from .reference import learning
@@ -50,7 +53,9 @@ BACKLOG = "backlog"             # a backlog note by hub: read items
 BACKFILL = "backfill"           # a backfill note by hub: the same
 TOP_NOT = "top_not"             # the highest-scored papers triage passed over: shown, never an unsaved negative
 EXPLORE = "explore"             # an explore note's papers: listed, but never a note save (see above)
-VERDICT_SECTIONS = (READ, CLOSE, ADJACENT, PREPRINT, ALERTS, BACKLOG, BACKFILL)
+VERDICT_SECTIONS = (READ, CLOSE, ADJACENT, PREPRINT, ALERTS)
+# Listed in bulk, so unread is not unwanted: these count for a save, never for an unsaved negative.
+BULK_SECTIONS = (BACKLOG, BACKFILL)
 
 
 @dataclass
@@ -61,13 +66,16 @@ class LabelStats:
     new_negative: int = 0
     flipped: int = 0                                            # negatives turned positive by a save
     cleared: int = 0                                            # unsaved negatives deleted by a Reference save
+    dropped: int = 0                                            # and those only a backlog or backfill listing gave
 
     def lines(self) -> List[str]:
         kinds = ", ".join(f"{k} {n}" for k, n in sorted(self.by_kind.items())) or "none"
         out = [f"Labels: {kinds}",
                f"  new since the last sync: positive {len(self.new_positive)} (of them {self.flipped} were negative), "
                f"unsaved negative {self.new_negative}"
-               + (f", unsaved negative cleared by a Reference save {self.cleared}" if self.cleared else "")]
+               + (f", unsaved negative cleared by a Reference save {self.cleared}" if self.cleared else "")
+               + (f", unsaved negative of papers listed only in backlog or backfill notes deleted {self.dropped}"
+                  if self.dropped else "")]
         rows = [f"  + {' '.join((r['title'] or '').split())} "
                 f"({'https://doi.org/' + r['doi'] if r['doi'] else 'no DOI'})" for r in self.new_positive]
         return out + cut(rows)
@@ -99,17 +107,30 @@ def added_by_key(items: Iterable[Dict[str, Any]]) -> Tuple[Dict[str, Optional[da
     return by_doi, by_key
 
 
-def _first_shown(conn: sqlite3.Connection) -> Dict[int, Tuple[date, set]]:
-    """cand_id -> (the first day it was listed in a note, the sections it was listed under); explore notes left
-    out, so a paper listed only there is judged by the in-library rule."""
-    out: Dict[int, Tuple[date, set]] = {}
+@dataclass
+class _Shown:
+    """Where a paper was listed, explore notes left out."""
+    first: date                                     # any listing: a save is matched from this day on
+    weekly: Optional[date] = None                   # weekly notes only: the unsaved negative's first day
+    sections: Set[str] = field(default_factory=set)  # the weekly notes' sections
+    bulk: bool = False                              # listed in a backlog or backfill note
+
+
+def _first_shown(conn: sqlite3.Connection) -> Dict[int, _Shown]:
+    """cand_id -> its listings; explore notes left out, so a paper listed only there is judged by the in-library
+    rule."""
+    out: Dict[int, _Shown] = {}
     for r in conn.execute("SELECT cand_id, note_date, section FROM shown WHERE section IS NOT ?", (EXPLORE,)):
         day = _day(r["note_date"])
         if day is None:
             continue
-        cid = int(r["cand_id"])
-        first, sections = out.get(cid, (day, set()))
-        out[cid] = (min(first, day), sections | {r["section"]})
+        got = out.setdefault(int(r["cand_id"]), _Shown(day))
+        got.first = min(got.first, day)
+        if r["section"] in BULK_SECTIONS:
+            got.bulk = True
+        else:
+            got.weekly = day if got.weekly is None else min(got.weekly, day)
+            got.sections.add(r["section"])
     return out
 
 
@@ -143,22 +164,26 @@ def sync_labels(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: 
     stats = LabelStats()
     writes: List[Tuple[int, str, float, str, str]] = []
     clears: List[Tuple[int]] = []
+    drops: List[Tuple[int]] = []
     rows = conn.execute("SELECT cand_id, doi, title, authors, title_key, in_library FROM candidates").fetchall()
     for row in rows:
         cid = int(row["cand_id"])
         had = before.get(cid)
         if cid in shown:
-            first, sections = shown[cid]
-            if _saved(row, first, by_doi, by_key):
+            was = shown[cid]
+            if _saved(row, was.first, by_doi, by_key):
                 label = (POS, POS_WEIGHT, SAVE)
-            elif _saved(row, first, any_doi, any_key):
+            elif _saved(row, was.first, any_doi, any_key):
                 # Saved, but only into a Reference collection: neutral, so "not saved" no longer holds.
                 if had == (NEG, UNSAVED):
                     clears.append((cid,))
                 continue
-            elif sections & set(VERDICT_SECTIONS) and today - first >= timedelta(days=UNSAVED_AFTER_DAYS):
+            elif (was.weekly is not None and was.sections & set(VERDICT_SECTIONS)
+                  and today - was.weekly >= timedelta(days=UNSAVED_AFTER_DAYS)):
                 label = (NEG, UNSAVED_WEIGHT, UNSAVED)
             else:
+                if was.bulk and had == (NEG, UNSAVED):
+                    drops.append((cid,))        # from when a backlog listing still counted
                 continue
         elif row["in_library"] and _in(row, by_doi, by_key):
             label = (POS, POS_WEIGHT, SAVE)
@@ -175,8 +200,8 @@ def sync_labels(conn: sqlite3.Connection, items: Sequence[Dict[str, Any]], now: 
         else:
             stats.new_negative += 1
     conn.executemany("INSERT OR REPLACE INTO labels (cand_id, label, weight, source, time) VALUES (?,?,?,?,?)", writes)
-    conn.executemany("DELETE FROM labels WHERE cand_id = ? AND source = 'unsaved'", clears)
-    stats.cleared = len(clears)
+    conn.executemany("DELETE FROM labels WHERE cand_id = ? AND source = 'unsaved'", clears + drops)
+    stats.cleared, stats.dropped = len(clears), len(drops)
     conn.commit()
     stats.by_kind = {f"{r[0]} {r[1]}": int(r[2]) for r in
                      conn.execute("SELECT label, source, COUNT(*) FROM labels GROUP BY label, source")}

@@ -19,9 +19,9 @@ def _config(tmp_path: Path, extra: str = "") -> Path:
 
 def test_a_config_that_sets_nothing_names_the_map_on_opus_at_high_effort_with_no_fallback(tmp_path):
     cfg = load_config(_config(tmp_path))
-    assert (cfg.map_model, cfg.map_effort, cfg.map_refusal_models) == ("claude-opus-5-5", "high", ())
+    assert (cfg.map_model, cfg.map_effort, cfg.map_refusal_models) == ("claude-opus-5-6", "high", ())
     opts = command._options(cfg, SimpleNamespace())
-    assert (opts.model, opts.effort) == ("claude-opus-5-5", "high")
+    assert (opts.model, opts.effort) == ("claude-opus-5-6", "high")
 
 
 def test_the_naming_session_stops_at_the_usage_map_caps_not_the_shared_ones(tmp_path):

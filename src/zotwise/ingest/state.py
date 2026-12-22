@@ -342,6 +342,16 @@ def held_models(conn: Optional[sqlite3.Connection], key: str, version: str) -> S
         "SELECT model FROM refusals WHERE held = 1 AND item_key = ? AND skill_version = ?", (key, version))}
 
 
+def refused_models(conn: Optional[sqlite3.Connection], version: str) -> Dict[str, Set[str]]:
+    """Each paper with a refusal count at this version, with every model that refused it, held or not."""
+    if conn is None or _no_refusals(conn):
+        return {}
+    out: Dict[str, Set[str]] = {}
+    for r in conn.execute("SELECT item_key, model FROM refusals WHERE count > 0 AND skill_version = ?", (version,)):
+        out.setdefault(r["item_key"], set()).add(r["model"])
+    return out
+
+
 def refused_keys(conn: Optional[sqlite3.Connection], version: str) -> Set[str]:
     """Every paper with a refusal count at this version, held or not, extracted or not. Callers
     that want only papers not extracted take out queue.extracted_keys."""

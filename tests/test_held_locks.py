@@ -105,8 +105,11 @@ def test_an_explore_pull_stops_with_exit_5_at_either_lock_and_asks_nothing(cfg_f
 
 
 def test_an_explore_triage_stops_with_exit_5_and_starts_no_session(cfg_file, capsys, monkeypatch):
-    from zotwise.discovery.explore import command as explore
+    from zotwise.discovery.explore import command as explore, triage as explore_triage
     monkeypatch.setattr(explore, "_triage_run", lambda *a, **k: pytest.fail("triaged under a held lock"))
+    # The weekly run's window refuses explore triage before it reaches the lock: never inside it here, whatever day
+    # and time zone the tests run in.
+    monkeypatch.setattr(explore_triage, "weekly_window", lambda cfg, now: None)
     code, out, err = _held(cfg_file, DISCOVERY, ["discovery", "explore", "triage", "Some run"], capsys)
     assert code == 5, out + err
     assert "another run" in err, err

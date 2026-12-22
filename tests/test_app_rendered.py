@@ -92,7 +92,7 @@ def test_the_corpus_card_footer_gives_three_ages_outside_more(dom: str) -> None:
 
 def test_the_corpus_cards_more_holds_the_rest_and_the_store_line(dom: str) -> None:
     more = text_of(dom, "corpus-more")
-    for words in ("refused, not extracted", "refused, extracted (any version)", "on a model other than claude-opus-5-5",
+    for words in ("refused, not extracted", "refused, extracted (any version)", "on a fallback model",
                   "184 Reference papers discovery ignores", "212 candidates without an identifier",
                   "hubs unplaced"):
         assert words in more, words
@@ -527,7 +527,7 @@ def test_a_weekly_run_let_use_the_batch_api_names_the_per_run_cap_it_stops_at():
 def test_settings_edit_a_refusal_model_list_in_order_with_a_free_entry():
     got = _settings("""
   const box = document.querySelector('[data-refusal="consolidate_refusal_models"]');
-  set(box.querySelector('select[data-part="model"]'), "claude-opus-5-5");
+  set(box.querySelector('select[data-part="model"]'), "claude-opus-5-6");
   set(box.querySelector('select[data-part="effort"]'), "high");
   [...box.querySelectorAll('button')].find((b) => b.textContent === 'Add').click();
   await wait(50);
@@ -540,7 +540,7 @@ def test_settings_edit_a_refusal_model_list_in_order_with_a_free_entry():
     for key in ("extract_refusal_models", "summary_refusal_models", "equations_refusal_models",
                 "consolidate_refusal_models", "triage_refusal_models", "map_refusal_models"):
         assert key in got["text"]
-    assert ['consolidate_refusal_models', '["claude-opus-5-5:high","claude-newer-6:low"]', "--apply"] in got["sets"]
+    assert ['consolidate_refusal_models', '["claude-opus-5-6:high","claude-newer-6:low"]', "--apply"] in got["sets"]
 
 
 def test_settings_save_an_emptied_refusal_list_as_none():
@@ -972,14 +972,15 @@ def test_every_more_number_has_its_colour(snap: Dict[str, Any]) -> None:
     # Information counts teal; done things green; things that need a decision amber.
     assert _numbers(dom, "more-map") == [("24", "n-info"), ("878", "n-done"), ("3", "n-done"), ("4", "n-needs"),
                                          ("1", "n-needs")]
-    assert _numbers(dom, "more-extraction") == [("1", "n-needs"), ("6", "n-done"), ("9", "n-needs")]
+    assert _numbers(dom, "more-extraction") == [("1", "n-needs"), ("6", "n-done"), ("4", "n-needs")]
     assert _numbers(dom, "more-store") == [("24,310", "n-info"), ("184", "n-info"), ("212", "n-info")]
 
 
 def test_every_more_number_at_zero_is_plain(snap: Dict[str, Any]) -> None:
     s = copy.deepcopy(snap)
     s["map"]["value"].update(groups=0, hubs_placed=0, by_meaning=0, unplaced=0, proposal=False)
-    s["corpus"]["value"]["papers"].update(refused_waiting=0, refused_then_extracted=0, extracted_with_other_model=0)
+    s["corpus"]["value"]["papers"].update(refused_waiting=0, refused_then_extracted=0,
+                                          refused_then_extracted_elsewhere=0)
     s["discovery"]["value"].update(reference_papers=0, no_identifier=0)
     s["discovery"]["value"]["store"]["total"] = 0
     dom = render(status=s)
@@ -1375,3 +1376,84 @@ def test_a_lock_held_by_a_typed_command_is_named_in_plain_words(snap: Dict[str, 
     now = text_of(dom, "now")
     assert "Merging concepts" in now and "lock held" not in now
     assert "consolidate 20261218T120000Z), running" in tips(dom) and "started in a terminal" in tips(dom)
+
+
+# ---------- papers one model refused and another extracted ----------
+
+CURRENT, BEFORE, OLDER = "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5"
+
+
+def _refused(key: str, on: Dict[str, int], extracted_with: Optional[str]) -> List[Dict[str, Any]]:
+    """The refusal record's rows for one paper, one per model that refused it, as `control status` gives them."""
+    return [{"key": key, "model": model, "count": n, "reason": "safety check", "extracted_since": bool(extracted_with),
+             "extracted_with": extracted_with, "held_now": False, "title": f"Paper {key}"} for model, n in on.items()]
+
+
+def _with_refusals(snap: Dict[str, Any], *papers: List[Dict[str, Any]]) -> Dict[str, Any]:
+    s = copy.deepcopy(snap)
+    s["holds"]["value"] = {"holds": [], "refusals_ever": [row for rows in papers for row in rows]}
+    return s
+
+
+def test_the_fallback_count_is_not_the_whole_library_after_the_main_model_changed(dom: str, snap: Dict[str, Any]) -> None:
+    papers = snap["corpus"]["value"]["papers"]
+    # The case that matters: most papers on the former main model, which is on the fallback list too.
+    assert papers["configured_model"] == CURRENT and BEFORE in papers["refusal_fallback"]
+    assert papers["extracted_with_other_model"] > papers["extracted"] / 2
+    more = text_of(dom, "more-extraction")
+    assert "4 on a fallback model" in more and "407" not in more
+    assert "Extracted papers per model: claude-opus-5-5 398 · claude-opus-5 9 · claude-opus-5-6 5" in tips(dom)
+
+
+def test_an_older_zotwise_without_the_fallback_count_still_shows_its_own(snap: Dict[str, Any]) -> None:
+    s = _with_refusals(snap, _refused("AAAA0001", {BEFORE: 3}, OLDER))
+    for name in ("extracted_by_model", "refused_then_extracted_elsewhere"):
+        del s["corpus"]["value"]["papers"][name]
+        s["describe"].pop(f"corpus.papers.{name}")
+    dom = render(status=s)
+    more = text_of(dom, "more-extraction")
+    assert "407 on a model other than claude-opus-5-6" in more and "fallback" not in more
+    assert "undefined" not in text_of(dom, "p-corpus") and "Paper AAAA0001" in text_of(dom, "p-holds")
+
+
+def test_a_paper_asks_only_when_another_model_than_the_one_that_refused_it_extracted_it(snap: Dict[str, Any]) -> None:
+    dom = render(status=_with_refusals(
+        snap, _refused("AAAA0001", {BEFORE: 1}, BEFORE), _refused("AAAA0002", {BEFORE: 3}, OLDER),
+        _refused("AAAA0003", {BEFORE: 2}, CURRENT), _refused("AAAA0004", {CURRENT: 3}, BEFORE),
+        _refused("AAAA0005", {BEFORE: 1}, None)))
+    holds = text_of(dom, "p-holds")
+    for key, asks in (("AAAA0001", False), ("AAAA0002", True), ("AAAA0003", False), ("AAAA0004", True),
+                      ("AAAA0005", True)):
+        assert (f"Paper {key}" in holds) is asks, key
+    # True of both settled papers: one was extracted on the model that refused it, one on the configured model.
+    assert "2 more are extracted (at any skill version) and need no decision." in holds
+
+
+def test_a_paper_two_models_refused_has_one_row_naming_both(snap: Dict[str, Any]) -> None:
+    dom = render(status=_with_refusals(snap, _refused("AAAA0001", {BEFORE: 1, CURRENT: 3}, OLDER)))
+    assert text_of(dom, "p-holds").count("Paper AAAA0001") == 1
+    assert ("AAAA0001: 1 refusal on claude-opus-5-5: safety check; 3 refusals on claude-opus-5-6: safety check"
+            in tips(dom))
+
+
+def test_a_paper_held_on_one_of_the_models_that_refused_it_is_only_in_the_holds_above(snap: Dict[str, Any]) -> None:
+    rows = _refused("AAAA0001", {BEFORE: 1, CURRENT: 3}, None)
+    rows[1]["held_now"] = True
+    s = _with_refusals(snap, rows)
+    s["holds"]["value"]["holds"] = [{"key": "AAAA0001", "kind": "refusals", "reason": f"refused on {CURRENT}",
+                                     "clear_with": "ingest.refused (with another model)", "title": "Paper AAAA0001"}]
+    assert text_of(render(status=s), "p-holds").count("Paper AAAA0001") == 1
+
+
+def test_a_row_hidden_before_stays_hidden_and_keep_hides_a_paper_with_two_refusals(snap: Dict[str, Any]) -> None:
+    s = _with_refusals(snap, _refused("AAAA0001", {BEFORE: 3}, OLDER), _refused("AAAA0002", {BEFORE: 1, CURRENT: 3}, OLDER))
+    dom = render(status=s, settings={"kept": [f"AAAA0001@{OLDER}"]})
+    holds = text_of(dom, "p-holds")
+    assert "Paper AAAA0001" not in holds and "Paper AAAA0002" in holds and "1 kept, so hidden." in holds
+    dom = render(status=s, settings={"kept": [f"AAAA0001@{OLDER}"]}, steps="""
+  [...document.querySelectorAll('#p-holds .refrows button')].find((b) => b.textContent === 'Keep').click();
+  await wait(100);
+""")
+    assert "stepError" not in calls(dom), calls(dom).get("stepError")
+    holds = text_of(dom, "p-holds")
+    assert "Paper AAAA" not in holds and "2 kept, so hidden." in holds

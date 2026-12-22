@@ -20,11 +20,12 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from ..config import CONFIG_PATH, REPO_ROOT, Config, ConfigError, account_tag, load_config
+from ..discovery.triage.prices import MIN_CLAUDE_CODE
 from ..discovery_schedule import too_close
 from ..experiment.plan import skill_hash
 from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, STOP_GRACE_SECONDS, agent_path, configured_when,
@@ -41,6 +42,7 @@ SKIPPED = "skipped"
 
 # The template's placeholders: "/path/to/..." or "<...>" in a value of a line that is not commented out.
 PLACEHOLDER = re.compile(r'=\s*\[?\s*"(/path/to/[^"]*|<[^">]*>[^"]*)"')
+_VERSION = re.compile(r"\s*v?(\d+)\.(\d+)\.(\d+)")      # what `claude --version` starts with
 _PID = re.compile(r"^pid (\d+) ")
 ANTHROPIC_SERVICE = "zotwise-anthropic-api"
 IMAP_SERVICE = "zotwise-scholar-imap"
@@ -167,13 +169,43 @@ def writable(name: str, folder: Path) -> Check:
     return Check(OK, name, f"{folder} exists and is writable")
 
 
-def claude_cli(p: Probes) -> Check:
+def _configured_models(cfg: Config) -> List[str]:
+    """Every model a setting names, the fallback lists included. Read off the field names, so a step added later
+    counts too; the few that are not Claude models (embedding_model) have no minimum version and fall out."""
+    found: List[str] = []
+    for f in fields(cfg):
+        value = getattr(cfg, f.name)
+        if f.name.endswith("_refusal_models"):
+            found += [model for model, _effort in value]
+        elif (f.name == "model" or f.name.endswith("_model")) and isinstance(value, str):
+            found.append(value)
+    return list(dict.fromkeys(found))
+
+
+def _too_old(cfg: Config, version: str) -> List[str]:
+    """`MODEL needs X.Y.Z` for each configured model the installed Claude Code is too old for; none when the
+    version cannot be read."""
+    read = _VERSION.match(version)
+    if read is None:
+        return []
+    have = tuple(int(n) for n in read.groups())
+    return [f"{m} needs {'.'.join(map(str, MIN_CLAUDE_CODE[m]))}" for m in _configured_models(cfg)
+            if m in MIN_CLAUDE_CODE and have < MIN_CLAUDE_CODE[m]]
+
+
+def claude_cli(p: Probes, cfg: Optional[Config] = None) -> Check:
+    """The command is there and answers, and is new enough for the models `cfg` names (None: not checked)."""
     if p.which("claude") is None:
         return Check(FAIL, "claude", "the claude command is not on the PATH (install Claude Code)")
     code, text = p.run(["claude", "--version"])
     if code != 0:
         return Check(FAIL, "claude", f"claude --version failed: {text[:120]}")
-    return Check(OK, "claude", text.splitlines()[0] if text else "answers")
+    installed = text.splitlines()[0] if text else ""
+    old = _too_old(cfg, installed) if cfg is not None else []
+    if old:
+        return Check(WARN, "claude", f"{', '.join(old)} or later; installed: {installed} (claude update)",
+                     "claude update")
+    return Check(OK, "claude", installed or "answers")
 
 
 def claude_login(p: Probes) -> Check:

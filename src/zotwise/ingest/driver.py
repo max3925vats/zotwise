@@ -12,7 +12,7 @@ import sys
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, TextIO
+from typing import Any, Dict, List, Optional, Set, TextIO, Tuple
 
 from .. import sessions
 from ..config import Config
@@ -81,6 +81,8 @@ class Options:
     # `ingest --refused` runs the refused papers not extracted, skipping those
     # held for refusals on this run's model unless named with --items.
     refused: bool = False
+    # Set by run_ingest, never typed: a --refused run without --model, down extract_refusal_models.
+    refused_over_list: bool = False
     # `ingest rerun --extracted-with MODEL` reruns every paper MODEL wrote.
     extracted_with: Optional[str] = None
     # --verbose; None takes the flag cli.main read (console.is_verbose).
@@ -176,9 +178,10 @@ def run_ingest(cfg: Config, opts: Options, fetch: Fetch = http_fetch, extractor:
     out = out or sys.stdout
     listed = models_for(cfg.extract_refusal_models, opts.no_fallback)
     if opts.refused and opts.model is None and listed:
-        # Every paper of a --refused run goes to the first listed model, held or not, so a refused paper is never
-        # retried on the configured model that refused it.
-        opts = replace(opts, model=listed[0][0], effort=opts.effort or listed[0][1])
+        # A --refused run over the list has no model of its own: each paper starts on the first listed model that has
+        # not refused it (selection.refused_start). The first listed one stands for the run in its header and log line.
+        cfg = replace(cfg, extract_refusal_models=tuple((m, opts.effort or e) for m, e in listed))
+        opts = replace(opts, model=listed[0][0], effort=opts.effort or listed[0][1], refused_over_list=True)
     if not cfg.zotero_api or not cfg.zotero_data_dir or not cfg.model:
         alert("config.toml needs zotero_api, zotero_data_dir and model (see config.example.toml)", out)
         return 1
@@ -383,17 +386,23 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
     report.refusal_held = {k: m for k, m in holds.items() if k not in done}
     held = failure_held | set(holds)
     refused_run: List[str] = []
+    start: Dict[str, Tuple[str, str]] = {}
+    report.fallback = models_for(cfg.extract_refusal_models, opts.no_fallback)
     if opts.refused:
         refused_run = sel.refused_run(st.refused_keys(conn, version), opts.items, done)
-        # Only a refusal hold on this run's model applies, and not to a paper named with --items; a failure
-        # hold always does. State is not changed.
-        held = failure_held | sel.refused_holds(holds, report.model or "", opts.items)
+        if opts.refused_over_list:
+            start = sel.refused_start(refused_run, st.refused_models(conn, version), report.fallback)
+        # Only a refusal hold on the model a paper starts on applies, and not to a paper named with --items; a
+        # failure hold always does. State is not changed.
+        held = failure_held | sel.refused_holds(holds, report.model or "", opts.items, start)
     # With extract_refusal_models set, a paper held for refusals on this run's model is not held
     # back but queued, its first session on the first listed model it is not held on. Empty list: held back.
-    report.fallback = models_for(cfg.extract_refusal_models, opts.no_fallback)
-    redirect = {k: m for k, m in fb_mod.redirects(holds, report.model or "", report.fallback, failure_held).items()
-                if k in held and k not in done}
-    held = held - set(redirect)
+    # Under --refused a paper held on the model it would start on stays held back, listed or not.
+    redirect = start if opts.refused else {
+        k: m for k, m in fb_mod.redirects(holds, report.model or "", report.fallback, failure_held).items()
+        if k in held and k not in done}
+    if not opts.refused:
+        held = held - set(redirect)
     # A valid JSON at any skill version counts as extracted, so a new skill version re-queues nothing; moving
     # a paper to the current version is always explicit (rerun, adopt).
     elsewhere = extracted_elsewhere(cfg.out_dir, version)
@@ -477,7 +486,8 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
             report.items_skipped[k] = f"already at skill {report.version}"
         if opts.refused:
             # A refused paper skipped for a refusal hold on this run's model says so.
-            report.items_skipped.update({k: sel.refusal_hold(report.model or "") for k, v in
+            report.items_skipped.update({k: sel.refusal_hold(start[k][0] if k in start else report.model or "")
+                                         for k, v in
                                          report.items_skipped.items() if v == HELD and k not in failure_held})
     # Rerun keys held or, under --extracted-with, held for refusals on the run's model: skipped and listed.
     report.items_skipped.update(skipped_blocked)
@@ -491,6 +501,7 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
     in_queue = {c.item_key for c in queue}
     report.pdf_requeued = [k for k in requeued if k in in_queue]
     report.ordered = ordered
+    report.refused_over_list = opts.refused_over_list
     report.fallback_direct = {c.item_key: f"{redirect[c.item_key][0]}:{redirect[c.item_key][1]}" for c in queue
                               if c.item_key in redirect}
     inputs = input_items.context_fields(cfg, [c.item_key for c in queue], by_key)
@@ -531,9 +542,10 @@ def _queue_and_extract(cfg, opts, extractor, con: Console, conn, inventory, repo
     ctx = Context(run_id=report.run_id, data_dir=cfg.data_dir, version=report.version, model=report.model or "",
                   extractor=extractor, effort=report.effort or cfg.effort, protected=protected_paths(cfg), gate=gate,
                   keep_full_transcripts=cfg.keep_full_transcripts, **inputs)
-    fb = fb_mod.IngestFallback(report.fallback, (ctx.model, ctx.effort),
+    # A --refused run over the list has no main model: every session is a fallback session, counted as one.
+    fb = fb_mod.IngestFallback(report.fallback, ("", "") if opts.refused_over_list else (ctx.model, ctx.effort),
                                {k: redirect[k] for k in report.fallback_direct}, report.fallback_tally,
-                               report.fallback_extracted)
+                               report.fallback_extracted, opts.refused_over_list)
     try:
         api = api_route.with_total(api or api_route.api_run(cfg, opts.usd_total), opts.usd_total)
         again = set(rerun) | set(requeued)

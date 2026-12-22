@@ -254,9 +254,10 @@ def _ingest_main(argv: List[str], out: Optional[TextIO] = None) -> int:
                              "such as Parent/Child picks one of two same-named collections)")
     parser.add_argument("--refused", action="store_true",
                         help="run the refused papers not extracted (with --items, only those of them); papers "
-                             "held for refusals on this run's model are skipped unless named with --items; "
-                             "without --model, the first of extract_refusal_models when set (not with --no-fallback), "
-                             "else the configured model")
+                             "held for refusals on the model they would run on are skipped unless named with --items; "
+                             "without --model, each paper starts on the first of extract_refusal_models that has not "
+                             "refused it (on the last one when all have) and goes on down the list if refused again; "
+                             "with an empty list or --no-fallback, the configured model")
     _run_options(parser)
     parser.add_argument("--dry-run", action="store_true", help="print the queue; change nothing")
     args = parser.parse_args(argv)

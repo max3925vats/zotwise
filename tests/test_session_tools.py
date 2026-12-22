@@ -38,7 +38,7 @@ def test_consolidate_argv_names_read_write_and_only_the_search_commands(tmp_path
     assert _after(argv, "--tools") == "Read,Write,Bash"
     i = argv.index("--allowedTools")
     rules = argv[i + 1:argv.index("--setting-sources")]
-    assert rules == ["Bash(grep:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(cut:*)"]
+    assert rules == ["Bash(grep:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(cut:*)", "Bash(cd:*)"]
     # The variadic list ends at the next flag, so nothing after it is read as a rule.
     assert argv[i + 1 + len(rules)].startswith("--")
     assert "Edit" not in _after(argv, "--tools") and "Agent" not in " ".join(argv)

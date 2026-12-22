@@ -11,10 +11,11 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from zotwise.config import DEFAULT_CONSOLIDATE_MODEL
 from zotwise.ingest.driver import Options, run_ingest
 from zotwise.refs.run import Clients
 
-from ingest_fakes import AUTH_EXPIRED, MODEL, FakeExtractor, FakeZotero, assistant, config, result
+from ingest_fakes import AUTH_EXPIRED, FakeExtractor, FakeZotero, assistant, config, result
 from refs_fakes import FakeCrossref, FakeOpenAlex
 
 KEYS = ("K1", "K2", "K3")
@@ -43,7 +44,7 @@ class FakeConsolidate:
     to the out path, in every mode that writes, the limit and the refusal included. Records argv, the working
     directory and the input files it saw."""
 
-    def __init__(self, text: str = "[]\n", mode: str = "ok", model: str = MODEL,
+    def __init__(self, text: str = "[]\n", mode: str = "ok", model: str = DEFAULT_CONSOLIDATE_MODEL,
                  data_dir: Optional[Path] = None, parts: Optional[Sequence[Tuple[str, str]]] = None):
         self.text, self.mode, self.model, self.data_dir = text, mode, model, data_dir
         self.parts = parts

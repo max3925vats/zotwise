@@ -41,7 +41,9 @@ from ..triage.apirun import CONFIG_CAP
 from ..triage.batch import ApiUnavailable
 from ..triage.context import TriageError, load_context
 from ..triage.subscription import TRIAGE_SKILL_DIR
-from .notes import write_backlog_notes
+from ..backlog_index import refresh_indexes
+from .boxes import box_pass
+from .notes import KINDS, write_backlog_notes
 from .rank import rank, rank_lines
 from .triage import DEFAULT_BATCH as TRIAGE_BATCH
 from .triage import BACKFILL_RESULT_PREFIX, RESULT_PREFIX, BacklogOptions, Outcome, Runner
@@ -295,6 +297,8 @@ def _calibrate(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Name
 
 def _notes(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
            deps: Deps) -> int:
+    if args.add_boxes:
+        return add_boxes_command(cfg, ALERTS, args.dry_run, out)
     conn = open_store(store_path(cfg.data_dir))
     try:
         line = write_backlog_notes(cfg, conn, datetime.now(timezone.utc))
@@ -302,6 +306,32 @@ def _notes(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespac
         conn.close()
     say(line or "discovery backlog notes: nothing new to list", out)
     return 0
+
+
+def add_boxes_command(cfg: Config, source: str, dry_run: bool, out: Optional[TextIO]) -> int:
+    """`backlog notes --add-boxes [--dry-run]`, and backfill's: the one-time pass, then the index. The dry run opens
+    the store read-only and writes nothing."""
+    now = datetime.now(timezone.utc)
+    conn = open_store_readonly(store_path(cfg.data_dir)) if dry_run else open_store(store_path(cfg.data_dir))
+    try:
+        for line in box_pass(cfg, conn, source, now, dry_run).lines():
+            say(line, out)
+        if not dry_run and conn is not None:
+            refresh_indexes(cfg, conn, now, (KINDS[source].folder,))
+    finally:
+        if conn is not None:
+            conn.close()
+    return 0
+
+
+def misplaced_flags(args: argparse.Namespace) -> Optional[str]:
+    """Why `--add-boxes` or `--dry-run` cannot go with this action, or None: only the box pass has a dry run, and an
+    action must never do the real thing because it ignored the flag."""
+    if args.add_boxes and args.what != "notes":
+        return f"discovery {args.action} {args.what}: --add-boxes goes with notes"
+    if args.dry_run and not args.add_boxes:
+        return f"discovery {args.action} {args.what}: --dry-run goes with notes --add-boxes"
+    return None
 
 
 def status_lines(cfg: Config) -> List[str]:
@@ -371,6 +401,9 @@ HANDLERS: Dict[str, Handler] = {"harvest": _harvest, "match": _match, "link": _l
 def backlog_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
                     out: Optional[TextIO], deps: Deps = Deps()) -> int:
     what = args.what
+    if (wrong := misplaced_flags(args)) is not None:
+        alert(wrong, out)
+        return 2
     if what == "status":
         for line in status_lines(cfg):
             say(line, out)
@@ -380,7 +413,7 @@ def backlog_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse
         alert(f"discovery backlog: the actions are {', '.join(WHATS)}", out)
         return 2
     domains = UNLOCKED_WRITERS.get(what or "")
-    if domains is None:
+    if domains is None or args.dry_run:
         return handler(cfg, items, args, out, deps)
     # The writers lock what they write; triage takes its own locks inside.
     return run_locked(cfg.data_dir, domains, f"discovery backlog {what}", lambda: handler(cfg, items, args, out, deps),
@@ -394,6 +427,9 @@ UNLOCKED_WRITERS = {"harvest": (DISCOVERY,), "match": (DISCOVERY,), "link": (DIS
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--max-mb", type=int, help=f"backlog harvest: stop after this many MB [{DEFAULT_MAX_MB}]")
+    parser.add_argument("--add-boxes", action="store_true",
+                        help="backlog or backfill notes: give the papers already listed a tick box, once; the notes "
+                             "are copied first (with --dry-run: the counts per note, nothing written)")
     parser.add_argument("--redo-month", help="backlog or backfill harvest: fetch this month (YYYY-MM) again")
     parser.add_argument("--from", dest="date_from", help="backlog triage: first alert date, YYYY-MM or YYYY-MM-DD; "
                                                          "backfill: first month, YYYY-MM")
@@ -407,5 +443,5 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                                                                    "usage limit sends the rest to the Batch API")
 
 
-__all__ = ["Deps", "HANDLERS", "WHATS", "add_arguments", "backlog_command", "status_lines", "triage_source",
+__all__ = ["Deps", "HANDLERS", "WHATS", "add_arguments", "add_boxes_command", "backlog_command", "misplaced_flags", "status_lines", "triage_source",
            "window_lines"]

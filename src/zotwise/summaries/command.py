@@ -31,7 +31,7 @@ from .library import Library, LibraryError, library_merged, library_moves, load_
 from ..refusal_fallback import models_for
 from . import fallback as summaries_fallback
 from .api_route import open_keys
-from .refused import held_back, marks_in_library, retry_model, status_lines
+from .refused import held_back, marks_in_library, status_lines
 from .run import DEFAULT_LIMIT, SummaryOptions, held_line, run_summaries
 from .store import Current, oldest_summary, read_current
 
@@ -83,7 +83,7 @@ def run_status(cfg: Config, out: TextIO) -> int:
         *([f"In an open Batch API batch: {in_batch}"] if in_batch else []),
         *([held_line(held, cfg.summary_model)] if held else []),
         "Oldest summary: " + (f"{oldest.canonical or oldest.concept_key}, {oldest.written_at[:10]}" if oldest else "none"),
-        *status_lines(marks, retry_model(cfg.summary_refusal_models)),
+        *status_lines(marks, cfg.summary_refusal_models),
         *_hidden_lines(current, {c.key for c in qualifying}, lib),
     ]
     out.write("\n".join(lines) + "\n")

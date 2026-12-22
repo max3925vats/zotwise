@@ -99,6 +99,7 @@ class RunReport:
     # The refusal fallback list in use (empty: off), the held papers queued straight to it, its counts.
     fallback: Tuple[Tuple[str, str], ...] = ()
     fallback_direct: Dict[str, str] = field(default_factory=dict)
+    refused_over_list: bool = False      # --refused without --model: fallback_direct holds every paper's first model
     fallback_tally: Tally = field(default_factory=Tally)
     fallback_extracted: Dict[str, str] = field(default_factory=dict)   # key -> the fallback model that extracted it
 

@@ -128,7 +128,7 @@ def test_a_refused_session_marks_its_equations_on_that_model(env):
     assert code == EXIT_OK and "refused" in out
     marks = read_refused(cfg.equations_path)
     assert sorted((m.item_key, m.position, m.model) for m in marks) == [
-        ("AAAA0001", 1, "claude-opus-5-5"), ("AAAA0001", 3, "claude-opus-5-5"), ("BBBB0002", 1, "claude-opus-5-5")]
+        ("AAAA0001", 1, "claude-opus-5-6"), ("AAAA0001", 3, "claude-opus-5-6"), ("BBBB0002", 1, "claude-opus-5-6")]
     # A plain run on that model skips them; another model or named keys run them; a stored answer clears the mark.
     code, out = _run(cfg, skill, dry_run=True)
     assert "due: 0" in out and "Skipped, refused on this model before: 3" in out
@@ -200,7 +200,7 @@ def test_status(env):
     out = io.StringIO()
     assert run_status(cfg, out) == 0
     text = out.getvalue()
-    assert "Null equations in the corpus: 4 in 3 papers" in text and "Due on claude-opus-5-5: 0" in text
+    assert "Null equations in the corpus: 4 in 3 papers" in text and "Due on claude-opus-5-6: 0" in text
     assert "Stored for the current extraction: 3 (transcribed 3 (high 2, medium 1))" in text
     assert "No page: 1" in text and "No PDF: 0" in text and "Refused on a model: none" in text
 
@@ -211,7 +211,7 @@ def test_without_a_snapshot_status_and_the_dry_run_say_why_nothing_is_due(env):
     out = io.StringIO()
     assert run_status(cfg, out) == 0
     text = out.getvalue()
-    assert "Due on claude-opus-5-5: 0" in text and "No PDF: 3" in text
+    assert "Due on claude-opus-5-6: 0" in text and "No PDF: 3" in text
     assert "No Zotero snapshot, so every equation counts as having no PDF" in text
     code, text = _run(cfg, skill, dry_run=True)
     assert code == EXIT_OK and "No Zotero snapshot, so every equation counts as having no PDF" in text
@@ -234,11 +234,11 @@ def test_status_counts_equations_going_straight_to_a_refusal_model_as_due(env):
     cfg, skill = env
     _run(cfg, skill, FakeTranscribe(mode="refused"))
     out = io.StringIO()
-    assert run_status(cfg, out) == 0 and "Due on claude-opus-5-5: 0" in out.getvalue()
+    assert run_status(cfg, out) == 0 and "Due on claude-opus-5-6: 0" in out.getvalue()
     with_fallback = dataclasses.replace(cfg, equations_refusal_models=(("claude-sonnet-5-5", "medium"),))
     out = io.StringIO()
     assert run_status(with_fallback, out) == 0
-    assert "Due: 3 (0 on claude-opus-5-5, 3 straight to the refusal fallback)" in out.getvalue(), out.getvalue()
+    assert "Due: 3 (0 on claude-opus-5-6, 3 straight to the refusal fallback)" in out.getvalue(), out.getvalue()
 
 
 def test_weekly_gate_counts_what_a_plain_run_would_take(env, monkeypatch):

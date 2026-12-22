@@ -30,8 +30,9 @@ _REFUSED = Action(
     model_task="ingest", long=True, paid="route", fallback_key="extract_fallback",
     line="Extract again the papers a model refused",
     help="Runs the papers whose extraction a model refused and that have no extraction yet, in model sessions. "
-         "Papers held for refusals on the same model are skipped unless you name them. Takes a few minutes per "
-         "paper; the earlier refusals stay on record.",
+         "With a refusal fallback list set, each paper starts on the first listed model that has not refused it and "
+         "goes on down the list if refused again. Papers held for refusals on the model they would run on are "
+         "skipped unless you name them. Takes a few minutes per paper; the earlier refusals stay on record.",
     params=(limit("max_papers", "papers"), ITEMS, *session_params(), ROUTE, USD, NO_FALLBACK))
 _RERUN = Action(
     name="ingest.rerun", group="papers", kind="write", words=("ingest", "rerun"), locks="library",

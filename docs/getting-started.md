@@ -7,7 +7,8 @@
   on this computer to communicate with Zotero"). In Zotero's Sync settings, set file downloads to "at sync time" so
   PDFs added on other devices reach local storage.
 - **An [Obsidian](https://obsidian.md) vault**, kept fully downloaded if it lives in iCloud.
-- **A Claude subscription with [Claude Code](https://claude.com/claude-code)** installed and logged in
+- **A Claude subscription with [Claude Code](https://claude.com/claude-code)** 2.1.354 or later (Opus 5.6, the default
+  model, needs it; `claude update` updates it) installed and logged in
   (`claude auth status`).
 - **[uv](https://docs.astral.sh/uv/)**, which installs the right Python (3.11) for you.
 - **poppler** for the equations pass (`brew install poppler`).
@@ -45,8 +46,8 @@ ignored by git. Edit the file directly, or change one value at a time with `uv r
 uv run zotwise doctor
 ```
 
-One line per check: Python and the packages, `config.toml` and its placeholders, Claude Code and whether it is
-signed in (`claude login`), each pinned skill's hash, the vault and data folders, Zotero's local API, the Reference
+One line per check: Python and the packages, `config.toml` and its placeholders, Claude Code (a warning when it is older than a
+configured model needs) and whether it is signed in (`claude login`), each pinned skill's hash, the vault and data folders, Zotero's local API, the Reference
 collections (`reference`), the collection ticked discovery papers go to (`add ticked`, which says the collection will be created when it is not found in Zotero, and says it was not checked when there is no Zotero snapshot yet: `zotwise zotero inventory` makes it checkable) and whether Zotero takes
 those writes with a key in the Keychain (`zotero writes`, at the host and port of `zotero_api`), locks (a stale one, or who holds a live one), the logs'
 size and unslimmed transcripts (`logs`), and on macOS the optional Keychain entries and the scheduled runs, the

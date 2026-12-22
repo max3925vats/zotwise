@@ -54,7 +54,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise ingest -n` | The queue and the holds | |
 | `zotwise ingest status` | Skill versions, failures, refusals, holds, model and metadata mismatches, and papers whose last rerun ended in a model mismatch | |
 | `zotwise ingest release KEY` | Clear a false wrong-PDF hold for the paper's current PDF | |
-| `zotwise ingest --refused` | Try refused papers again: on the model `-m` names, else the first of `extract_refusal_models` when that list is set (not with `--no-fallback`), else the configured model | **model** |
+| `zotwise ingest --refused` | Try refused papers again: on the model `-m` names, else each paper on the first of `extract_refusal_models` that has not refused it (the last one when all have), going on down the list in the same run if refused again; with an empty list or `--no-fallback`, the configured model | **model** |
 | `zotwise ingest rerun` | Extract papers again, for example `--extracted-with MODEL`; `rerun KEY -n` lists what would be rerun and writes nothing; every form names and refuses a listed key that was never extracted (use `ingest --items` for those); `--older-only` and `--extracted-with` skip a paper whose last rerun ended in a model mismatch (its earlier JSON stays the newest, the mismatch goes to `_invalid/`), while `rerun KEY` still runs it | **model** |
 | `zotwise all` | Index, embeddings (downloads the model once), corpus database, notes, concept pages and the concept map from the newest record per paper | |
 | `zotwise index`, `render`, `hubs` | One rendering pass alone, under the library lock; `hubs -n` shows what would change and takes no lock | |
@@ -79,7 +79,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise merges accept ID ...`, `reject ID ...` | Decide pending merges | |
 | `zotwise merges revert RUN_ID` | Take one run's merges back out | |
 | `zotwise summaries` | Concept summaries and explainers that are due | **model** |
-| `zotwise summaries status` | Coverage and what is due: the same concepts a run would send, with those marked refused and those in an open Batch API batch on lines of their own, with a retry command on the first `summary_refusal_models` model | |
+| `zotwise summaries status` | Coverage and what is due: the same concepts a run would send, with those marked refused and those in an open Batch API batch on lines of their own, with a retry command on the first `summary_refusal_models` model that has not refused them (the last one when all have) | |
 | `zotwise equations fill` | Transcribe empty equations from page images | **model** |
 | `zotwise equations status` | Empty equations and stored answers; what is due counts the equations a run would send straight to a refusal model, and leaves out equations in an open Batch API batch, which have a line of their own | |
 | `zotwise map build` | Group the hubs into the [concept map](how-it-works/concept-map.md), name the groups, write the notes (`--no-name`; `--dry-run` writes nothing and takes no lock) | **model** |
@@ -110,7 +110,7 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery triage` | Triage the due candidates; `--route`, `--usd-total` (Batch API: at most this much this run, on its route or a fallback, held to `api_usd_cap_per_run`) | **model** |
 | `zotwise discovery note` | Write or refresh the weekly note from the verdicts already in the store: the read papers no earlier weekly note listed. Rewrites today's note in place, keeping your ticks and marks; its footer ("These papers") describes the papers it lists, and it is recorded as the last discovery run's note; no network, no model; with no discovery store yet it writes nothing and creates none; `-n` lists what it would write | |
 | `zotwise discovery cuts` | What each staged cut removes; `-v` adds the no-identifier report per feed | |
-| `zotwise discovery add-ticked` | Add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed); a paper the store knows by no DOI, arXiv ID, PMID, PMC ID or ISBN is skipped and its line marked `no identifier, not added`; `-n` lists them and writes nothing | |
+| `zotwise discovery add-ticked` | Add the papers ticked in weekly, explore, backlog and backfill notes to Zotero (opens Zotero when closed); a paper the store knows by no DOI, arXiv ID, PMID, PMC ID or ISBN is skipped and its line marked `no identifier, not added`; `-n` lists them and writes nothing | |
 | `zotwise discovery add-ticked --list NAME` | Add the ticked papers of an imported reading list; says how many it would add and how many are in Zotero already ("Ticked papers: N to add, M already in Zotero"), then asks (`--yes` does not ask); says "Nothing to add" and asks nothing when every ticked paper is already in Zotero | |
 | `zotwise discovery explore (--collection NAME \| --recent DAYS)` | An [explore run](how-it-works/explore.md): the estimate, then the pull, score and note (network); `--estimate` stops after the estimate (it still asks OpenAlex and stores the seeds' OpenAlex IDs; `-n` writes nothing), `--yes` goes past `explore_max_papers`; `--name`, `--years`, `--all-citers`, `--no-citers` | |
 | `zotwise discovery explore list` / `show NAME` | The explore runs; one run seed by seed | |
@@ -127,6 +127,8 @@ One meaning everywhere, in `zotwise` and the scripts:
 | `zotwise discovery compact` | Give the space the tidy freed back to the disk (SQLite `VACUUM` on the store, then the embedding cache); both locks, refused while either is held or when free disk is less than the larger file; prints sizes before and after | |
 | `zotwise discovery preprints published` | One-time catch-up: stored preprints looked up for a published version (network) | |
 | `zotwise discovery backlog ...` | One-time catch-up on old Scholar Alerts (still in development) | |
+| `zotwise discovery backlog notes` | Write the backlog's read papers into their notes by concept, and the index `Backlog.md`; `backfill notes` does the same for `Backfill/` | |
+| `zotwise discovery backlog notes --add-boxes` | Give the papers already listed a tick box, once; copies the notes to `data/discovery/note-backups/` first; `-n` gives the counts per note and writes nothing (it goes with `--add-boxes` only). `backfill notes --add-boxes` for those | |
 | `zotwise discovery backfill ...` | Past months of the feeds: harvest, rank, triage (**model**), notes, status | |
 
 ## Control and settings

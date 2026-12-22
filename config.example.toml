@@ -9,7 +9,7 @@ zotero_api = "http://localhost:23119/api/users/0"
 zotero_data_dir = "~/Zotero"
 
 # Ingest. The pinned extraction model: a full model ID, never an alias.
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 # The pinned effort, passed to every extraction session as --effort, so a change in
 # Claude Code's default never changes production silently. One of low, medium, high, xhigh, max.
 # `zotwise ingest --effort` overrides it for one run.
@@ -29,7 +29,7 @@ scope_collections = []
 # scope_collections = ["Topic/Subtopic"]   # off by default (whole library)
 
 # Pass 2 merges: the consolidate session's model (a full model ID) and effort.
-consolidate_model = "claude-opus-5-5"
+consolidate_model = "claude-opus-5-6"
 consolidate_effort = "high"
 
 # Concept summaries and explainers on hubs. A concept with at least summary_min_papers
@@ -42,7 +42,7 @@ explainer_long_min_papers = 5
 # papers leaving never trigger a rewrite.
 summary_refresh_min_added = 2
 # The summaries session's model (a full model ID) and effort.
-summary_model = "claude-opus-5-5"
+summary_model = "claude-opus-5-6"
 summary_effort = "high"
 
 # The concept map: areas, groups and hubs in data/concept_map.yaml, rendered as index notes in map_dir.
@@ -56,11 +56,11 @@ map_place_min_share = 0.4
 # hub out at a time; the lowest bar at which 95 percent of them land back in their own group). Needs
 # embedding_model; without it the second pass is skipped.
 map_place_min_similarity = 0.3
-map_model = "claude-opus-5-5"
+map_model = "claude-opus-5-6"
 map_effort = "high"
 
 # Equations fill pass: the session that transcribes null equations from page images.
-equations_model = "claude-opus-5-5"
+equations_model = "claude-opus-5-6"
 equations_effort = "high"
 
 # Ask: `zotwise ask eval`, the evaluation of the ask-library skill, on the subscription only.
@@ -148,18 +148,18 @@ check_workers = 0                      # processes for `zotwise check` and `chec
 # first listed model they are not held or marked on. A list may not name the step's own model (for consolidate: not
 # at the same effort). `--no-fallback` turns it off for one run. Discovery triage
 # has its own list (triage_refusal_models, below). To switch ingest on, for example:
-#   extract_refusal_models = ["claude-opus-5:high"]
+#   extract_refusal_models = ["claude-opus-5-5:high", "claude-opus-5:high"]
 extract_refusal_models = []            # ingest
 summary_refusal_models = []            # zotwise summaries
 equations_refusal_models = []          # zotwise equations fill
 consolidate_refusal_models = []        # zotwise consolidate
 map_refusal_models = []                # zotwise map name
 # Optional, off by default: to switch a step on, replace its line above, for example
-#   extract_refusal_models = ["claude-opus-5:high"]
-#   summary_refusal_models = ["claude-opus-5:high"]
-#   equations_refusal_models = ["claude-opus-5:high"]
-#   consolidate_refusal_models = ["claude-opus-5:high"]
-#   map_refusal_models = ["claude-opus-5:high"]
+#   extract_refusal_models = ["claude-opus-5-5:high", "claude-opus-5:high"]
+#   summary_refusal_models = ["claude-opus-5-5:high", "claude-opus-5:high"]
+#   equations_refusal_models = ["claude-opus-5-5:high", "claude-opus-5:high"]
+#   consolidate_refusal_models = ["claude-opus-5-5:high", "claude-opus-5:high"]
+#   map_refusal_models = ["claude-opus-5-5:high", "claude-opus-5:high"]
 
 # References. Your email, sent to Crossref only (mailto= and User-Agent) for its
 # polite pool; nothing else is sent. Leave empty to run without it (Crossref's slower public pool).

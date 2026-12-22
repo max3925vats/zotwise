@@ -121,6 +121,9 @@ What the status lines mean, where people misread them most:
   number for it yet, which is not 0. Only session logs hold readings: an experiment's reading counts only while no
   production session has logged since, for the status and every cap check alike; the ask server's log, run logs
   and the scripts' logs never end or replace a reading.
+- **Extracted papers per model** counts each paper under the model its newest extraction asked for.
+  `refused_then_extracted_elsewhere` counts those one model refused and another, not the configured one, extracted;
+  a paper extracted by the model that refused it before is not counted, and the fallback list plays no part.
 - **Last successful render** is recorded by every render of the configured vault (`all`, `render`, `hubs`, and
   the render inside ingest, summaries and the weekly run); it reads "not recorded yet" until the first one after an
   update.

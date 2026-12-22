@@ -138,7 +138,18 @@ for _src, _what in (("backlog", "the old alert e-mails"), ("backfill", "the past
         Action(name=f"{_src}.notes", group="backlog", kind="write", words=(*_words, "notes"), locks="discovery",
                line=f"Write the notes for {_what}",
                help=f"Writes the vault notes listing the triaged papers from {_what}. No network or model; "
-                    f"rewrites only those notes."),
+                    f"rewrites only those notes, and their index."),
+        Action(name=f"{_src}.notes.add_boxes", group="backlog", kind="write", words=(*_words, "notes"),
+               fixed=("--add-boxes",), locks="discovery",
+               line=f"Give the papers already in the {_src} notes a tick box",
+               help=f"A one-time pass over the {_src} notes: each listed paper's line gets a tick box, as new lines "
+                    f"have. Your own words in a line stay, and so do lines whose bullet or hidden tag you took off. "
+                    f"The notes are copied to data/discovery/note-backups first. No network or model; takes seconds, "
+                    f"and a second pass changes nothing."),
+        Action(name=f"{_src}.notes.add_boxes.dry_run", group="backlog", kind="read", words=(*_words, "notes"),
+               fixed=("--add-boxes", "--dry-run"),
+               line=f"Give the papers already in the {_src} notes a tick box (dry run)",
+               help=f"Counts, note by note, the lines of the {_src} notes that would get a tick box. Writes nothing."),
         Action(name=f"{_src}.status", group="backlog", kind="read", words=(*_words, "status"),
                line=f"How far {_what} are", help=f"Counts what is harvested, ranked and triaged in {_what}. "
                                                  f"Reads only."),

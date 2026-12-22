@@ -24,7 +24,7 @@ from ...console import alert, say
 from ...lock import BOTH, DISCOVERY, LockHeld, locks, run_locked
 from ...exit_codes import EXIT_LOCK
 from ...net.services import crossref_client, europepmc_client, openalex_client
-from ..backlog.command import Deps, triage_source, window_lines
+from ..backlog.command import Deps, add_boxes_command, misplaced_flags, triage_source, window_lines
 from ..backlog.notes import write_backlog_notes
 from ..backlog.windows import BACKFILL, spend
 from ..queue import cut_ids
@@ -189,6 +189,8 @@ def _triage(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespa
 
 def _notes(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace, out: Optional[TextIO],
            deps: Deps) -> int:
+    if args.add_boxes:
+        return add_boxes_command(cfg, BACKFILL, args.dry_run, out)
     conn = open_store(store_path(cfg.data_dir))
     try:
         line = write_backlog_notes(cfg, conn, datetime.now(timezone.utc), BACKFILL)
@@ -204,6 +206,9 @@ HANDLERS: Dict[str, Handler] = {"harvest": _harvest, "rank": _rank, "triage": _t
 def backfill_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespace,
                      out: Optional[TextIO], deps: Deps = Deps()) -> int:
     what = args.what
+    if (wrong := misplaced_flags(args)) is not None:
+        alert(wrong, out)
+        return 2
     if what == "status":
         for line in status_lines(cfg):
             say(line, out)
@@ -212,7 +217,7 @@ def backfill_command(cfg: Config, items: Sequence[Dict[str, Any]], args: argpars
     if handler is None:
         alert(f"discovery backfill: the actions are {', '.join(WHATS)}", out)
         return 2
-    if what == "notes":
+    if what == "notes" and not args.dry_run:
         # The notes write the Discovery folder; harvest, rank and triage take their locks inside.
         return run_locked(cfg.data_dir, (DISCOVERY,), "discovery backfill notes",
                           lambda: handler(cfg, items, args, out, deps), lambda m: alert(m, out))

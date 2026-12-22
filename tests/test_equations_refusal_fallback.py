@@ -14,6 +14,7 @@ from typing import Dict, List, Set, Tuple
 
 import pytest
 
+from zotwise.config import DEFAULT_CONSOLIDATE_MODEL
 from zotwise.batch_api import ApiRun
 from zotwise.equations.run import EXIT_LIMIT, EXIT_OK, FillOptions, run_fill
 from zotwise.equations.store import connect, mark_refused, read_current, read_refused
@@ -23,7 +24,7 @@ from equations_fakes import EXTRACTED_AT, FakeRenderer, FakeTranscribe, add_item
     rows, write_record
 from skill_api_fakes import FakeSkillBatches, unpack
 
-MAIN = "claude-opus-5-5"
+MAIN = DEFAULT_CONSOLIDATE_MODEL
 OPUS5 = "claude-opus-5"
 SONNET = "claude-sonnet-5-5"
 A, B = "AAAA0001", "BBBB0002"
@@ -362,3 +363,11 @@ def test_a_batch_dry_run_cuts_the_straight_to_fallback_list_at_the_limit_as_the_
     code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), dry_run=True, route="batch_api", limit=2)
     assert code == EXIT_OK, text
     assert "not in the price above: 1 sent straight to a refusal model" in text, text
+
+
+def test_with_two_models_a_paper_refused_only_by_the_main_one_stops_at_the_first(env):
+    cfg, skill = env
+    fake = ByModel(cfg.data_dir, {MAIN: {A}})
+    code, text = _run(_with(cfg, (SONNET, "high"), (OPUS5, "high")), skill, fake)
+    assert code == EXIT_OK, text
+    assert [m for m, e, k in fake.calls] == [MAIN, SONNET, SONNET]

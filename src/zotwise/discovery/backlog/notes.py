@@ -3,9 +3,9 @@
 After each `backlog triage` run (and by `discovery backlog notes`), every backlog read verdict (or close, before
 paper-triage 0.3.0) not yet in a backlog note is added to the note of its first hub (no hub: `Other.md`), under a heading per alert year (the
 newest alert that sighted it), newest year first, then by score. Items are the Sunday note's lines
-(note.item_lines), `Found by: scholar_alert (backlog)`, a preprint marked as not peer reviewed; no boxes. Each
-listed item gets a `shown` row (section `backlog`), so saves and the 28-day unsaved negative count as weekly ones
-do, and past-note updating (pastnotes.py) moves saved papers to `## Added to library` in these notes too.
+(note.item_lines), each with a tick box (a ticked paper is added to Zotero, discovery/adds), `Found by:
+scholar_alert (backlog)`, a preprint marked as not peer reviewed. Each listed item gets a `shown` row (section
+`backlog`), so a save counts as a weekly one does (an unread paper never counts against it, labels.py), and past-note updating (pastnotes.py) moves saved papers to `## Added to library` in these notes too.
 
 A note is never rebuilt. The first items create it; later items are inserted under their year heading (after the
 last line of that year's section; the heading is added in year order when missing) and every other line stays as
@@ -23,6 +23,8 @@ Their count goes in the summary line and in one line under the header of the sou
 no hub: the only line a note ever has rewritten in place. It is added (with the note, when there is none yet)
 when the count is above 0, changed when the count changes and removed at 0; every other line stays.
 
+The index of these notes (backlog_index.py) is refreshed after every write here.
+
 Backlog candidates whose preprint is in the library are listed apart, in one note of their own
 (library_preprints.py), never in a hub's note.
 """
@@ -38,13 +40,14 @@ from typing import AbstractSet, Callable, Dict, List, NamedTuple, Optional, Tupl
 
 from ...config import Config
 from ...render.concepts import hub_stem
+from ..backlog_index import refresh_indexes
 from ..feeds import BUILT
+from ..hub_notes import BACKFILL_FOLDER, BACKLOG_FOLDER, CALIBRATION_PREFIX as NOTE_PREFIX
 from ..library_preprints import write_backlog_note
 from ..note import Item, _item, hub_linker, item_lines, write_atomic
 from ..pastnotes import ADDED_HEADING
 from ..labels import READ_LIKE_SQL
 from ..queue import cut_ids
-from .calibrate import NOTE_PREFIX
 from .windows import ALERTS, BACKFILL, could_not_score_ids, ranked_version, windows
 
 SECTION = "backlog"
@@ -53,6 +56,8 @@ UNSCORED_PREFIX = "Could not be scored:"
 OTHER = "Other"
 FOUND_BY = "Found by: scholar_alert."
 UNKNOWN = "Unknown year"
+HOW = ("Tick a paper's box to add it to Zotero on the next run or with `zotwise discovery add-ticked`; saving from its "
+       "DOI link with the Zotero Connector works too. Papers in the library move to Added to library on the next run.")
 _YEAR = re.compile(r"^## (\d{4}|Unknown year)$")
 
 # Each item's score is the one under the version its triage batch recorded (the cold score), never a newer learned
@@ -82,10 +87,10 @@ class Kind(NamedTuple):
 
 
 KINDS = {
-    ALERTS: Kind("Backlog", SECTION, "discovery-backlog", "Backlog",
+    ALERTS: Kind(BACKLOG_FOLDER, SECTION, "discovery-backlog", "Backlog",
                  "Papers from the Scholar Alerts backlog that triage called read, by the year of the "
                  "alert that found them."),
-    BACKFILL: Kind("Backfill", "backfill", "discovery-backfill", "Backfill",
+    BACKFILL: Kind(BACKFILL_FOLDER, "backfill", "discovery-backfill", "Backfill",
                    "Papers from the backfill of past months that triage called read, by year of "
                    "publication."),
 }
@@ -120,7 +125,7 @@ def _lines(conn: sqlite3.Connection, row: sqlite3.Row, link: Callable[[str], str
     item: Item = _item(conn, row, row["reason"] or "", row["verdict"], hubs)
     if source == BACKFILL:
         item = dataclasses.replace(item, feeds=_backfill_feeds(conn, int(row["cand_id"])))
-    lines = item_lines(item, link)
+    lines = item_lines(item, link, box=True)
     tail = lines[1].replace(FOUND_BY, "Found by: scholar_alert (backlog).") if source == ALERTS else lines[1]
     if row["is_preprint"]:
         tail += " Preprint, not peer reviewed."
@@ -135,8 +140,7 @@ def note_header(hub: str, day: str, source: str = ALERTS) -> str:
     kind = KINDS[source]
     return "\n".join(["---", f"type: {kind.type}", f"hub: {json.dumps(hub)}", f"created: {day}", "---",
                       f"# {kind.title}: {hub}", "",
-                      f"{kind.blurb} Click a DOI link and save with the Zotero Connector; saved papers move to Added "
-                      "to library on the next run.", ""])
+                      f"{kind.blurb} {HOW}", ""])
 
 
 def insert_items(text: str, by_year: Dict[str, List[str]]) -> str:
@@ -196,6 +200,7 @@ def write_backlog_notes(cfg: Config, conn: sqlite3.Connection, now: datetime, so
             "note lists them" if unscored else "")
     line = _write(cfg, conn, now, source)
     _unscored_line(cfg, now, source, unscored)
+    refresh_indexes(cfg, conn, now, (KINDS[source].folder,))
     return "; ".join(x for x in (line, tail) if x)
 
 
@@ -278,5 +283,5 @@ def _write(cfg: Config, conn: sqlite3.Connection, now: datetime, source: str) ->
     return f"{line}; {published}" if published else line
 
 
-__all__ = ["KINDS", "UNSCORED_PREFIX", "insert_items", "note_header", "note_name", "notes_folder",
+__all__ = ["HOW", "KINDS", "UNSCORED_PREFIX", "insert_items", "note_header", "note_name", "notes_folder",
            "set_unscored_line", "unscored_count", "unscored_text", "write_backlog_notes"]

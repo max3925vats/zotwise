@@ -57,7 +57,7 @@ ACTIONS: Dict[str, tuple] = {
               ("files", "tick_list", "all_seen", "dry_run"),
               ["discovery ticks import close_papers.md --list close-2026-12",
                "discovery ticks import not_sample.md --list not-sample-2026-12 --all-seen -n"]),
-    "add-ticked": ("add the papers ticked in weekly and explore notes to Zotero (opens Zotero when closed; "
+    "add-ticked": ("add the papers ticked in weekly, explore, backlog and backfill notes to Zotero (opens Zotero when closed; "
                    "writes new Zotero items)", None,
                    ("dry_run", "tick_list", "yes"), ["discovery add-ticked -n",
                                                      "discovery add-ticked --list close-2026-12 -n"]),
@@ -70,10 +70,10 @@ ACTIONS: Dict[str, tuple] = {
                 "rematch_status", "sample", "exclude", "out", "seed", "files", "refresh", "fill", "dry_run"),
                ["discovery alerts status", "discovery alerts confidence --dry-run"]),
     "backlog": ("the alert backlog: harvest, match, link, rank, triage (starts model sessions), notes",
-                tuple(BACKLOG_WHATS), ("max_mb", "limit", *WINDOW, "batch", "route", *SESSION),
+                tuple(BACKLOG_WHATS), ("max_mb", "limit", *WINDOW, "batch", "route", "add_boxes", "dry_run", *SESSION),
                 ["discovery backlog status", "discovery backlog triage -r batch_api --usd-cap 20"]),
     "backfill": ("past months from the feeds: harvest, rank, triage (starts model sessions), notes",
-                 tuple(BACKFILL_WHATS), ("feeds", "limit", *WINDOW, "batch", "route", *SESSION),
+                 tuple(BACKFILL_WHATS), ("feeds", "limit", *WINDOW, "batch", "route", "add_boxes", "dry_run", *SESSION),
                  ["discovery backfill status", "discovery backfill harvest --from 2026-01 --to 2026-06"]),
     "explore": ("older papers around a collection or recent additions: estimate, pull and score (network), list, "
                 "show, triage (starts model sessions), note (rewrites a run's note from the store), migrate (network: one "
@@ -110,6 +110,8 @@ OWN_HELP: Dict[Tuple[str, str], str] = {
     ("explore", "limit"): f"explore triage: {LIMIT_TRIAGE}",
     ("backlog", "route"): "backlog triage: the route, required (no default)",
     ("backlog", "limit"): f"backlog match: at most N listings; backlog triage: {LIMIT_TRIAGE}",
+    ("backlog", "dry_run"): "with notes --add-boxes: the counts per note; writes nothing",
+    ("backfill", "dry_run"): "with notes --add-boxes: the counts per note; writes nothing",
     ("backfill", "route"): "backfill triage: the route, required (no default)",
     ("backfill", "limit"): f"backfill triage: {LIMIT_TRIAGE}",
     ("backfill", "feeds"): f"harvest: comma-separated, of {', '.join(BACKFILL_FEEDS)} [all of them]",

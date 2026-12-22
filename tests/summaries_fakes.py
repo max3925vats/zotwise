@@ -13,10 +13,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from ruamel.yaml import YAML
 
+from zotwise.config import DEFAULT_CONSOLIDATE_MODEL
 from zotwise.ingest.driver import Options, run_ingest
 from zotwise.refs.run import Clients
 
-from ingest_fakes import AUTH_EXPIRED, MODEL, FakeExtractor, FakeZotero, assistant, config, result
+from ingest_fakes import AUTH_EXPIRED, FakeExtractor, FakeZotero, assistant, config, result
 from refs_fakes import FakeCrossref, FakeOpenAlex
 
 LONG_HEADINGS = ("What it is", "How it works", "Variants and related ideas", "Pitfalls and practical notes")
@@ -109,7 +110,7 @@ class FakeSummarize:
     concept refuses every batch it is in. Records argv, cwd and the input files each saw."""
 
     def __init__(self, mode: str = "ok", make: Make = default_make, modes: Optional[List[str]] = None,
-                 data_dir: Optional[Path] = None, model: str = MODEL,
+                 data_dir: Optional[Path] = None, model: str = DEFAULT_CONSOLIDATE_MODEL,
                  refuse_if: Optional[Callable[[List[str]], bool]] = None):
         self.mode, self.make, self.modes, self.data_dir, self.model = mode, make, modes, data_dir, model
         self.refuse_if = refuse_if

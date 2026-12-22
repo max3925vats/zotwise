@@ -7,6 +7,10 @@ before the next paper), then on the next listed model if that one refuses too. `
 says when it starts. A paper already held for refusals on the run's model starts on the first listed model it is not
 held on, in plain and auto runs alike.
 
+`ingest --refused` without a named model has no model of its own (`refused_run`): each paper starts on the first
+listed model that has not refused it (`selection.refused_start`), and there one refusal, not a hold, is enough to pass
+a model over, so no paper is sent back to a model that refused it while another listed one is left.
+
 Each fallback session is an ordinary extraction session or Batch API request on that model: the same skill, checks,
 temp folder and page coverage rules; the driver records it with the fallback's model (`model_requested`), so a
 refusal there counts on the fallback model and holds stay per model. Claude Code's own switch stays off
@@ -21,6 +25,7 @@ from . import api_route
 from . import state as st
 from .extract import MODEL_MISMATCH, OK, REFUSED, Context, Outcome
 from .queue import Candidate
+from .selection import refused_start
 
 __all__ = ["IngestFallback", "extract_api", "redirects", "starts_fallback"]
 
@@ -62,6 +67,7 @@ class IngestFallback:
     redirect: Dict[str, Model] = field(default_factory=dict)
     tally: Tally = field(default_factory=Tally)
     extracted: Dict[str, str] = field(default_factory=dict)     # key -> the fallback model that extracted it
+    refused_run: bool = False       # --refused over the list: `redirect` holds every paper's first model
 
     def first(self, ctx: Context, key: str) -> Context:
         """The context of a paper's first session this run: the run's, or its first listed model."""
@@ -70,6 +76,18 @@ class IngestFallback:
 
     def is_fallback(self, ctx: Context) -> bool:
         return bool(self.models) and (ctx.model, ctx.effort) != self.main
+
+    def passed_over(self, conn: Any, key: str, version: str) -> Set[str]:
+        """The models a paper is not sent on to: those it is held on, or under `refused_run` all that refused it."""
+        if self.refused_run:
+            return st.refused_models(conn, version).get(key, set())
+        return st.held_models(conn, key, version)
+
+    def below(self, model: str) -> Sequence[Model]:
+        """The listed models after `model`, all of them when it is not listed. A run can be given a listed model
+        with --model, and its refusals then go down the list, never back up to a model passed over by hand."""
+        at = next((i for i, m in enumerate(self.models) if m[0] == model), None)
+        return self.models if at is None else self.models[at + 1:]
 
     def note(self, used: Context, o: Outcome) -> None:
         """Count a session that ran on a fallback model."""
@@ -88,14 +106,11 @@ class IngestFallback:
         model goes on only once `starts_fallback` says so; a refusal on a fallback model goes on to the next one."""
         if not self.models or o.outcome != REFUSED:
             return None
-        held = st.held_models(conn, o.item_key, used.version)
-        if (used.model, used.effort) == self.main:
-            if not starts_fallback(self.main[0] in held):
-                return None
-            after: Optional[Model] = None
-        else:
-            after = (used.model, used.effort)
-        nxt = next_model(self.models, after, skip=lambda m: m[0] in held)
+        if (used.model, used.effort) == self.main and \
+                not starts_fallback(self.main[0] in st.held_models(conn, o.item_key, used.version)):
+            return None
+        over = self.passed_over(conn, o.item_key, used.version)
+        nxt = next_model(self.below(used.model), skip=lambda m: m[0] in over)
         return None if nxt is None else replace(used, model=nxt[0], effort=nxt[1])
 
     def walk(self, conn: Any, key: str, ctx: Context, run_one: Callable[[Context], Optional[str]],
@@ -121,6 +136,10 @@ def extract_api(conn: Any, queue: List[Candidate], ctx: Context, report: Any, co
     goes through `api_route.extract_api`; the whole run, fallbacks included, stays within the cap by the ceilings
     already submitted (`report.api_ceiling`)."""
     direct = [c for c in queue if c.item_key in fb.redirect]
+    start_on = {}
+    if fb.refused_run:
+        # Read again here: after a usage limit the rest of a run comes this way, some of it refused since it began.
+        start_on = refused_start([c.item_key for c in direct], st.refused_models(conn, ctx.version), fb.models)
     first = [c for c in queue if c.item_key not in fb.redirect]
     start = len(report.outcomes)
     api_route.extract_api(conn, first, ctx, report, con, cfg, lock, api, record, supersede, restore, again, requeued)
@@ -149,6 +168,13 @@ def extract_api(conn: Any, queue: List[Candidate], ctx: Context, report: Any, co
                              and got[c.item_key].outcome != REFUSED],
                      stopped=report.stopped)
 
-    run_rounds(items, fb.models, runner, fb.tally,
-               skip=lambda c, m: m[0] in st.held_models(conn, c.item_key, ctx.version),
+    # A paper already held starts anywhere on the list; one this run's own model refused goes on below that model.
+    below = {m[0] for m in fb.below(fb.main[0])}
+
+    def skip(c: Candidate, m: Model) -> bool:
+        if start_on.get(c.item_key) == m:
+            return False        # its first model, which may be one it was refused on (the last, or named by hand)
+        return (c.item_key in held_now and m[0] not in below) or m[0] in fb.passed_over(conn, c.item_key, ctx.version)
+
+    run_rounds(items, fb.models, runner, fb.tally, skip=skip,
                key=lambda c: c.item_key)

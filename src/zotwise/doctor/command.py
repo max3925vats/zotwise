@@ -31,7 +31,7 @@ def run_checks(offline: bool, probes: c.Probes, config_path: Path = CONFIG_PATH,
     out = c.python_and_package() + c.modules()
     config_checks, cfg = c.config(config_path)
     out += config_checks
-    out.append(c.claude_cli(probes))
+    out.append(c.claude_cli(probes, cfg))
     out.append(c.claude_login(probes))
     out += c.skills(cfg, root)
     if cfg is None:

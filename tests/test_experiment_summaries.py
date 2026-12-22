@@ -45,7 +45,7 @@ def test_repeats_write_their_files_store_nothing_and_report(tmp_path: Path):
     code, text = _run(cfg, skill, fake)
     assert code == 0 and len(fake.calls) == 2
     root = cfg.data_dir / "experiments" / "sum1"
-    arm = next(p for p in root.iterdir() if p.is_dir() and p.name.startswith("claude-opus-5-5_high"))
+    arm = next(p for p in root.iterdir() if p.is_dir() and p.name.startswith("claude-opus-5-6_high"))
     assert (arm / "summaries.1.yaml").is_file() and (arm / "summaries.2.yaml").is_file()
     assert not cfg.summaries_path.exists()
     # Both parts due for every named concept.

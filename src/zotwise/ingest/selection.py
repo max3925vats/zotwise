@@ -1,9 +1,10 @@
 """Which papers a `--refused` run or an `ingest rerun` takes. Pure functions of the
 decided candidates, the holds and the files under out/; nothing is moved or written here."""
 
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..config import Config
+from ..refusal_fallback import Model, next_model
 from ..render.corpus import newest_per_key, parse_version
 from .queue import EXTRACTED, Candidate, order, read_record
 
@@ -26,10 +27,18 @@ def refused_run(refused: Set[str], items: Optional[List[str]], extracted: Set[st
     return sorted(refused - extracted)
 
 
-def refused_holds(holds: Dict[str, List[str]], run_model: str, named: Optional[List[str]]) -> Set[str]:
-    """Under `--refused` a refusal hold applies only when it is on the run's model, and not to a paper
-    named with --items. Holds on other models do not apply."""
-    return {k for k, models in holds.items() if run_model in models and k not in set(named or [])}
+def refused_start(keys: Sequence[str], refused_by: Dict[str, Set[str]], models: Sequence[Model]) -> Dict[str, Model]:
+    """Under `--refused` with a fallback list and no named model: the model each paper starts on, the first listed
+    one that has not refused it (one refusal is enough), else the last, where a hold applies as on any model."""
+    return {k: next_model(models, skip=lambda m: m[0] in refused_by.get(k, set())) or models[-1] for k in keys}
+
+
+def refused_holds(holds: Dict[str, List[str]], run_model: str, named: Optional[List[str]],
+                  start: Dict[str, Model]) -> Set[str]:
+    """Under `--refused` a refusal hold applies only when it is on the model the paper starts on (`start`, else the
+    run's), and not to a paper named with --items. Holds on other models do not apply."""
+    return {k for k, models in holds.items()
+            if (start[k][0] if k in start else run_model) in models and k not in set(named or [])}
 
 
 def rerun_blocks(decided: Dict[str, Candidate], failure_held: Set[str], holds: Dict[str, List[str]],

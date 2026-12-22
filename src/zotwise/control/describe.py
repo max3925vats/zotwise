@@ -150,6 +150,12 @@ DESCRIBE: Dict[str, str] = {
     "corpus.papers.extracted_with_other_model_and_refused_before": "How many of extracted_with_other_model were "
                                                                    "also refused by some model before. An overlap, "
                                                                    "not a cause.",
+    "corpus.papers.extracted_by_model": "Extracted papers per model the newest kept extraction requested, most "
+                                        "first. A paper whose extraction was never recorded is not in it.",
+    "corpus.papers.refused_then_extracted_elsewhere": "Papers one model refused at the current skill version and "
+                                                      "another extracted, other than the configured one. A paper "
+                                                      "extracted on the model that refused it is not counted, and "
+                                                      "the refusal fallback list plays no part.",
     "corpus.papers.refusal_fallback": "The models the refusal fallback sends refused papers to "
                                       "(extract_refusal_models); empty means the fallback is off.",
     "corpus.database.built": "When data/corpus.sqlite was last written.",
@@ -229,7 +235,8 @@ DESCRIBE: Dict[str, str] = {
                                 "compact` would give back to the disk, in MB; null with no store.",
     "discovery.no_identifier": "Candidates outside the library with no DOI, arXiv, PubMed or PMC ID, or ISBN: what "
                                "the no_identifier cut removes (whether or not it is on).",
-    "discovery.ticked_added": "Papers ticked in Discovery notes and added to Zotero so far.",
+    "discovery.ticked_added": "Papers ticked in Discovery notes (weekly, explore, backlog and backfill) and added to Zotero "
+                               "so far.",
     "discovery.ticked_already": "Papers ticked in Discovery notes that were in Zotero already, so not added.",
     "discovery.reference_papers": "Library papers in the discovery_reference_collections, which discovery ignores; "
                                   "null when none are named or the Zotero snapshot cannot say.",

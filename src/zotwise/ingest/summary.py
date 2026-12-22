@@ -231,8 +231,9 @@ def dry_run(r: RunReport, verbose: bool = False) -> List[str]:
     lines += ([r.caps_line] if verbose and r.caps_line else []) + _fallback(r)
     lines += r.override_lines() + r.scope_lines()
     if r.fallback_direct:
-        # Held for refusals on the run's model, queued straight to the first listed model.
-        lines.append("Held for refusals, going straight to the fallback: " + capped(
+        # Held for refusals on the run's model, queued straight to a listed one; or a --refused run's papers.
+        lines.append(("Refused papers start on: " if r.refused_over_list else
+                      "Held for refusals, going straight to the fallback: ") + capped(
             [f"{k} ({m})" for k, m in r.fallback_direct.items()], verbose))
     in_run = {c.item_key for c in r.queue}
     for i, c in enumerate(shown, 1):

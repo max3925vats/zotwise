@@ -57,7 +57,7 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `model`, `effort` | (required; the template has `claude-opus-5-5`), `high` | The pinned extraction model (a full ID, never an alias) and effort; without `model`, ingest refuses |
+| `model`, `effort` | (required; the template has `claude-opus-5-6`), `high` | The pinned extraction model (a full ID, never an alias) and effort; without `model`, ingest refuses |
 | `priority_collections` | `[]` | Collections extracted first, highest priority first |
 | `ingest_limit` | 5 | Papers per run without `--limit` |
 | `item_types`, `extract_tag` | journal and magazine articles, conference papers, preprints, reports, book sections; `extract` | Which items are eligible |
@@ -67,13 +67,13 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `consolidate_model`, `consolidate_effort` | `claude-opus-5-5`, `high` | Concept merges |
-| `summary_model`, `summary_effort` | `claude-opus-5-5`, `high` | Concept summaries |
+| `consolidate_model`, `consolidate_effort` | `claude-opus-5-6`, `high` | Concept merges |
+| `summary_model`, `summary_effort` | `claude-opus-5-6`, `high` | Concept summaries |
 | `summary_min_papers` | 3 | Papers a concept needs for a summary and a short explainer; also the main/sparse hub split and which hubs are nodes of the concept map (no separate map key) |
 | `explainer_long_min_papers` | 5 | Papers a concept needs for a long explainer |
 | `summary_refresh_min_added` | 2 | New papers that make a summary due again |
-| `equations_model`, `equations_effort` | `claude-opus-5-5`, `high` | Equations fill |
-| `map_model`, `map_effort` | `claude-opus-5-5`, `high` | Naming the [concept map](how-it-works/concept-map.md)'s groups |
+| `equations_model`, `equations_effort` | `claude-opus-5-6`, `high` | Equations fill |
+| `map_model`, `map_effort` | `claude-opus-5-6`, `high` | Naming the [concept map](how-it-works/concept-map.md)'s groups |
 | `map_place_min_share` | 0.4 | How much a new hub must share with a group (shared papers over the smaller hub's papers) to be placed in it at a render; below it the hub goes to the second pass by meaning |
 | `map_place_min_similarity` | 0.3 | The cosine similarity (of mean cached Related vectors) a hub needs to its closest group in the second pass, which also needs a 0.02 lead over the next group; below it the hub waits as unplaced. Calibrated on the library: the lowest bar at which 95 percent of placed hubs, each left out once, land back in their own group. Needs `embedding_model` |
 | `triage_model`, `triage_effort` | `claude-opus-5`, `medium` | Discovery triage |
@@ -95,7 +95,7 @@ value and comment, the placeholder flag, doctor's verdict and whether `config se
 | `api_batch_poll_minutes` | 5 | How often a Batch API run asks whether its batch has ended (at least 1); `--poll-minutes N` sets it for one run |
 | `api_usd_cap_per_run` | 20 | The most one Batch API run may spend, in US dollars: ingest, summaries, equations, triage and the experiments. A `--usd-total` can only lower it; the `--usd-cap` of backlog, backfill and explore triage sets that run's cap in its place |
 | `check_workers` | 0 | Processes for the checks; 0 is the core count minus one |
-| `extract_refusal_models`, `summary_refusal_models`, `equations_refusal_models`, `consolidate_refusal_models`, `map_refusal_models` | `[]` | Opt-in [refusal fallback](how-it-works/automation.md#refusal-fallback-opt-in), as `"MODEL:EFFORT"`; empty is off |
+| `extract_refusal_models`, `summary_refusal_models`, `equations_refusal_models`, `consolidate_refusal_models`, `map_refusal_models` | `[]` | Opt-in [refusal fallback](how-it-works/automation.md#refusal-fallback-opt-in), as `"MODEL:EFFORT"`, tried in order; empty is off |
 | `triage_refusal_models` | `["claude-sonnet-5-5:medium"]` | The one refusal fallback on by default: triage candidates the main model refuses alone go to these models, on the same route; `[]` turns it off |
 | `docling_page_marker` | `""` | The page marker in Markdown attachments, a regex whose one group is the page number |
 

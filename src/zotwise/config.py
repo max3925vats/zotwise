@@ -130,7 +130,7 @@ EXTRACT_INPUTS = ("pdf", "md", "mixed")
 # The levels `claude --effort` takes.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_EFFORT = "high"
-DEFAULT_CONSOLIDATE_MODEL = "claude-opus-5-5"
+DEFAULT_CONSOLIDATE_MODEL = "claude-opus-5-6"
 DEFAULT_ITEM_TYPES = ("journalArticle", "conferencePaper", "preprint", "report", "magazineArticle", "bookSection")
 
 
@@ -825,7 +825,7 @@ def config_from_text(text: str, path: Path = CONFIG_PATH) -> Config:
             raise ConfigError(f"{path}: {key} must be a string")
     # Left out, ingest says the model is unset when it starts; set but empty is refused here, at load.
     if "model" in raw and not raw["model"].strip():
-        raise ConfigError(f"{path}: model must be a non-empty string (the extraction model, e.g. claude-opus-5-5)")
+        raise ConfigError(f"{path}: model must be a non-empty string (the extraction model, e.g. claude-opus-5-6)")
     priority = raw.get("priority_collections", [])
     if not isinstance(priority, list) or not all(isinstance(x, str) for x in priority):
         raise ConfigError(f"{path}: priority_collections must be a list of collection names")

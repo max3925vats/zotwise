@@ -264,3 +264,127 @@ def test_the_cap_stops_a_fallback_batch_before_submitting(env, monkeypatch):
     assert "Refusal fallback: 1 papers go to claude-opus-5:high on the Batch API ($5.00 of the cap left)" in text
     assert "0 fit, 1 wait for the next run" in text
     assert _log(cfg)[-1]["over_cap"] == ["K1"]
+
+
+# Two listed models: the former main model first, then the older one.
+
+OPUS55 = "claude-opus-5-5"
+MAIN56 = "claude-opus-5-6"
+TWO = ((OPUS55, "high"), (OPUS5, "high"))
+
+
+def _two(cfg):
+    return dataclasses.replace(_with(cfg, *TWO), model=MAIN56)
+
+
+def test_with_two_models_a_paper_refused_only_by_the_main_one_stops_at_the_first(env):
+    tmp, z, cfg = env
+    _refused_before(cfg, "K1", 2, MAIN56)
+    fake = ByModel({MAIN56: {"K1"}})
+    code, text = _ingest(_two(cfg), z, fake, items=["K1"])
+    assert code == 0, text
+    assert [c[1] for c in fake.calls] == [MAIN56, OPUS55]
+    assert _counts(cfg) == {("K1", MAIN56): (3, 1)}
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_with_two_models_one_refusal_on_the_first_goes_on_to_the_last_in_the_same_run(env, workers):
+    tmp, z, cfg = env
+    _refused_before(cfg, "K1", 2, MAIN56)
+    fake = ByModel({MAIN56: {"K1"}, OPUS55: {"K1"}})
+    code, text = _ingest(_two(cfg), z, fake, items=["K1"], workers=workers)
+    assert code == 0, text
+    assert [c[1] for c in fake.calls] == [MAIN56, OPUS55, OPUS5]
+    assert _counts(cfg) == {("K1", MAIN56): (3, 1), ("K1", OPUS55): (1, 0)}
+    assert "Extracted by the refusal fallback: K1 (claude-opus-5 after a refusal)" in text
+
+
+@pytest.mark.parametrize("before, expected", [
+    ({}, [OPUS55]),                                     # refused by the main model only
+    ({OPUS55: 1}, [OPUS5]),                             # one refusal there is enough, held or not
+    ({OPUS55: 3}, [OPUS5]),
+    ({OPUS55: 1, OPUS5: 1}, [OPUS5]),                   # refused by every listed model: the last one
+    ({OPUS5: 1}, [OPUS55]),
+])
+@pytest.mark.parametrize("route", ["subscription", "batch_api"])
+def test_refused_starts_each_paper_on_the_first_listed_model_that_has_not_refused_it(env, before, expected, route):
+    tmp, z, cfg = env
+    _refused_before(cfg, "K1", 1, MAIN56)
+    for model, times in before.items():
+        _refused_before(cfg, "K1", times, model)
+    fake = ByModel({})
+    client, api = _api({})
+    code, text = _ingest(_two(cfg), z, fake, api, refused=True, route=route)
+    assert code == 0, text
+    went = [c[1] for c in fake.calls] if route == "subscription" else \
+        [r["params"]["model"] for b in client.messages.batches.created for r in b]
+    assert went == expected
+    assert (cfg.out_dir / VERSION / "K1.json").exists()
+
+
+@pytest.mark.parametrize("route", ["subscription", "batch_api"])
+def test_refused_goes_on_down_the_list_in_the_same_run(env, route):
+    tmp, z, cfg = env
+    _refused_before(cfg, "K1", 1, MAIN56)
+    _refused_before(cfg, "K2", 1, OPUS55)
+    refuse = {OPUS55: {"K1"}}
+    fake = ByModel(refuse)
+    client, api = _api(refuse)
+    code, text = _ingest(_two(cfg), z, fake, api, refused=True, route=route)
+    assert code == 0, text
+    went = [c[:2] for c in fake.calls] if route == "subscription" else \
+        [(r["custom_id"], r["params"]["model"]) for b in client.messages.batches.created for r in b]
+    assert sorted(went) == sorted([("K1", OPUS55), ("K1", OPUS5), ("K2", OPUS5)])
+    papers = {(e["item_key"], e["model_requested"], e["outcome"]) for e in _log(cfg) if e["type"] == "paper"}
+    assert papers == {("K1", OPUS55, "refused"), ("K1", OPUS5, "ok"), ("K2", OPUS5, "ok")}
+
+
+def test_refused_dry_run_says_which_model_each_paper_starts_on(env):
+    tmp, z, cfg = env
+    _refused_before(cfg, "K1", 1, MAIN56)
+    _refused_before(cfg, "K2", 3, OPUS55)
+    code, text = _ingest(_two(cfg), z, ByModel({}), refused=True, dry_run=True)
+    assert code == 0, text
+    assert "Refused papers start on: K1 (claude-opus-5-5:high), K2 (claude-opus-5:high)" in text
+    assert "Held for refusals, going straight" not in text
+
+
+def test_refused_skips_a_paper_held_on_the_last_model_unless_it_is_named(env):
+    tmp, z, cfg = env
+    _refused_before(cfg, "K1", 1, OPUS55)
+    _refused_before(cfg, "K1", 3, OPUS5)
+    fake = ByModel({})
+    code, text = _ingest(_two(cfg), z, fake, refused=True)
+    assert fake.calls == [] and "held for refusals on claude-opus-5" in text
+    code, text = _ingest(_two(cfg), z, fake, refused=True, items=["K1"])
+    assert code == 0 and [c[1] for c in fake.calls] == [OPUS5]
+
+
+def test_refused_keeps_the_effort_typed_for_the_run(env):
+    tmp, z, cfg = env
+    _refused_before(cfg, "K1", 1, MAIN56)
+    fake = ByModel({OPUS55: {"K1"}})
+    code, text = _ingest(_two(cfg), z, fake, refused=True, effort="medium")
+    assert code == 0, text
+    assert [c[1:] for c in fake.calls] == [(OPUS55, "medium"), (OPUS5, "medium")]
+
+
+def test_refused_on_a_named_model_never_goes_back_up_the_list(env):
+    # Held on the named model: skipped and listed. Its third refusal there: the list has nothing after it.
+    tmp, z, cfg = env
+    _refused_before(cfg, "K1", 3, OPUS5)
+    _refused_before(cfg, "K2", 2, OPUS5)
+    fake = ByModel({OPUS5: {"K2"}})
+    code, text = _ingest(_two(cfg), z, fake, refused=True, model=OPUS5)
+    assert code == 0, text
+    assert [c[:2] for c in fake.calls] == [("K2", OPUS5)]
+    assert "held for refusals on claude-opus-5" in text
+
+
+def test_refused_with_no_fallback_stays_on_the_configured_model(env):
+    tmp, z, cfg = env
+    _refused_before(cfg, "K1", 1, MAIN56)
+    fake = ByModel({MAIN56: {"K1"}})
+    code, text = _ingest(_two(cfg), z, fake, refused=True, no_fallback=True)
+    assert code == 0, text
+    assert [c[1] for c in fake.calls] == [MAIN56]

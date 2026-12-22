@@ -270,7 +270,7 @@ def test_the_review_before_a_real_discovery_or_weekly_run_says_it_adds_ticked_pa
     line = re.search(r"const TICKS_FIRST = new Set\(\[([^\]]*)\]\)", script)
     assert line is not None
     assert {"discovery.run", "discovery_run.now", "weekly_run.now"} == set(re.findall(r'"([a-z_.]+)"', line.group(1)))
-    assert "first adds the papers ticked in Discovery notes to Zotero" in script
+    assert "first adds the papers ticked in your weekly, explore, backlog and backfill notes to Zotero" in script
 
 
 def _config_row(script: str) -> str:

@@ -796,6 +796,10 @@ def test_refused_reads_the_summaries_store_when_no_facts_are_given(tmp_path, mon
     got = wr.refused(cfg, [run_id])
     assert got["count"] == 3 and any("summaries" in line for line in got["lines"]), got
     assert wr.refused(cfg, ["another-run"]) == {"count": 0, "lines": []}
+    # The retry command names the configured list's model, not a fixed one.
+    import dataclasses
+    listed = dataclasses.replace(cfg, summary_refusal_models=(("claude-sonnet-5-5", "high"), ("claude-opus-5", "high")))
+    assert wr.refused(listed, [run_id])["lines"][-1].endswith("--model claude-sonnet-5-5")
 
 
 def test_the_check_refusal_the_weekly_run_reads_is_the_one_check_prints():

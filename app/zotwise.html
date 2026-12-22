@@ -465,7 +465,7 @@ const fmt = (v) => (typeof v === "number" ? v.toLocaleString() : String(v));
 // ---------- the help text written in the app ----------
 const HELP = {
   corpus: "Library: papers extracted, waiting (beside it, how old the Zotero snapshot it is read from is; the app retakes the snapshot when your library changes, while Zotero is open) and on hold. Next model work: what the next runs spend your usage on. Discovery, to triage: the weekly queue, explore (the papers the old two-year look-back pulled in) and the backlog, three piles that never share a paper and are never added up. The grey line says when the database was built, the notes were last rendered and Zotero was last read; an age over a day shows in amber. Hover a number to see exactly what it counts; a count zotwise did not return shows n/a, with the reason on hover.",
-  holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or extracted on a model other than the configured one. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
+  holds: "Papers kept out of the extraction queue, each with its reason and the task that clears it once you fixed the cause. Click a key to open the item in Zotero. Below them, the papers a model refused at the current skill version that still need a decision: not extracted yet, or refused by one model and extracted on another that is not the configured one. A paper later extracted on the configured model, or on the model that refused it, needs no decision. Each paper has one row; hover its title for the models that refused it. Extract again opens a dry run in Control; Keep accepts the extraction you have and hides the row in this app (zotwise's own record of the refusal stays).",
   usage: "Your subscription's two usage windows, read from the newest log that holds a usage reading (an experiment's only while nothing newer was logged), with how old that reading is. The tick on each bar is the cap at which zotwise starts no new session for Scheduled ingest's extraction, and the dashed line is where now is in the window, worked out from its reset time. With no recent reading the bar stays grey: nothing is shown as 0. The reading is only as fresh as the log it came from; Claude's own usage page (Settings, Usage) has the current figure.",
   runs: "Every run, wherever it was started: in a terminal, from this app or by a schedule. On top, the scheduled runs, each with its last run and when it runs next (not installed, in amber, when its schedule is off; Setup installs it). Below, More runs (closed until you open it, then it stays open) holds one group per kind, newest first: each shows its latest run, and Show all lists the older ones. A batched run (Batched run · summaries) runs a command in batches; the runs it started say so. A consolidate run whose merges are still in the concept hubs has Revert, which takes all of that run's applied merges back out at the next render; one taken back out reads reverted. Dry runs, read-only commands and experiments are left out. Open log shows a run's own log.",
   merges: "Concept merges the consolidate step was not sure of wait here for you, medium confidence first, then low; the buttons above the list show one kind at a time. Hover a row for its id and full reason. Accept or reject each after the review that opens; it changes the concept hubs at the next render.",
@@ -1000,10 +1000,14 @@ function renderCorpus() {
     known(cmap.unplaced) ? small("hubs unplaced", cmap.unplaced, "map.unplaced", mapErr, "needs") : null,
   ] : [];
   if (cmap?.proposal) map.push(small("regroup proposal waiting", 1, "map.proposal", mapErr, "needs"));
+  const perModel = Object.entries(p.extracted_by_model || {}).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${m} ${fmt(n)}`).join(" · ");
+  const onFallback = p.refused_then_extracted_elsewhere;
   const extraction = [
     known(p.refused_waiting) ? small("refused, not extracted", p.refused_waiting, "corpus.papers.refused_waiting", cErr, "needs") : null,
     known(p.refused_then_extracted) ? small("refused, extracted (any version)", p.refused_then_extracted, "corpus.papers.refused_then_extracted", cErr, "done") : null,
-    known(p.extracted_with_other_model) ? small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr, "needs") : null,
+    // An older zotwise does not send this count: its own count is shown then, under the words that are true of it.
+    known(onFallback) ? el("div", { "data-tip": [meaning("corpus.papers.refused_then_extracted_elsewhere"), perModel ? `Extracted papers per model: ${perModel}` : ""].filter(Boolean).join(" ") || null }, figure(onFallback, "", "needs"), "on a fallback model")
+      : known(p.extracted_with_other_model) ? small(p.configured_model ? `on a model other than ${p.configured_model}` : "on another model", p.extracted_with_other_model, "corpus.papers.extracted_with_other_model", cErr, "needs") : null,
   ];
   // The explore part carries its own hover (the run it belongs to, how many are above the bar), which a line of
   // its own used to give while repeating the same number.
@@ -1070,22 +1074,26 @@ function renderHolds() {
       a ? el("button", { class: `btn sm ${dangerous(a) ? "danger" : ""}`, onclick: () => openTask(a.name, { keys: [x.key], items: [x.key], limit: 1 }) }, `${HOLD_FIX[a.name] || cardTitle(a)}...`) : el("span", { class: "small muted", text: x.clear_with || "" }));
   });
   // The refusal record is history for most papers. Shown are the ones that still ask for a decision: not extracted
-  // and not already listed as a hold above, or extracted on a model other than the configured one and not kept.
+  // and not already listed as a hold above, or refused by one model, extracted on another that is not the
+  // configured one (the Corpus card's fallback count) and not kept. The record has a row per model; a paper has one.
   const [corpus] = part("corpus"); const model = corpus?.papers?.configured_model;
   const kept = new Set(S.settings.kept || []);
-  const ref = h.refusals_ever || [];
-  const waiting = ref.filter((r) => !r.extracted_since && !r.held_now);
-  const other = ref.filter((r) => r.extracted_since && (!model || r.extracted_with !== model));
+  const byKey = new Map();
+  for (const r of h.refusals_ever || []) byKey.set(r.key, [...(byKey.get(r.key) || []), r]);
+  const ref = [...byKey.values()].map((by) => ({ ...by[0], by }));
+  const waiting = ref.filter((r) => !r.extracted_since && !r.by.some((x) => x.held_now));
+  const asks = (r) => r.extracted_since && r.extracted_with && r.extracted_with !== model && r.by.some((x) => x.model !== r.extracted_with);
+  const other = ref.filter(asks);
   const open = other.filter((r) => !kept.has(keptId(r)));
   const keptN = other.length - open.length;
-  const settled = new Set(ref.filter((r) => r.extracted_since && !(!model || r.extracted_with !== model)).map((r) => r.key)).size;
+  const settled = ref.filter((r) => r.extracted_since && !asks(r)).length;
   const keep = (r) => { S.settings.kept = [...new Set([...(S.settings.kept || []), keptId(r)])]; saveSettings(); renderHolds(); };
-  const refRow = (r) => el("div", {}, paperLink(r.key, r.title, `${r.count} refusal${r.count === 1 ? "" : "s"} on ${r.model}: ${r.reason || "no reason recorded"}`),
+  const refRow = (r) => el("div", {}, paperLink(r.key, r.title, r.by.map((x) => `${x.count} refusal${x.count === 1 ? "" : "s"} on ${x.model}: ${x.reason || "no reason recorded"}`).join("; ")),
     el("span", {}, el("span", { class: `chip ${r.extracted_since ? "ok" : "warn"}`, "data-tip": r.extracted_since ? `extracted on ${r.extracted_with || "another model"}` : null, text: r.extracted_since ? "other model" : "not extracted" })),
     el("button", { class: "btn sm", onclick: () => (r.extracted_since ? openTask("ingest.rerun", { keys: [r.key], limit: 1 }) : openTask("ingest.refused", { items: [r.key], limit: 1 })) }, "Extract again..."),
     r.extracted_since ? el("button", { class: "btn sm ghost", "data-tip": `Keep the extraction on ${r.extracted_with || "that model"} and hide this row`, onclick: () => keep(r) }, "Keep") : el("span"));
   const refused = [...waiting, ...open].map(refRow);
-  const foot = [settled ? `${settled} more are extracted on ${model || "the configured model"} (at any skill version).` : "", keptN ? `${keptN} kept, so hidden.` : ""].filter(Boolean).join(" ");
+  const foot = [settled ? `${settled} more ${settled === 1 ? "is" : "are"} extracted (at any skill version) and ${settled === 1 ? "needs" : "need"} no decision.` : "", keptN ? `${keptN} kept, so hidden.` : ""].filter(Boolean).join(" ");
   fill($("#p-holds .body"),
     rows.length ? el("div", { class: "grid-rows holdrows" }, fiveThenAll(rows, "holds")) : el("p", { class: "muted small", text: "No paper is held." }),
     ref.length ? el("h3", { style: "margin:18px 0 4px", "data-tip": meaning("holds.refusals_ever") || null }, "Refused at this skill version") : null,
@@ -1652,12 +1660,12 @@ async function reviewDirect(name, params) {
 
 // ---------- the check before a run: what will run, then a confirm (red with a tick when it cannot be undone) ----------
 function configValue(key) { const k = S.config?.keys?.find((x) => x.key === key); return k ? k.value ?? k.in_force ?? k.template_value : undefined; }
-// A real discovery or weekly run starts by adding the papers ticked in Discovery notes to Zotero, the one place
+// A real discovery or weekly run starts by adding the papers ticked in the Discovery notes to Zotero, the one place
 // zotwise writes to Zotero; its review says so before anything starts.
 const TICKS_FIRST = new Set(["discovery.run", "discovery_run.now", "weekly_run.now"]);
 function ticksFirstLine() {
   const into = part("discovery")[0]?.add_collection;
-  return `It first adds the papers ticked in Discovery notes to Zotero${into ? ` (into "${into}")` : ""}, then runs.`;
+  return `It first adds the papers ticked in your weekly, explore, backlog and backfill notes to Zotero${into ? ` (into "${into}")` : ""}, then runs.`;
 }
 async function review(a, card, given) {
   // Read again for every review: whether a start is paid follows config.toml as it is now, a hand edit made while
@@ -1797,7 +1805,7 @@ const GUIDE = {
     { t: "Run a big batch in steps", steps: ["Control, Schedules, Extract the papers due, in batches (a Batched run \u00b7 ingest).", "Give the total and the batch size. It waits for the usage window between batches.", "It keeps going if the app quits; Stop ends it."], act: "auto_run.ingest" },
     { t: "Change when Scheduled ingest or discovery runs", steps: ["Setup, step 4, Schedules.", "Pick the day and time; Scheduled discovery can follow Scheduled ingest.", "Save, then install again so the schedule takes the new time."], act: null },
     { t: "Run Scheduled ingest now", steps: ["Control, Schedules, Scheduled ingest, now.", "It does what the scheduled run does, now."], act: "weekly_run.now" },
-    { t: "Read the discovery note", steps: ["The Dashboard links the latest discovery note.", "It lists the new papers worth reading, with the hubs each bears on, and a collapsed list of the best ones triage passed over.", "Tick the box of each paper you want. The next run adds it to Zotero, or press Add ticked papers now.", "In Zotero, select the new collection, right-click and choose Find Available PDFs."], act: "discovery.add_ticked" },
+    { t: "Read the discovery note", steps: ["The Dashboard links the latest discovery note.", "It lists the new papers worth reading, with the hubs each bears on, and a collapsed list of the best ones triage passed over.", "Tick the box of each paper you want. The next run adds it to Zotero, or press Add ticked papers now. Backlog and backfill notes have the same boxes; Backlog.md in the Discovery folder lists how many papers each still holds.", "In Zotero, select the new collection, right-click and choose Find Available PDFs."], act: "discovery.add_ticked" },
     { t: "Fetch Scholar Alerts", steps: ["Control, Discovery, Fetch alert e-mails.", "It reads the alerts mailbox, read-only, and matches each listing to a paper."], act: "alerts.fetch" },
     { t: "Check the install", steps: ["Setup, step 3, or Control, Checks and database, Doctor.", "Each problem comes with its fix."], act: "doctor" },
     { t: "Make the logs smaller", steps: ["Control, Logs and housekeeping, Slimming preview.", "Slim transcripts rewrites old transcripts in place; the run logs stay."], act: "logs.slim" },
@@ -1978,7 +1986,7 @@ async function renderRunSettings(holder) {
     const free = el("input", { type: "text", "data-part": "free", placeholder: "or a newer model, as model:effort", style: "max-width:260px" });
     const add = () => {
       const typed = free.value.trim();
-      if (typed && !/^[^:\s]+:[^:\s]+$/.test(typed)) { line.className = "small fail"; line.textContent = "Type it as model:effort, such as claude-opus-5-5:high."; return; }
+      if (typed && !/^[^:\s]+:[^:\s]+$/.test(typed)) { line.className = "small fail"; line.textContent = "Type it as model:effort, such as claude-opus-5-6:high."; return; }
       const m = typed || `${model.value}:${effort.value}`;
       if (!items.includes(m)) items.push(m);
       free.value = ""; line.textContent = ""; draw();

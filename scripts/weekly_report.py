@@ -204,10 +204,12 @@ def refused(cfg: Config, run_ids: Sequence[str]) -> Dict[str, Any]:
     try:
         lib = load_library(cfg)
         moves = library_moves(read_current(cfg.summaries_path).written_from(), lib)
-        marks = [m for m in marks_in_library(cfg.summaries_path, lib, moves) if m.run_id in set(run_ids)]
+        every = marks_in_library(cfg.summaries_path, lib, moves)
+        marks = [m for m in every if m.run_id in set(run_ids)]
     except Exception as exc:  # noqa: BLE001  the note says it could not read them, and still gets written
         return {"count": 0, "lines": [f"could not read the refused concepts ({exc}); run `uv run zotwise summaries status`"]}
-    return {"count": len({m.concept_key for m in marks}), "lines": status_lines(marks) if marks else []}
+    return {"count": len({m.concept_key for m in marks}),
+            "lines": status_lines(marks, cfg.summary_refusal_models, every) if marks else []}
 
 
 def _message(line: str) -> str:

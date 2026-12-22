@@ -26,7 +26,7 @@ def _bash(script: str, tmp_path: Path) -> subprocess.CompletedProcess:
         # A failed check must not leave a sleep behind for the rest of the suite.
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):      # macOS says the second of a group that has just ended
             pass
     return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 

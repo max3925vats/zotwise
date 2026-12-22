@@ -119,7 +119,7 @@ DISCOVERY: List[Action] = [
     Action(name="discovery.add_ticked", group="discovery", kind="write", words=("discovery", "add-ticked"),
            locks="both", network=True, cli=("discovery", "add-ticked"),
            line="Add the papers ticked in Discovery notes to Zotero",
-           help="Reads the ticked boxes in the weekly Discovery notes and adds each paper to Zotero, in the "
+           help="Reads the ticked boxes in the weekly, explore, backlog and backfill notes and adds each paper to Zotero, in the "
                 "discovery_add_collection collection, skipping papers already in Zotero. Zotero must be open (it "
                 "is opened if not) and allowed to take writes. Takes under a minute; the weekly and discovery "
                 "runs do the same at their start."),

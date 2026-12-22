@@ -198,7 +198,7 @@ def test_three_consecutive_failed_batches_stop(env, monkeypatch):
     fake = FakeSummarize(modes=["failed_reply", "mismatch", "bad_yaml", "ok", "ok"], data_dir=cfg.data_dir)
     code, text = _run(cfg, skill, fake)
     assert code == EXIT_STOP and len(fake.calls) == 3 and "3 consecutive failed batches" in text
-    assert "asked for claude-opus-5-5, served by claude-sonnet-5-5" in text and "does not parse" in text
+    assert "asked for claude-opus-5-6, served by claude-sonnet-5-5" in text and "does not parse" in text
     assert read_current(cfg.summaries_path).keys() == []
 
 
@@ -425,17 +425,26 @@ def test_retry_command_quotes_names_for_the_shell():
     assert '  retry with another model: uv run zotwise summaries --concepts "plain" --model MODEL' in lines
 
 
-def test_the_retry_model_is_the_first_refusal_fallback_model_when_one_is_set():
+def test_the_retry_model_is_the_first_listed_one_that_has_not_refused_the_concept():
     from zotwise.summaries.refused import retry_model, status_lines
     from zotwise.summaries.store import Refused
-    marks = [Refused("a", "claude-opus-5-5", "plain", "r", "2026-11-18T00:00:00+00:00"),
-             Refused("b", "claude-sonnet-5-5", "other", "r", "2026-11-18T00:00:00+00:00")]
-    model = retry_model((("claude-sonnet-5-5", "high"), ("claude-opus-5", "high")))
-    lines = status_lines(marks, model)
-    assert '  retry: uv run zotwise summaries --concepts "plain" --model claude-sonnet-5-5' in lines
-    assert '  retry with another model: uv run zotwise summaries --concepts "other" --model MODEL' in lines
-    assert retry_model(()) == "claude-opus-5"
 
+    def mark(key, model):
+        return Refused(key, model, key, "r", "2026-11-18T00:00:00+00:00")
+
+    two = (("claude-opus-5-5", "high"), ("claude-opus-5", "high"))
+    lines = status_lines([mark("a", "claude-opus-5-6"), mark("b", "claude-opus-5-6"), mark("b", "claude-opus-5-5")], two)
+    retry = "  retry: uv run zotwise summaries --concepts"
+    # Two concepts refused on one model can need different models next.
+    assert [x for x in lines if "retry" in x] == [f'{retry} "b" --model claude-opus-5',
+                                                 f'{retry} "a" --model claude-opus-5-5',
+                                                 f'{retry} "b" --model claude-opus-5']
+    # Refused by every listed model: the last one.
+    assert retry_model(two, {"claude-opus-5-5", "claude-opus-5"}) == "claude-opus-5"
+    assert retry_model((), {"claude-opus-5-5"}) == "claude-opus-5"
+    # A part of the marks, as the weekly note shows: the rest still count for what to retry on.
+    part = [mark("b", "claude-opus-5-6")]
+    assert status_lines(part, two, [*part, mark("b", "claude-opus-5-5")])[-1] == f'{retry} "b" --model claude-opus-5'
 
 
 def test_a_json_moved_away_while_the_library_is_read_is_skipped(env, monkeypatch, caplog):

@@ -39,10 +39,12 @@ _PUNCTUATION = ";&|<>()\n"
 
 
 def tool_args(tools: Sequence[str]) -> List[str]:
-    """`--tools` for any session; for one with Bash, the search commands pre-approved by name."""
+    """`--tools` for any session; for one with Bash, the search commands pre-approved by name, and `cd`: newer
+    Claude Code asks for a rule for every part of a command with shell syntax in it (`$`, brackets), and sessions
+    open their searches with `cd inputs && ...`."""
     args = ["--tools", ",".join(tools)]
     if "Bash" in tools:
-        args += ["--allowedTools", *(f"Bash({c}:*)" for c in SEARCH_COMMANDS)]
+        args += ["--allowedTools", *(f"Bash({c}:*)" for c in SEARCH_COMMANDS + HARMLESS)]
     return args
 
 

@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, List, Mapping, Optional, Sequence, TextIO
 
@@ -30,8 +30,9 @@ from ...zotero.api import Fetch
 from ...zotero.localwrite import (LOCAL_ROOT, LocalWriteError, LocalWriter, Send, ZoteroNotAnswering, local_root,
                                   server_id, urllib_send, writer)
 from .. import sunday
+from ..backlog_index import refresh_indexes
 from ..reference import CollectionError, from_inventory
-from ..store import open_store, open_store_readonly, store_path
+from ..store import mark_in_library, open_store, open_store_readonly, store_path
 from .command import AddResult, add_ticked
 from .ticks import Tick
 
@@ -121,11 +122,18 @@ def ticks_step(cfg: Config, items: Sequence[Mapping[str, Any]], out: Optional[Te
             return writer(deps.send, deps.runner, local_root(cfg.zotero_api))
         crossref = deps.crossref if deps.crossref is not None else crossref_client(cfg.crossref_mailto)
         if tick_list is None:
-            return add_ticked(cfg, conn, items, _collections(cfg), make_writer, crossref, deps.today(), out, dry_run)
-        ticks = list_ticks(conn, tick_list)
-        say(f"Reading list {tick_list}: {len(ticks)} papers ticked", out)
-        return add_ticked(cfg, conn, items, _collections(cfg), make_writer, crossref, deps.today(), out, dry_run,
-                          ticks=ticks, source=f"reading list {tick_list}")
+            result = add_ticked(cfg, conn, items, _collections(cfg), make_writer, crossref, deps.today(), out,
+                                dry_run)
+        else:
+            ticks = list_ticks(conn, tick_list)
+            say(f"Reading list {tick_list}: {len(ticks)} papers ticked", out)
+            result = add_ticked(cfg, conn, items, _collections(cfg), make_writer, crossref, deps.today(), out,
+                                dry_run, ticks=ticks, source=f"reading list {tick_list}")
+        if not dry_run and cfg.discovery_add_collection:
+            # A paper saved with the Connector since the last sync is in the library just read, so not unticked.
+            mark_in_library(conn, [dict(i) for i in items])
+            refresh_indexes(cfg, conn, datetime.now(timezone.utc))
+        return result
     finally:
         conn.close()
 

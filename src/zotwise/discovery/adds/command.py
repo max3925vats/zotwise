@@ -1,4 +1,4 @@
-"""Adding the papers ticked in weekly Discovery notes to Zotero.
+"""Adding the papers ticked in the Discovery notes (weekly, explore, backlog and backfill) to Zotero.
 
 Run at the start of every real discovery run and every weekly run, and by hand with `zotwise discovery
 add-ticked [--dry-run]`. Off while `discovery_add_collection` is empty. Each ticked paper (adds/ticks.py) is:
@@ -126,6 +126,14 @@ def add_ticked(cfg: Config, conn: sqlite3.Connection, items: Sequence[Mapping[st
             continue
         to_add.append((tick, row))
     if dry_run:
+        would = []
+        for tick, row in to_add:
+            if existing_key(conn, row, library):
+                result.already += 1             # its twin above would be added first
+                continue
+            library.add(row["doi"], row["title_key"], "to add")
+            would.append((tick, row))
+        to_add = would
         result.waiting, result.dry_run = len(to_add), True
         # A paper's later ticks are marked already in Zotero once its first tick's add is made, so the dry run
         # counts them as the real run would when its adds succeed.
@@ -158,7 +166,7 @@ def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3
          crossref: Optional[JsonClient], today: date, stamp: str, library: Library,
          marks: List[Tuple[Tick, str]], result: AddResult, out: Optional[TextIO], source: Optional[str] = None
          ) -> Set[int]:
-    """Creates each paper in the add collection; returns the cand_ids added."""
+    """Creates each paper in the add collection; returns the cand_ids now in Zotero."""
     added: Set[int] = set()
     try:
         writer = make_writer()
@@ -170,6 +178,14 @@ def _add(cfg: Config, conn: sqlite3.Connection, to_add: List[Tuple[Tick, sqlite3
         result.waiting, result.why_waiting = len(to_add), str(exc)
         return added
     for tick, row in to_add:
+        # Its preprint or published twin may have been added a moment ago: they are two candidates, one paper.
+        twin = existing_key(conn, row, library)
+        if twin:
+            _record(conn, tick.cand_id, twin, ALREADY, source or _rel(cfg, tick), stamp)
+            result.already += 1
+            marks.append((tick, ALREADY_MARK))
+            added.add(tick.cand_id)
+            continue
         item = zotero_item(row, crossref_extra(crossref, row["doi"]), target)
         try:
             key = writer.create_item(item)

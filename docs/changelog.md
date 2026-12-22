@@ -4,6 +4,16 @@
 
 ### Added
 
+- Backlog and backfill notes have tick boxes: `zotwise discovery add-ticked` and the weekly and discovery runs add the
+  papers ticked there to Zotero, as from a weekly note. `zotwise discovery backlog notes --add-boxes` (and `backfill
+  notes --add-boxes`) gives the papers already listed a box, once, after copying the notes; `-n` counts them. Both are
+  in the app under All tasks.
+- `Backlog.md` and `Backfill.md` in the Discovery folder are an index of those notes: per concept, by area of the
+  concept map, how many papers are unticked and how many are ticked and waiting to be added.
+- `zotwise doctor` warns when the installed Claude Code is older than a configured model needs (Opus 5.6 needs
+  2.1.354), the refusal fallback lists included, with the fix `claude update`.
+- The control status counts the papers per extraction model (`corpus.papers.extracted_by_model`) and those one model
+  refused and another, not the configured one, extracted (`refused_then_extracted_elsewhere`); both are added fields.
 - The dashboard's Now strip names the last zotwise command that took a lock, wherever it was started:
   `Last: Consolidate 2 h ago, ok`, or the scheduled or batched run that started it (`Last: Scheduled ingest 40 min
   ago, ok`), with `stopped` in amber and `failed` in red; a click opens History. The control status gives it as
@@ -61,6 +71,24 @@
 
 ### Changed
 
+- A preprint and its published version, both ticked before the same run, are added to Zotero once: the second line reads
+  `already in Zotero`. Before, both were added.
+- An unticked paper in a backlog or backfill note is never taken as one you did not want: only a weekly note's listing
+  makes an `unsaved` label, 28 days after that note. The next `discovery labels sync` deletes such labels it already
+  made and says how many.
+- Claude Opus 5.6 (`claude-opus-5-6`) is the default model of consolidate, summaries, equations, the concept map's
+  names and the ask evaluation, and the extraction model in the config template. It costs the same as Opus 5.5 and
+  needs Claude Code 2.1.354 or later. Nothing already made is redone. The Batch API price table has it.
+- `ingest --refused` without `-m` starts each paper on the first of `extract_refusal_models` that has not refused it
+  and goes on down the list in the same run (it sent every paper to the first listed model); a paper every listed
+  model refused goes to the last one. With `-m` naming a listed model, refusals go on below it, never back up.
+- The retry commands in `summaries status` and the weekly note name the first listed model that has not refused the
+  concepts; the weekly note ignored `summary_refusal_models` before.
+- The dashboard's `on another model` count is now `on a fallback model`: papers one model refused and another, not
+  the configured one, extracted, with the papers per model on hover. Changing `model` no longer counts the whole
+  library. The refused-papers list follows the same rule and shows each paper once.
+- Consolidate sessions may also run `cd` before their read-only searches, which newer Claude Code versions can ask a
+  rule for.
 - The Now strip's Last line passes over the app's background Zotero snapshot check, so the run before it shows. That
   check now holds the library lock as `zotero inventory --if-changed`; a `zotero inventory` typed in the terminal
   keeps `zotero inventory` and still shows.

@@ -13,11 +13,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from ruamel.yaml import YAML
 
-from zotwise.config import Config
+from zotwise.config import DEFAULT_CONSOLIDATE_MODEL, Config
 from zotwise.ingest import state as st
 
 from conftest import zotero_item
-from ingest_fakes import AUTH_EXPIRED, MODEL, assistant, config, result
+from ingest_fakes import AUTH_EXPIRED, assistant, config, result
 
 EXTRACTED_AT = "2026-11-01T10:00:00Z"
 
@@ -118,7 +118,7 @@ class FakeTranscribe:
     into data/ outside its folder). Records argv and the tsv rows and page files each session saw."""
 
     def __init__(self, mode: str = "ok", make: Make = good, modes: Optional[List[str]] = None,
-                 data_dir: Optional[Path] = None, model: str = MODEL):
+                 data_dir: Optional[Path] = None, model: str = DEFAULT_CONSOLIDATE_MODEL):
         self.mode, self.make, self.modes, self.data_dir, self.model = mode, make, modes, data_dir, model
         self.calls: List[List[str]] = []
         self.seen: List[Dict[str, Any]] = []

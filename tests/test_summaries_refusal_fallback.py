@@ -13,6 +13,7 @@ from typing import Dict, List, Set, Tuple
 
 import pytest
 
+from zotwise.config import DEFAULT_CONSOLIDATE_MODEL
 from zotwise.batch_api import ApiRun
 from zotwise.ingest import extract as extract_mod
 from zotwise.summaries import inputs as inputs_mod
@@ -22,7 +23,7 @@ from zotwise.summaries.store import connect, mark_refused, read_current, read_re
 from skill_api_fakes import FakeSkillBatches, unpack
 from summaries_fakes import FakeSummarize, default_make, dump, library, packet_keys, rows
 
-MAIN = "claude-opus-5-5"
+MAIN = DEFAULT_CONSOLIDATE_MODEL
 OPUS5 = "claude-opus-5"
 SONNET = "claude-sonnet-5-5"
 
@@ -151,7 +152,7 @@ def test_a_marked_concept_goes_straight_to_the_first_model_it_is_not_marked_on(e
     conn.commit()
     conn.close()
     code, text = _run(cfg, skill, ByModel(cfg.data_dir, {}), limit=40, dry_run=True)
-    assert "Skipped, refused on claude-opus-5-5 before: 1" in text and "straight to the fallback" not in text
+    assert f"Skipped, refused on {MAIN} before: 1" in text and "straight to the fallback" not in text
     listed = _with(cfg, (OPUS5, "high"), (SONNET, "medium"))
     code, text = _run(listed, skill, ByModel(cfg.data_dir, {}), limit=40, dry_run=True)
     assert "Marked refused on this model, going straight to the fallback: 1" in text and "Skipped, refused" not in text
@@ -383,3 +384,11 @@ def test_a_batch_dry_run_cuts_the_straight_to_fallback_list_at_the_limit_as_the_
     assert code == EXIT_OK, text
     assert "going straight to the fallback: 1" in text, text
     assert "not in the price above: 1 sent straight to a refusal model" in text, text
+
+
+def test_with_two_models_a_batch_refused_only_by_the_main_one_stops_at_the_first(env):
+    cfg, z, skill = env
+    fake = ByModel(cfg.data_dir, {MAIN: (1,)})
+    code, text = _run(_with(cfg, (SONNET, "high"), (OPUS5, "high")), skill, fake)
+    assert code == EXIT_OK, text
+    assert [m for m, e, n in fake.calls] == [MAIN] + [SONNET] * 4

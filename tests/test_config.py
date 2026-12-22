@@ -86,7 +86,7 @@ def test_bad_settings_are_config_errors(tmp_path, line, match):
 def test_summaries_keys_default_and_the_example_documents_them(tmp_path):
     cfg = load_config(_write(tmp_path, 'vault_root = "v"\ndata_dir = "d"\n'))
     assert (cfg.summary_min_papers, cfg.explainer_long_min_papers, cfg.summary_refresh_min_added,
-            cfg.summary_model, cfg.summary_effort) == (3, 5, 2, "claude-opus-5-5", "high")
+            cfg.summary_model, cfg.summary_effort) == (3, 5, 2, "claude-opus-5-6", "high")
     example = (Path(__file__).resolve().parent.parent / "config.example.toml").read_text()
     for key in ("summary_min_papers", "explainer_long_min_papers", "summary_refresh_min_added", "summary_model",
                 "summary_effort"):

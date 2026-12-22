@@ -3,7 +3,6 @@
 from datetime import date, datetime, timezone
 
 from zotwise.discovery.backlog.notes import insert_items, note_header, note_name, write_backlog_notes
-from zotwise.discovery.labels import BACKLOG, VERDICT_SECTIONS
 from zotwise.discovery.pastnotes import update_past_notes
 from zotwise.discovery.store import open_store, store_path
 
@@ -41,14 +40,15 @@ def test_notes_group_by_first_hub_newest_year_first_and_never_twice(env):  # noq
     # ids[1] is from 2026, ids[0] from 2024: the 2026 heading comes first.
     assert hic_note.index("## 2026") < hic_note.index("## 2024")
     assert f"<!-- cand_id: {ids[1]} -->" in hic_note and f"<!-- cand_id: {ids[0]} -->" in hic_note
-    assert "Found by: scholar_alert (backlog)." in hic_note and "[ ]" not in hic_note
+    assert "Found by: scholar_alert (backlog)." in hic_note
+    assert hic_note.count("\n- [ ] **") == 2 and "\n- **" not in hic_note
+    assert "Tick a paper's box to add it to Zotero" in hic_note and "saving from its DOI link" in hic_note
     assert f"<!-- cand_id: {ids[4]} -->" in (folder / "Other.md").read_text()
     assert f"<!-- cand_id: {ids[2]} -->" in (folder / f"{ads}.md").read_text()
     conn = open_store(store_path(env.data_dir))
     shown = {int(r[0]): (r[1], r[2]) for r in conn.execute("SELECT cand_id, section, note_file FROM shown")}
     assert set(shown) == {ids[0], ids[1], ids[2], ids[4]}
     assert shown[ids[0]] == ("backlog", f"{env.discovery_dir}/Backlog/{hic}.md")
-    assert BACKLOG in VERDICT_SECTIONS            # so the 28-day unsaved negative counts
     assert write_backlog_notes(env, conn, NOW) == ""       # nothing new: nothing written
     assert hic_note == (folder / f"{hic}.md").read_text()
 

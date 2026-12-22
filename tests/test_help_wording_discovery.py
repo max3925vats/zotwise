@@ -60,7 +60,7 @@ def test_run_dry_run_has_its_own_help_naming_the_live_probes(capsys):
 
 def test_add_ticked_help_names_explore_notes_and_opening_zotero(capsys):
     text = help_of(["add-ticked"], capsys)
-    assert "weekly and explore" in text
+    assert "weekly, explore, backlog and backfill notes" in text
     assert "opens Zotero" in text
     assert "add-ticked" in option_help(text, "--list")
 

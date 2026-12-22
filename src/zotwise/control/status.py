@@ -8,6 +8,7 @@ fill. Nothing here writes, locks or reaches past localhost.
 
 import json
 import time
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
@@ -320,6 +321,21 @@ def _age_hours(path: Path) -> Optional[float]:
     return None if at is None else round((time.time() - at) / 3600, 2)
 
 
+def _per_model(latest: Dict[str, Any], extracted: set) -> Dict[str, int]:
+    """Extracted papers per requested model of the newest kept extraction, most first. A paper whose extraction was
+    never recorded has no model to count under."""
+    counts = Counter(m for k, m in latest.items() if m and k in extracted)
+    return dict(sorted(counts.items(), key=lambda pair: (-pair[1], pair[0])))
+
+
+def _refused_elsewhere(latest: Dict[str, Any], refused: List[Dict[str, Any]], model: Optional[str]) -> int:
+    """Extracted papers that a model other than the one that extracted them refused, the configured model's own
+    extractions left out. The fallback list plays no part: a former main model can be on it, and would then count
+    most of the library."""
+    return len({r["item_key"] for r in refused if r["extracted"] and latest.get(r["item_key"])
+                and latest[r["item_key"]] not in (model, r["model"])})
+
+
 def corpus(cfg: Config) -> Dict[str, Any]:
     s = _state(cfg) or {}
     # One definition of extracted, the ingest's (a valid JSON from a kept extraction, or a valid one at another
@@ -339,12 +355,15 @@ def corpus(cfg: Config) -> Dict[str, Any]:
     ever = {r["item_key"] for r in refused}
     since = {r["item_key"] for r in refused if r["extracted"]}
     other = set(s.get("other_model", []))
+    latest = s.get("latest_extraction_model", {})
     return {"papers": {"extracted": len(extracted), "waiting": _waiting(cfg, extracted, held),
                        "on_hold": len(held), "on_hold_by_kind": {k: len(v) for k, v in kinds.items()},
                        "refused_waiting": len(ever - since), "refused_then_extracted": len(since),
                        "ever_refused": len(ever),
                        "extracted_with_other_model": len(other), "configured_model": cfg.model,
                        "extracted_with_other_model_and_refused_before": len(other & ever),
+                       "extracted_by_model": _per_model(latest, extracted),
+                       "refused_then_extracted_elsewhere": _refused_elsewhere(latest, refused, cfg.model),
                        "refusal_fallback": [m for m, _ in cfg.extract_refusal_models],
                        "inventory_age_hours": _age_hours(cfg.zotero_out_dir / "inventory.json"),
                        "inventory_version": _inventory_version(cfg),

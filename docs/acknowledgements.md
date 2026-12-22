@@ -7,7 +7,8 @@ library's licence is listed in `THIRD_PARTY.md` in the repository.
 
 | Model | By | What zotwise uses it for |
 |---|---|---|
-| [Claude Opus 5.5](https://www.anthropic.com/claude) | Anthropic | Extraction, concept merges, summaries, equations and answering questions |
+| [Claude Opus 5.6](https://www.anthropic.com/claude) | Anthropic | Extraction, concept merges, summaries, equations, naming the concept map and answering questions |
+| [Claude Opus 5.5](https://www.anthropic.com/claude) | Anthropic | The same steps before Opus 5.6: it wrote most of the extractions the project was built on; now an example in the opt-in refusal fallback |
 | [Claude Opus 5](https://www.anthropic.com/claude) | Anthropic | Discovery triage, and the opt-in refusal fallback |
 | [SPECTER2](https://huggingface.co/allenai/specter2_base) | Allen Institute for AI | Paper embeddings for related papers and discovery scoring |
 | [bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5) | BAAI | The alternative embedding model in `zotwise related compare` |

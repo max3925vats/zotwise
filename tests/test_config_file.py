@@ -272,6 +272,7 @@ def test_show_names_the_models_and_efforts_a_model_list_picks_from(tmp_path) -> 
     from zotwise.config_file.show import rows
     from zotwise.discovery.triage.prices import PRICES
     got = rows(tmp_path / "config.toml", tmp_path / "config.example.toml")
+    assert "claude-opus-5-6" in got["models"]
     assert got["models"] == list(PRICES) and got["efforts"] == list(EFFORTS)
 
 

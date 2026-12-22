@@ -43,13 +43,14 @@ is still in the logs and the terminal output.
   paper), then the papers added to Zotero from ticks. The numbers follow one colour rule, and a zero is always plain:
   green for things done (extracted, added to Zotero), the accent colour for queued work (waiting, summaries and
   equations due, the triage piles), amber for things that need you (on hold, merges to review, hubs unplaced, a
-  regroup proposal, papers refused and not extracted, papers on another model), and teal for counts that are just
+  regroup proposal, papers refused and not extracted, papers on a fallback model), and teal for counts that are just
   information (concept map groups, the store total, Reference papers, papers without an identifier). A quiet
   footer line, right-aligned, gives the ages: `Built 12 h ago · Rendered 12 h ago · Zotero read 1 h ago` (the
   database, the last render, the Zotero snapshot), labels in muted italics, values upright in the same font and a shade darker, and any age over
   a day in amber; on a narrow card it wraps between parts. More has three blocks, each with a heading in the accent
   colour and the same number colours: **Concept map** (groups in areas, hubs placed, placed by meaning, unplaced, a
-  regroup proposal), **Extraction** (refused not extracted, refused then extracted, on another model) and
+  regroup proposal), **Extraction** (refused not extracted, refused then extracted, on a fallback model: refused by one model and
+  extracted by another that is not the configured one, with the papers per model on hover) and
   **Discovery store** (the store line `Store N (weekly a · backlog b · explore c)`, with seen records, file size
   and space to compact on hover, and the explore part's own hover naming the explore run and how many are above the
   bar; Reference papers discovery ignores; papers without an identifier). A block with nothing in it is left out.
@@ -68,8 +69,9 @@ is still in the logs and the terminal output.
   only shows a reading: it is the last usage line of the newest session log, and nothing new is fetched, which is
   why it can lag behind Claude's own page. A
   count zotwise did not return shows n/a with the reason on hover, never a 0, and is left out under More. Under the holds, the refusals at the
-  current skill version that still ask for a decision: papers not extracted yet, and papers extracted on a model other
-  than the configured one. Extract again opens a dry run in Control. Keep accepts the extraction you have and hides
+  current skill version that still ask for a decision: papers not extracted yet, and papers one model refused and
+  another, not the configured one, extracted. A paper has one row however many models refused it; its hover names
+  each with its count. A paper extracted on a model that refused it before is settled, also after you change `model`. Extract again opens a dry run in Control. Keep accepts the extraction you have and hides
   the row in this app only; zotwise's record of the refusal stays, and "Show the kept ones again" brings them back.
 - **History.** Every run, wherever it was started: typed in a terminal, from the app or by a schedule. On top, the
   scheduled runs, each with its last run and its next start as small text: `Scheduled ingest` (the weekly run),
@@ -110,7 +112,8 @@ is still in the logs and the terminal output.
   rejected in the terminal (`zotwise map regroup --accept` or `--reject`); Propose regroup is under the Concepts
   group's All tasks.
 - **Control.** Six group tiles (papers, concepts and hubs, discovery, checks and database, schedules, and logs) and a
-  search box (Cmd+K) over every task. A group page shows its everyday tasks first and the rest under "All tasks". Every
+  search box (Cmd+K) over every task. A group page shows its everyday tasks first and the rest under "All tasks" (there
+  the one-time tick boxes for older backlog and backfill notes, with their dry run). Every
   task is a card of the same size: its name, one line (the rest on hover), a badge only when it always costs money, and
   its buttons. Dry run or Run... opens the task's choices in a dialog: a plain sentence with its one or two choices
   filled in ("Extract up to 10 papers due from Zotero, on your subscription"), everything else under More options.

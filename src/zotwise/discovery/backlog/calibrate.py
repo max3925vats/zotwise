@@ -22,12 +22,12 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from ...config import Config
+from ..hub_notes import BACKLOG_FOLDER, CALIBRATION_PREFIX as NOTE_PREFIX
 from ..labels import NEG, POS, TICK
 from ..store import alert_backlog_only
 from ..triage.trial_note import read_ticks
 from .windows import set_state, state
 
-NOTE_PREFIX = "Calibration "
 STATE_KEY = "calibration"
 PER_DECILE, DECILES = 10, 10
 TICK_WEIGHT = 1.0
@@ -35,7 +35,7 @@ _DATED = re.compile(r"^Calibration (\d{4}-\d{2}-\d{2})\.md$")
 
 
 def backlog_folder(cfg: Config) -> Path:
-    return cfg.vault_root / cfg.discovery_dir / "Backlog"
+    return cfg.vault_root / cfg.discovery_dir / BACKLOG_FOLDER
 
 
 def _version(conn: sqlite3.Connection) -> Optional[str]:

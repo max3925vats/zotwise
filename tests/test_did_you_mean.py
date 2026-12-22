@@ -69,7 +69,7 @@ def test_a_near_miss_model_name_with_m_gets_the_known_names(capsys, monkeypatch)
     def no_config(*a, **k):
         raise config_mod.ConfigError("no config in this test")
     monkeypatch.setattr(config_mod, "load_config", no_config)
-    assert "claude-opus-5" in known_models()
+    assert {"claude-opus-5", "claude-opus-5-5", "claude-opus-5-6"} <= set(known_models())
     err = _refused(["-m", "claude-opus5"], capsys)
     assert "did you mean claude-opus-5" in err and "Write --model claude-opus5 to use it anyway" in err
     assert _parser().parse_args(["--model", "claude-opus5"]).model == "claude-opus5"

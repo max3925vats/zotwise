@@ -11,6 +11,7 @@ from typing import Dict, List
 
 import pytest
 
+from zotwise.config import DEFAULT_CONSOLIDATE_MODEL
 from zotwise.consolidate import inputs as inputs_mod
 from zotwise.consolidate.inputs import PARTS, build_inputs, read_parts_table
 from zotwise.consolidate.run import last_run, run_consolidate
@@ -19,7 +20,7 @@ from zotwise.ingest import extract as extract_mod
 from consolidate_fakes import FakeConsolidate, library
 from test_consolidate_parts_run import ABSORB, BROADER
 
-MAIN = "claude-opus-5-5"
+MAIN = DEFAULT_CONSOLIDATE_MODEL
 OPUS5 = "claude-opus-5"
 SONNET = "claude-sonnet-5-5"
 
@@ -172,3 +173,11 @@ def test_a_cap_before_the_main_session_still_writes_the_run_line(env):
     assert line["outcome"] == "usage_limit" and line["reason"] == "usage threshold: weekly 81%"
     assert line["model"] == MAIN and line["applied"] == 0 and line["pending"] == [] and line["served"] == []
     assert line["started"] <= line["ended"]
+
+
+def test_with_two_models_a_run_refused_only_by_the_main_one_stops_at_the_first(env):
+    cfg, skill, names = env
+    fake = ByModel({MAIN: "refused"}, {SONNET: [(names[0], BROADER)]})
+    code, text = _run(_with(cfg, (SONNET, "high"), (OPUS5, "high")), skill, fake)
+    assert code == 0, text
+    assert fake.calls == [(MAIN, "high"), (SONNET, "high")]

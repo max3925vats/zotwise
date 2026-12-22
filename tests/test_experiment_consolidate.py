@@ -192,7 +192,7 @@ def test_runs_n_repeats_on_inputs_built_once_and_applies_nothing(tmp_path: Path)
     assert fake.seen[0] == fake.seen[1] == fake.seen[2]                        # identical inputs
     root = cfg.data_dir / "experiments" / "cons1"
     arm = arm_name(cfg.consolidate_model, "medium", skill)
-    assert arm.startswith("claude-opus-5-5_medium_")                           # not the pinned copy
+    assert arm.startswith("claude-opus-5-6_medium_")                           # not the pinned copy
     assert all((root / arm / f"proposals.{n}.yaml").read_text() == R3 for n in (1, 2, 3))
     assert all((root / arm / f"proposals.{n}.log").exists() for n in (1, 2, 3))
     assert (root / INPUTS / "vocabulary.tsv").exists() and not (session_tmp(cfg.data_dir) / "experiments" / root.name).exists()

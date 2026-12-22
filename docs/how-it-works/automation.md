@@ -217,12 +217,18 @@ The model may decline some papers on safety grounds. By default nothing is sent 
 default:
 
 ```toml
-extract_refusal_models = ["claude-opus-5:high"]   # example, off unless you set it
+extract_refusal_models = ["claude-opus-5-5:high", "claude-opus-5:high"]   # example, off unless you set it
 ```
 
-When set, ingest tries the listed models once a paper is held on its own model (the third refusal); summaries and
-equations at the first refusal; consolidate runs once more on each listed model. The fallback starts a new session
-naming the listed model, so the record says which model wrote it. `--no-fallback` turns it off for one run.
+The list is tried in order, and only what a model refused goes on to the next one. Ingest starts it once a paper is
+held on its own model (the third refusal); from there one refusal is enough to go on to the next listed model in the
+same run. Summaries and equations start it at the first refusal; consolidate and the concept map's naming run once more
+on each listed model while refused. The fallback starts a new session naming the listed model, so the record says which
+model wrote it. `--no-fallback` turns it off for one run.
+
+`zotwise ingest --refused` uses the same list for papers refused before: each starts on the first listed model that has
+not refused it, and a paper every listed model has refused goes to the last one. A list may not name the step's own
+model, so change the model first when a former main model moves to the list.
 
 ## Logs
 

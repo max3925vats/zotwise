@@ -31,7 +31,7 @@ Options [default]:
 
 Examples:
   scripts/auto_run.sh -W 60 ingest -c Chromatography
-  scripts/auto_run.sh --batch 40 summaries -m claude-opus-5-5
+  scripts/auto_run.sh --batch 40 summaries -m claude-opus-5-6
 
 A lock another run takes while this run waits for the 5-hour window is waited for (every 5 minutes, up to 2
 hours) before the next batch; a lock held when no such wait came before stops the run.

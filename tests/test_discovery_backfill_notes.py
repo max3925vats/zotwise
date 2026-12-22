@@ -5,7 +5,6 @@ from datetime import date, datetime, timezone
 
 from zotwise.discovery import command
 from zotwise.discovery.backlog.notes import write_backlog_notes
-from zotwise.discovery.labels import BACKFILL, VERDICT_SECTIONS
 from zotwise.discovery.pastnotes import update_past_notes
 from zotwise.discovery.store import open_store, store_path
 
@@ -46,14 +45,13 @@ def test_folder_grouping_by_publication_year_and_shown(env):  # noqa: F811
     note = (folder / f"{hic}.md").read_text()
     assert note.startswith("---\ntype: discovery-backfill\n") and f"# Backfill: {hic}" in note
     assert note.index("## 2024") < note.index("## 2023") < note.index("## Unknown year")
-    assert "Found by: journal." in note and "scholar_alert" not in note and "[ ]" not in note
+    assert "Found by: journal." in note and "scholar_alert" not in note and "\n- **" not in note and "- [ ] **" in note
     assert f"<!-- cand_id: {ids[3]} -->" in (folder / "Other.md").read_text()
     assert not (env.vault_root / env.discovery_dir / "Backlog").exists()
     conn = open_store(store_path(env.data_dir))
     shown = {int(r[0]): (r[1], r[2]) for r in conn.execute("SELECT cand_id, section, note_file FROM shown")}
     assert set(shown) == {ids[0], ids[1], ids[2], ids[3]}
     assert shown[ids[0]] == ("backfill", f"{env.discovery_dir}/Backfill/{hic}.md")
-    assert BACKFILL in VERDICT_SECTIONS
     assert write_backlog_notes(env, conn, NOW, "backfill") == ""        # no duplicates across runs
     assert note == (folder / f"{hic}.md").read_text()
 

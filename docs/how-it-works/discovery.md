@@ -167,7 +167,8 @@ and DOI, plus volume, issue, pages and ISSN from Crossref when it answers. A pap
 title and first author, or as its preprint or published twin) is not added twice. The line then reads "added to
 Zotero, YYYY-MM-DD" or "already in Zotero", and the box stays ticked. The new items have no PDF yet: the next note
 lists them with a reminder to select the collection in Zotero, right-click and choose "Find Available PDFs".
-[Explore notes](explore.md#the-note) work the same way, and `zotwise discovery add-ticked --list NAME` adds the
+[Explore notes](explore.md#the-note) and the [backlog and backfill notes](#backlog-and-backfill-notes) work the same
+way, and `zotwise discovery add-ticked --list NAME` adds the
 ticked papers of an imported reading list (it says how many and asks first).
 
 This is the one place zotwise writes to Zotero, and only through Zotero's local API: it creates items and that one
@@ -178,6 +179,28 @@ warns when it is outside `scope_collections`. Such a collection (Pending Imports
 PDF arrives, move the paper out of it into a collection of your own. Copying it is not enough: a paper in any
 Reference collection stays a Reference paper whatever else it is in, so discovery would never learn from it. If Zotero is closed, the command opens it and waits; if it does not answer, the ticks
 wait for the next run. Empty `discovery_add_collection` turns this off.
+
+### Backlog and backfill notes
+
+Papers that backlog or backfill triage called read are listed by concept page, one note per concept in
+`Literature/Discovery/Backlog/` and `Literature/Discovery/Backfill/`, newest year first. Every paper line starts with a
+tick box that works as in a weekly note; saving a paper from its DOI link with the Zotero Connector works too. The
+calibration notes and the note of published versions of library preprints stand in the same folder and are never read
+for ticks.
+
+`Literature/Discovery/Backlog.md` (and `Backfill.md`) is the index: under each area of the concept map, the concepts
+with papers left, the most unticked first, each with how many are unticked and how many are ticked and waiting to be
+added. Notes with nothing left are one closing count. zotwise refreshes it whenever it writes these notes or reads
+their ticks, so a box you tick shows there after the next run or `add-ticked`; the time it was last counted anew stands
+at its top. Write what you like above or below its marker comments: it stays.
+
+Notes from before the boxes get them once with `zotwise discovery backlog notes --add-boxes` (`backfill notes
+--add-boxes` for the others). `-n` gives the counts per note and writes nothing. Only the start of each listed paper's
+line changes, your own words stay, and the notes are copied to `data/discovery/note-backups/` first. A line whose
+bullet or hidden tag you took off gets no box; the output counts those.
+
+A paper you leave unticked in these notes never counts as one you did not want: thousands can be listed in one
+evening. Only a weekly note's listing does, 28 days after that note. A paper you save from them counts like any other.
 
 ## Reading a run and `discovery status`
 

@@ -115,13 +115,13 @@ def test_the_session_gets_the_inputs_the_skill_and_the_configured_model(env):
     _run(cfg, skill, fake)
     argv, cwd, seen = fake.calls[0], fake.cwds[0], fake.seen[0]
     assert argv[2].startswith('/consolidate "inputs" out="proposals.yaml"')
-    assert argv[argv.index("--model") + 1] == cfg.consolidate_model == "claude-opus-5-5"
+    assert argv[argv.index("--model") + 1] == cfg.consolidate_model == "claude-opus-5-6"
     assert argv[argv.index("--effort") + 1] == cfg.consolidate_effort == "high"
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
-    # Read, Write, and Bash pre-approved for five search commands only.
+    # Read, Write, and Bash pre-approved for five search commands and cd only.
     assert argv[argv.index("--tools") + 1] == "Read,Write,Bash"
     allowed = argv[argv.index("--allowedTools") + 1:argv.index("--setting-sources")]
-    assert allowed == ["Bash(grep:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(cut:*)"]
+    assert allowed == ["Bash(grep:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(cut:*)", "Bash(cd:*)"]
     assert set(seen) == set(INPUT_FILES)
     vocab = seen["vocabulary.tsv"].splitlines()
     assert vocab[0] == "canonical\taliases\tkinds\tpapers\tnew" and len(vocab) == 1 + 14   # 14 concepts

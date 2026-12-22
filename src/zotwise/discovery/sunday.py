@@ -25,6 +25,7 @@ from ..exit_codes import EXIT_LOCK, EXIT_STOP, EXIT_UNREACHABLE as EXIT_ZOTERO
 from ..zotero.api import PAGE_SIZE, Fetch, InventoryUnstable, ZoteroUnreachable, http_fetch
 from ..zotero.command import _write_json
 from ..zotero.inventory import build_inventory, previous_attachments
+from .backlog_index import refresh_indexes
 from .labels import LabelStats, added_by_key, sync_labels
 from .note import write_note
 from .outcome import good_run, run_outcome
@@ -92,6 +93,7 @@ def before_feeds(cfg: Config, conn: sqlite3.Connection, items: Sequence[Dict[str
     moves = update_past_notes(conn, cfg.vault_root, by_doi, now.astimezone().date())
     for line in moves.lines():
         say(line, out)
+    refresh_indexes(cfg, conn, now)
     return Before(labels, moves)
 
 
