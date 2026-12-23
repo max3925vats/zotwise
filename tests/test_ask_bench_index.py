@@ -7,18 +7,15 @@ import json
 import sqlite3
 import subprocess
 import sys
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
 
 from ask_fakes import A, B, C, build
+from test_ask_eval_run import weekly_run_started
 from zotwise.ask.bench import common
 from zotwise.ask.bench import index as ix
-
-MONDAY = datetime(2026, 11, 30, 12, 0)
-TUESDAY_EVENING = datetime(2026, 12, 1, 19, 0)
 
 
 class FakeRunner:
@@ -79,7 +76,7 @@ def test_plain_pdf_is_a_symlink_and_a_wrapped_one_a_repaired_copy(tmp_path):
 
 def test_build_writes_manifest_and_record_and_passes_no_provider_key(cfg):
     run, out = FakeRunner(), io.StringIO()
-    assert ix.run_index(cfg, out, run=run, now=lambda: MONDAY) == 0
+    assert ix.run_index(cfg, out, run=run) == 0
     rows = list(csv.DictReader(common.manifest_path(cfg).open()))
     assert [(r["file_location"], r["docname"], r["year"]) for r in rows] == [(f"{A}.pdf", A, "2019")]
     assert json.loads(rows[0]["authors"]) == ["Smith", "Zhou"]
@@ -96,38 +93,40 @@ def test_build_writes_manifest_and_record_and_passes_no_provider_key(cfg):
 
 def test_same_corpus_reuses_the_index_and_a_new_corpus_builds_another(cfg):
     run = FakeRunner()
-    assert ix.run_index(cfg, io.StringIO(), run=run, now=lambda: MONDAY) == 0
+    assert ix.run_index(cfg, io.StringIO(), run=run) == 0
     out = io.StringIO()
-    assert ix.run_index(cfg, out, run=run, now=lambda: MONDAY) == 0
+    assert ix.run_index(cfg, out, run=run) == 0
     assert len(run.calls) == 1 and "reused" in out.getvalue()
     conn = sqlite3.connect(cfg.corpus_db_path)
     conn.execute("UPDATE meta SET value = '2026-12-02T08:00:00+00:00' WHERE key = 'built_at'")
     conn.commit()
     conn.close()
-    assert ix.run_index(cfg, io.StringIO(), run=run, now=lambda: MONDAY) == 0
+    assert ix.run_index(cfg, io.StringIO(), run=run) == 0
     assert len(run.calls) == 2
     assert run.calls[1]["job"]["index_name"] != run.calls[0]["job"]["index_name"]
 
 
 def test_a_file_paperqa_cannot_parse_is_recorded_as_left_out(cfg):
-    assert ix.run_index(cfg, io.StringIO(), run=FakeRunner(failed=[f"{A}.pdf"]), now=lambda: MONDAY) == 0
+    assert ix.run_index(cfg, io.StringIO(), run=FakeRunner(failed=[f"{A}.pdf"])) == 0
     rec = json.loads(common.index_record_path(cfg).read_text())
     assert {"item_key": A, "reason": "PaperQA2 could not parse it"} in rec["left_out"]
 
 
-def test_refuses_without_the_embedding_model_and_in_the_weekly_window(cfg, monkeypatch):
+def test_refuses_without_the_embedding_model_and_while_a_weekly_run_is_in_progress(cfg, monkeypatch):
     run, out = FakeRunner(), io.StringIO()
-    assert ix.run_index(cfg, out, run=run, now=lambda: TUESDAY_EVENING) == 1
-    assert "weekly run window" in out.getvalue()
+    weekly_run_started(cfg)
+    assert ix.run_index(cfg, out, run=run) == 1
+    assert "not started: a weekly run is in progress (started " in out.getvalue()
+    (cfg.data_dir / "weekly_run.log").unlink()
     monkeypatch.setattr(ix, "embedding_snapshot", lambda: None)
     out = io.StringIO()
-    assert ix.run_index(cfg, out, run=run, now=lambda: MONDAY) == 1
+    assert ix.run_index(cfg, out, run=run) == 1
     assert "not in the Hugging Face cache" in out.getvalue() and not run.calls
 
 
 def test_dry_run_builds_nothing_and_names_what_is_left_out(cfg):
     run, out = FakeRunner(), io.StringIO()
-    assert ix.run_index(cfg, out, dry=True, run=run, now=lambda: MONDAY) == 0
+    assert ix.run_index(cfg, out, dry=True, run=run) == 0
     text = out.getvalue()
     assert "Papers: 1 of 3" in text and f"left out {C}: 2 PDFs" in text and "would be built" in text
     assert not run.calls and not common.home(cfg).exists()
@@ -139,13 +138,13 @@ def test_a_corpus_database_without_a_meta_table_is_one_line_not_a_traceback(cfg)
     conn.commit()
     conn.close()
     run, out = FakeRunner(), io.StringIO()
-    assert ix.run_index(cfg, out, dry=True, run=run, now=lambda: MONDAY) == 1
+    assert ix.run_index(cfg, out, dry=True, run=run) == 1
     assert "meta" in out.getvalue() and "zotwise db build" in out.getvalue() and not run.calls
 
 
 def test_a_failed_file_reported_as_a_path_is_still_its_paper(cfg):
     """PaperQA2 may name a failed document by its path: the paper is still left out and not counted as indexed."""
-    assert ix.run_index(cfg, io.StringIO(), run=FakeRunner(failed=[f"papers/{A}.pdf"]), now=lambda: MONDAY) == 0
+    assert ix.run_index(cfg, io.StringIO(), run=FakeRunner(failed=[f"papers/{A}.pdf"])) == 0
     rec = json.loads(common.index_record_path(cfg).read_text())
     assert {"item_key": A, "reason": "PaperQA2 could not parse it"} in rec["left_out"]
     assert A not in rec["item_keys"]
@@ -155,6 +154,6 @@ def test_a_held_library_lock_ends_the_index_with_exit_5_and_builds_nothing(cfg, 
     from zotwise.lock import LIBRARY, locks
     run = FakeRunner()
     with locks(cfg.data_dir, (LIBRARY,), "a weekly run", lambda m: None):
-        assert ix.run_index(cfg, sys.stdout, run=run, now=lambda: MONDAY) == 5
+        assert ix.run_index(cfg, sys.stdout, run=run) == 5
     got = capsys.readouterr()
     assert "a weekly run" in got.err and run.calls == []

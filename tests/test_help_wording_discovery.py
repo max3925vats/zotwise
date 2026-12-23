@@ -147,10 +147,7 @@ def test_explore_triage_prints_the_triage_report_lines(tmp_path, monkeypatch):
     """A stop (here the Batch API route with no `anthropic` package, as the real client factory raises it) still
     prints triage's own report lines, then the stop, and exits 1."""
     from zotwise.discovery.explore import command as explore_command
-    from zotwise.discovery.explore import triage as explore_triage
     from test_explore_dry_runs import _similar
-    # Outside the weekly run's window whatever the wall clock says: inside it triage would not start at all.
-    monkeypatch.setattr(explore_triage, "weekly_window", lambda cfg, now: None)
     seen: List[str] = []
     monkeypatch.setattr(explore_command, "report_lines",
                         lambda *a, **k: seen.append("asked") or ["REPORT LINE FROM TRIAGE"])

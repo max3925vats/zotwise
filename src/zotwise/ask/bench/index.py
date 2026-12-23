@@ -6,16 +6,15 @@ it is MIME-wrapped. Zotero storage is only read. A paper with no single readable
 The manifest gives PaperQA2 every paper's title, authors, venue, year and DOI, keyed by item key, so it looks
 nothing up and asks no model for a citation; text only, so no figure is described by a model; embeddings from
 the local bge-base model. The build takes the library lock (it reads the corpus and Zotero storage) and never
-runs in the weekly run's window. Each corpus build gets its own index; the same corpus and settings reuse it.
+starts while a weekly run is in progress. Each corpus build gets its own index; the same corpus and settings reuse it.
 """
 
 import csv
 import json
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, TextIO, Tuple
+from typing import Dict, List, Optional, TextIO, Tuple
 
 from ...config import Config
 from ...console import alert, say
@@ -23,9 +22,10 @@ from ...ingest.extract import utc_iso
 from ...ingest.queue import file_pdfs
 from ...lock import LIBRARY, LockHeld, held_by, lock_path, locks
 from ...exit_codes import EXIT_LOCK
+from ...waiting import weekly_in_progress
 from ...preflight import PreflightError, read_bytes
 from ..common import Refusal, connect_ro, snapshot
-from ..eval_run import WINDOW, corpus_build, in_weekly_window
+from ..eval_run import corpus_build
 from .common import (EMBEDDING_MODEL, EMBEDDING_REVISION, INDEX_SETTINGS, BenchError, Runner, base_job,
                      embedding_snapshot, home, index_dir, index_record_path, manifest_path, paper_dir,
                      pinned_paperqa, read_result, runner_env, settings_hash, start_runner)
@@ -145,7 +145,7 @@ def current(cfg: Config, plan: IndexPlan) -> bool:
                 and (index_dir(cfg) / plan.index_name).is_dir())
 
 
-def dry_run(cfg: Config, plan: IndexPlan, out: TextIO, now: datetime) -> int:
+def dry_run(cfg: Config, plan: IndexPlan, out: TextIO) -> int:
     say("DRY RUN: PaperQA2 index; nothing built, no lock taken.", out)
     say(f"Papers: {len(plan.papers)} of {len(plan.papers) + len(plan.left_out)} extracted papers "
         f"(corpus built {plan.built_at}, schema {plan.schema})", out)
@@ -160,22 +160,23 @@ def dry_run(cfg: Config, plan: IndexPlan, out: TextIO, now: datetime) -> int:
     say("Index: " + ("current, a build would reuse it" if current(cfg, plan) else "would be built"), out)
     holder = held_by(lock_path(cfg.data_dir, LIBRARY))
     say(f"Library lock: {'held by ' + holder if holder else 'free'}", out)
-    if in_weekly_window(now):
-        say(f"Now inside {WINDOW.split(' is ')[0]}: a real build would not start", out)
+    weekly = weekly_in_progress(cfg.data_dir)
+    if weekly is not None:
+        say(f"Now {weekly.words}: a real build would not start", out)
     return 0
 
 
-def run_index(cfg: Config, out: TextIO, dry: bool = False, run: Optional[Runner] = None,
-              now: Callable[[], datetime] = datetime.now) -> int:
+def run_index(cfg: Config, out: TextIO, dry: bool = False, run: Optional[Runner] = None) -> int:
     try:
         plan = plan_index(cfg)
     except Refusal as exc:
         alert(str(exc), out)
         return 1
     if dry:
-        return dry_run(cfg, plan, out, now())
-    if in_weekly_window(now()):
-        alert(f"not started: {WINDOW}", out)
+        return dry_run(cfg, plan, out)
+    weekly = weekly_in_progress(cfg.data_dir)
+    if weekly is not None:
+        alert(f"not started: {weekly.words}", out)
         return 1
     try:
         with locks(cfg.data_dir, (LIBRARY,), "ask bench paperqa index", lambda m: say(m, out)):

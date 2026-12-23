@@ -13,6 +13,7 @@ from signal import Signals
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from ..discovery.outcome import failed_feeds, feed_names
+from ..auto_log import GIVING_WAY, is_hold
 from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK
 
 __all__ = ["RESULTS", "auto_result", "discovery_result", "job_result", "exit_line", "log_result", "partial_why", "weekly_result",
@@ -149,7 +150,8 @@ def _refused_partway(block: Sequence[str]) -> bool:
 def auto_result(block: Sequence[str], live: bool) -> Result:
     """The auto run's newest block (scripts/auto_run.sh and scripts/auto_backlog.sh share its log). Its last line
     is `done: ...` (finished, nothing to do included), `stop: ...` (why it stopped, sorted by the line's own
-    form) or `end: stopped (SIGTERM)`; with none of those the run is still going while `live`."""
+    form) or `end: stopped (SIGTERM)`; with none of those the run is still going while `live`, perhaps giving way
+    to a weekly run."""
     last = _text(block[-1]) if block else ""
     head, _, rest = last.partition(": ")
     if head == "done":
@@ -162,7 +164,7 @@ def auto_result(block: Sequence[str], live: bool) -> Result:
     if head == "stop":
         return _stop(rest)
     if live:
-        return "running", "running"
+        return "running", GIVING_WAY if block and is_hold(block[-1]) else "running"
     return "stopped", "no end line; its process is gone"
 
 

@@ -35,7 +35,8 @@ FAKE_ZOTWISE = r"""#!/usr/bin/env bash
 # A command past the end of its plan finds nothing to do. consolidate exits $FAKE_DIR/consolidate_code (0) and
 # writes its parts from $FAKE_DIR/consolidate_parts;
 # discovery add-ticked exits $FAKE_DIR/add_ticked_code (0) and skips $FAKE_DIR/add_no_identifier papers (none) for
-# want of an identifier. all (the render) exits $FAKE_DIR/render_code (0). check refuses (exit 1, the refusal line on stderr) while $FAKE_DIR/check_refuses exists.
+# want of an identifier. all (the render) exits $FAKE_DIR/render_code (0). consolidate applies $FAKE_DIR/merges_applied
+# merges (2). check refuses (exit 1, the refusal line on stderr) while $FAKE_DIR/check_refuses exists.
 # A command named in $FAKE_DIR/block (one per line, `<command> [<call number>]`, every call when none) starts a
 # stand-in for a claude session in a session of its own (script_procs.SESSION_PY), touches $FAKE_DIR/blocked and
 # runs until a signal. By default it ends as every zotwise command does on SIGTERM or SIGHUP: the first one is
@@ -118,8 +119,8 @@ case "$cmd" in
     plist=$(for ((i = 1; i <= papplied; i++)); do printf '%s"part-%02d.yaml"' "$([[ $i -gt 1 ]] && echo ', ')" "$i"; done)
     pwhy=""
     [[ $papplied -lt $ptotal ]] && pwhy="; part $(( papplied + 1 )) ${poutcome//_/ }"
-    printf '{"type": "consolidate", "run_id": "%s", "started": "%s", "outcome": "%s", "reason": null, "applied": 2, "pending": [], "parts_total": %s, "parts_written": %s, "parts_applied": [%s], "parts": "parts %s of %s applied%s"}\n' \
-      "$run_id" "$started" "$poutcome" "$ptotal" "$papplied" "$plist" "$papplied" "$ptotal" "$pwhy" >> "$FAKE_DATA/run_log.jsonl"
+    printf '{"type": "consolidate", "run_id": "%s", "started": "%s", "outcome": "%s", "reason": null, "applied": %s, "pending": [], "parts_total": %s, "parts_written": %s, "parts_applied": [%s], "parts": "parts %s of %s applied%s"}\n' \
+      "$run_id" "$started" "$poutcome" "$(cat "$FAKE_DIR/merges_applied" 2>/dev/null || echo 2)" "$ptotal" "$papplied" "$plist" "$papplied" "$ptotal" "$pwhy" >> "$FAKE_DATA/run_log.jsonl"
     exit "$code" ;;
   check)
     # One line on each stream, stderr first and a moment before: the terminal must show them in that order.
@@ -132,7 +133,11 @@ case "$cmd" in
     fi
     printf '{"type": "check", "run_id": "%s", "started": "%s", "checked": [], "new_suspects": ["AAAA1111"], "flagged_rows": 2, "flagged_keys": ["AAAA1111"]}\n' "$run_id" "$started" >> "$FAKE_DATA/run_log.jsonl"
     exit 0 ;;
-  all) exit "$(cat "$FAKE_DIR/render_code" 2>/dev/null || echo 0)" ;;
+  all)
+    # With $FAKE_DIR/facts_after_render, a render brings the concept index up to date: the gates then read those facts.
+    if [[ -f "$FAKE_DIR/facts_after_render" ]]; then cp "$FAKE_DIR/facts_after_render" "$FAKE_DIR/facts.json"; fi
+    # $FAKE_DIR/render_code_<n> is the nth render's own exit code.
+    exit "$(cat "$FAKE_DIR/render_code_$n" 2>/dev/null || cat "$FAKE_DIR/render_code" 2>/dev/null || echo 0)" ;;
   discovery)
     if [[ "${2:-}" == "add-ticked" ]]; then
       # The result line as the command words it (no "0 waiting" part when none wait), kept in its run log under
@@ -319,10 +324,10 @@ def test_full_run(fake):
     r = _run(fake, "--now")
     _ok(r)
     assert r["code"] == 0, r["out"]
-    assert _commands(r) == ["discovery", "ingest", "ingest", "consolidate", "summaries", "summaries", "check", "all"]
-    assert r["calls"][0] == "discovery add-ticked"                     # ticked papers go to Zotero first
+    assert _commands(r) == ["discovery", "ingest", "ingest", "consolidate", "all", "summaries", "summaries", "check", "all"]
+    assert r["calls"][0] == "discovery add-ticked --lock-wait 30"                     # ticked papers go to Zotero first
     assert "add_ticked: ok (1 added to Zotero, 0 already in Zotero)" in r["log"]
-    assert "--limit 10" in r["calls"][1] and r["calls"][4].startswith("summaries --no-render --limit 40")
+    assert "--limit 10" in r["calls"][1] and r["calls"][5].startswith("summaries --no-render --limit 40")
     assert "Outcome: completed." in r["note"]
     assert "[[Note AAAA1111]], [[Note BBBB2222]]" in r["note"] and "Failed: 1 (CCCC3333)" in r["note"]
     assert "Merges applied: 2" in r["note"] and "Summaries written: 5" in r["note"]
@@ -937,6 +942,102 @@ def test_a_consolidate_refused_partway_stops_the_run_and_one_that_broke_partway_
     assert (weekly["result"], weekly["result_why"]) == (result, why), weekly
 
 
+# Applied merges reach the concept index only through a render, so one runs before the summaries gate is read.
+
+def test_a_concept_the_merges_made_due_gets_its_summary_in_the_same_run(fake):
+    _facts(fake, consolidate_new=3, summaries_due=0)
+    (fake["dir"] / "facts_after_render").write_text(json.dumps(
+        {"consolidate_new": 0, "summaries_due": 1, "equations_due": 0, "concepts_refused": 0, "refused_lines": []}))
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    _plan(fake, "summaries_plan", ["0 0.2 0.3 1 0"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 0, r["out"]
+    after = _commands(r)[_commands(r).index("consolidate"):]
+    assert after[:3] == ["consolidate", "all", "summaries"] and after[-1] == "all", r["calls"]
+    assert "Summaries written: 1" in r["note"] and "merges render: ok" in r["log"]
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_no_merge_applied_means_no_extra_render(fake, code):
+    _facts(fake, consolidate_new=3)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "merges_applied").write_text("0")
+    (fake["dir"] / "consolidate_code").write_text(str(code))
+    r = _run(fake, "--now")
+    _ok(r)
+    assert _commands(r).count("all") == 1 and _commands(r)[-1] == "all", r["calls"]
+    assert "merges render" not in r["log"]
+
+
+def test_a_skipped_consolidate_means_no_extra_render(fake):
+    _facts(fake, summaries_due=3)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    _plan(fake, "summaries_plan", ["0 0.2 0.3 3 0"])
+    r = _run(fake, "--now")
+    _ok(r)
+    assert "consolidate" not in _commands(r) and _commands(r).count("all") == 1, r["calls"]
+
+
+@pytest.mark.parametrize("batch", [True, False])
+def test_a_part_finished_consolidate_is_rendered_only_when_a_later_model_step_can_run(fake, batch):
+    if batch:
+        _batch_summaries(fake)
+    _facts(fake, summaries_due=3, consolidate_new=2)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "consolidate_code").write_text("3")
+    (fake["dir"] / "consolidate_parts").write_text("10 4 usage_limit\n")
+    _plan(fake, "summaries_plan", ["0 0 0 3 0"])
+    r = _run(fake, "--now")
+    _ok(r)
+    after = _commands(r)[_commands(r).index("consolidate") + 1:]
+    assert (after[:2] == ["all", "summaries"]) is batch and after.count("all") == (2 if batch else 1), r["calls"]
+    assert after[-1] == "all"
+
+
+def test_a_failed_merges_render_is_named_in_the_note_and_stops_nothing(fake):
+    _facts(fake, summaries_due=3, consolidate_new=2)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    _plan(fake, "summaries_plan", ["0 0.2 0.3 3 0"])
+    (fake["dir"] / "render_code_1").write_text("1")
+    r = _run(fake, "--now")
+    _ok(r)
+    after = _commands(r)[_commands(r).index("consolidate"):]
+    assert after[:3] == ["consolidate", "all", "summaries"] and after[-1] == "all", r["calls"]
+    assert "- Consolidate: ok (the merges were not rendered before the summaries: zotwise all exited 1" in r["note"]
+    assert "- Render: ok" in r["note"] and "Summaries written: 3" in r["note"]
+    assert r["code"] == 0 and _end_lines(r) == ["end: completed"], r["log"]
+    assert " merges render: did not finish (zotwise all exited 1" in r["log"]
+
+
+def test_a_signal_during_the_merges_render_ends_the_run(fake):
+    _facts(fake, summaries_due=3, consolidate_new=2)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "block").write_text("all 1\n")
+    (fake["dir"] / "signal_parent").touch()
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 143 and _end_lines(r) == ["end: stopped (SIGTERM)"], r["log"]
+    assert _commands(r)[-1] == "all" and "summaries" not in _commands(r), r["calls"]
+    assert "- Consolidate: ok" in r["note"] and "- Summaries: stopped (stopped by SIGTERM" in r["note"]
+
+
+def test_the_dry_run_names_the_render_after_the_merges(fake):
+    _facts(fake, consolidate_new=2)
+    r = _run(fake, "--dry-run")
+    assert r["code"] == 0 and "merges render: would run zotwise all right after consolidate" in r["out"], r["out"]
+
+
+def test_ticks_whose_locks_stay_held_wait_and_the_run_goes_on_to_ingest(fake):
+    _facts(fake)
+    _plan(fake, "ingest_plan", ["0 0.1 0.2 AAAA1111 - -"])
+    (fake["dir"] / "add_ticked_code").write_text("5")
+    r = _run(fake, "--now")
+    _ok(r)
+    assert r["code"] == 0 and _commands(r)[:2] == ["discovery", "ingest"], r["calls"]
+    assert "- Add ticked papers: failed (a lock was still held; the ticks wait for the next run)" in r["note"]
+
+
 # A step whose command exits 1, 2 or 4 broke: the run fails, with the step and its exit code in the end line. A cap
 # (3), a held lock (5) or a signal is no breakage, so those still read stopped.
 
@@ -1045,7 +1146,7 @@ def test_a_failed_add_ticked_is_named_and_the_run_goes_on(fake):
     (fake["dir"] / "add_ticked_code").write_text("2")
     r = _run(fake, "--now")
     _ok(r)
-    assert r["calls"][0] == "discovery add-ticked" and "ingest" in _commands(r), r["calls"]
+    assert r["calls"][0] == "discovery add-ticked --lock-wait 30" and "ingest" in _commands(r), r["calls"]
     assert "add_ticked: failed" in r["log"], r["log"]
     assert r["code"] == 0 and "Outcome: completed." in r["note"], r["out"]
     assert "- Add ticked papers: failed (Zotero did not answer; the ticks wait for the next run)" in r["note"]

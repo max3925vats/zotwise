@@ -19,7 +19,7 @@ from zotwise.config import ConfigError, load_config
 from zotwise.usage_caps import caps_for, parse_usage
 
 # The questions and scripts of the main eval tests, so both files ask the same four questions.
-from test_ask_eval_run import MONDAY, QUESTIONS, _record, _scripts
+from test_ask_eval_run import QUESTIONS, _record, _scripts
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +44,7 @@ def _usage(cfg, five: float, week: float) -> None:
 
 def _run(cfg, fake, name="t1", **opts):
     out = io.StringIO()
-    code = run_eval(cfg, Options(name=name, **opts), out, extractor=fake, now=lambda: MONDAY, verbose=False)
+    code = run_eval(cfg, Options(name=name, **opts), out, extractor=fake, verbose=False)
     return code, out.getvalue()
 
 

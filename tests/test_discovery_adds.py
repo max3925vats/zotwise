@@ -1,6 +1,7 @@
 """Ticked papers in weekly Discovery notes, added to Zotero through a fake local API. No network."""
 
 import json
+import os
 
 import pytest
 from dataclasses import replace
@@ -361,6 +362,63 @@ def test_add_ticked_command_waits_when_zotero_stays_closed(tmp_path, monkeypatch
     deps = Deps(send=FakeZotero(answering=False), opener=lambda: None, sleep=lambda s: None)
     code, text = _main(cfg, monkeypatch, ["add-ticked"], deps)
     assert code == 2 and "the ticks wait" in text
+
+
+def _held(cfg, name="library.lock"):
+    # This process is alive, so its lock counts as held.
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    path = cfg.data_dir / name
+    path.write_text(f"pid {os.getpid()} discovery backlog triage X\n")
+    return path
+
+
+def _ticked(tmp_path):
+    cfg = config(tmp_path)
+    conn = store(cfg)
+    note = _note(cfg, "2026-11-22 Discovery.md", [_line(add(conn, "Paper", doi="10.9/p"))])
+    conn.close()
+    return cfg, note
+
+
+def _deps(sleep):
+    return Deps(send=FakeZotero(), runner=_keychain, crossref=FakeCrossref(), today=lambda: TODAY, sleep=sleep)
+
+
+def test_with_lock_wait_a_lock_freed_during_the_wait_lets_the_ticks_be_added(tmp_path, monkeypatch):
+    cfg, note = _ticked(tmp_path)
+    lock, slept = _held(cfg), []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        if len(slept) == 3:
+            lock.unlink()
+    code, text = _main(cfg, monkeypatch, ["add-ticked", "--lock-wait", "30"], _deps(sleep))
+    assert code == 0 and slept == [60, 60, 60], text
+    assert "Ticked papers: 1 added to Zotero" in text and "added to Zotero, 2026-12-13" in note.read_text()
+
+
+def test_lock_wait_is_one_budget_for_both_locks(tmp_path, monkeypatch):
+    # The library lock is freed after 20 minutes; the discovery lock, held all along, gets the 10 left.
+    cfg, note = _ticked(tmp_path)
+    library, slept = _held(cfg), []
+    _held(cfg, "discovery.lock")
+
+    def sleep(seconds):
+        slept.append(seconds)
+        if len(slept) == 20:
+            library.unlink()
+    code, text = _main(cfg, monkeypatch, ["add-ticked", "--lock-wait", "30"], _deps(sleep))
+    assert code == 5 and slept == [60] * 30, (code, len(slept), text)
+    assert "added to Zotero," not in note.read_text()
+    assert not library.exists()                 # its own library lock is let go
+
+
+def test_typed_by_hand_a_held_lock_stops_add_ticked_at_once(tmp_path, monkeypatch):
+    cfg, note = _ticked(tmp_path)
+    _held(cfg)
+    slept = []
+    code, _ = _main(cfg, monkeypatch, ["add-ticked"], _deps(slept.append))
+    assert code == 5 and slept == [] and "added to Zotero," not in note.read_text()
 
 
 def test_authorize_stores_a_lasting_key_and_never_prints_it(capsys):

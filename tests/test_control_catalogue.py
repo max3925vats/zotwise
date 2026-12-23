@@ -240,11 +240,11 @@ def test_the_discovery_run_now_says_when_it_falls_back_to_the_batch_api() -> Non
     assert "usage-limit rejection" in text and "not a usage cap" in text and "api_usd_cap_per_run" in text
 
 
-def test_the_backlog_window_follows_the_weekly_run_start_and_the_rematch_names_its_outputs() -> None:
+def test_the_backlog_gives_way_to_a_scheduled_ingest_in_progress_and_the_rematch_names_its_outputs() -> None:
     for name in ("auto_run.backlog_triage", "auto_run.backfill_triage"):
         text = find(name).help
-        assert "Tuesday 18:00" not in text
-        assert "30 minutes before the scheduled ingest's start" in text and "12 hours after it" in text
+        assert "Gives way to a scheduled ingest in progress" in text and "goes on by itself" in text
+        assert "hours after" not in text
     text = find("rematch_run.now").help
     assert "rematch_report.md" in text and "alert_resolve_review.xlsx" in text and "--apply" in text
 

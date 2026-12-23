@@ -74,6 +74,18 @@
 
 ### Changed
 
+- Triage gives way to a weekly run in progress instead of to a fixed window (30 minutes before its start to 12 hours
+  after): it can run right up to the weekly run and again as soon as that run ends, and a weekly run started by hand or
+  late counts too. Backlog and backfill triage and a trial arm finish the batch under way, wait, and go on by
+  themselves; the screens show them as running, `waiting for the weekly run`. Explore triage, the ask eval and the
+  PaperQA bench's index use the same check.
+- The lines `scripts/auto_backlog.sh` writes to `data/auto_run.log` carry its process id (`[pid 4242]`), so they are
+  never taken for those of a weekly run writing there at the same time.
+- The weekly run renders the notes right after consolidate applied merges, so a concept a merge made due gets its
+  summary in the same run instead of a week later.
+- The weekly run waits up to 30 minutes for the locks before adding the ticked papers
+  (`zotwise discovery add-ticked --lock-wait MINUTES`, new); typed by hand without it, a held lock still stops the
+  command at once.
 - A tick on a preprint that was later merged into its published version adds the published version. A line's tag is now
   checked against its DOI link, so a number the store gave to another paper since can never add that other paper. The
   index of the backlog and backfill notes counts such a line as its published version too.

@@ -1,5 +1,5 @@
 """Whether a scheduled run is waiting for usage, or still holds its lock: for the screens, which must never call
-such a run idle or stopped.
+such a run idle or stopped; and whether a weekly run is in progress, for the model work that gives way to one.
 
 A scheduled run that waits for the 5-hour usage window lets go of its locks while it waits, so a run started by
 hand is not blocked; the locks alone would then show nothing running for hours. Each run writes one line when it
@@ -18,16 +18,19 @@ Nothing here writes, locks or reaches the network.
 """
 
 import re
+import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from . import auto_log
 from .console import RUNS_DIR
 from .lock import (DISCOVERY, LIBRARY, _read_boot_time, alive, boot_time, held_by, lock_path, process_start, reused,
                    waiters)
 
 __all__ = ["WEEKLY_FIX", "WEEKLY_START", "_read_boot_time", "boot_time", "discovery_run_live", "holds_lock", "log_wait",
-           "waiting_runs", "wants_lock", "weekly_block", "weekly_log_tail"]
+           "waiting_runs", "wants_lock", "weekly_block", "weekly_in_progress", "weekly_log_tail"]
 
 WEEKLY_START = " start: weekly run"
 # `2026-12-11 10:45:34 wait 1586 s: ...`, `... consolidate: wait 3600 s: ...` (the scripts' logs) or
@@ -50,9 +53,6 @@ _LOCK_WAIT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) wait: ((?:the .+?|a)
 # not waiting, however soon.
 _ENDED = re.compile(r"^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:,\d+)? (?:\w+ [\w.]+: )?(?:end: |stop: |done: |interrupted \()"
                     r"|exit: \d+$)")
-# scripts/auto_backlog.sh also waits in auto_run.log, to keep the weekly run's usage window free: not a wait for
-# usage, and that script holds no reading to wait on.
-NOT_USAGE = "the weekly run's usage window"
 SAME_MOMENT_S = 60      # lines this close after the waiting line belong to the wait's start
 MARGIN_S = 600          # after the wait's own time, the run needs a moment to write its next line
 TAIL = 200
@@ -122,8 +122,6 @@ def log_wait(lines: Sequence[str], now: float) -> Optional[Dict[str, Any]]:
             at = _when(stamp.group(1)) if stamp else None
             if at is not None and at > since + SAME_MOMENT_S:
                 return None          # the run went on after its wait
-        if found["message"].startswith(NOT_USAGE):
-            return None
         booted = boot_time()
         if booted is not None and since < booted:
             return None              # a restart since the wait began killed the run
@@ -204,34 +202,69 @@ def weekly_block(lines: Sequence[str], now: float, is_alive: Callable[[int], boo
     return {**out, "state": "running" if live else "stopped"}
 
 
-def _weekly_block_start(lines: Sequence[str], now: float) -> Optional[float]:
-    """The start of the weekly log's last block when it has no end line and may be a live run, else None."""
+@dataclass(frozen=True)
+class WeeklyRun:
+    """A weekly run in progress: when it started and its process id, each None when its start line has none."""
+
+    since: Optional[float]
+    pid: Optional[int]
+
+    @property
+    def words(self) -> str:
+        """`a weekly run is in progress (started 2026-12-22 18:30, pid 4242)`."""
+        parts = [f"started {datetime.fromtimestamp(self.since):%Y-%m-%d %H:%M}"] if self.since is not None else []
+        parts += [f"pid {self.pid}"] if self.pid is not None else []
+        return "a weekly run is in progress" + (f" ({', '.join(parts)})" if parts else "")
+
+
+def _in_progress(lines: Sequence[str], now: float) -> Optional[WeeklyRun]:
     found = weekly_block(lines, now)
     if found is None or found["state"] not in ("running", "unknown"):
         return None
-    since: Optional[float] = found["since"]
-    return since
+    return WeeklyRun(found["since"], found["pid"])
+
+
+def weekly_in_progress(data_dir: Path, now: Optional[float] = None) -> Optional[WeeklyRun]:
+    """The weekly run in progress, or None: what triage, the ask eval and the bench ask before they start model
+    work. It is the weekly log's last block, as the screens read it (`weekly_block`), and no clock: a run started
+    by hand or late counts, one waiting for usage with no lock held counts, and one that ended, was stopped or was
+    killed does not, whatever the schedule says. No log, or one that cannot be read, is no run."""
+    return _in_progress(weekly_log_tail(data_dir), time.time() if now is None else now)
 
 
 def waiting_runs(data_dir: Path, discovery_log: Optional[Path], now: float) -> List[Dict[str, Any]]:
     """Every run waiting for usage now: the weekly run (its consolidate step in weekly_run.log, its ingest,
     summaries and equations steps in auto_run.log), an auto run started on its own, and the discovery run (its
     run log), or the weekly script waiting for the library lock at its start. Each {"run", "since", "until",
-    "message", "kind", "log"}."""
+    "message", "kind", "log"}. A backlog, backfill or trial-arm run giving way to a weekly run is listed too, with
+    the kind `weekly_run` and no `until`: it is no wait for usage, but it holds no lock either."""
     out: List[Dict[str, Any]] = []
-    weekly_log, auto_log = data_dir / "weekly_run.log", data_dir / "auto_run.log"
+    weekly_log, auto_path = data_dir / "weekly_run.log", data_dir / "auto_run.log"
     # The same tail the status reads the block from: a long lock wait at the start must not push the start line out.
     weekly_lines = weekly_log_tail(data_dir)
-    open_since = _weekly_block_start(weekly_lines, now)
+    weekly = _in_progress(weekly_lines, now)
+    open_since = weekly.since if weekly is not None else None
     wait = log_wait(weekly_lines, now) if open_since is not None else None
     if wait is not None:
         out.append({"run": "weekly run", **wait, "log": str(weekly_log)})
-    auto = log_wait(_tail(auto_log), now)
+    auto_lines = _tail(auto_path, 400)
+    # A backlog run's lines carry its process id: read apart, so they never end the weekly run's wait.
+    auto = log_wait(auto_log.untagged(auto_lines), now)
     if auto is not None and wait is None:
         # The weekly run's model steps run through the auto run, which logs to its own file.
         started = datetime.fromisoformat(auto["since"]).timestamp()
         mine = open_since is not None and started >= open_since - SAME_MOMENT_S
-        out.append({"run": "weekly run" if mine else "auto run", **auto, "log": str(auto_log)})
+        out.append({"run": "weekly run" if mine else "auto run", **auto, "log": str(auto_path)})
+    for block in {b.pid: b for b in auto_log.blocks(auto_lines) if b.pid is not None}.values():
+        hold = block.hold
+        if hold is not None:
+            since = _when(block.lines[-1][:19])
+            out.append({"run": "auto run", "since": _iso(since) if since is not None else None, "until": None,
+                        "message": hold, "kind": "weekly_run", "log": str(auto_path)})
+            continue
+        own = log_wait(block.lines, now)
+        if own is not None:
+            out.append({"run": "auto run", **own, "log": str(auto_path)})
     if discovery_log is not None:
         found = log_wait(_tail(discovery_log), now)
         if found is not None:

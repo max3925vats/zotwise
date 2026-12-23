@@ -8,6 +8,7 @@ import re
 import os
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 from datetime import datetime
@@ -65,44 +66,18 @@ def test_usd_cap_per_run_from_config(tmp_path):
     assert au.usd_cap_per_run(cfg) == DEFAULT_API_USD_CAP == 20.0
 
 
-def _ts(y, m, d, h, mi=0):
-    return datetime(y, m, d, h, mi).timestamp()
+def _now_line(text):
+    return f"{datetime.now():%Y-%m-%d %H:%M:%S} {text}\n"
 
 
-@pytest.mark.parametrize("when,blocked,wait", [
-    ((2026, 11, 24, 17, 59), 0, 0),                  # Tuesday before 18:00
-    ((2026, 11, 24, 18, 0), 1, 12 * 3600 + 1800),    # Tuesday 18:00, 30 minutes before the default 18:30
-    ((2026, 11, 25, 6, 0), 1, 30 * 60),              # Wednesday 06:00
-    ((2026, 11, 25, 6, 30), 0, 0),                   # Wednesday 06:30, 12 hours after the start
-    ((2026, 11, 26, 20, 0), 0, 0),                   # Thursday evening
-])
-def test_ingest_window(when, blocked, wait):
-    got = au.ingest_window(_ts(*when), (1, 18, 30))
-    assert got["blocked"] == blocked and abs(got["wait"] - wait) <= 1
-    assert got["window"] == "18:00 Tuesday to 06:30 Wednesday"
-
-
-def test_a_weekly_run_table_the_config_loader_refuses_gives_the_default_start(tmp_path):
-    # One reading of the table: where load_config would refuse it (an unknown key), the window falls back whole
-    # to Tuesday 18:30 instead of taking the keys a second parser happens to accept.
-    cfg = tmp_path / "config.toml"
-    cfg.write_text('[weekly_run]\nweekday = "Sunday"\ntime = "23:50"\nbogus = 1\n')
-    assert au.weekly_start(cfg) == (1, 18, 30)
-    cfg.write_text('[weekly_run]\nweekday = " friday "\ntime = "7:05"\n')
-    assert au.weekly_start(cfg) == (4, 7, 5)
-
-
-def test_the_window_follows_the_weekly_run_and_wraps_round_the_week(tmp_path):
-    cfg = tmp_path / "config.toml"
-    cfg.write_text('[weekly_run]\nweekday = "Sunday"\ntime = "23:50"\n')
-    start = au.weekly_start(cfg)
-    assert start == (6, 23, 50)
-    # 2026-11-30 is a Monday: 01:00 is inside the window that began at 23:20 Sunday.
-    got = au.ingest_window(_ts(2026, 11, 30, 1, 0), start)
-    assert got["blocked"] == 1 and got["window"] == "23:20 Sunday to 11:50 Monday" and got["ends"] == "Monday 11:50"
-    assert abs(got["wait"] - (10 * 3600 + 50 * 60)) <= 1
-    cfg.write_text("")
-    assert au.weekly_start(cfg) == (1, 18, 30)
+def test_the_helper_says_whether_a_weekly_run_is_in_progress(tmp_path):
+    assert au.weekly_run(tmp_path, time.time()) == {"running": 0, "words": ""}
+    log = tmp_path / "weekly_run.log"
+    log.write_text(_now_line("start: weekly run"))
+    got = au.weekly_run(tmp_path, time.time())
+    assert got["running"] == 1 and got["words"].startswith("a weekly run is in progress (started ")
+    log.write_text(log.read_text() + _now_line("end: completed"))
+    assert au.weekly_run(tmp_path, time.time())["running"] == 0
 
 
 # The script, on a fake zotwise.
@@ -135,6 +110,8 @@ if [[ -f "$FAKE_DIR/block" ]]; then
   touch "$FAKE_DIR/blocked"
   while :; do /bin/sleep 0.1; done
 fi
+# A weekly run starts while batch N runs, with $FAKE_DIR/weekly_starts_in holding N and $FAKE_DIR/weekly_line its line.
+if [[ "$(cat "$FAKE_DIR/weekly_starts_in" 2>/dev/null)" == "$n" ]]; then cat "$FAKE_DIR/weekly_line" >> "$FAKE_DATA/weekly_run.log"; fi
 read -r code reason triaged usd waiting < <(sed -n "${n}p" "$FAKE_DIR/plan")
 waiting=${waiting:-0}
 mkdir -p "$FAKE_DATA/logs/runs"
@@ -151,6 +128,14 @@ FAKE_SLEEP = r"""#!/usr/bin/env bash
 echo "$1" >> "$FAKE_DIR/sleeps"
 # A wait a signal test stops: it says it is waiting, then waits for real (the script ends it).
 if [[ -f "$FAKE_DIR/sleep_blocks" ]]; then touch "$FAKE_DIR/blocked"; exec /bin/sleep 600; fi
+# At the third wait the weekly run ends: by its end line, or, with $FAKE_DIR/weekly_dies, killed with none.
+if [[ $(wc -l < "$FAKE_DIR/sleeps") -eq 3 ]]; then
+  if [[ -f "$FAKE_DIR/weekly_dies" ]]; then
+    kill -9 "$(cat "$FAKE_DIR/weekly_dies")"; while kill -0 "$(cat "$FAKE_DIR/weekly_dies")" 2>/dev/null; do /bin/sleep 0.05; done
+  else
+    echo "$(date '+%Y-%m-%d %H:%M:%S') end: completed" >> "$FAKE_DATA/weekly_run.log"
+  fi
+fi
 """
 
 
@@ -166,8 +151,7 @@ def fake(tmp_path):
     config.write_text(f'data_dir = "{data}"\napi_usd_cap_per_run = 25\n')
     (fake_dir / "session.py").write_text(script_procs.SESSION_PY)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake_dir),
-           "FAKE_DATA": str(data), "AUTO_RUN_CONFIG": str(config), "AUTO_RUN_CAFFEINATED": "1",
-           "AUTO_RUN_NOW": str(_ts(2026, 11, 26, 10))}         # a Thursday: outside the ingest window
+           "FAKE_DATA": str(data), "AUTO_RUN_CONFIG": str(config), "AUTO_RUN_CAFFEINATED": "1"}
     yield {"dir": fake_dir, "data": data, "env": env}
     # A session stand-in left running ends with the test, whatever happened.
     script_procs.end_session(fake_dir)
@@ -265,17 +249,50 @@ def test_an_error_stops(fake):
 
 
 @pytest.mark.timeout(120)
-def test_the_ingest_window_waits_and_a_signal_ends_the_wait(fake):
-    # In the ingest window it waits (the fake clock stays where it is, so it would wait for ever); the wait says
-    # so, and a signal ends it at once with the end line.
+@pytest.mark.parametrize("args", [
+    ("discovery", "backlog", "triage", "--route", "subscription"),
+    ("--usd-total", "90", "discovery", "backfill", "triage", "--route", "batch_api"),
+    ("discovery", "triage-trial", "--sample", "s", "--variant", "B", "-r", "subscription")])
+def test_a_weekly_run_that_starts_mid_batch_holds_the_next_one_until_it_ends(fake, args):
+    # Both routes and the trial arm. The batch under way is finished; the next waits, asked again every 5 minutes
+    # without a word, and starts once the weekly run has written its end line.
+    (fake["dir"] / "weekly_starts_in").write_text("1")
+    (fake["dir"] / "weekly_line").write_text(_now_line("start: weekly run"))
+    r = _script(fake, ["0 limit 200 1", "0 done 50 1"], *args)
+    assert r["code"] == 0 and len(r["calls"]) == 2, r["out"]
+    assert r["sleeps"] == ["300"] * 3
+    text = [x.split("] ", 1)[1] for x in r["log"].splitlines()]
+    at = next(i for i, x in enumerate(text) if x.startswith("hold (pid "))
+    assert text[at - 1].startswith("batch result: exit 0, limit"), text
+    assert re.fullmatch(r"hold \(pid \d+\): a weekly run is in progress \(started [\d-]+ [\d:]+\); waiting for it to end",
+                        text[at])
+    assert text[at + 1] == "hold over: the weekly run has ended; going on" and text[at + 2].startswith("batch: ")
+    assert sum("hold" in x for x in text) == 2
+
+
+@pytest.mark.timeout(120)
+def test_the_wait_ends_when_the_weekly_runs_process_dies_with_no_end_line(fake):
+    weekly = script_procs.start(["/bin/sleep", "300"])
+    try:
+        (fake["dir"] / "weekly_dies").write_text(str(weekly.pid))
+        # Reaped as it dies, so its id is free at once, as launchd reaps the real one.
+        threading.Thread(target=weekly.wait, daemon=True).start()
+        (fake["data"] / "weekly_run.log").write_text(_now_line(f"start: weekly run; pid {weekly.pid}"))
+        r = _script(fake, ["0 done 50 0"], "discovery", "backlog", "triage", "--route", "subscription")
+    finally:
+        script_procs.kill_group(weekly)
+    assert r["code"] == 0 and len(r["calls"]) == 1 and len(r["sleeps"]) == 3, r["out"]
+    assert f"pid {weekly.pid}); waiting for it to end" in r["log"] and "hold over: " in r["log"]
+
+
+@pytest.mark.timeout(120)
+def test_a_signal_ends_the_wait_for_a_weekly_run_at_once(fake):
     (fake["dir"] / "sleep_blocks").touch()
+    (fake["data"] / "weekly_run.log").write_text(_now_line("start: weekly run"))
     started = time.time()
-    r = _signalled(fake, 15, env={"AUTO_RUN_NOW": str(_ts(2026, 11, 24, 20))})
-    assert r["code"] == 143, r["out"]
-    assert r["sleeps"] and int(r["sleeps"][0]) == 10 * 3600 + 1800
-    assert (f"wait 37800 s (pid {r['pid']}): the weekly run's usage window (18:00 Tuesday to 06:30 Wednesday) is "
-            "kept free; it ends Wednesday 06:30") in r["lines"], r["lines"]
-    assert r["lines"][-1] == "end: stopped (SIGTERM)" and r["calls"] == []
+    r = _signalled(fake, 15)
+    assert r["code"] == 143 and r["calls"] == [], r["out"]
+    assert r["lines"][-2].startswith(f"hold (pid {r['pid']}): ") and r["lines"][-1] == "end: stopped (SIGTERM)"
     assert time.time() - started < 60
 
 
@@ -284,7 +301,11 @@ def test_check_prints_status_and_runs_nothing(fake):
     assert r["code"] == 0 and r["calls"] == []
     assert "discovery backlog status (fake)" in r["out"] and "next --usd-cap 25" in r["out"]
     assert "would run:" in r["out"] and "--limit 200" in r["out"]
-    assert "kept free:     18:00 Tuesday to 06:30 Wednesday for the weekly run (not now)" in r["out"]
+    assert "weekly run:    none in progress" in r["out"]
+    (fake["data"] / "weekly_run.log").write_text(_now_line("start: weekly run"))
+    r = _script(fake, [], "--check", "--usd-total", "30", "discovery", "backlog", "triage", "--route", "batch_api")
+    assert r["code"] == 0 and r["calls"] == [] and r["sleeps"] == []
+    assert re.search(r"weekly run:    a weekly run is in progress \(started .*\); would wait for it to end", r["out"])
 
 
 def test_the_per_run_cap_is_zotwises_default_when_config_sets_none(fake):
@@ -413,6 +434,13 @@ def test_a_usd_cap_beside_the_total_is_each_batchs_cap(fake, cap_args):
     assert r["code"] == 0 and "next --usd-cap 40" in r["out"]
 
 
+def _texts(log: str, pid: int) -> List[str]:
+    """The log's lines without their time and process id; every line carries the script's own id."""
+    lines = [x.split(" ", 4) for x in log.splitlines()]
+    assert all(x[2:4] == ["[pid", f"{pid}]"] for x in lines), log
+    return [x[4] for x in lines]
+
+
 def _signalled(fake, signum: int, group: bool = False, second: int = 0, env: Optional[Dict[str, str]] = None,
                plan: List[str] = ()) -> Dict[str, Any]:
     """Starts a subscription backlog triage, waits for the fake to say it is blocked (a batch, or with
@@ -455,7 +483,7 @@ def _signalled(fake, signum: int, group: bool = False, second: int = 0, env: Opt
     log = fake["data"] / "auto_run.log"
     return {"code": proc.returncode, "pid": proc.pid, "out": out, "calls": read("calls"), "signals": read("signals"),
             "sleeps": read("sleeps"), "log_at_end": read("log_at_end"),
-            "lines": [x.split(" ", 2)[2] for x in log.read_text().splitlines()] if log.exists() else []}
+            "lines": _texts(log.read_text(), proc.pid) if log.exists() else []}
 
 
 @pytest.mark.timeout(120)

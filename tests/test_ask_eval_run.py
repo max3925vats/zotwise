@@ -13,8 +13,6 @@ from ask_fakes import A, B, build
 from zotwise.ask.eval_run import Options, run_dir, run_eval
 from zotwise.lock import LIBRARY, lock_path
 
-MONDAY = datetime(2026, 11, 30, 10, 0)
-TUESDAY_EVENING = datetime(2026, 12, 1, 19, 0)
 
 QUESTIONS = """\
   - id: 1
@@ -63,9 +61,9 @@ def _scripts(cfg, **over):
     return scripts
 
 
-def _run(cfg, fake, name="t1", now=MONDAY, **opts):
+def _run(cfg, fake, name="t1", **opts):
     out = io.StringIO()
-    code = run_eval(cfg, Options(name=name, **opts), out, extractor=fake, now=lambda: now, verbose=False)
+    code = run_eval(cfg, Options(name=name, **opts), out, extractor=fake, verbose=False)
     return code, out.getvalue()
 
 
@@ -184,12 +182,36 @@ def test_an_existing_name_is_refused_and_nothing_starts(cfg):
     assert code == 1 and "never overwritten" in text and not fake.calls
 
 
-def test_no_run_starts_in_the_weekly_window(cfg):
+def weekly_run_started(cfg):
+    """A weekly run in progress, as its log says it: a start line, just written, and no end line."""
+    (cfg.data_dir / "weekly_run.log").write_text(f"{datetime.now():%Y-%m-%d %H:%M:%S} start: weekly run\n")
+
+
+def test_no_run_starts_while_a_weekly_run_is_in_progress(cfg):
+    weekly_run_started(cfg)
     fake = FakeClaude(_scripts(cfg))
-    code, text = _run(cfg, fake, now=TUESDAY_EVENING)
-    # Refused at the weekly window: 3, at the start as partway, so a caller waits instead of failing.
-    assert code == 3 and "Tuesday 18:00" in text and not fake.calls
+    code, text = _run(cfg, fake)
+    # 3, at the start as partway, so a caller waits instead of failing.
+    assert code == 3 and "not started: a weekly run is in progress (started " in text and not fake.calls
     assert not run_dir(cfg, "t1").exists()
+    # The dry run says so and goes on.
+    code, text = _run(cfg, fake, dry_run=True)
+    assert code == 0 and "a real run would not start" in text
+
+
+def test_a_weekly_run_that_starts_partway_stops_the_next_question_and_frees_the_library_lock(cfg):
+    from zotwise.lock import LIBRARY, held_by, lock_path
+    fake = FakeClaude(_scripts(cfg))
+
+    def ask_as_the_weekly_run_starts(*args, **kwargs):
+        weekly_run_started(cfg)
+        return fake(*args, **kwargs)
+    code, text = _run(cfg, ask_as_the_weekly_run_starts, workers=1)
+    _, qs = _record(cfg)
+    assert code == 3 and "stopped: a weekly run is in progress (started " in text
+    outcomes = [q["outcome"] for q in qs.values()]
+    assert outcomes.count("ok") == 1 and outcomes.count("not_run") >= 1, outcomes
+    assert not lock_path(cfg.data_dir, LIBRARY).exists() and held_by(lock_path(cfg.data_dir, LIBRARY)) is None
 
 
 def test_unset_paths_name_both_keys(cfg):
@@ -222,7 +244,7 @@ def test_a_dry_run_starts_nothing_takes_no_lock_and_shows_the_order(cfg):
     code, short = _run(cfg, fake, dry_run=True)
     assert code == 0 and "--verbose prints each" in short and "Q-one" not in short
     out = io.StringIO()
-    code = run_eval(cfg, Options(name="t1", dry_run=True), out, extractor=fake, now=lambda: MONDAY, verbose=True)
+    code = run_eval(cfg, Options(name="t1", dry_run=True), out, extractor=fake, verbose=True)
     text = out.getvalue()
     assert code == 0 and not fake.calls and not run_dir(cfg, "t1").exists()
     assert "Library lock: free" in text and "Order: Q1 Q2 Q4; then Q3 (resumes Q2)" in text
@@ -276,7 +298,7 @@ def test_a_dry_run_shows_a_follow_up_of_a_follow_up(cfg, tmp_path):
     chained = replace(cfg, ask_eval_file=questions_yaml(tmp_path / "chain.yaml", CHAIN))
     out = io.StringIO()
     code = run_eval(chained, Options(name="t1", dry_run=True), out, extractor=FakeClaude({}),
-                    now=lambda: MONDAY, verbose=True)
+                    verbose=True)
     text = out.getvalue()
     assert code == 0, text
     assert "Order: Q1; then Q2 (resumes Q1), Q3 (resumes Q2)" in text

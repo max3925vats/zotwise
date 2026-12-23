@@ -639,7 +639,8 @@ def discovery_main(argv: List[str], out: Optional[TextIO] = None, factory: Optio
     if args.action == "add-ticked":
         args.run_id = run_id_for("discovery-add-ticked")
         with run_console(cfg.data_dir, args.run_id, out) as con:
-            return add_ticked_command(cfg, args.dry_run, args.run_id, con.out, add_deps(), args.tick_list, args.yes)
+            return add_ticked_command(cfg, args.dry_run, args.run_id, con.out, add_deps(), args.tick_list, args.yes,
+                                      args.lock_wait)
     if args.action == "note":
         args.run_id = run_id_for("discovery-note")
         with run_console(cfg.data_dir, args.run_id, out) as con:

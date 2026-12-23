@@ -59,8 +59,8 @@ ACTIONS: Dict[str, tuple] = {
                "discovery ticks import not_sample.md --list not-sample-2026-12 --all-seen -n"]),
     "add-ticked": ("add the papers ticked in weekly, explore, backlog and backfill notes to Zotero (opens Zotero when closed; "
                    "writes new Zotero items)", None,
-                   ("dry_run", "tick_list", "yes"), ["discovery add-ticked -n",
-                                                     "discovery add-ticked --list close-2026-12 -n"]),
+                   ("dry_run", "tick_list", "yes", "lock_wait"), ["discovery add-ticked -n",
+                                                                  "discovery add-ticked --list close-2026-12 -n"]),
     "note": ("write or refresh the weekly note from the verdicts in the store (no network, no model)", None,
              ("dry_run",), ["discovery note -n", "discovery note"]),
     "labels": ("refresh the inventory and write the labels", ("sync",), (), ["discovery labels sync"]),
@@ -149,6 +149,9 @@ def _all_options() -> argparse.ArgumentParser:
                                                            "not only those under a ticked hub box")
     p.add_argument("--yes", action="store_true", help="explore: pull even over explore_max_papers; add-ticked --list: "
                                                      "add without asking")
+    p.add_argument("--lock-wait", type=int, metavar="MINUTES",
+                   help="add-ticked: wait up to this many minutes in all for held locks, checking every minute (the "
+                        "weekly run passes 30); without it a held lock stops the command at once (exit 5)")
     p.add_argument("explore_name", nargs="?", metavar="NAME", help="explore show, triage, note: the run's name")
     p.add_argument("--collection", help="explore: seeds from this Zotero collection and its sub-collections")
     p.add_argument("--recent", type=int, metavar="DAYS", help="explore: seeds from the library additions of the "

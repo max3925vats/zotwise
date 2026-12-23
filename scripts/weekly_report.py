@@ -303,8 +303,15 @@ def consolidate_step(cfg: Config, code: int, since: str) -> Dict[str, str]:
     return out
 
 
+def merges_applied(cfg: Config, since: str) -> int:
+    """The merges consolidate applied since `since` (ISO UTC), a part-finished run's included: above 0, the notes and
+    the concept index are rendered before the summaries step reads what is due from that index."""
+    return sum(weekly_note._int(e.get("applied")) for e in weekly_note.read_lines(cfg.data_dir / "run_log.jsonl")
+               if e.get("type") == "consolidate" and str(e.get("started") or "") >= since)
+
+
 # `zotwise discovery add-ticked` exit codes other than 0, as the note says them.
-ADD_EXITS = {2: "Zotero did not answer", 5: "a lock was held"}
+ADD_EXITS = {2: "Zotero did not answer", 5: "a lock was still held"}
 
 
 def _when(iso: str) -> Optional[datetime]:
@@ -686,7 +693,8 @@ def main(argv: List[str]) -> int:
     elif args.cmd == "check-gate":
         _print(check_gate(cfg, args.since))
     elif args.cmd == "code-step":
-        _print(consolidate_step(cfg, args.code, args.since))
+        _print({**consolidate_step(cfg, args.code, args.since),
+                "applied": str(merges_applied(cfg, args.since))})
     elif args.cmd == "plist":
         sys.stdout.write(plist(cfg, args.repo, args.path).decode("utf-8"))
     else:

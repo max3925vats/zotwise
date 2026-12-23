@@ -271,7 +271,7 @@ def test_the_weekly_note_names_each_code():
     assert "not logged in" in wr.code_step("consolidate", 2)["why"]
     # `all` and `check` start no model session, so a 2 is never a login problem there.
     assert "not logged in" not in wr.code_step("all", 2)["why"]
-    assert wr.ADD_EXITS == {2: "Zotero did not answer", 5: "a lock was held"}
+    assert wr.ADD_EXITS == {2: "Zotero did not answer", 5: "a lock was still held"}
 
 
 def test_the_exit_code_table_in_the_docs_names_every_code_with_its_meaning():

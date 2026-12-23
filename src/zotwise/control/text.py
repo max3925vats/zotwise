@@ -3,6 +3,7 @@ data goes out whole with --json; these keep to what a person scans."""
 
 from typing import Any, Dict, List
 
+from ..auto_log import GIVING_WAY
 from .model import Action, Group
 
 __all__ = ["action_lines", "actions_lines", "holds_lines", "job_lines", "status_lines"]
@@ -103,6 +104,10 @@ def status_lines(snap: Dict[str, Any]) -> List[str]:
         out.append("jobs: " + (", ".join(f"{j['id']} (pid {j['pid']})" for j in running) or "none running"))
     # A scheduled run waiting for usage holds no lock and is no job, yet it is not idle.
     for w in (_section(snap, "last_runs") or {}).get("waiting") or []:
+        if w.get("kind") == "weekly_run":
+            # No time to give: it goes on when that run ends.
+            out.append(f"{GIVING_WAY} ({w['run']}): {w['message']}")
+            continue
         what = "a lock" if w.get("kind") == "lock" else "usage"
         out.append(f"waiting for {what} ({w['run']}): until {str(w['until']).replace('T', ' ')[:16]}, {w['message']}")
     usage = _section(snap, "usage")

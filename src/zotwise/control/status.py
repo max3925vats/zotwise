@@ -20,6 +20,7 @@ from ..launch_agents import (AGENTS as LAUNCH_AGENTS, NIGHTLY, agent_path, confi
 from ..lock import DISCOVERY, LIBRARY, held_by, legacy_holder, lock_path
 from ..usage import local, window
 from ..usage_caps import TASKS, caps_for
+from .. import auto_log
 from ..waiting import (WEEKLY_FIX, WEEKLY_START, discovery_run_live, log_wait, stopped_by_signal, waiting_runs,
                        weekly_block, weekly_log_tail)
 from . import records, results, versions      # at import: the commit this process loaded is read when it starts
@@ -98,7 +99,7 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
     block = weekly_block(weekly_lines, time.time()) if weekly else None
     state = block["state"] if block else None
     auto = _tail(cfg.data_dir / "auto_run.log")
-    auto_block = _block(auto, " start: ")
+    auto_block = next((b for b in reversed(auto_log.blocks(auto)) if b.started), None)
     sunday = _sunday_run(cfg)
     named = _weekly_note(cfg, weekly)
     # A note the log names but that is no longer on disk (moved or deleted by hand) is not given as the run's
@@ -106,7 +107,7 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
     note = named if named and Path(named).is_file() else None
     weekly_result = results.weekly_result(state, block["end"] if block else weekly.get("end"),
                                           _block(weekly_lines, WEEKLY_START))
-    auto_result = results.auto_result(auto_block, _auto_live(cfg, auto_block))
+    auto_result = results.auto_result(auto_block.lines if auto_block else [], auto_live(cfg, auto_block))
     if sunday is not None:
         results.with_result(sunday, results.discovery_result(
             sunday["parts"], discovery_run_live(cfg.data_dir, sunday["run_id"], time.time())))
@@ -129,8 +130,9 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
                    "result": weekly_result[0], "result_why": weekly_result[1]}
         if weekly else None,
         "sunday": sunday,
-        "auto_run": {"started": auto_block[0][:19] if auto_block else None, "first": auto_block[0][20:] if auto_block
-                     else None, "last": auto[-1] if auto else None, "log": str(cfg.data_dir / "auto_run.log"),
+        "auto_run": {"started": auto_block.lines[0][:19] if auto_block else None,
+                     "first": auto_block.lines[0][20:] if auto_block else None,
+                     "last": auto_block.lines[-1] if auto_block else auto[-1], "log": str(cfg.data_dir / "auto_run.log"),
                      "result": auto_result[0], "result_why": auto_result[1]}
         if auto else None,
         # A scheduled run waiting for usage holds no lock: read from its log's waiting line, so no screen calls it
@@ -139,15 +141,18 @@ def last_runs(cfg: Config) -> Dict[str, Any]:
     }
 
 
-def _auto_live(cfg: Config, block: List[str]) -> bool:
-    """An auto run block with no end line is going while it waits for usage (its waiting line names a live
+def auto_live(cfg: Config, block: Optional[auto_log.Block]) -> bool:
+    """Whether an auto run block with no end line is still going. A backlog run's lines name its process, which
+    decides. auto_run.sh records none: its run is going while it waits for usage (its waiting line names a live
     process) or while the zotwise command it runs holds a lock under that command's name (`ingest run <id>`,
-    `summaries ...`); the script itself records no process id, so this is the check that stands for one."""
-    if not block:
+    `summaries ...`)."""
+    if block is None:
         return False
-    if log_wait(block, time.time()) is not None:
+    if block.pid is not None:
+        return block.live
+    if log_wait(block.lines, time.time()) is not None:
         return True
-    command = block[0][20:].partition("start: ")[2].split(" ", 1)[0]
+    command = block.lines[0][20:].partition("start: ")[2].split(" ", 1)[0]
     if not command:
         return False
     for domain in (LIBRARY, DISCOVERY):

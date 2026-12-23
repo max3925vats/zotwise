@@ -829,7 +829,10 @@ function running() {
   // A scheduled run waiting for the 5-hour usage window lets go of its locks, so no lock shows it; the status
   // reads the wait from the run's own log. Waiting is not idle.
   // kind "lock": the weekly run waiting at its start for another run's library lock.
-  for (const v of runs?.waiting || []) out.push({ label: `Waiting for ${v.kind === "lock" ? "a lock" : "usage"} (${RUN_NAME[v.run] || v.run})`, started: v.since, by: "the schedule", wait: v });
+  // kind "weekly_run": a backlog, backfill or trial-arm triage giving way to a weekly run in progress. No schedule
+  // started it, and it has no time to give: it goes on when that run ends.
+  const waitsFor = { lock: "a lock", weekly_run: "the scheduled ingest" };
+  for (const v of runs?.waiting || []) out.push({ label: `Waiting for ${waitsFor[v.kind] || "usage"} (${RUN_NAME[v.run] || v.run})`, started: v.since, by: v.kind === "weekly_run" ? null : "the schedule", wait: v });
   // A lock held with no job or scheduled run to show for it: the command holding it, in the words a job of it
   // would have. Both locks held by one process (a discovery run takes both) show once.
   if (!out.length) {

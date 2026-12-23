@@ -150,12 +150,6 @@ def test_the_describe_block_says_what_waiting_means_and_that_a_stopped_weekly_ru
     assert "stopped" in describe["last_runs.sunday"] and "holds its lock" in describe["last_runs.sunday"]
 
 
-def test_the_backlog_scripts_wait_for_the_weekly_window_is_not_a_wait_for_usage(cfg: Config) -> None:
-    (cfg.data_dir / "auto_run.log").write_text(
-        f"{_at(5)} wait 1800 s: the weekly run's usage window (Tue 18:00 to Wed 06:30) is kept free; it ends x\n")
-    assert _waits(cfg) == []
-
-
 def test_a_discovery_run_still_fetching_its_feeds_is_the_last_run_not_the_one_before(cfg: Config) -> None:
     # A real run writes its `runs` row only when its feeds end; until then it holds the discovery lock, and the
     # status, the app and a chat name it, as discovery status does, never the previous run.

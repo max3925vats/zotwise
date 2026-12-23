@@ -29,7 +29,7 @@ import summaries_fakes
 from equations_fakes import FakeRenderer
 from ingest_fakes import FakeExtractor, FakeZotero, config as ingest_config
 from refs_fakes import FakeCrossref, FakeOpenAlex
-from test_ask_eval_run import MONDAY, _scripts, cfg  # noqa: F401
+from test_ask_eval_run import _scripts, cfg  # noqa: F401
 
 MISSING = "The `claude` command is not on PATH"
 
@@ -68,7 +68,7 @@ def test_equations_fill_exits_2(tmp_path: Path, capsys):
 
 
 def test_ask_eval_exits_2(cfg, capsys):  # noqa: F811
-    assert run_eval(cfg, Options(name="t1"), None, now=lambda: MONDAY, verbose=False) == 2
+    assert run_eval(cfg, Options(name="t1"), None, verbose=False) == 2
     _on_stderr(capsys)
 
 

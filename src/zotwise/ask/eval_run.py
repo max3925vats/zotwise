@@ -2,8 +2,8 @@
 only, and keep every answer with its stream.
 
 The run takes the library lock for its whole length, so the corpus, notes and hubs are one build for every
-question, and records that build. It never starts a session between Tuesday 18:00 and Wednesday 06:00 local
-time (the weekly run's window, as for the other model runs). One session per question through the session pool;
+question, and records that build. It starts no session while a weekly run is in progress, at its start or before the
+next question, which also lets go of the library lock that run waits for. One session per question through the session pool;
 a follow-up runs after its first question, resuming that session. A refusal, timeout or failure is the
 question's outcome and the run goes on; a usage limit or a lost login ends it, the rest marked not run (a later
 run with `--only` finishes them). Outputs go to `data/ask_eval/<name>/`; an existing name is refused.
@@ -17,9 +17,8 @@ import sqlite3
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, TextIO, Tuple
+from typing import Dict, List, Optional, TextIO, Tuple
 
 from .. import sessions, usage
 from ..config import DEFAULT_CONSOLIDATE_MODEL, Config
@@ -30,6 +29,7 @@ from ..experiment.plan import skill_hash
 from ..ingest.extract import Extractor, run_claude, utc_iso
 from ..lock import LIBRARY, LockHeld, held_by, lock_path, locks
 from ..exit_codes import EXIT_LIMIT, EXIT_LOCK, EXIT_OK, EXIT_STOP, EXIT_UNREACHABLE
+from ..waiting import weekly_in_progress
 from .common import Refusal, connect_ro
 from .eval_report import write_report
 from .eval_session import (AUTH, MCP_FILE, NOT_RUN, OK, SKIPPED, USAGE_LIMIT, Answer, ask, build_command,
@@ -39,7 +39,6 @@ from .eval_store import QUESTIONS_COPY, RunFiles
 
 logger = logging.getLogger(__name__)
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-WINDOW = "the weekly run window (Tuesday 18:00 to Wednesday 06:00) is kept free"
 
 
 @dataclass(frozen=True)
@@ -66,11 +65,6 @@ class Plan:
     effort_from: str
     questions: List[Question]
     added: List[int]
-
-
-def in_weekly_window(now: datetime) -> bool:
-    """18:00 Tuesday to 06:00 Wednesday, local time (scripts/auto_usage.py `ingest_window`)."""
-    return (now.weekday() == 1 and now.hour >= 18) or (now.weekday() == 2 and now.hour < 6)
 
 
 def run_dir(cfg: Config, name: str) -> Path:
@@ -162,7 +156,7 @@ def temp_base(name: str) -> Path:
     return Path(tempfile.mkdtemp(prefix=f"zotwise-ask-eval-{name}-"))
 
 
-def dry_run(cfg: Config, opts: Options, p: Plan, out: TextIO, now: datetime) -> int:
+def dry_run(cfg: Config, opts: Options, p: Plan, out: TextIO) -> int:
     say(f"DRY RUN: ask eval {opts.name}; nothing started, no lock taken.", out)
     say(f"Questions {p.questions_file} ({len(p.questions)} to ask); skill {p.skill_dir} "
         f"({skill_hash(p.skill_dir)[:8]}, commit {skill_commit(p.skill_dir) or 'unknown'})", out)
@@ -178,8 +172,9 @@ def dry_run(cfg: Config, opts: Options, p: Plan, out: TextIO, now: datetime) -> 
         say(f"{run_dir(cfg, opts.name)} exists: a real run under this name would be refused", out)
     holder = held_by(lock_path(cfg.data_dir, LIBRARY))
     say(f"Library lock: {'held by ' + holder if holder else 'free'}", out)
-    if in_weekly_window(now):
-        say(f"Now inside {WINDOW.split(' is ')[0]}: a real run would not start", out)
+    weekly = weekly_in_progress(cfg.data_dir)
+    if weekly is not None:
+        say(f"Now {weekly.words}: a real run would not start", out)
     firsts, after = run_order(p.questions)
     base = Path(tempfile.gettempdir()) / f"zotwise-ask-eval-{opts.name}-XXXX"
     say(f"Session folders under {base} (made at the start, deleted at the end); stream and answer of each "
@@ -213,8 +208,8 @@ def dry_run(cfg: Config, opts: Options, p: Plan, out: TextIO, now: datetime) -> 
 
 
 def run_eval(cfg: Config, opts: Options, out: TextIO, extractor: Extractor = run_claude,
-             now: Callable[[], datetime] = datetime.now, verbose: Optional[bool] = None) -> int:
-    """`now` is local time (tests pass a clock). Subscription sessions only: a tool conversation of many rounds
+             verbose: Optional[bool] = None) -> int:
+    """Subscription sessions only: a tool conversation of many rounds
     does not fit the Batch API."""
     try:
         p = plan(cfg, opts)
@@ -223,14 +218,15 @@ def run_eval(cfg: Config, opts: Options, out: TextIO, extractor: Extractor = run
         return 1
     if opts.dry_run:
         with run_console(cfg.data_dir, run_id_for("ask-eval-dry-run"), out, verbose=verbose):
-            return dry_run(cfg, opts, p, out, now())
+            return dry_run(cfg, opts, p, out)
     target = run_dir(cfg, opts.name)
     if target.exists():
         alert(f"{target} exists: a run is never overwritten; choose another --name", out)
         return 1
-    if in_weekly_window(now()):
-        # The same stop as one met partway: the weekly window is a usage stop (3), not an error.
-        alert(f"not started: {WINDOW}", out)
+    weekly = weekly_in_progress(cfg.data_dir)
+    if weekly is not None:
+        # The same stop as one met partway: giving way to the weekly run is a usage stop (3), not an error.
+        alert(f"not started: {weekly.words}; run it again once that has ended", out)
         return EXIT_LIMIT
     if extractor is run_claude and shutil.which("claude") is None:
         # Unreachable, as in every command that starts a session (2), not an error.
@@ -239,7 +235,7 @@ def run_eval(cfg: Config, opts: Options, out: TextIO, extractor: Extractor = run
     with run_console(cfg.data_dir, run_id_for(f"ask-eval-{opts.name}"), out, verbose=verbose):
         try:
             with locks(cfg.data_dir, (LIBRARY,), f"ask eval {opts.name}", lambda m: say(m, out)):
-                return _run(cfg, opts, p, target, out, extractor, now)
+                return _run(cfg, opts, p, target, out, extractor)
         except LockHeld as exc:
             alert(str(exc), out)
             return EXIT_LOCK
@@ -248,8 +244,7 @@ def run_eval(cfg: Config, opts: Options, out: TextIO, extractor: Extractor = run
             return 1
 
 
-def _run(cfg: Config, opts: Options, p: Plan, target: Path, out: TextIO, extractor: Extractor,
-         now: Callable[[], datetime]) -> int:
+def _run(cfg: Config, opts: Options, p: Plan, target: Path, out: TextIO, extractor: Extractor) -> int:
     build = corpus_build(cfg)
     target.mkdir(parents=True)
     shutil.copyfile(p.questions_file, target / QUESTIONS_COPY)
@@ -268,8 +263,9 @@ def _run(cfg: Config, opts: Options, p: Plan, target: Path, out: TextIO, extract
     check = settings.usage_check()
 
     def before_start() -> Optional[str]:
-        if in_weekly_window(now()):
-            return WINDOW
+        weekly = weekly_in_progress(cfg.data_dir)
+        if weekly is not None:
+            return weekly.words
         return check() if check is not None else None
 
     firsts, after = run_order(p.questions)
@@ -343,7 +339,7 @@ def _run(cfg: Config, opts: Options, p: Plan, target: Path, out: TextIO, extract
 
 
 def _exit(result: "sessions.PoolResult[Question]", answers: Dict[int, Answer]) -> int:
-    """0 when the queue ran out; 2 for a lost login, 3 for a usage limit, a cap or the weekly window (the same
+    """0 when the queue ran out; 2 for a lost login, 3 for a usage limit, a cap or a weekly run in progress (the same
     numbers every command uses, so a script reading them waits out a usage stop and asks for a login), else 1."""
     if not result.stopped:
         return EXIT_OK

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The weekly run: preconditions, ingest, summaries and the equations fill through
 # scripts/auto_run.sh,
-# consolidate when due, one render, then a vault note and a macOS notification. Started by a launchd agent
+# consolidate when due, a render, then a vault note and a macOS notification. Started by a launchd agent
 # (--install). Decisions, readings and the note are in scripts/weekly_report.py (run with `uv run python`), so
 # they are unit-tested in Python, as auto_run.sh's are in auto_usage.py.
 set -euo pipefail
@@ -12,8 +12,9 @@ Usage: scripts/weekly_run.sh (--now | -n | --install | --uninstall [--force]) [-
 
 The weekly run: preconditions, then the papers ticked in Discovery notes added to Zotero (a failure
 there stops nothing; the ticks wait), ingest, consolidate, summaries and equations when due (starts model
-sessions), the check, one render, then a note in runs_dir and a notification. Adding the ticked papers asks
-Crossref once per added paper (for its metadata) as well as writing to Zotero.
+sessions), the check, a render, then a note in runs_dir and a notification. When consolidate applied merges, the
+notes are rendered right after it too, so the summaries step sees the merged concepts. Adding the ticked papers
+asks Crossref once per added paper (for its metadata) as well as writing to Zotero.
 
   --now            run once now, in the foreground (what the launchd agent runs)
   -n, --dry-run    print what each step would do; run nothing, write nothing
@@ -31,7 +32,8 @@ Examples:
   scripts/weekly_run.sh --now -q
 
 The library lock is waited for up to 2 hours at the start, and again before consolidate when that step first
-waited for the 5-hour window (no lock is held while waiting).
+waited for the 5-hour window (no lock is held while waiting). Adding the ticked papers waits up to 30 minutes for
+the library and discovery locks, then leaves the ticks for the next run.
 
 A signal (SIGTERM from launchd, a logout, a restart or the app's Stop; SIGHUP; Ctrl-C) ends the run cleanly:
 `end: stopped (SIGTERM)` first, the step it was in recorded as stopped (its zotwise command told to stop and
@@ -102,6 +104,7 @@ remove_old_agent() {
 }
 LOCK_WAIT=7200          # wait up to 2 hours for the library lock
 LOCK_POLL=60
+ADD_LOCK_WAIT=30        # minutes add-ticked waits for its two locks: a triage batch may be under way at the start
 
 # Reads a helper's key=value lines into <prefix><key> variables.
 read_into() {
@@ -111,7 +114,7 @@ read_into() {
 # A step's result (R_status, R_why, R_cap=1 when it stopped only at a usage cap, and R_code, the exit code of a
 # step that broke), preset so an empty helper output reads as a stopped step instead of ending the run under set -u.
 step_result() {
-  R_status=stopped R_why="its result could not be read" R_cap=0 R_code=""
+  R_status=stopped R_why="its result could not be read" R_cap=0 R_code="" R_applied=0
   read_into R_ "$@"
 }
 
@@ -291,7 +294,7 @@ if [[ $MODE == dry ]]; then
   if WHY="$(claude_check)"; then echo "claude:        logged in"; else echo "claude:        $WHY; would stop"; fi
   if zotero_up; then echo "Zotero:        up"; else echo "Zotero:        not answering; would open Zotero and wait up to $ZOTERO_WAIT seconds"; fi
   if [[ -n "$S_add_collection" ]]; then
-    echo "add ticked:    would run zotwise discovery add-ticked (papers ticked in the Discovery notes go to Zotero, into the collection '$S_add_collection'; one Crossref request per added paper)"
+    echo "add ticked:    would run zotwise discovery add-ticked --lock-wait $ADD_LOCK_WAIT (papers ticked in the Discovery notes go to Zotero, into the collection '$S_add_collection'; one Crossref request per added paper)"
   else
     echo "add ticked:    skipped (discovery_add_collection is empty)"
   fi
@@ -299,6 +302,7 @@ if [[ $MODE == dry ]]; then
   echo "ingest:        would run auto_run.sh ${CAPS[*]} --total $S_max_papers ingest (route $S_extract_route)"
   consolidate_usage dry
   echo "consolidate:   $G_consolidate_new new concept names${G_consolidate_new_error:+ (cannot read: $G_consolidate_new_error)}; would $([[ $G_consolidate_new -gt 0 ]] && echo "run zotwise consolidate" || echo skip) (read again after ingest); usage now: $CW_PLAN"
+  echo "merges render: would run zotwise all right after consolidate when it applied a merge and a later model step can run"
   echo "summaries:     $G_summaries_due concepts due${G_summaries_due_error:+ (cannot read: $G_summaries_due_error)}; would $([[ $G_summaries_due -gt 0 ]] && echo "run auto_run.sh ... --batch 40 summaries --no-render" || echo skip) (read again after consolidate)"
   echo "equations:     $G_equations_due null equations due${G_equations_due_error:+ (cannot read: $G_equations_due_error)}; would $([[ $G_equations_due -gt 0 ]] && echo "run auto_run.sh ... --batch 80 equations fill --no-render" || echo skip)"
   echo "fallback:      ingest $S_fallback_ingest; consolidate $S_fallback_consolidate; summaries $S_fallback_summaries; equations $S_fallback_equations (refusal fallback lists)"
@@ -500,7 +504,7 @@ if [[ -z "$PRE_WHY" ]]; then
   begin add_ticked
   # Its output is left alone (live line, colour, --quiet): the note's counts come from the command's own run log,
   # which keeps its result line whatever reached the terminal, and counts what the store cannot.
-  run_child "${ZOTWISE[@]}" discovery add-ticked ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  run_child "${ZOTWISE[@]}" discovery add-ticked --lock-wait "$ADD_LOCK_WAIT" ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
   step_result "${HELPER[@]}" add-step --code "$CODE" --since "$STARTED"
   record add_ticked "$R_status" "$R_why"
 else
@@ -545,6 +549,26 @@ gate() {   # $1 the gate's count, $2 its read error, $3 what none means, $4 the 
   if [[ "$U_weekly_cap" -eq 1 ]]; then GATE_WHY="$U_message"; fi
 }
 
+# Whether summaries or equations could still run: nothing stopped, or only subscription usage did and one of them is
+# on the Batch API route (as gate decides).
+later_step_can_run() {
+  [[ $MODEL_STOP -eq 1 ]] || return 0
+  [[ $HARD_STOP -eq 0 && ( "$S_summary_route" == batch_api || "$S_equations_route" == batch_api ) ]]
+}
+# The render after applied merges. A failure stops nothing: summaries work from the older index and the last step
+# renders again; the note's consolidate line names it, beside that step's own result, which stays as it was.
+render_merges() {
+  local status="$R_status" why="$R_why"
+  say "merges render: $R_applied merges applied; running zotwise all before the summaries"
+  run_child "${ZOTWISE[@]}" all ${OUT_FLAG[@]+"${OUT_FLAG[@]}"}
+  if [[ $CODE -eq 0 ]]; then say "merges render: ok"; return 0; fi
+  step_result "${HELPER[@]}" code-step --step all --code "$CODE"
+  say "merges render: did not finish ($R_why); going on, the last step renders again"
+  # Only the why changes: the last value of a key in the state wins.
+  why="${why:+$why; }the merges were not rendered before the summaries: $R_why"
+  printf 'step_consolidate=%s\nwhy_consolidate=%s\n' "$status" "$why" >> "$STATE"
+}
+
 G_consolidate_new=0 G_consolidate_new_error="" G_summaries_due=0 G_summaries_due_error="" G_equations_due=0
 G_equations_due_error=""
 [[ $HARD_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
@@ -569,7 +593,9 @@ else
   # partial: some parts applied, not all; it stops the model steps as stopped does. Exit 3 marks it a cap stop
   # (R_cap), so a step on the Batch API route still runs; a partial on a refusal or an error stops them all.
   if stops_run; then stopped_here consolidate; fi
-  # Applied merges change what is due: read the summaries gate again.
+  # Applied merges change what is due, and the summaries step reads that from the concept index, which only a render
+  # brings up to date. Skipped when no later model step can run: the render at the end covers it.
+  if [[ "$R_applied" -gt 0 ]] && later_step_can_run; then render_merges; fi
   [[ $HARD_STOP -eq 1 ]] || read_into G_ "${HELPER[@]}" gates
 fi
 
@@ -638,7 +664,7 @@ else
   record check "$R_status" "$R_why" "$R_code"
 fi
 
-# Step 6: render once, whatever stopped before, unless a precondition failed.
+# Step 6: render, whatever stopped before, unless a precondition failed.
 if [[ -n "$PRE_WHY" ]]; then
   record render skipped "a precondition failed"
 else

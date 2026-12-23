@@ -289,6 +289,13 @@ def test_a_scheduled_run_waiting_for_usage_is_waiting_not_idle(snap: Dict[str, A
                                            "log": "/home/example/zotwise/data/weekly_run.log"}]
     now = text_of(render(s), "now")
     assert "Waiting for a lock (Scheduled ingest)" in now and "Idle." not in now and "usage" not in now
+    # A backlog triage giving way to the weekly run: running, with no time to give, and no wait for usage.
+    s["last_runs"]["value"]["waiting"] = [{"run": "auto run", "since": "2026-12-08T19:40-05:00", "until": None,
+                                           "kind": "weekly_run", "message": "a weekly run is in progress (started "
+                                           "2026-12-08 18:30, pid 4242); waiting for it to end",
+                                           "log": "/home/example/zotwise/data/auto_run.log"}]
+    now = text_of(render(s), "now")
+    assert "Waiting for the scheduled ingest (Batched run)" in now and "Idle." not in now and "usage" not in now
 
 
 def test_a_status_of_an_older_schema_asks_for_a_newer_zotwise(snap: Dict[str, Any]) -> None:

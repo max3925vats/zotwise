@@ -6699,7 +6699,7 @@
    "name": "auto_run.backlog_triage",
    "group": "scheduled",
    "line": "Triage the backlog, batch after batch",
-   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the scheduled ingest has the usage window. Can run for days.",
+   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Gives way to a scheduled ingest in progress, however it was started: it finishes the batch under way, starts no other until that run has ended, then goes on by itself. Can run for days.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -6866,7 +6866,7 @@
    "name": "auto_run.backlog_triage.dry_run",
    "group": "scheduled",
    "line": "Triage the backlog, batch after batch (dry run)",
-   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the scheduled ingest has the usage window. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
+   "help": "Triages the backlog one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Gives way to a scheduled ingest in progress, however it was started: it finishes the batch under way, starts no other until that run has ended, then goes on by itself. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
    "kind": "read",
    "warning": "",
    "params": [
@@ -6974,7 +6974,7 @@
    "name": "auto_run.backfill_triage",
    "group": "scheduled",
    "line": "Triage the backfill, batch after batch",
-   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the scheduled ingest has the usage window. Can run for days.",
+   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Gives way to a scheduled ingest in progress, however it was started: it finishes the batch under way, starts no other until that run has ended, then goes on by itself. Can run for days.",
    "kind": "write",
    "warning": "",
    "params": [
@@ -7141,7 +7141,7 @@
    "name": "auto_run.backfill_triage.dry_run",
    "group": "scheduled",
    "line": "Triage the backfill, batch after batch (dry run)",
-   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the scheduled ingest has the usage window. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
+   "help": "Triages the backfill one ranked batch after another until it is done or a stop rule fires (the usage caps on the subscription, the spend on the Batch API). Gives way to a scheduled ingest in progress, however it was started: it finishes the batch under way, starts no other until that run has ended, then goes on by itself. Can run for days. This is the check: it prints the caps, the usage now and what would run, and runs nothing.",
    "kind": "read",
    "warning": "",
    "params": [
@@ -7249,7 +7249,7 @@
    "name": "weekly_run.now",
    "group": "scheduled",
    "line": "Scheduled ingest, now",
-   "help": "Runs the scheduled ingest once now: preconditions, the papers ticked in the Discovery notes added to Zotero (the one write to Zotero), ingest, consolidate, summaries and equations when due (model sessions within your usage caps; refused at a cap), the checks, one render, then a note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes several hours.",
+   "help": "Runs the scheduled ingest once now: preconditions, the papers ticked in the Discovery notes added to Zotero (the one write to Zotero), ingest, consolidate, summaries and equations when due (model sessions within your usage caps; refused at a cap), the checks, the render (and one before the summaries when merges were applied), then a note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes several hours.",
    "kind": "write",
    "warning": "",
    "params": [],

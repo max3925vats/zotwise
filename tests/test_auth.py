@@ -204,7 +204,6 @@ def test_an_equations_experiment_stops_on_it(tmp_path):
 
 def test_an_ask_eval_stops_on_it_with_exit_2_and_the_rest_not_run(tmp_path, monkeypatch):
     from dataclasses import replace
-    from datetime import datetime
 
     import ask_eval_fakes
     import ask_fakes
@@ -226,8 +225,7 @@ def test_an_ask_eval_stops_on_it_with_exit_2_and_the_rest_not_run(tmp_path, monk
     lost.exit_code = 1
     fake = ask_eval_fakes.FakeClaude({"Q-one": lost, "Q-two": lost})
     out = io.StringIO()
-    code = run_eval(cfg, EvalOptions(name="r"), out, extractor=fake, verbose=False,
-                    now=lambda: datetime(2026, 11, 30, 10, 0))
+    code = run_eval(cfg, EvalOptions(name="r"), out, extractor=fake, verbose=False)
     assert code == 2 and len(fake.calls) == 1, out.getvalue()
     outcomes = {q["id"]: q["outcome"] for q in json.loads((run_dir(cfg, "r") / "run.json").read_text())["questions"]}
     assert outcomes == {1: "auth_failed", 2: "not_run"}

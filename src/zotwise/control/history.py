@@ -304,16 +304,19 @@ def _short_command(command: str) -> str:
     return " ".join(head) or command
 
 
-def _batched(cfg: Config, since: float, live: bool, now: float) -> List[Dict[str, Any]]:
-    lines = _read_lines(cfg.data_dir / "auto_run.log")
-    blocks = _blocks(lines, " start: ")
+def _batched(cfg: Config, since: float, now: float) -> List[Dict[str, Any]]:
+    from ..auto_log import blocks as auto_blocks
+    from .status import auto_live
+    runs = [b for b in auto_blocks(_read_lines(cfg.data_dir / "auto_run.log")) if b.started]
+    # Of the runs whose lines name no process only the newest can still be going: they run one after another.
+    newest = next((b for b in reversed(runs) if b.pid is None), None)
     out = []
-    for i, block in enumerate(blocks):
+    for run in runs:
+        block = run.lines
         start = _local_time(block[0])
         if start is None or start < since:
             continue
-        last_block = i == len(blocks) - 1
-        result, why = results.auto_result(block, live and last_block)
+        result, why = results.auto_result(block, (run.pid is not None or run is newest) and auto_live(cfg, run))
         times = [t for t in (_local_time(line) for line in block) if t is not None]
         end = now if result == "running" else max(times)
         command = _batch_command(block)
@@ -393,7 +396,7 @@ def runs_history(cfg: Config, runs: Optional[Mapping[str, Any]] = None, sched: O
         if command == "discovery-run" and at >= since:
             end = _mtime(folder / name) or at
             windows.append(_Window(at, end, "Scheduled discovery", "scheduled_discovery"))
-    batched = _batched(cfg, since, ((runs.get("auto_run") or {}).get("result") == "running"), now)
+    batched = _batched(cfg, since, now)
     # The cap is per group. Each group's logs are read newest first until it holds MAX_RUNS runs, so a dry run
     # told only by its own words does not take a place, and no log past the cap is opened.
     by_group: Dict[str, List[Tuple[float, str, str]]] = {}

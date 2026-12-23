@@ -1,7 +1,6 @@
 """The checks `zotwise ask eval report` makes. No fact is graded."""
 
 import io
-from datetime import datetime
 import json
 from dataclasses import replace
 
@@ -220,8 +219,7 @@ def test_the_report_has_a_table_flags_totals_and_partial_premise_apart(cfg, tmp_
         "Q-two": Script("s2").skill().tool("paper", {"item_key": A}, {"cite": a}).answer(f"{a}\n\nTrace: x"),
         "Q-three": Script("s3").refused()})
     # A fixed Monday: the run refuses to start in the weekly run's window, and the real clock may be in it.
-    assert run_eval(run_cfg, Options(name="r"), io.StringIO(), extractor=fake, verbose=False,
-                    now=lambda: datetime(2026, 11, 30, 10, 0)) == 0
+    assert run_eval(run_cfg, Options(name="r"), io.StringIO(), extractor=fake, verbose=False) == 0
     text = report_text(run_cfg, run_dir(run_cfg, "r"))
     main, rest = text.split("## Partial premise (scored apart)")
     assert "| 1 | value | ok | yes | 2 | 1 |" in main and "| 2/2 |" in main
@@ -286,8 +284,7 @@ def test_totals_count_every_asked_question_and_name_those_with_no_answer_file(cf
     fake = FakeClaude({
         "Q-one": Script("s1").skill().tool("paper", {"item_key": A}, {"cite": a}).answer(f"{a}\n\nTrace: x"),
         "Q-two": Script("s2").skill().tool("paper", {"item_key": A}, {"cite": a}).answer(f"{a}\n\nTrace: y")})
-    assert run_eval(run_cfg, Options(name="r"), io.StringIO(), extractor=fake, verbose=False,
-                    now=lambda: datetime(2026, 11, 30, 10, 0)) == 0
+    assert run_eval(run_cfg, Options(name="r"), io.StringIO(), extractor=fake, verbose=False) == 0
     # An answer file lost after the run: the question was still asked, so it stays in every denominator.
     (run_dir(run_cfg, "r") / "2.md").unlink()
     text = report_text(run_cfg, run_dir(run_cfg, "r"))

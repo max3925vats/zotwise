@@ -109,7 +109,7 @@ if [[ $CHECK -eq 1 ]]; then
   done
   echo "usage now (arm B's unattended check):"
   bash "$AUTO_RUN" --check ${CAPS[@]+"${CAPS[@]}"} discovery triage-trial --sample "$SAMPLE" --variant B \
-    -r subscription "${SKILL[@]}" 2>&1 | grep -E '^(caps|usage|kept free|would run):' | sed 's/^/  /' || true
+    -r subscription "${SKILL[@]}" 2>&1 | grep -E '^(caps|usage|weekly run|would run):' | sed 's/^/  /' || true
   echo "then:       zotwise discovery triage-trial --sample $SAMPLE --score-ticks -> $REPORT"
   exit 0
 fi

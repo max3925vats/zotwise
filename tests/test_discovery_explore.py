@@ -15,7 +15,7 @@ from zotwise.discovery.explore.estimate import Options, estimate, lines
 from zotwise.discovery.explore.note import note_path, write_note
 from zotwise.discovery.explore.seeds import from_collection, from_recent
 from zotwise.discovery.explore.tables import ExploreRun, ensure, get_run, kept_ids, save_run
-from zotwise.discovery.explore.triage import Gate, chunks, explore_rows, weekly_window
+from zotwise.discovery.explore.triage import Gate, chunks, explore_rows
 from zotwise.discovery.triage.store import ensure_tables
 from zotwise.discovery.store import Candidate, WEEKLY_SIGHTING, open_store, store_path, upsert
 from zotwise.net import reset_hosts
@@ -250,19 +250,18 @@ def test_note_keeps_text_outside_the_block_and_ticked_lines(tmp_path):
     assert "- [x] " in again
 
 
-def test_gate_keeps_the_weekly_window_free_and_gives_way(tmp_path):
+def test_no_chunk_starts_while_a_weekly_run_is_in_progress_or_another_run_waits(tmp_path):
     cfg = _cfg(tmp_path)
-    run = cfg.weekly_run
-    # A moment inside the window: the weekly start itself, on its weekday.
-    start = datetime(2026, 12, 6, run.hour, run.minute).astimezone()
-    while (start.weekday() + 1) % 7 != run.weekday_number % 7:
-        start = start.replace(day=start.day + 1)
-    assert weekly_window(cfg, start) is not None
-    outside = start.replace(hour=(run.hour + 13) % 24)
-    gate = Gate(cfg, lambda: None, lambda: outside)
+    log = cfg.data_dir / "weekly_run.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    gate = Gate(cfg, lambda: None)
     assert gate.stop() is None
-    gate = Gate(cfg, lambda: "weekly run", lambda: start)
-    assert "weekly run's window" in (gate.stop() or "")
+    log.write_text(f"{datetime.now():%Y-%m-%d %H:%M:%S} start: weekly run\n")
+    assert (gate.stop() or "").startswith("a weekly run is in progress (started ")
+    with log.open("a") as fh:
+        fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} end: completed\n")
+    assert gate.stop() is None
+    assert "gave way to discovery run" in (Gate(cfg, lambda: "discovery run x").stop() or "")
 
 
 def test_explore_notes_sit_inside_the_discovery_folder(tmp_path):

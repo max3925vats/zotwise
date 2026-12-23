@@ -41,6 +41,14 @@ def test_auto_run_log_done_and_stop_lines_are_read_by_the_weekly_report():
     assert wr.auto_step(stopped, 1)["why"] == "zotwise exited 1; its full output: x.log"
 
 
+def test_a_backlog_runs_tagged_lines_are_never_the_weekly_steps_own():
+    # A backlog batch that ends or stops while the weekly run's step runs must not decide that step's result.
+    own = "2026-11-30 10:20:00 done: exit 0 and nothing extracted (queue empty); 12 in all"
+    other = ["2026-11-30 10:20:05 [pid 4242] stop: zotwise exited 1; its full output: x.log",
+             "2026-11-30 10:20:06 [pid 4242] hold (pid 4242): a weekly run is in progress"]
+    assert wr.auto_step([own, *other], 0) == wr.auto_step([own], 0)
+
+
 def test_weekly_cap_stop_line_comes_from_the_usage_decision():
     # auto_run.sh writes `stop: ${READ_message}`; the weekly report spots the cap by WEEKLY_CAP.
     reading = {"seven_day": {"pct": 70.0, "resets": 0}, "five_hour": {"pct": 0.0, "resets": 0},
@@ -53,8 +61,10 @@ def test_weekly_cap_stop_line_comes_from_the_usage_decision():
 
 def test_scripts_still_write_their_log_prefixes():
     run, backlog = (SCRIPTS / "auto_run.sh").read_text(), (SCRIPTS / "auto_backlog.sh").read_text()
+    assert "$(date '+%Y-%m-%d %H:%M:%S') $*" in run
+    # The backlog script shares the log with a weekly run going on beside it, so its lines carry its process id.
+    assert "$(date '+%Y-%m-%d %H:%M:%S')" in backlog and '"$now [pid $$] ' in backlog
     for text in (run, backlog):
-        assert "$(date '+%Y-%m-%d %H:%M:%S') $*" in text
         assert 'say "done: ' in text and 'say "stop: ' in text
     assert 'say "stop: ${READ_message}' in run
 

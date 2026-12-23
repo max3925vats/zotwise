@@ -14,8 +14,9 @@ Usage: scripts/auto_run.sh [options] [--] discovery backlog|backfill triage -r R
 
 Triages the backlog (or backfill) one batch at a time until the window is done or a stop rule fires
 (starts model sessions; the Batch API route costs money). A trial arm runs on the subscription only, one batch
-at a time, until the arm has judged its whole sample. Never starts from 30 minutes before the weekly
-run's start ([weekly_run] in config.toml) to 12 hours after it. --limit and --dry-run are refused (use --check).
+at a time, until the arm has judged its whole sample. Gives way to a weekly run in progress, whenever it
+started: the batch under way is finished, no other starts until that run has ended (checked every 5 minutes), then
+it goes on by itself. --limit and --dry-run are refused (use --check).
 
 Options [default]:
   -H, --five-hour-max PCT   subscription: wait at or over this 5-hour percent [triage cap]
@@ -183,10 +184,13 @@ RUN_LOGS="$DATA_DIR/logs/runs"
 ESC=$'\x1b'
 plain() { printf '%s\n' "$1" | LC_ALL=C sed -E "s/${ESC}\[[0-9;?]*[A-Za-z]//g" | LC_ALL=C tr -d "$ESC"; }
 # The log first, then the terminal: a terminal gone with a SIGHUP must not keep the line from the log.
+# In the log each line carries this process's id: a weekly run's steps write there while this script finishes a
+# batch or gives way, and the readers (src/zotwise/auto_log.py) tell the two apart by it.
 say() {
-  local line
-  line="$(plain "$(date '+%Y-%m-%d %H:%M:%S') $*")"
-  if [[ $CHECK -eq 0 ]]; then mkdir -p "$DATA_DIR"; echo "$line" >> "$LOG"; fi
+  local line now
+  now="$(date '+%Y-%m-%d %H:%M:%S')"
+  line="$(plain "$now $*")"
+  if [[ $CHECK -eq 0 ]]; then mkdir -p "$DATA_DIR"; echo "$now [pid $$] ${line#"$now "}" >> "$LOG"; fi
   if to_terminal "$line"; then echo "$line" 2>/dev/null || true; fi
 }
 # key=value lines from the helper into PREFIX_<key> variables.
@@ -198,6 +202,25 @@ read_into() {
 read_usage() {
   READ_action="" READ_message="" READ_wait="" READ_reason=""
   read_into READ decide --five-hour-max "$FIVE_MAX" --weekly-max "$WEEKLY_MAX" --max-wait "$MAX_WAIT"
+}
+# Gives way to a weekly run in progress: returns once there is none. One line when the wait starts and one when it
+# ends, nothing between. A reading that fails (the helper prints nothing) changes nothing: a wait goes on, and
+# with no wait under way the batch starts, as with no weekly run.
+HOLD_POLL=300
+give_way() {
+  local held=0
+  while true; do
+    WEEK_running="" WEEK_words=""
+    read_into WEEK weekly-run
+    if [[ "$WEEK_running" == 1 ]]; then
+      [[ $held -eq 1 ]] || say "hold (pid $$): ${WEEK_words}; waiting for it to end"
+      held=1
+    elif [[ $held -eq 0 || "$WEEK_running" == 0 ]]; then
+      [[ $held -eq 0 ]] || say "hold over: the weekly run has ended; going on"
+      return 0
+    fi
+    pause "$HOLD_POLL"
+  done
 }
 SPENT=0
 cap_next() {
@@ -219,9 +242,13 @@ if [[ $CHECK -eq 1 ]]; then
   fi
   if [[ "$ROUTE" == subscription ]]; then read_usage; echo "usage:         ${READ_action}: ${READ_message}"; fi
   if [[ $API -eq 1 ]]; then cap_next; echo "Batch API:     \$${USD_TOTAL} for this run of the script; next --usd-cap ${CAP_cap}"; fi
-  WIN_blocked=0 WIN_window="" WIN_ends=""
-  if [[ -n "${AUTO_RUN_NOW:-}" ]]; then read_into WIN --now "$AUTO_RUN_NOW" ingest-window; else read_into WIN ingest-window; fi
-  echo "kept free:     ${WIN_window} for the weekly run ($([[ "$WIN_blocked" -eq 1 ]] && echo "now, until ${WIN_ends}" || echo "not now"))"
+  WEEK_running="" WEEK_words=""
+  read_into WEEK weekly-run
+  case "$WEEK_running" in
+    1) echo "weekly run:    ${WEEK_words}; would wait for it to end" ;;
+    0) echo "weekly run:    none in progress" ;;
+    *) echo "weekly run:    could not be read" ;;
+  esac
   echo "would run:     ${ZOTWISE[*]} ${LV[*]} --limit $(( TOTAL && TOTAL < BATCH ? TOTAL : BATCH ))${THRESH[*]+ ${THRESH[*]}}"
   exit 0
 fi
@@ -253,14 +280,7 @@ DONE=0
 AFTER_LIMIT=0
 while true; do
   if [[ -n "$TOTAL" && $DONE -ge $TOTAL ]]; then say "done: --total ${TOTAL} reached"; exit 0; fi
-  WIN_blocked=0 WIN_wait=0 WIN_window="" WIN_ends=""
-  # AUTO_RUN_NOW (Unix seconds) sets the clock for this check only (the tests).
-  if [[ -n "${AUTO_RUN_NOW:-}" ]]; then read_into WIN --now "$AUTO_RUN_NOW" ingest-window; else read_into WIN ingest-window; fi
-  if [[ "$WIN_blocked" -eq 1 ]]; then
-    say "wait ${WIN_wait} s (pid $$): the weekly run's usage window (${WIN_window}) is kept free; it ends ${WIN_ends}"
-    pause "$WIN_wait"
-    continue
-  fi
+  give_way
   if [[ "$ROUTE" == subscription ]]; then
     read_usage
     if [[ $AFTER_LIMIT -eq 1 && "$READ_action" == run ]]; then

@@ -57,7 +57,7 @@ DESCRIBE: Dict[str, str] = {
                         "good run, which moves the window; its result follows its triage and note, result_why "
                         "names the failed feeds first, and feeds_partial lists them (empty otherwise). Only "
                         "failed: <feeds>, every feed failing, is an error.",
-    "last_runs.auto_run": "The first and last lines of the newest block of data/auto_run.log.",
+    "last_runs.auto_run": "The first and last lines of the batched run that started last, from data/auto_run.log.",
     "last_runs.result": "On weekly, sunday and auto_run: how the run ended, the one word screens colour by. "
                         "running; finished (it ended normally, including a run that had nothing to do: 'nothing "
                         "extracted', 'nothing due', triage skipped); stopped (it ended partway and nothing broke: a "
@@ -84,7 +84,9 @@ DESCRIBE: Dict[str, str] = {
                          "the run's end line, begun before the Mac last booted, or whose waiting process (named on "
                          "its waiting line) is gone, is over and not listed. A run that waits holds no lock, so it "
                          "shows under no lock and no job; it is not idle and goes on by itself: a usage wait at "
-                         "until, a lock wait as soon as the lock is free, giving up at until.",
+                         "until, a lock wait as soon as the lock is free, giving up at until. kind weekly_run is a "
+                         "backlog, backfill or trial-arm triage giving way to a weekly run in progress: it is running, "
+                         "not stopped and not waiting for usage, it has no until, and it goes on when that run ends.",
     "usage.state": "current: a subscription usage reading at least one of whose windows resets in the future. "
                    "stale: every window of the newest reading has passed its reset time, so it says nothing about "
                    "usage now. none: no session log holds a reading. Only a current reading gives percentages.",

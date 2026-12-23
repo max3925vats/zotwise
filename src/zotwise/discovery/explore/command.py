@@ -206,7 +206,7 @@ def _triage(cfg: Config, items: Sequence[Dict[str, Any]], args: argparse.Namespa
     if getattr(args, "usd_cap", None) is not None and args.usd_cap < 0:
         alert("discovery explore triage: --usd-cap must be 0 or more", out)
         return 2
-    gate = Gate(cfg, lambda: wanted_by(cfg.data_dir, DISCOVERY), lambda: datetime.now().astimezone())
+    gate = Gate(cfg, lambda: wanted_by(cfg.data_dir, DISCOVERY))
     if getattr(args, "dry_run", False):
         return dry_triage(cfg, args, route, gate, out)
     why = gate.stop()

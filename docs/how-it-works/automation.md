@@ -19,7 +19,9 @@ flowchart TD
     I --> C{New concept names?}
     C -->|yes| CO[Consolidate]
     C -->|no| S
-    CO --> S{Summaries due?}
+    CO -->|merges applied| RM[Render the merges]
+    RM --> S{Summaries due?}
+    CO -->|none applied| S
     S -->|yes| SU[Summaries]
     S -->|no| E
     SU --> E{Equations due?}
@@ -34,6 +36,28 @@ A concept name is new when no merge decision names it and its first paper arrive
 A paper arrives when it was extracted (its record's stamp), so JSONs copied back from a backup do not count as new
 and do not start consolidate; a Batch API reply collected by a later run than the one that sent it arrives when that
 run wrote it.
+
+A merge changes which concepts are due for a summary, and the summaries step reads that from the concept index, which
+only a render brings up to date. So when consolidate applied at least one merge, a part-finished run included, the run
+renders (`zotwise all`) right after it, unless no later model step can run. If that render fails, the note's
+consolidate line says so and the run goes on with the older index; the render at the end always runs.
+
+The step that adds the ticked papers waits up to 30 minutes in all for the library and discovery locks, looking every
+minute (`zotwise discovery add-ticked --lock-wait 30`), since a triage batch may still be under way when the run
+starts. When they stay held, the ticks wait for the next run and this one goes on to ingest.
+
+Model work you start gives way to a weekly run in progress, whenever that run started, by schedule or by hand, and
+also while it waits for usage with no lock held. Nothing is kept free by the clock:
+
+| Command | While a weekly run is in progress |
+|---|---|
+| Backlog and backfill triage, a trial arm (`scripts/auto_run.sh ... triage`), on either route | Finishes the batch under way, starts no other, looks every 5 minutes and goes on by itself when that run has ended. The screens show it as running, `waiting for the weekly run`. A stop ends the wait at once |
+| `zotwise discovery explore triage` | Does not start, nor start another chunk; exit 0. Start it again later |
+| `zotwise ask eval` | Does not start, nor ask another question; exit 3, and it lets go of the library lock |
+| `zotwise ask bench paperqa index` | Does not start; exit 1 |
+
+A weekly run counts as in progress while the last run in `data/weekly_run.log` has no end line and its process is
+alive, so one killed by a restart holds nothing up.
 
 Each model step is skipped when its weekly cap is already reached, and a stopped model step skips the ones after
 it; the render runs whatever happened before it. A step whose route key is `batch_api` reads no subscription usage:

@@ -15,14 +15,15 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, List, Mapping, Optional, Sequence, TextIO
+from typing import Any, Callable, Iterator, List, Mapping, Optional, Sequence, TextIO
 
 from ...config import Config
 from ...console import alert, say
-from ...lock import BOTH, LockHeld, locks
+from ...lock import BOTH, DISCOVERY, LIBRARY, LockHeld, locks
 from ...exit_codes import EXIT_LOCK
 from ...net.http import JsonClient
 from ...net.services import crossref_client
@@ -38,6 +39,7 @@ from .ticks import Tick
 
 ZOTERO_WAIT_S = 120
 ZOTERO_POLL_S = 10
+LOCK_POLL_S = 60          # --lock-wait: how often a held lock is looked at again
 
 
 def open_zotero() -> None:
@@ -138,9 +140,35 @@ def ticks_step(cfg: Config, items: Sequence[Mapping[str, Any]], out: Optional[Te
         conn.close()
 
 
+@contextmanager
+def _both_locks(cfg: Config, holder: str, out: Optional[TextIO], deps: Deps,
+                minutes: Optional[int]) -> Iterator[None]:
+    """The library lock, then the discovery lock. `minutes` None stops at once on a held one; otherwise the two are
+    waited for within that many minutes in all, so a second wait gets only what the first left.
+
+    Raises:
+        LockHeld: a lock is held (after the wait, when there is one).
+    """
+    def notify(message: str) -> None:
+        say(message, out)
+    if minutes is None:
+        with locks(cfg.data_dir, BOTH, holder, notify):
+            yield
+        return
+    left = minutes * 60
+
+    def nap(seconds: float) -> None:
+        nonlocal left
+        deps.sleep(seconds)
+        left -= int(seconds)
+    with locks(cfg.data_dir, (LIBRARY,), holder, notify, wait=left, poll=LOCK_POLL_S, sleep=nap):
+        with locks(cfg.data_dir, (DISCOVERY,), holder, notify, wait=max(left, 0), poll=LOCK_POLL_S, sleep=nap):
+            yield
+
+
 def add_ticked_command(cfg: Config, dry_run: bool, run_id: str, out: Optional[TextIO], deps: Deps,
-                       tick_list: Optional[str] = None, yes: bool = False) -> int:
-    """`zotwise discovery add-ticked [--list NAME [--yes]] [--dry-run]`."""
+                       tick_list: Optional[str] = None, yes: bool = False, lock_wait: Optional[int] = None) -> int:
+    """`zotwise discovery add-ticked [--list NAME [--yes]] [--lock-wait MINUTES] [--dry-run]`."""
     if not cfg.discovery_add_collection:
         say("Ticked papers: off (discovery_add_collection is empty)", out)
         return 0
@@ -167,7 +195,7 @@ def add_ticked_command(cfg: Config, dry_run: bool, run_id: str, out: Optional[Te
         alert("Zotero not running (its local API did not answer 2 minutes after opening it); the ticks wait", out)
         return sunday.EXIT_ZOTERO
     try:
-        with locks(cfg.data_dir, BOTH, f"discovery add-ticked {run_id}", lambda m: say(m, out)):
+        with _both_locks(cfg, f"discovery add-ticked {run_id}", out, deps, lock_wait):
             try:
                 items = sunday.refresh_inventory(cfg, deps.fetch)
             except sunday.InventoryError as exc:

@@ -7,7 +7,7 @@
     uv run python scripts/auto_usage.py groups FILE (--count | --names | --index N | --problems)
     uv run python scripts/auto_usage.py backlog-result --since UNIX_SECONDS
     uv run python scripts/auto_usage.py backlog-cap --total X --spent X [--per-run X]
-    uv run python scripts/auto_usage.py ingest-window
+    uv run python scripts/auto_usage.py weekly-run
     uv run python scripts/auto_usage.py workers [ZOTWISE ARGS ...]
     uv run python scripts/auto_usage.py route [--kind run|summaries|equations] [ZOTWISE ARGS ...]
     uv run python scripts/auto_usage.py fallback [ZOTWISE ARGS ...]
@@ -18,10 +18,8 @@ Backlog: `backlog-result` prints the fields of the last
 (with `--kind backfill`, the `backfill-triage-result:` line of the newest `discovery-backfill-triage` log)
 (`found=0` when none). `backlog-cap` prints `action=run` and `cap=` (the per-run cap, from config's
 `api_usd_cap_per_run` when not given, or what is left of --total if less), or `action=stop` once --spent
-reaches --total. `ingest-window` prints `blocked=1` and `wait=` seconds while the weekly run's usage window is
-kept free (from 30 minutes before the weekly run's start in config.toml's `[weekly_run]` to 12 hours after it, local
-time), else `blocked=0`; both print `window=` (the window in words) and `ends=` (when the window now ending or next
-ending ends).
+reaches --total. `weekly-run` prints `running=1` and `words=` (its start and process id) while a weekly run is in
+progress, read from weekly_run.log, else `running=0`.
 
 `caps` prints the task's caps from config.toml's `[usage]` table as `key=value` lines, each with its
 source (`five_hour_max=`, `five_hour_source=`, `weekly_max=`, `weekly_source=`, `max_wait_hours=`,
@@ -55,12 +53,10 @@ Nothing here writes anything.
 
 import argparse
 import json
-import math
 import os
 import sys
 import time
 import tomllib
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -73,7 +69,7 @@ from zotwise.usage import (  # noqa: F401  (the tests and older callers read the
 from zotwise.usage_caps import TASKS, UsageError, parse_usage  # noqa: E402
 from zotwise.config import DEFAULT_API_USD_CAP  # noqa: E402
 from zotwise import subscription_only  # noqa: E402
-from zotwise.weekly_settings import WeeklyRun, WeeklyRunError, parse_weekly_run  # noqa: E402
+from zotwise.waiting import weekly_in_progress  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -335,50 +331,10 @@ def backlog_cap(per_run: float, total: float, spent: float) -> Dict[str, Any]:
     return {"action": "run", "cap": round(min(per_run, left), 4), "left": left}
 
 
-# The weekly run's usage window, kept free of backlog runs: from a little before its start (so a backlog batch
-# started just before it does not take the fresh window) to well after (its extraction, consolidate, summaries
-# and equations steps).
-WINDOW_BEFORE_MIN = 30
-WINDOW_AFTER_MIN = 12 * 60
-_WEEK_MIN = 7 * 24 * 60
-# Monday first, as datetime.weekday() counts.
-_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-
-
-def weekly_start(config: Optional[Path] = None) -> Tuple[int, int, int]:
-    """The weekly run's start from `[weekly_run]` as (weekday, Monday 0; hour; minute), read by the same parser
-    load_config uses. Tuesday 18:30 when the table is absent or that parser refuses it (the weekly run itself
-    never starts on a refused one)."""
-    table = config_value("weekly_run", None, config)
-    try:
-        weekly = parse_weekly_run(table, config or Path("config.toml"))
-    except WeeklyRunError:
-        weekly = WeeklyRun()
-    # The parser counts weekdays from Sunday 0 (launchd's); this module counts from Monday 0.
-    return (weekly.weekday_number - 1) % 7, weekly.hour, weekly.minute
-
-
-def _words(minute_of_week: int) -> str:
-    m = minute_of_week % _WEEK_MIN
-    return f"{(m % 1440) // 60:02d}:{m % 60:02d} {_DAYS[m // 1440]}"
-
-
-def ingest_window(now: float, start: Optional[Tuple[int, int, int]] = None) -> Dict[str, Any]:
-    """Whether `now` (local time) falls in the window kept free for the weekly run, and how long until it ends.
-
-    The window can cross midnight or the end of Sunday: minutes are counted round the week, so it carries over."""
-    day, hour, minute = start if start is not None else weekly_start()
-    begin = (day * 1440 + hour * 60 + minute - WINDOW_BEFORE_MIN) % _WEEK_MIN
-    length = WINDOW_BEFORE_MIN + WINDOW_AFTER_MIN
-    t = datetime.fromtimestamp(now)
-    here = t.weekday() * 1440 + t.hour * 60 + t.minute + (t.second + t.microsecond / 1e6) / 60
-    into = (here - begin) % _WEEK_MIN
-    span = f"{_words(begin)} to {_words(begin + length)}"
-    blocked = into < length
-    left = (length - into) if blocked else (_WEEK_MIN - into + length)
-    ends = datetime.fromtimestamp(now + left * 60).replace(second=0, microsecond=0)
-    return {"blocked": int(blocked), "wait": max(0, int(math.ceil(left * 60))) if blocked else 0,
-            "window": span, "ends": f"{_DAYS[ends.weekday()]} {ends:%H:%M}"}
+def weekly_run(root: Path, now: float) -> Dict[str, Any]:
+    """Whether a weekly run is in progress (`zotwise.waiting.weekly_in_progress`), and which, in words."""
+    found = weekly_in_progress(root, now)
+    return {"running": int(found is not None), "words": found.words if found is not None else ""}
 
 
 def _print(pairs: Dict[str, Any]) -> None:
@@ -423,7 +379,7 @@ def main(argv: List[str]) -> int:
     bc.add_argument("--spent", type=float, required=True)
     bc.add_argument("--per-run", type=float, help="default: api_usd_cap_per_run from config.toml "
                     f"[{DEFAULT_API_USD_CAP:g}]")
-    sub.add_parser("ingest-window")
+    sub.add_parser("weekly-run")
     g = sub.add_parser("groups")
     g.add_argument("file", type=Path)
     mode = g.add_mutually_exclusive_group(required=True)
@@ -445,15 +401,15 @@ def main(argv: List[str]) -> int:
             sys.stderr.write(f"cannot read the usage caps from config.toml: {exc}\n")
             return 1
         return 0
-    if args.cmd == "ingest-window":
-        _print(ingest_window(args.now if args.now is not None else time.time()))
-        return 0
     try:
         root = args.data_dir or data_dir()
     except (OSError, tomllib.TOMLDecodeError) as exc:
         sys.stderr.write(f"cannot read data_dir from config.toml: {exc}\n")
         return 1
     now = args.now if args.now is not None else time.time()
+    if args.cmd == "weekly-run":
+        _print(weekly_run(root, now))
+        return 0
     if args.cmd == "route":
         try:
             print(f"route={route_from(list(args.lv), args.kind)}")

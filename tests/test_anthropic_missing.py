@@ -121,8 +121,6 @@ def test_explore_triage(tmp_path, monkeypatch, capsys):
     from zotwise.discovery.explore import triage as explore_triage
     from test_discovery_explore import _setup
     from test_explore_dry_runs import _similar
-    # Outside the weekly run's window whatever the wall clock says: inside it triage would not start at all.
-    monkeypatch.setattr(explore_triage, "weekly_window", lambda cfg, now: None)
     monkeypatch.setattr(explore_triage.Gate, "stop", lambda self: None)
     cfg, _ = _setup(tmp_path, monkeypatch, {"W900": 4, "W901": 5000, "W902": 2})
     monkeypatch.setattr(fetch, "similar_one", _similar)

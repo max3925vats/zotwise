@@ -74,9 +74,9 @@ for _src in ("backlog", "backfill"):
     SCRIPTS += _auto(f"{_src}_triage", ("discovery", _src, "triage"), "max_candidates", "candidates", "triage",
                      f"Triage the {_src}, batch after batch",
                      f"Triages the {_src} one ranked batch after another until it is done or a stop rule fires "
-                     f"(the usage caps on the subscription, the spend on the Batch API). Never starts from 30 minutes "
-                     f"before the scheduled ingest's start ([weekly_run] in config.toml) until 12 hours after it, so the "
-                     f"scheduled ingest has the usage window. Can run for days.",
+                     f"(the usage caps on the subscription, the spend on the Batch API). Gives way to a "
+                     f"scheduled ingest in progress, however it was started: it finishes the batch under way, starts "
+                     f"no other until that run has ended, then goes on by itself. Can run for days.",
                      tail_extra=(p("fallback", "enum", "At a usage limit, go on through the Batch API (costs "
                                    "money; app only).", "--fallback", choices=("batch_api",)),
                                  p("usd_cap", "float", "Batch API: spend at most this per batch (its own cap; "
@@ -96,9 +96,9 @@ SCRIPTS += [
            locks="both", long=True, network=True, model_task="ingest", paid="config", line="Scheduled ingest, now",
            help="Runs the scheduled ingest once now: preconditions, the papers ticked in the Discovery notes added to "
                 "Zotero (the one write to Zotero), ingest, consolidate, summaries and equations when "
-                "due (model sessions within your usage caps; refused at a cap), the checks, one render, then a "
-                "note in the vault and a notification. This is what the Tuesday schedule runs; it usually takes "
-                "several hours."),
+                "due (model sessions within your usage caps; refused at a cap), the checks, the render (and one before "
+                "the summaries when merges were applied), then a note in the vault and a notification. This is what "
+                "the Tuesday schedule runs; it usually takes several hours."),
     Action(name="weekly_run.dry_run", group="scheduled", kind="read", program=_WEEKLY, fixed=("--dry-run",),
            long=True, line="What the scheduled ingest would do",
            help="Prints what each step of the scheduled ingest would do, running nothing and writing nothing. It only "

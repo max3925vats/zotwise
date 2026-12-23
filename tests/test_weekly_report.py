@@ -573,6 +573,18 @@ def test_a_consolidate_that_applied_some_parts_is_partial_and_stops_the_run(tmp_
     assert wr.consolidate_step(cfg, 0, SINCE) == {"status": "ok", "why": ""}
 
 
+def test_merges_applied_counts_this_runs_consolidate_a_part_finished_one_included(tmp_path):
+    cfg = _cfg(tmp_path)
+    (tmp_path / "data").mkdir()
+    assert wr.merges_applied(cfg, SINCE) == 0                        # no run log yet
+    rows = [{"type": "consolidate", "started": "2026-11-17T23:00:00Z", "applied": 9},
+            {"type": "consolidate", "started": "2026-11-25T00:40:00Z", "applied": 4, "parts_total": 10,
+             "parts_applied": ["part-01.yaml"], "outcome": "usage_limit"},
+            {"type": "summaries", "started": "2026-11-25T00:50:00Z", "applied": 7}]
+    (tmp_path / "data" / "run_log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert wr.merges_applied(cfg, SINCE) == 4
+
+
 def test_a_partial_consolidate_at_a_usage_limit_keeps_the_cap_mark(tmp_path):
     # Exit 3 after some parts: a subscription stop, so a Batch API step later in the run still runs; the note keeps
     # the parts. A partial that ended on a refusal or an error (exit 1) carries no cap mark.
@@ -731,7 +743,7 @@ def test_a_failed_add_ticked_is_failed_and_does_not_stop_the_run(tmp_path):
     cfg = _cfg(tmp_path)
     step = wr.add_step(cfg, 2, SINCE)
     assert step["status"] == "failed" and "Zotero did not answer" in step["why"] and "wait" in step["why"]
-    assert "a lock was held" in wr.add_step(cfg, 5, SINCE)["why"]
+    assert "a lock was still held" in wr.add_step(cfg, 5, SINCE)["why"]
     _adds_store(cfg, [(1, "K1", "added", "2026-11-25T00:00:00+00:00", "n.md")])
     some = wr.add_step(cfg, 1, SINCE)
     assert some["status"] == "failed" and some["why"].startswith("1 added to Zotero, 0 already in Zotero;")
